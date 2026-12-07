@@ -111,7 +111,7 @@ pub fn known(tool: &str) -> Option<AccessTier> {
         | "list_commands"
         | "share_file"
         | "use_repository_environment"
-        | "ask_user"
+        | "questions"
         | "show"
         | "ui_catalog"
         | "plan_work"
@@ -345,7 +345,7 @@ mod tests {
             ("prepare_workspace", Plan),
             ("request_repository", Plan),
             ("share_file", Plan),
-            ("ask_user", Plan),
+            ("questions", Plan),
             ("plan_work", Plan),
             ("plan_check", Plan),
             ("plan_add", Plan),

@@ -5,16 +5,16 @@
     "type": "object",
     "properties": {
       "id": {
-        "description": "The output id from the result that kept it",
-        "type": "string"
-      },
-      "limit": {
-        "description": "Most lines (at most 2000)",
-        "type": "integer"
+        "type": "string",
+        "description": "The output id from the result that kept it"
       },
       "offset": {
-        "description": "First line, from 1; -50 = the last 50 lines",
-        "type": "integer"
+        "type": "integer",
+        "description": "First line, from 1; -50 = the last 50 lines"
+      },
+      "limit": {
+        "type": "integer",
+        "description": "Most lines (at most 2000)"
       }
     },
     "required": [

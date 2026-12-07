@@ -9,7 +9,7 @@ of another-agentic-system, with its [part 2](https://github.com/vymalo/another-a
 It wins over this page.
 
 The crate is pure: `serde`, `serde_json` and `adam-error`, no `tokio`, no I/O, no lock. It builds for
-`wasm32-unknown-unknown`, iOS and Android, and CI checks all three. This crate does not touch the `ask_user` tool.
+`wasm32-unknown-unknown`, iOS and Android, and CI checks all three. The tool that asks a set is `questions` of [`adam-ui`](../adam-ui/README.md).
 
 ## Use
 

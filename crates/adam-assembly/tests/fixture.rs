@@ -20,7 +20,7 @@ fn fixture_tools() -> ToolSet {
     tools(&[
         "prepare_workspace",
         "run_checks",
-        "ask_user",
+        "questions",
         "read_diff",
         "list_files",
         "fetch_page",
@@ -119,7 +119,7 @@ fn the_fixture_binds_each_agent_as_its_files_say() {
         [
             "prepare_workspace",
             "run_checks",
-            "ask_user",
+            "questions",
             "linear__list_issues",
             "read_output",
             "load_skill",
@@ -254,7 +254,7 @@ async fn the_fixture_agent_runs_end_to_end_on_a_mock_model() {
         [
             "prepare_workspace",
             "run_checks",
-            "ask_user",
+            "questions",
             "linear__list_issues",
             "read_output",
             "load_skill",
@@ -297,7 +297,7 @@ async fn the_fixture_agent_runs_end_to_end_on_a_mock_model() {
 fn the_fixture_does_not_bind_without_its_tools() {
     let error = AgentDef::from_manifest(AGENT)
         .unwrap()
-        .bind(tools(&["prepare_workspace", "run_checks", "ask_user"]))
+        .bind(tools(&["prepare_workspace", "run_checks", "questions"]))
         .unwrap_err();
     // The root's `mcp.json` names servers that nobody connected: fail closed, before `tools:` is
     // even looked at.
@@ -317,7 +317,7 @@ fn the_fixture_does_not_bind_without_its_tools() {
     let error = common::with_fixture_mcp(common::with_fixture_token(
         AgentDef::from_manifest(AGENT).unwrap(),
     ))
-    .bind(tools(&["prepare_workspace", "run_checks", "ask_user"]))
+    .bind(tools(&["prepare_workspace", "run_checks", "questions"]))
     .unwrap_err();
     assert!(
         error.to_string().contains("`tools` names `fetch_page`")

@@ -75,7 +75,7 @@ checks that cover it.
   full set CI runs, after your last change. The last green run is the full set.
 * A command that only looks around (`ls`, `git log`) or makes a file is not a check: use
   `run_command` or `run` for those.
-* If the repository declares no check at all, say so to the person with `ask_user`; do not make
+* If the repository declares no check at all, say so to the person with `questions`; do not make
   one up. A pull request without a check needs their word.
 
 ## 5. Keep the list

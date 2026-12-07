@@ -258,7 +258,7 @@ fn scripted(model: &str, system: &str, history: &[Message]) -> ModelRequest {
 
 /// Plays a scripted model from `history` to its answer in words: each turn is asked as a completion and
 /// as a stream, which must say the same (the text, the tool calls, why it stopped, the usage), and
-/// the calls are answered (`ask_user` with [`ANSWERS`], the others with "ok") and asked again.
+/// the calls are answered (`questions` with [`ANSWERS`], the others with "ok") and asked again.
 /// Returns what the stream's text deltas were at each turn.
 async fn play(
     client: &ResponsesClient,
@@ -278,7 +278,7 @@ async fn play_on(
     history: &mut Vec<Message>,
 ) -> Vec<Vec<String>> {
     play_answering(client, model, system, history, &|call| {
-        if call.name == "ask_user" {
+        if call.name == "questions" {
             ANSWERS.to_owned()
         } else {
             "ok".to_owned()
@@ -515,7 +515,7 @@ async fn the_scratch_script_asks_where_to_publish_and_goes_on_when_told() {
     );
     grows(&first, 2, "the question");
 
-    // What the coder makes of a text stop: the text is the question of an `ask_user` call (its id is
+    // What the coder makes of a text stop: the text is the question of an `questions` call (its id is
     // `stop` and the turn), and the person's answer is that call's result.
     let Message::Assistant { content, .. } = Message::assistant_text(&question) else {
         unreachable!("an assistant message")
@@ -525,8 +525,8 @@ async fn the_scratch_script_asks_where_to_publish_and_goes_on_when_told() {
         content,
         tool_calls: vec![ToolCall {
             id: "stop00004".into(),
-            name: "ask_user".into(),
-            arguments: json!({"question": question}),
+            name: "questions".into(),
+            arguments: json!({"questions": [{"kind": "text", "prompt": question}]}),
             ..Default::default()
         }],
         reasoning: None,
@@ -543,7 +543,7 @@ async fn the_scratch_script_asks_where_to_publish_and_goes_on_when_told() {
     let calls: Vec<(String, serde_json::Value)> = history
         .iter()
         .flat_map(|m| m.tool_calls().to_vec())
-        .filter(|c| c.name != "ask_user")
+        .filter(|c| c.name != "questions")
         .map(|c| (c.name, c.arguments))
         .collect();
     let names: Vec<&str> = calls.iter().map(|(n, _)| n.as_str()).collect();
@@ -689,8 +689,8 @@ async fn the_create_repo_script_publishes_to_the_new_repository_and_stops_when_t
             content,
             tool_calls: vec![ToolCall {
                 id: "stop00004".into(),
-                name: "ask_user".into(),
-                arguments: json!({"question": question}),
+                name: "questions".into(),
+                arguments: json!({"questions": [{"kind": "text", "prompt": question}]}),
                 ..Default::default()
             }],
             reasoning: None,
@@ -721,7 +721,7 @@ async fn the_create_repo_script_publishes_to_the_new_repository_and_stops_when_t
         let names: Vec<String> = history
             .iter()
             .flat_map(|m| m.tool_calls().to_vec())
-            .filter(|c| c.name != "ask_user")
+            .filter(|c| c.name != "questions")
             .map(|c| c.name)
             .collect();
         let calls: Vec<serde_json::Value> = history

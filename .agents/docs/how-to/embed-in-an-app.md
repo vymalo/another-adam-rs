@@ -40,7 +40,7 @@ built the local agent (re-cited after the asking hook became fail-closed and the
 | `a_replay_never_asks_twice` (`:453`) | a `FaultyStore` loses the park's commit: the hook asked once, `ApprovalAsked` once over more than a poll, the lost attempt's ask not taken for an answer, the call run once | `ApprovalAsked` pushed at every read; a no read from an absence |
 | `a_no_refuses_the_call_and_the_run_goes_on` (`:541`) | the redacted request, the refusal's words reaching the model, the run's answer, `ApprovalAnswered { false }`, no secret in any event | a refusal sent as `yes`; the raw arguments shown |
 | `a_refusal_that_says_ok_is_still_a_no` (`:600`) | `refuse_because("OK")` runs nothing, the model reads `no: OK` | an `ok` reason sent as it is |
-| `an_answer_for_another_call_or_no_approval_is_refused` (`:640`) | another call's id, a working run, a run waiting on `ask_user`, an ended and an unknown run refused with their classes; a `send` of `Yes.` is `Answered` | no check of the call id; a `send` to an approval delivered as a steer |
+| `an_answer_for_another_call_or_no_approval_is_refused` (`:640`) | another call's id, a working run, a run waiting on `questions`, an ended and an unknown run refused with their classes; a `send` of `Yes.` is `Answered` | no check of the call id; a `send` to an approval delivered as a steer |
 
 Also these tests:
 

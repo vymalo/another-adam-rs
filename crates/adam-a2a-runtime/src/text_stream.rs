@@ -436,7 +436,7 @@ mod tests {
     fn a_reply_turned_into_a_question_says_its_stream_only_while_the_status_says_that_question() {
         use adam_core::RunStatus::Parked;
         let asking = |wait: Value| view(Parked, None, json!({"pending_wait": wait}));
-        let reply = asking(json!({"call_id": "stop00001", "tool": "ask_user",
+        let reply = asking(json!({"call_id": "stop00001", "tool": "questions",
                                   "question": "Hi! I'm Coder.", "stream": "s1"}));
         assert_eq!(
             streamed_status(&reply, &TaskState::InputRequired, "Hi! I'm Coder."),
@@ -448,7 +448,7 @@ mod tests {
             None
         );
         // A tool's own question has no stream.
-        let tools = asking(json!({"call_id": "c1", "tool": "ask_user", "question": "Which?"}));
+        let tools = asking(json!({"call_id": "c1", "tool": "questions", "question": "Which?"}));
         assert_eq!(
             streamed_status(&tools, &TaskState::InputRequired, "Which?"),
             None

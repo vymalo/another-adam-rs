@@ -1,0 +1,403 @@
+//! `questions { title?, intro?, questions[] }`: ask the person a set of questions, one step each
+//! (`questions/v1`, <https://github.com/vymalo/another-agentic-system/blob/main/docs/api/questions-v1.md>).
+//!
+//! The model writes the set without `v` and `askId`. The tool adds them, maps the pictures an option
+//! names (`attachments: [{sha256, caption?}]`, files the agent uploaded) to file references, checks the
+//! set with [`adam_questions::QuestionSet::validate`] and **refuses an invalid one to the model with
+//! the error's code**. A valid set parks the run (`ToolError::NeedsInput`) with the set as the
+//! question's interface: the A2A status message holds the readable text and a data part of
+//! `application/vnd.vymalo.questions+json`.
+//!
+//! The answer comes back as a data part of `application/vnd.vymalo.questions-answer+json`
+//! ([`Tool::read_answer`]): it is checked against the set (`validate_answers_with`), a broken one is
+//! asked again with its code, and a good one reaches the model as a short summary (see [`summary`]).
+//! "Not now" ends the call with a sentence and the run carries on. Words typed instead of using the
+//! set reach the model as they are.
+//!
+//! `explore` (a helper on an option) is not offered: the agent's card lists no `child-sessions/v1`
+//! helper for it, and the contract drops an explore that the card does not list.
+
+pub(crate) mod summary;
+
+use std::sync::Arc;
+
+use adam_a2a_runtime::ASK_ID_PREFIX;
+use adam_llm_agent::{
+    AnswerCheck, Refusal, StepIcon, StepStyle, Tool, ToolAccess, ToolCtx, ToolError, ToolOutput,
+    parse_args,
+};
+use adam_model::ToolSpec;
+use adam_questions::{
+    Answers, FileLookup, QuestionSet, limits, validate_answers_with,
+};
+use async_trait::async_trait;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use crate::files::FileIndex;
+use crate::surface::safe_id;
+
+pub use summary::{SummaryEntry, entries_any, entries_of, only_choice};
+
+/// The tool's name.
+pub const QUESTIONS: &str = "questions";
+
+/// The payload member that holds the answer (see `adam_a2a_runtime::PAYLOAD_QUESTIONS_ANSWER`).
+const ANSWER_KEY: &str = adam_a2a_runtime::PAYLOAD_QUESTIONS_ANSWER;
+
+/// The id of the set the tool asks for the call `call_id`: `ask-` and the call's id as an
+/// identifier, at most 64 characters. An answer names it, so a reader that holds the call can tell
+/// which question the answer is for.
+#[must_use]
+pub fn ask_id(call_id: &str) -> String {
+    let room = limits::MAX_ID_CHARS - ASK_ID_PREFIX.len();
+    let id: String = safe_id(call_id).chars().take(room).collect();
+    format!("{ASK_ID_PREFIX}{id}")
+}
+
+/// `questions`. Made by [`Ui::tools`](crate::Ui::tools).
+#[derive(Clone)]
+pub struct Questions {
+    files: Arc<FileIndex>,
+}
+
+impl std::fmt::Debug for Questions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Questions").finish_non_exhaustive()
+    }
+}
+
+impl Questions {
+    pub(crate) fn new(files: Arc<FileIndex>) -> Self {
+        Self { files }
+    }
+}
+
+/// What the model passes.
+#[derive(Debug, Deserialize)]
+struct Args {
+    title: Option<String>,
+    intro: Option<String>,
+    questions: Vec<Value>,
+}
+
+const DESCRIPTION: &str = "Ask the person one or more questions and wait for the answers. Use it only when you cannot go on without them, or to get explicit consent before something that cannot be undone. Ask everything you need in ONE call: the person answers the set a step at a time and sends it once. Never write the options in your reply text. Keep each `prompt` short (one line); put the detail, why you ask or what an option means, in `description`. When there is a sensible default, mark that one option `recommended: true`. A question's `kind` is `single` (pick one option; the person can always write their own answer), `multiple` (pick several; `min`, `max`), `text` (a typed answer; `multiline`, `maxLength`), `number` (`min`, `max`, `step`, `unit`, as decimal strings like \"12.5\"), `date` (YYYY-MM-DD; `min`, `max`) or `file` (the person attaches files; `mediaTypes`, `maxFiles`). `single` and `multiple` take 2 to 20 `options`, each with a `label` (a few words), an optional `description` and `recommended`, and `attachments` (1 to 4 files you uploaded, each `{sha256, caption?}`, never a URL). A question is required unless you say `required: false`. At most 8 questions. Ids are optional (q1, q2, ... and o1, o2, ...). The answers come back as a short summary: each question, what was chosen or written, the person's notes, and what was skipped. If the person chooses Not now, you get no answers and carry on without them. A set that breaks a rule is refused with its error code: fix it and call again.";
+
+fn parameters() -> Value {
+    let id = json!({"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$"});
+    let option = json!({
+        "type": "object",
+        "properties": {
+            "id": id,
+            "label": {"type": "string", "minLength": 1, "maxLength": limits::MAX_LABEL_CHARS, "description": "The option's title: a few words, one line"},
+            "description": {"type": "string", "maxLength": limits::MAX_OPTION_DESCRIPTION_CHARS, "description": "What the option means or costs, in a short sentence"},
+            "recommended": {"type": "boolean", "description": "The default you suggest (at most one option of a single question)"},
+            "attachments": {
+                "type": "array", "minItems": 1, "maxItems": limits::MAX_ATTACHMENTS_PER_OPTION,
+                "description": "Files you uploaded to the person, shown with the option",
+                "items": {"type": "object", "properties": {
+                    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of a file you uploaded in this conversation"},
+                    "caption": {"type": "string", "description": "A name for it when it has none"}},
+                    "required": ["sha256"]}}
+        },
+        "required": ["label"]
+    });
+    json!({
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "maxLength": limits::MAX_TITLE_CHARS, "description": "A few words above the set"},
+            "intro": {"type": "string", "description": "Markdown shown before the first question, at most 2 KiB"},
+            "questions": {
+                "type": "array", "minItems": 1, "maxItems": limits::MAX_QUESTIONS,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": id,
+                        "kind": {"enum": ["single", "multiple", "text", "number", "date", "file"]},
+                        "prompt": {"type": "string", "minLength": 1, "maxLength": limits::MAX_PROMPT_CHARS, "description": "The question, short, one line, plain text"},
+                        "description": {"type": "string", "description": "Why you ask, or what the answer changes (Markdown, at most 2 KiB)"},
+                        "required": {"type": "boolean", "description": "true by default"},
+                        "options": {"type": "array", "minItems": limits::MIN_OPTIONS, "maxItems": limits::MAX_OPTIONS, "items": option, "description": "single and multiple only"},
+                        "min": {"type": ["integer", "string"], "description": "multiple: the fewest choices (a whole number); number: the least, a decimal string; date: the first day"},
+                        "max": {"type": ["integer", "string"], "description": "multiple: the most choices; number: the most; date: the last day"},
+                        "step": {"type": "string", "description": "number only: a decimal string above zero"},
+                        "unit": {"type": "string", "maxLength": limits::MAX_UNIT_CHARS, "description": "number only: what it counts (EUR, kg)"},
+                        "multiline": {"type": "boolean", "description": "text only"},
+                        "maxLength": {"type": "integer", "minimum": 1, "maximum": limits::MAX_TEXT_CHARS, "description": "text only"},
+                        "mediaTypes": {"type": "array", "minItems": 1, "maxItems": limits::MAX_MEDIA_TYPES, "items": {"type": "string"}, "description": "file only: such as image/*"},
+                        "maxFiles": {"type": "integer", "minimum": 1, "maximum": limits::MAX_FILES, "description": "file only"}
+                    },
+                    "required": ["kind", "prompt"]
+                }
+            }
+        },
+        "required": ["questions"]
+    })
+}
+
+/// The set the model wrote, as the contract's JSON: `v` and `askId` added, ids that were left out
+/// made, attachments mapped to file references, and any `explore` dropped.
+fn build(ask_id: &str, args: Args, files: &FileIndex) -> Result<Value, String> {
+    let mut set = Map::new();
+    set.insert("v".into(), json!(limits::VERSION));
+    set.insert("askId".into(), json!(ask_id));
+    if let Some(title) = args.title.filter(|t| !t.trim().is_empty()) {
+        set.insert("title".into(), json!(title));
+    }
+    if let Some(intro) = args.intro.filter(|t| !t.trim().is_empty()) {
+        set.insert("intro".into(), json!(intro));
+    }
+    let mut questions = Vec::with_capacity(args.questions.len());
+    for (n, question) in args.questions.into_iter().enumerate() {
+        let Value::Object(mut question) = question else {
+            return Err(format!("question {} is not an object", n + 1));
+        };
+        question
+            .entry("id")
+            .or_insert_with(|| json!(format!("q{}", n + 1)));
+        if let Some(Value::Array(options)) = question.get_mut("options") {
+            for (m, option) in options.iter_mut().enumerate() {
+                let Value::Object(option) = option else {
+                    return Err(format!(
+                        "option {} of question {} is not an object",
+                        m + 1,
+                        n + 1
+                    ));
+                };
+                option
+                    .entry("id")
+                    .or_insert_with(|| json!(format!("o{}", m + 1)));
+                option.remove("explore");
+                if let Some(attachments) = option.remove("attachments") {
+                    option.insert("attachments".into(), attach(&attachments, files)?);
+                }
+            }
+        }
+        questions.push(Value::Object(question));
+    }
+    set.insert("questions".into(), Value::Array(questions));
+    Ok(Value::Object(set))
+}
+
+/// `[{sha256, caption?}]` as file references.
+fn attach(attachments: &Value, files: &FileIndex) -> Result<Value, String> {
+    let Some(list) = attachments.as_array() else {
+        return Err("`attachments` must be a list of {sha256, caption?}".to_owned());
+    };
+    let mut refs = Vec::with_capacity(list.len());
+    for item in list {
+        let sha = item
+            .get("sha256")
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase)
+            .ok_or("an attachment needs a `sha256`: the hash of a file you uploaded")?;
+        let Some(mut file) = files.get(&sha) else {
+            return Err(format!(
+                "no file with sha256 {sha} was uploaded by you in this conversation: only a file \
+                 you sent by reference can be attached to an option"
+            ));
+        };
+        if file.filename.is_none() {
+            file.filename = item
+                .get("caption")
+                .and_then(Value::as_str)
+                .filter(|c| !c.trim().is_empty())
+                .map(str::to_owned);
+        }
+        refs.push(serde_json::to_value(file).map_err(|e| e.to_string())?);
+    }
+    Ok(Value::Array(refs))
+}
+
+/// The set as numbered lines (a lone question with no title is not numbered) a person who sees no step
+/// can read and answer in words.
+pub(crate) fn readable(set: &QuestionSet) -> String {
+    use adam_questions::Spec;
+    let mut out = String::new();
+    if let Some(title) = &set.title {
+        out.push_str(title);
+        out.push('\n');
+    }
+    // One question and no title is a plain question: no number in front of it.
+    let numbered = set.questions.len() > 1 || set.title.is_some();
+    for (n, q) in set.questions.iter().enumerate() {
+        if numbered {
+            out.push_str(&format!("{}. ", n + 1));
+        }
+        out.push_str(&q.prompt);
+        if !q.required {
+            out.push_str(" (optional)");
+        }
+        match &q.spec {
+            Spec::Single { options } | Spec::Multiple { options, .. } => {
+                let list: Vec<String> = options
+                    .iter()
+                    .map(|o| {
+                        if o.recommended {
+                            format!("{} (recommended)", o.label)
+                        } else {
+                            o.label.clone()
+                        }
+                    })
+                    .collect();
+                out.push_str(&format!(": {}, or your own answer", list.join(", ")));
+            }
+            Spec::Date { .. } => out.push_str(" (a day, YYYY-MM-DD)"),
+            Spec::Number { unit: Some(unit), .. } => out.push_str(&format!(" (a number, in {unit})")),
+            Spec::Number { .. } => out.push_str(" (a number)"),
+            Spec::File { .. } => out.push_str(" (attach files)"),
+            Spec::Text { .. } => {}
+        }
+        out.push('\n');
+    }
+    out.trim_end().to_owned()
+}
+
+/// What a message says to the pending set.
+enum Checked {
+    /// No answer data: the person's words, handed over as they are.
+    Words,
+    /// A good answer, or Not now: what the model reads.
+    Summary(String),
+    /// An answer that breaks a rule: the set is asked again.
+    Refused(Refusal),
+}
+
+/// Check the answer in `payload` against the pending set `ui`.
+fn check_answer(ui: Option<&Value>, payload: &Value) -> Checked {
+    let Some(set) = ui.and_then(|ui| serde_json::from_value::<QuestionSet>(ui.clone()).ok()) else {
+        return Checked::Words;
+    };
+    // Words typed in the composer answer the set as words: the model reads them as they are.
+    let Some(raw) = payload.get(ANSWER_KEY) else {
+        return Checked::Words;
+    };
+    let again = |detail: String, rule: &str, question: Option<&str>| {
+        let text = format!(
+            "I could not use that answer ({rule}): {detail}\n\n{}",
+            readable(&set)
+        );
+        let mut refusal = Refusal::new(text, serde_json::to_value(&set).ok(), rule.to_owned());
+        if let Some(question) = question {
+            refusal = refusal.about(question.to_owned());
+        }
+        Checked::Refused(refusal)
+    };
+    if payload.get("answerParts").is_some() {
+        return again("send one answer at a time".to_owned(), "not_offered", None);
+    }
+    let Ok(answers) = serde_json::from_value::<Answers>(raw.clone()) else {
+        return again("the answer is not readable".to_owned(), "not_offered", None);
+    };
+    let sent: Vec<(String, String)> = payload
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            Some((
+                f.get("fileId")?.as_str()?.to_owned(),
+                f.get("mediaType")?.as_str()?.to_owned(),
+            ))
+        })
+        .collect();
+    let lookup = |id: &str| match sent.iter().find(|(file, _)| file == id) {
+        Some((_, media)) => FileLookup::InThreadAs(media.clone()),
+        None => FileLookup::NotInThread,
+    };
+    if let Err(error) = validate_answers_with(&set, &answers, lookup) {
+        return again(
+            error.detail.clone(),
+            error.code.as_str(),
+            error.question.as_deref(),
+        );
+    }
+    if answers.skipped == Some(true) {
+        return Checked::Summary(summary::skipped(&set));
+    }
+    Checked::Summary(summary::answered(&set, &answers))
+}
+
+/// What the answer in the inbound `payload` says to the pending set `ui`, as the summary the model
+/// reads: `Some` for a good answer and for Not now, `None` for words, an answer that breaks a rule,
+/// or a set that cannot be read. For a reader that must judge an answer before the run does (the
+/// coder's consent), by the same check.
+#[must_use]
+pub fn answer_summary(ui: &Value, payload: &Value) -> Option<String> {
+    match check_answer(Some(ui), payload) {
+        Checked::Summary(text) => Some(text),
+        Checked::Words | Checked::Refused(_) => None,
+    }
+}
+
+#[async_trait]
+impl Tool for Questions {
+    /// Asks the person: the loop runs it alone whatever it says (ADR 0049).
+    fn access(&self, _args: &Value) -> ToolAccess {
+        ToolAccess::Alone
+    }
+
+    /// The step of a call is called "Ask you", and drawn as thinking.
+    fn step_style(&self) -> StepStyle {
+        StepStyle::default()
+            .with_label("Ask you")
+            .with_icon(StepIcon::Think)
+    }
+
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: QUESTIONS.to_owned(),
+            description: DESCRIPTION.to_owned(),
+            parameters: parameters(),
+        }
+    }
+
+    fn asks_user(&self) -> bool {
+        true
+    }
+
+    fn read_answer(
+        &self,
+        _call_id: &str,
+        _args: &Value,
+        ui: Option<&Value>,
+        payload: &Value,
+    ) -> AnswerCheck {
+        match check_answer(ui, payload) {
+            Checked::Words => AnswerCheck::Accept,
+            Checked::Summary(text) => AnswerCheck::Read(text),
+            Checked::Refused(refusal) => AnswerCheck::Refuse(refusal),
+        }
+    }
+
+    async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
+        let args: Args = match parse_args(QUESTIONS, args) {
+            Ok(args) => args,
+            Err(refusal) => return Ok(refusal),
+        };
+        let json = match build(&ask_id(ctx.call_id()), args, &self.files) {
+            Ok(json) => json,
+            Err(problem) => return Ok(ToolOutput::error(problem)),
+        };
+        let set: QuestionSet = match serde_json::from_value(json) {
+            Ok(set) => set,
+            Err(problem) => {
+                return Ok(ToolOutput::error(format!(
+                    "the questions are not a valid set (unparsable): {problem}. Fix it and call \
+                     `questions` again."
+                )));
+            }
+        };
+        if let Err(error) = set.validate() {
+            return Ok(ToolOutput::error(format!(
+                "the questions are refused ({}): {}. Fix it and call `questions` again.",
+                error.code, error.detail
+            )));
+        }
+        let text = readable(&set);
+        let ui = serde_json::to_value(&set)
+            .map_err(|e| ToolError::Permanent(format!("the set cannot be written: {e}")))?;
+        Err(ToolError::needs_input_with_ui(text, ui))
+    }
+}
+

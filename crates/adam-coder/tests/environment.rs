@@ -558,7 +558,7 @@ async fn a_broken_environment_is_a_result_that_says_to_ask_the_person_for_every_
             "{tool}: names the problem and the log: {text}"
         );
         assert!(
-            text.contains("ask_user")
+            text.contains("questions")
                 && text.contains("use_repository_environment")
                 && text.contains("off: true")
                 && text.contains("not something to work around"),

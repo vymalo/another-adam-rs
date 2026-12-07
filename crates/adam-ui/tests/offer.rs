@@ -1,6 +1,6 @@
 //! What the renderer offers in the message of this turn (`a2uiRendererCapabilities["1.0"]`, kept by
 //! `vymalo_inbound` as `vymalo.a2ui.renderer`) decides whether a tool draws: with no offer, or an offer
-//! that does not list the current `catalogId`, `ask_user` asks in words, `show` and `ui_catalog` say to
+//! that does not list the current `catalogId`, `show` and `ui_catalog` say to
 //! answer in text and `plan_work` draws no surface, whatever a cache holds or an earlier turn offered.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
@@ -66,41 +66,19 @@ async fn call(
         .await
 }
 
-fn questions() -> Value {
-    json!({
-        "question": "Two quick questions",
-        "choices": [
-            {"id": "db", "question": "Which database?", "options": ["Postgres", "SQLite"]},
-            {"id": "deploy", "question": "Where does it run?", "options": ["Kubernetes", "Compose"]}
-        ]
-    })
-}
-
-const IN_WORDS: &str = "Two quick questions\n\
-     \n1. Which database?\n   a) Postgres\n   b) SQLite\
-     \n2. Where does it run?\n   a) Kubernetes\n   b) Compose";
-
 const NOT_OFFERED: &str = "this screen did not offer a component catalog this turn; answer in text";
 
 async fn drew(ui: &Ui, context: &Map<String, Value>) -> bool {
-    match call(ui, "ask_user", context, questions()).await {
-        Err(ToolError::NeedsInput { question, ui }) => {
-            if ui.is_none() {
-                assert_eq!(question, IN_WORDS);
-            }
-            ui.is_some()
-        }
-        other => panic!("expected a question, got {other:?}"),
+    match call(ui, "show", context, json!({"blocks": [{"component": "Text", "text": "x"}]})).await {
+        Ok(out) => !out.is_error,
+        other => panic!("expected an output, got {other:?}"),
     }
 }
 
 /// Every tool of the screen, on a turn whose renderer offered nothing usable.
 async fn assert_in_words_everywhere(context: &Map<String, Value>, what: &str) {
     let ui = Ui::new(McpPolicy::default());
-    assert!(
-        !drew(&ui, context).await,
-        "{what}: ask_user must ask in words"
-    );
+    assert!(!drew(&ui, context).await, "{what}: show must not draw");
     for name in ["show", "ui_catalog"] {
         let out = call(
             &ui,

@@ -668,7 +668,7 @@ impl adam_runtime::Agent for AsksWhatItSaid {
             .await;
         }
         Ok(adam_runtime::Transition::Park {
-            state: json!({"pending_wait": {"call_id": "stop00001", "tool": "ask_user",
+            state: json!({"pending_wait": {"call_id": "stop00001", "tool": "questions",
                 "question": "Hi! I'm Coder. Which repository?", "stream": "s-ask"}}),
             wake_at: None,
         })

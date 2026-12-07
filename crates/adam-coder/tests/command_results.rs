@@ -59,7 +59,7 @@ const MISSING: &str = "The workspace has no `no-such-toolchain`: the shell could
                        was used and nothing was recorded as a check. Do not retry variants of the \
                        command, do not search the filesystem for the tool and do not try to \
                        install it (system toolchains are not yours to install). Tell the person \
-                       which toolchain is missing (`no-such-toolchain`) with ask_user, and wait \
+                       which toolchain is missing (`no-such-toolchain`) with the `questions` tool, and wait \
                        for their answer.";
 
 struct Rig {
@@ -749,7 +749,7 @@ async fn run_command_says_a_tool_is_missing_or_a_dependency_of_the_project() {
          failing check (no check cycle was used, nothing was recorded as a check). Install the \
          project's dependencies with its own command (`pnpm install`), with run (not run_checks: \
          that is only for the project's real checks), then run this again. Only if that fails, \
-         tell the person with ask_user."
+         tell the person with the `questions` tool."
     );
     assert_eq!(
         rig.progress(),

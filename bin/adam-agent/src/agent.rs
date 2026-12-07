@@ -137,7 +137,7 @@ fn names_share_text(tools: Option<&adam::agent_fs::ToolList>) -> bool {
 }
 
 /// Assemble the agent of `def` for a role that runs workers: connect the MCP servers of its
-/// `mcp.json` (and each subagent's), bind the tools (`ask_user`, the tools of those servers, the
+/// `mcp.json` (and each subagent's), bind the tools (`questions`, the tools of those servers, the
 /// skills' tools and one per subagent), and give the root and each subagent the model.
 ///
 /// # Errors
@@ -256,7 +256,7 @@ async fn assemble_parked(
     inline_upload_threshold: u64,
     max_access_tier: adam_a2a::AccessTier,
 ) -> Result<Assembly, AgentError> {
-    // The person's screen as tools (`ask_user` with choices, `show`, `ui_catalog`) and the tools of the
+    // The person's screen as tools (`questions` with choices, `show`, `ui_catalog`) and the tools of the
     // conversation's endpoint, offered at every model turn. The endpoint is an MCP server: the
     // deployment's policy decides whether its URL may be plain `http`.
     let ui = Ui::new(mcp.clone());

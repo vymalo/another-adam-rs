@@ -154,7 +154,7 @@ fn the_catalog_of_the_fixture_matches_the_golden_file() {
     let fixture_tools = tools(&[
         "prepare_workspace",
         "run_checks",
-        "ask_user",
+        "questions",
         "read_diff",
         "list_files",
         "fetch_page",
@@ -798,7 +798,7 @@ async fn embedded_and_directory_manifests_behave_the_same() {
         tools(&[
             "prepare_workspace",
             "run_checks",
-            "ask_user",
+            "questions",
             "read_diff",
             "list_files",
             "fetch_page",

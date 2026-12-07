@@ -42,7 +42,7 @@ use super::{Outcome, ToolEnv, non_empty, notes_error, workspace_error};
 /// for the same repository is harmless and keeps your changes; another repository
 /// is added next to it, and the tools then take `repo` to say which one. It works only on
 /// a repository the person named in their messages: otherwise it refuses, and
-/// you ask the person which one with ask_user. To carry on with work an earlier
+/// you ask the person which one with the `questions` tool. To carry on with work an earlier
 /// task of this conversation pushed (a rework, a follow-up), pass that branch as
 /// `branch`: the worktree starts from it and open_pull_request updates its pull request.
 #[tool(label = "Prepare the workspace", icon = "git", parallel = "exclusive")]
@@ -160,7 +160,7 @@ pub async fn prepare_workspace(
                 {
                     format!(
                         " {base} is the base of the pull request of {}: it is fixed by that pull \
-                         request, so do not pick another base. Tell the person with ask_user.",
+                         request, so do not pick another base. Tell the person with the `questions` tool.",
                         continuing.unwrap_or("the branch")
                     )
                 }
@@ -253,7 +253,7 @@ async fn default_base(env: &ToolEnv, ctx: &ToolCtx, url: &str) -> Result<String,
             }
             match default_branch_refusal(
                 &e,
-                "Pass base_branch, or ask the person which branch to start from with ask_user.",
+                "Pass base_branch, or ask the person which branch to start from with the `questions` tool.",
             ) {
                 Some(said) => Err(Ok(ToolOutput::error(said))),
                 None => Err(Err(env.delivery_error(ctx, &e).await)),
@@ -324,7 +324,7 @@ fn not_pushed(branch: &str, url: &str, notes: &RunNotes, key: Option<&str>) -> S
 }
 
 /// What the model is told when it picks a repository the person did not name: `then` finishes the
-/// sentence "Ask the person with ask_user which repository to ..." (what to ask, and which tool the
+/// sentence "Ask the person with the `questions` tool which repository to ..." (what to ask, and which tool the
 /// answer goes to).
 pub(super) fn not_named(url: &str, named: &[String], then: &str) -> String {
     // Only what the person wrote is ever listed, and not the words that are files.
@@ -336,7 +336,7 @@ pub(super) fn not_named(url: &str, named: &[String], then: &str) -> String {
     };
     format!(
         "Refused: {url} is not a repository the person named in their messages. {said} Do not \
-         choose or guess a repository. Ask the person with ask_user which repository to {then}"
+         choose or guess a repository. Ask the person with the `questions` tool which repository to {then}"
     )
 }
 
@@ -392,7 +392,7 @@ mod tests {
         let said = default_branch_refusal(&owner, HINT).expect("the model can act on it");
         assert!(said.contains("GITHUB_APP_OWNERS"), "{said}");
         assert!(!said.contains("base_branch"), "{said}");
-        assert!(!said.contains("ask_user"), "{said}");
+        assert!(!said.contains("questions"), "{said}");
         // A repository that is not there is not a branch problem either.
         let missing = WorkspaceError::NotFound("repository not found".into());
         let said = default_branch_refusal(&missing, HINT).expect("the model can act on it");
@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn the_refusal_names_the_way_out() {
         let none = not_named("https://github.com/rust-lang/rust-clippy", &[], THEN);
-        assert!(none.contains("ask_user"), "{none}");
+        assert!(none.contains("questions"), "{none}");
         assert!(none.contains("has not named any repository"), "{none}");
         assert!(none.contains("rust-clippy"), "{none}");
         let some = not_named(
@@ -418,7 +418,7 @@ mod tests {
             THEN,
         );
         assert!(some.contains("github.com/acme/widgets"), "{some}");
-        assert!(some.contains("ask_user"), "{some}");
+        assert!(some.contains("questions"), "{some}");
         // A word that is a file is not offered as a repository.
         let file = not_named(
             "https://github.com/a/b",

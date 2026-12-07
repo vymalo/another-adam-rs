@@ -29,9 +29,8 @@
 //! findings of tools and reviewers in fences labelled `untrusted`; [`without_untrusted`] removes
 //! those before [`named_in`] reads a word of it.
 
-use adam_a2a_runtime::form_answer_surface;
+use adam_a2a_runtime::answered_set;
 use adam_runtime::is_system_line;
-use adam_ui::comparable;
 use adam_workspace::{RepoLocation, RepoRef};
 
 /// The host of a repository written as `owner/name` when nothing says otherwise.
@@ -148,31 +147,25 @@ pub fn without_untrusted(text: &str) -> String {
 const ACTION_PREFIX: &str = "The person used the interface:";
 
 /// What the person **typed** in `text`, a message or the answer to a question: their words, and the
-/// typed parts of a form's answer (`other:`, `text:` and `Note:`, which the interface writes as JSON
-/// strings), and **not** what the interface made of their clicks.
+/// typed parts of an answer to a question set (`other`, `value` and `note`, which the summary writes
+/// as JSON strings), and **not** what the interface made of their clicks.
 ///
-/// `defaults` are the defaults of the text questions of the form the answer is for, when the
-/// answer could be paired with its `ask_user` call (`None`: it could not, or it is for a form that
-/// call did not draw). A `text:` part that is one of them is dropped (compared as
-/// [`comparable`] has it: a page may trim, or keep, what is not visible), and
-/// with `None` every `text:` part is: the model can pre-fill a typed question (`default`), the page
-/// sends the pre-filled words on an untouched submit, and they are the model's.
-///
-/// A form's answer reads `The person answered through the interface (form <surface>):`
-/// ([`form_answer_surface`]), a line `- <id>: <value>, ...`
-/// for each question, and a `Note:`. The question ids and the option values are what **the model**
-/// wrote when it drew the form (the person sees labels), so they are not the person's words: a model
-/// that offers an option whose value is `merge #7` or `acme/widgets` has said nothing for the person
+/// The summary of an answer reads `The person answered your questions (<set>):`, then for each
+/// question a line `- <id> "<prompt>"` and the lines under it, two spaces in: `chose <option id>
+/// "<label>"`, `other "..."`, `value "..."`, `note "..."`, `file <id>` or `skipped`
+/// (`adam_ui::entries_any`). The question ids, the prompts, the option ids and the labels are what
+/// **the model** wrote when it asked (the person sees labels), so they are not the person's words: a
+/// model that offers an option labelled `merge #7` or `acme/widgets` has said nothing for the person
 /// by their choosing it. Every other action's line (`The person used the interface: action ...`) is
 /// the model's names and context too. All of that is left out; the lines of `text` that are neither
-/// are kept as they are. A line of an answer that does not read as the interface writes it is left
+/// are kept as they are. A line of an answer that does not read as the summary writes it is left
 /// out as well.
-pub fn typed_by_the_person(text: &str, defaults: Option<&[String]>) -> String {
+pub fn typed_by_the_person(text: &str) -> String {
     let mut kept: Vec<String> = Vec::new();
     let mut answering = false;
     for line in text.lines() {
         let line = line.trim_end();
-        if form_answer_surface(line).is_some() {
+        if answered_set(line).is_some() {
             answering = true;
             continue;
         }
@@ -181,14 +174,11 @@ pub fn typed_by_the_person(text: &str, defaults: Option<&[String]>) -> String {
             continue;
         }
         if answering {
-            if let Some(rest) = line.strip_prefix("- ") {
-                kept.extend(typed_in_answer(rest, defaults));
+            if line.starts_with("- ") {
                 continue;
             }
-            if let Some(note) = line.strip_prefix("Note: ") {
-                if let Some((typed, _)) = json_string_prefix(note) {
-                    kept.push(typed);
-                }
+            if let Some(item) = line.strip_prefix("  ") {
+                kept.extend(typed_in_item(item));
                 continue;
             }
             answering = false;
@@ -208,58 +198,14 @@ fn json_string_prefix(text: &str) -> Option<(String, usize)> {
     Some((value, values.byte_offset()))
 }
 
-/// The typed parts of one line of an answer, after its `- `: `<id>: <value>, <value>, other: "..",
-/// text: ".."`, an id or a value being a plain token or a JSON string. `None` of them for a line
-/// that is not that.
-fn typed_in_answer(line: &str, defaults: Option<&[String]>) -> Vec<String> {
-    let mut typed = Vec::new();
-    let after_id = if line.starts_with('"') {
-        match json_string_prefix(line) {
-            Some((_, end)) => &line[end..],
-            None => return typed,
-        }
-    } else {
-        match line.find(": ") {
-            Some(end) => &line[end..],
-            None => return typed,
-        }
-    };
-    let Some(mut rest) = after_id.strip_prefix(": ") else {
-        return typed;
-    };
-    loop {
-        let label = ["other: ", "text: "]
-            .into_iter()
-            .find(|label| rest.starts_with(label) && rest[label.len()..].starts_with('"'));
-        let consumed = match label {
-            Some(label) => match json_string_prefix(&rest[label.len()..]) {
-                Some((value, end)) => {
-                    // A typed question's words are the person's only if they are not the model's default.
-                    let prefilled = label == "text: "
-                        && defaults.is_none_or(|d| {
-                            let value = comparable(&value);
-                            d.iter().any(|d| comparable(d) == value)
-                        });
-                    if !prefilled {
-                        typed.push(value);
-                    }
-                    label.len() + end
-                }
-                None => return typed,
-            },
-            None if rest.starts_with('"') => match json_string_prefix(rest) {
-                Some((_, end)) => end,
-                None => return typed,
-            },
-            // A plain token: no space, no comma.
-            None => rest.find(", ").unwrap_or(rest.len()),
-        };
-        rest = &rest[consumed..];
-        match rest.strip_prefix(", ") {
-            Some(next) => rest = next,
-            None => return typed,
-        }
-    }
+/// The typed part of one line under a question of an answer, after its two spaces: the JSON string
+/// of `other`, `value` and `note`, and nothing else on the line.
+fn typed_in_item(item: &str) -> Option<String> {
+    let rest = ["other ", "value ", "note "]
+        .into_iter()
+        .find_map(|label| item.strip_prefix(label))?;
+    let (value, end) = json_string_prefix(rest)?;
+    (end == rest.len()).then_some(value)
 }
 
 /// The keys of every repository `text` names, in order of appearance, without repeats;
@@ -416,110 +362,58 @@ mod tests {
     }
 
     #[test]
-    fn only_what_the_person_typed_survives_the_reading_of_a_forms_answer() {
+    fn only_what_the_person_typed_survives_the_reading_of_an_answer() {
         // Their own words are kept as they are.
+        assert_eq!(typed_by_the_person("merge #7\nplease"), "merge #7\nplease");
+        // The ids, the prompts and the labels are the model's; `other`, `value` and `note` are typed.
+        let answer = "The person answered your questions (ask-c1):\n\
+            - merge_7 \"Merge acme/widgets#7?\"\n\
+            \x20 chose acme_widgets \"https://github.com/acme/widgets/pull/7\"\n\
+            \x20 other \"merge #7 in acme/widgets\"\n\
+            \x20 note \"a note, merge it\"\n\
+            - why \"Why?\"\n\
+            \x20 value \"typed question\"\n\
+            - skip \"acme/widgets\"\n\
+            \x20 skipped\n\
+            - file \"The list\"\n\
+            \x20 file file-t-aaaa";
         assert_eq!(
-            typed_by_the_person("merge #7\nplease", Some(&[])),
-            "merge #7\nplease"
+            typed_by_the_person(answer),
+            "merge #7 in acme/widgets\na note, merge it\ntyped question"
         );
-        // The ids and the values are the model's: plain or quoted, they go.
-        let answer = "The person answered through the interface:\n\
-            - merge_7: acme_widgets, \"https://github.com/acme/widgets/pull/7\"\n\
-            - \"pull/7\": other: \"merge #7 in acme/widgets\", \"x\", text: \"typed question\"\n\
-            - skipped: (nothing chosen)\n\
-            Note: \"a note, merge it\"";
+        // A label that merely looks like a typed part is still a label (it is a JSON string).
+        let looks = "The person answered your questions (ask-c1):\n- q \"x\"\n  chose a \"other \\\"acme/widgets#7\\\"\"";
+        assert_eq!(typed_by_the_person(looks), "");
+        // The model cannot write the keyword itself: a prompt is quoted on the question's line.
         assert_eq!(
-            typed_by_the_person(answer, Some(&[])),
-            "merge #7 in acme/widgets\ntyped question\na note, merge it"
-        );
-        // A value that merely looks like a typed part is still a value (it is a JSON string).
-        let looks = "The person answered through the interface:\n\
-            - q: \"x, other: \\\"acme/widgets#7\\\"\", ok-1";
-        assert_eq!(typed_by_the_person(looks, Some(&[])), "");
-        // The model cannot write the label itself: a plain token has no space.
-        assert_eq!(
-            typed_by_the_person(
-                "The person answered through the interface:\n- q: other:, v",
-                Some(&[])
-            ),
+            typed_by_the_person("The person answered your questions (ask-c1):\n- q \"other \\\"x\\\"\""),
             ""
         );
         // The person's own words around an answer are kept; the answer's lines end with it.
-        let around =
-            "see this\nThe person answered through the interface:\n- q: a\nand then merge #7";
-        assert_eq!(
-            typed_by_the_person(around, Some(&[])),
-            "see this\nand then merge #7"
-        );
+        let around = "see this\nThe person answered your questions (ask-c1):\n- q \"Q\"\n  chose a \"A\"\nand then merge #7";
+        assert_eq!(typed_by_the_person(around), "see this\nand then merge #7");
         // Any other action is the model's names and context.
         assert_eq!(
             typed_by_the_person(
-                "The person used the interface: action \"merge #7\" on surface \"acme/widgets\" with context {}",
-                Some(&[])
+                "The person used the interface: action \"merge #7\" on surface \"acme/widgets\" with context {}"
             ),
             ""
         );
-        // A line the interface does not write that way is left out, not guessed at.
-        assert_eq!(
-            typed_by_the_person(
-                "The person answered through the interface:\n- no colon here",
-                Some(&[])
-            ),
-            ""
-        );
-        assert_eq!(
-            typed_by_the_person(
-                "The person answered through the interface:\n- q: other: \"unterminated",
-                Some(&[])
-            ),
-            ""
-        );
-    }
-
-    #[test]
-    fn a_typed_question_the_model_prefilled_is_the_models_words() {
-        let untouched = "The person answered through the interface:\n\
-            - why: text: \"merge acme/widgets#7\"\n\
-            - more: other: \"my own\", text: \"edited words\"";
-        // Paired with its call: the default is dropped, an edit and an other are kept.
-        let defaults = ["merge acme/widgets#7".to_owned()];
-        assert_eq!(
-            typed_by_the_person(untouched, Some(&defaults)),
-            "my own\nedited words"
-        );
-        // The default with different spacing around it is the same default.
-        assert_eq!(
-            typed_by_the_person(
-                "The person answered through the interface:\n- why: text: \"  merge acme/widgets#7 \"",
-                Some(&defaults)
-            ),
-            ""
-        );
-        // A page may drop what is not visible (a JavaScript `trim()` takes U+FEFF), or keep it when
-        // the default had none: the same default either way.
-        let hidden = ["\u{feff}merge acme/widgets#7".to_owned()];
-        for (default, sent) in [
-            (&hidden, "merge acme/widgets#7"),
-            (&defaults, "\u{feff}merge acme/widgets#7"),
-            (&hidden, "merge\u{200b} acme/widgets#7\u{202e}"),
-            (&defaults, "MERGE acme/widgets#7"),
+        // A line the summary does not write that way is left out, not guessed at.
+        for odd in [
+            "  other unquoted",
+            "  other \"unterminated",
+            "  other \"a\" and more",
+            "  nothing here",
         ] {
-            let answer = format!(
-                "The person answered through the interface (form ask-1):\n- why: text: {}",
-                serde_json::Value::String(sent.to_owned())
+            assert_eq!(
+                typed_by_the_person(&format!(
+                    "The person answered your questions (ask-c1):\n- q \"Q\"\n{odd}"
+                )),
+                "",
+                "{odd:?}"
             );
-            assert_eq!(typed_by_the_person(&answer, Some(default)), "", "{sent:?}");
         }
-        // Words that differ are the person's.
-        assert_eq!(
-            typed_by_the_person(
-                "The person answered through the interface (form ask-1):\n- why: text: \"merge acme/widgets#8\"",
-                Some(&defaults)
-            ),
-            "merge acme/widgets#8"
-        );
-        // Not paired with a call: no typed question's words are trusted, an other is.
-        assert_eq!(typed_by_the_person(untouched, None), "my own");
     }
 
     #[test]

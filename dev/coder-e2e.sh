@@ -231,16 +231,15 @@ send_message() {
   send_parts "$1" "$(jq -cn --arg text "$2" '[{text: $text}]')" "${3:-}"
 }
 
-# send_form_answer <n> <surface> <value> <task>: the person picks <value> for the question `consent`
-# of the form drawn on <surface> (`ask-<call id>`), as a screen sends it: one A2UI `answer` action. A
-# typed `no` is never a no (crates/adam-coder/src/tools/consent.rs), so a refusal goes through the form.
+# send_form_answer <n> <ask id> <value> <task>: the person picks <value> for the question `consent` of the
+# set <ask id> (`ask-<call id>`), as a screen sends it: a text part and a data part of
+# `application/vnd.vymalo.questions-answer+json`. A typed `no` is never a no
+# (crates/adam-coder/src/tools/consent.rs), so a refusal goes through the set.
 send_form_answer() {
-  send_parts "$1" "$(jq -cn --arg surface "$2" --arg value "$3" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '[{
-    data: [{version: "1.0", action: {
-      name: "answer", surfaceId: $surface, sourceComponentId: "root", timestamp: $ts,
-      context: {answers: [{id: "consent", values: [$value]}]}}}],
-    mediaType: "application/a2ui+json",
-    metadata: {mimeType: "application/a2ui+json"}}]')" "$4"
+  send_parts "$1" "$(jq -cn --arg ask "$2" --arg value "$3" '[
+    {text: "(the answer)"},
+    {data: {askId: $ask, answers: [{id: "consent", choices: [$value]}]},
+     mediaType: "application/vnd.vymalo.questions-answer+json"}]')" "$4"
 }
 
 send_parts() {

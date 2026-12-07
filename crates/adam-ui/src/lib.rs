@@ -7,18 +7,18 @@
 //!
 //! | You get | What it is |
 //! |---|---|
-//! | [`AskUser`] (`ask_user { question, title?, description?, choices?, freeInput?, submitLabel? }`) | the plain question every agent has; with `choices`, one form (a title, why the agent asks, questions of type radio, checkboxes, a searchable list, a deck of pictures or a typed answer, options with a label, a description and a recommended mark) and the person's answers as the result; the subset an older screen has, or text, when the screen cannot draw it |
+//! | [`Questions`] (`questions { title?, intro?, questions[] }`) | a set of one to eight questions the person answers a step at a time (`questions/v1`, the crate `adam-questions`): the set is checked, the run parks with it, and the checked answers come back as a short summary; it needs no catalog |
 //! | [`Show`] (`show { blocks, title? }`) | draws blocks of the screen's components, each checked against the catalog's schema; the A2UI surface goes out as a run artifact |
 //! | [`UiCatalogTool`] (`ui_catalog {}`) | the components, what they are for, and their schemas |
 //! | [`PlanWork`], [`PlanCheck`], [`PlanAdd`] (`plan_work { title?, items }`, `plan_check { id, status, note? }`, `plan_add { items, after? }`) | the conversation's plan: a checklist the agent keeps and the person sees; each call returns the whole plan and draws it as one `Checklist` (or lines of `Text`) when the screen can |
 //! | [`ThreadTools`] (a [`ToolSource`](adam_llm_agent::ToolSource)) | every tool the thread-tools endpoint lists, under its listed name, read once per grant (a turn reuses the listing; a new grant, a refused call or [`LISTING_TTL`] lists again); a successful `turn_output { text }` makes `text` the run's answer; a tool the orchestrator reports as a step (`reportsStep`) gets no step of the agent's, a call waits as long as the tool's `timeoutSecs` (capped by `THREAD_TOOLS_MAX_CALL_SECS`) and carries a stable `callId`; with mentions in the run's context it adds a "Mentioned agents" block to the instructions; it declares **the whole set** it can offer: the contract's tools it knows by name and does not hide (`turn_output`, `ask_agent`, `request_upload`, `get_ui_catalog`) and the shape `*__*` of the `<server>__<tool>` tools it relays, so a session's `tools` is complete and `github__*` is admitted (ADR 0054 decision 4, amended 2026-11-28) |
-//! | [`card_extensions`] | the card entries that announce all this (A2UI v1.0, `ui-catalog/v2`, `thread-tools/v1`, `mentions/v1`, `steer/v1`) |
+//! | [`card_extensions`] | the card entries that announce all this (A2UI v1.0, `ui-catalog/v2`, `thread-tools/v1`, `mentions/v1`, `questions/v1`, `steer/v1`) |
 //!
 //! A binary wires it in a few lines (the inbound function is `adam-a2a-runtime`'s `vymalo_inbound`):
 //!
 //! ```ignore
 //! let ui = adam_ui::Ui::new(mcp_policy);
-//! let tools = my_tools.extend(ui.tools());                 // ask_user, show, ui_catalog, plan_*
+//! let tools = my_tools.extend(ui.tools());                 // questions, show, ui_catalog, plan_*
 //! let bound = def.bind(tools)?.tool_source(ui.source());   // the thread tools, last
 //! let card = adam_ui::with_card_extensions(card);          // announce them
 //! let agents = Agents::new(name, register).inbound(vymalo_inbound);
@@ -38,8 +38,7 @@
 //! one that does not list the current `catalogId`, it answers as it does with no catalog. A later
 //! message with no capabilities draws nothing, whatever an earlier turn offered.
 //!
-//! Nothing here fails a run: with no catalog, or one that cannot be read, `ask_user` puts the options
-//! in the question's text, `show` and `ui_catalog` return an error result that says to answer in text,
+//! Nothing here fails a run: with no catalog, or one that cannot be read, `show` and `ui_catalog` return an error result that says to answer in text,
 //! and with no grant (or an expired one) the thread tools offer nothing.
 
 #![warn(missing_docs)]
@@ -48,11 +47,12 @@
 // them have no target. The documented build, with every feature, checks every link.
 #![cfg_attr(not(feature = "thread-tools"), allow(rustdoc::broken_intra_doc_links))]
 
-mod ask;
 mod cache;
 mod catalog;
+mod files;
 mod mentions;
 mod plan;
+mod questions;
 mod resolve;
 mod screen;
 #[cfg(feature = "thread-tools")]
@@ -73,20 +73,21 @@ use adam_mcp::McpPolicy;
 
 #[cfg(feature = "thread-tools")]
 pub use adam_mcp::{UploadError, UploadRequest, Uploaded};
-pub use ask::{ASK_USER, AskUser, DEFAULT_ASK_LEAD};
 pub use cache::{CatalogCache, MAX_CACHED_CATALOGS};
 pub use catalog::{
     Catalog, CatalogError, Claimed, Component, MAX_CATALOG_BYTES, MAX_COMPONENTS, canonical_json,
     catalog_digest,
 };
 pub use plan::{PLAN_ADD, PLAN_CHECK, PLAN_WORK, PlanAdd, PlanCheck, PlanWork};
+pub use questions::{
+    QUESTIONS, Questions, SummaryEntry, answer_summary, ask_id, entries_any, entries_of,
+    only_choice,
+};
 pub use screen::ScreenSource;
 #[cfg(feature = "thread-tools")]
 pub use share::{SHARE_TEXT, ShareText};
 pub use show::{MAX_BLOCKS, SHOW, Show, UI_CATALOG, UiCatalogTool};
-pub use surface::{
-    A2UI_VERSION, ask_attempt, ask_retry_surface_id, ask_surface_id, is_ask_surface_of,
-};
+pub use surface::A2UI_VERSION;
 #[cfg(feature = "thread-tools")]
 pub use thread_tools::{
     ASK_AGENT, Clock, GET_UI_CATALOG, LISTING_TTL, META_KEY, RELAYED_SHAPE, REQUEST_UPLOAD,
@@ -108,7 +109,6 @@ use resolve::UiState;
 #[derive(Clone)]
 pub struct Ui {
     state: Arc<UiState>,
-    ask_lead: String,
 }
 
 impl std::fmt::Debug for Ui {
@@ -131,7 +131,6 @@ impl Ui {
     pub fn with_client(client: ThreadToolsClient) -> Self {
         Self {
             state: Arc::new(UiState::new(Arc::new(client))),
-            ask_lead: DEFAULT_ASK_LEAD.to_owned(),
         }
     }
 
@@ -141,25 +140,16 @@ impl Ui {
     pub fn embedded() -> Self {
         Self {
             state: Arc::new(UiState::without_thread_tools()),
-            ask_lead: DEFAULT_ASK_LEAD.to_owned(),
         }
     }
 
-    /// Open the description of `ask_user` with `lead` (when to ask, in the agent's own words) instead
-    /// of [`DEFAULT_ASK_LEAD`]. What follows it, about `choices`, is the same.
-    #[must_use]
-    pub fn with_ask_lead(mut self, lead: impl Into<String>) -> Self {
-        self.ask_lead = lead.into();
-        self
-    }
-
-    /// `ask_user`, `show`, `ui_catalog`, `plan_work`, `plan_check` and `plan_add`, in that order (the
+    /// `questions`, `show`, `ui_catalog`, `plan_work`, `plan_check` and `plan_add`, in that order (the
     /// order of the specs is part of the prompt's stable prefix). Register them with the agent's own
-    /// tools (`ToolSet::extend`); a folder's `tools:` can narrow them by name. `ask_user` replaces
+    /// tools (`ToolSet::extend`); a folder's `tools:` can narrow them by name. `questions` replaces
     /// any other tool of that name an agent has: register one of them.
     pub fn tools(&self) -> ToolSet {
         ToolSet::new()
-            .tool(AskUser::new(Arc::clone(&self.state), self.ask_lead.clone()))
+            .tool(Questions::new(Arc::clone(&self.state.files)))
             .tool(Show::new(Arc::clone(&self.state)))
             .tool(UiCatalogTool::new(Arc::clone(&self.state)))
             .tool(PlanWork::new(Arc::clone(&self.state)))
@@ -227,7 +217,7 @@ impl Ui {
     /// (an embedded [`Ui`]) it can send nothing and says so.
     #[cfg(feature = "thread-tools")]
     pub fn uploads(&self, threshold: u64) -> UiUploads {
-        UiUploads::new(self.state.client.clone(), threshold)
+        UiUploads::new(self.state.client.clone(), Arc::clone(&self.state.files), threshold)
     }
 
     /// `share_text`: a folder agent's way to give the person a text file it wrote, by reference when
@@ -245,7 +235,7 @@ impl Ui {
 }
 
 /// The card entries of an agent that draws on a screen: A2UI v1.0 (with `acceptsInlineCatalogs`),
-/// `ui-catalog/v2`, `thread-tools/v1`, `mentions/v1` and `steer/v1`. All optional, no parameters beyond A2UI's own; a client
+/// `ui-catalog/v2`, `thread-tools/v1`, `mentions/v1`, `questions/v1` and `steer/v1`. All optional, no parameters beyond A2UI's own; a client
 /// that does not know one ignores it.
 pub fn card_extensions() -> Vec<ExtensionConfig> {
     vec![
@@ -253,6 +243,7 @@ pub fn card_extensions() -> Vec<ExtensionConfig> {
         ExtensionConfig::ui_catalog(),
         ExtensionConfig::thread_tools(),
         ExtensionConfig::mentions(),
+        ExtensionConfig::questions(),
         ExtensionConfig::steer(),
     ]
 }

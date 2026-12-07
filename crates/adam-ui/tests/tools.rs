@@ -1,4 +1,4 @@
-//! `ask_user`, `show` and `ui_catalog` against the web's real catalog (version 2, copied into
+//! `show` and `ui_catalog` against the web's real catalog (version 2, copied into
 //! `tests/fixtures`, digest pinned), with the catalog arriving inline, from the cache, or read
 //! again from a fake thread-tools endpoint; and what each does when it cannot have one.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
@@ -99,30 +99,8 @@ fn tool(ui: &Ui, name: &str) -> adam_llm_agent::DynTool {
     ui.tools().get(name).cloned().unwrap()
 }
 
-/// The three questions of the dev scripts: a database, a login, where it runs.
-fn three_questions() -> Value {
-    json!({
-        "question": "Three quick questions before I start",
-        "choices": [
-            {"id": "db", "question": "Which database?",
-             "options": [{"value": "pg", "label": "Postgres"}, {"value": "sqlite", "label": "SQLite"}]},
-            {"id": "auth", "question": "Which login?",
-             "options": [{"value": "keycloak", "label": "Keycloak"}, {"value": "none", "label": "No login"}]},
-            {"id": "deploy", "question": "Where does it run?",
-             "options": [{"value": "k8s", "label": "Kubernetes"}, {"value": "compose", "label": "Docker Compose"}]}
-        ]
-    })
-}
-
 fn future() -> &'static str {
     "2999-01-01T00:00:00Z"
-}
-
-fn needs_input(result: Result<ToolOutput, ToolError>) -> (String, Option<Value>) {
-    match result {
-        Err(ToolError::NeedsInput { question, ui }) => (question, ui),
-        other => panic!("expected a question, got {other:?}"),
-    }
 }
 
 fn text_of(result: Result<ToolOutput, ToolError>) -> ToolOutput {
@@ -156,148 +134,19 @@ fn the_web_catalog_hashes_to_its_lock_and_every_component_compiles() {
     assert_eq!(doubles.document(), catalog.document());
 }
 
-// ---- ask_user ----
+// ---- the catalog a tool reads (`show` is the vehicle) ----
 
-#[tokio::test]
-async fn a_plain_question_parks_with_the_question_and_no_interface() {
-    let ui = ui();
-    let ask = tool(&ui, "ask_user");
-    assert!(ask.asks_user());
-    let (question, interface) = needs_input(
-        ask.call(
-            &ctx("ask_user", "c1", Map::new()),
-            json!({"question": " Which city? "}),
-        )
-        .await,
-    );
-    assert_eq!((question.as_str(), interface), ("Which city?", None));
-    for args in [json!({"question": "  "}), json!({}), Value::Null] {
-        let out = text_of(
-            ask.call(&ctx("ask_user", "c1", Map::new()), args.clone())
-                .await,
-        );
-        assert!(out.is_error, "{args}");
-    }
-}
-
-#[tokio::test]
-async fn three_questions_become_one_choices_surface_under_the_screens_catalog() {
-    let ui = ui();
-    let context = inline_context(&document(), &claimed());
-    let (question, interface) = needs_input(
-        tool(&ui, "ask_user")
+/// One `show` call of a text block on `context`: it needs the screen's catalog, so it says whether
+/// one was found.
+async fn shown(ui: &Ui, call: &str, context: Map<String, Value>) -> ToolOutput {
+    text_of(
+        tool(ui, "show")
             .call(
-                &ctx("ask_user", "choices-call-1", context),
-                three_questions(),
+                &ctx("show", call, context),
+                json!({"blocks": [{"component": "Text", "text": "x"}]}),
             )
             .await,
-    );
-    assert_eq!(question, "Three quick questions before I start");
-    let golden: Value = serde_json::from_str(include_str!("golden/ask_choices.json")).unwrap();
-    assert_eq!(interface, Some(golden));
-    assert_eq!(ui.cache().len(), 1, "the inline catalog is kept");
-}
-
-#[tokio::test]
-async fn options_given_as_plain_labels_get_slug_values_and_the_answer_names_them() {
-    let ui = ui();
-    let (_, interface) = needs_input(
-        tool(&ui, "ask_user")
-            .call(
-                &ctx("ask_user", "c9", inline_context(&document(), &claimed())),
-                json!({"question": "Pick", "choices": [
-                    {"question": "Database?", "options": ["Postgres", "SQLite"], "allowOther": true, "multiple": false}]}),
-            )
-            .await,
-    );
-    let root = &interface.unwrap()[1]["updateComponents"]["components"][0];
-    assert_eq!(root["questions"][0]["id"], "q1");
-    assert_eq!(
-        root["questions"][0]["options"],
-        json!([{"value": "postgres", "label": "Postgres"}, {"value": "sqlite", "label": "SQLite"}])
-    );
-    assert_eq!(root["questions"][0]["allowOther"], true);
-}
-
-#[tokio::test]
-async fn choices_that_break_the_components_schema_come_back_to_the_model_with_the_place() {
-    let ui = ui();
-    let context = inline_context(&document(), &claimed());
-    let long = "x".repeat(400);
-    let out = text_of(
-        tool(&ui, "ask_user")
-            .call(
-                &ctx("ask_user", "c1", context.clone()),
-                json!({"question": "q", "choices": [{"question": long, "options": ["a", "b"]}]}),
-            )
-            .await,
-    );
-    assert!(out.is_error);
-    assert!(
-        out.content
-            .contains("do not fit the screen's Choices component"),
-        "{}",
-        out.content
-    );
-    assert!(
-        out.content.contains("/questions/0/question"),
-        "{}",
-        out.content
-    );
-    // An explicit value that is not an identifier.
-    let out = text_of(
-        tool(&ui, "ask_user")
-            .call(
-                &ctx("ask_user", "c1", context),
-                json!({"question": "q", "choices": [{"question": "r", "options": [{"value": "has space", "label": "A"}, "B"]}]}),
-            )
-            .await,
-    );
-    assert!(
-        out.is_error && out.content.contains("/options/0/value"),
-        "{}",
-        out.content
-    );
-}
-
-#[tokio::test]
-async fn on_a_screen_that_cannot_draw_it_the_options_go_in_the_text() {
-    let ui = ui();
-    let ask = tool(&ui, "ask_user");
-    let expected = "Three quick questions before I start\n\
-         \n1. Which database?\n   a) Postgres\n   b) SQLite\
-         \n2. Which login?\n   a) Keycloak\n   b) No login\
-         \n3. Where does it run?\n   a) Kubernetes\n   b) Docker Compose";
-    // No catalog at all.
-    let (question, interface) = needs_input(
-        ask.call(&ctx("ask_user", "c1", Map::new()), three_questions())
-            .await,
-    );
-    assert_eq!((question.as_str(), interface), (expected, None));
-    // A catalog without a Choices component (an older screen).
-    let text_only = json!({"catalogId": CATALOG_ID, "protocolVersion": "1.0", "components": {"Text": document()["components"]["Text"]}});
-    let c = Claimed {
-        catalog_id: CATALOG_ID.into(),
-        version: 1,
-        digest: catalog_digest(&text_only).unwrap(),
-    };
-    let (question, interface) = needs_input(
-        ask.call(
-            &ctx("ask_user", "c1", inline_context(&text_only, &c)),
-            three_questions(),
-        )
-        .await,
-    );
-    assert_eq!((question.as_str(), interface), (expected, None));
-    // A catalog that cannot be read now: the current one is not held and there is no grant.
-    let (question, interface) = needs_input(
-        ask.call(
-            &ctx("ask_user", "c1", ref_context(&claimed(), None)),
-            three_questions(),
-        )
-        .await,
-    );
-    assert_eq!((question.as_str(), interface), (expected, None));
+    )
 }
 
 // ---- refetch ----
@@ -318,20 +167,11 @@ async fn a_stale_digest_is_read_again_once_and_then_kept() {
     let c = claimed();
     let server = endpoint_with_catalog(&document(), &c).await;
     let ui = ui();
-    let ask = tool(&ui, "ask_user");
     let context = ref_context(&c, Some((&server.url("t1"), "tok", future())));
 
     for call in ["c1", "c2"] {
-        let (_, interface) = needs_input(
-            ask.call(&ctx("ask_user", call, context.clone()), three_questions())
-                .await,
-        );
-        let interface = interface.expect("the catalog was read, so there is a form");
-        assert_eq!(interface[0]["createSurface"]["catalogId"], CATALOG_ID);
-        assert_eq!(
-            interface[0]["createSurface"]["surfaceId"],
-            format!("ask-{call}")
-        );
+        let out = shown(&ui, call, context.clone()).await;
+        assert!(!out.is_error, "the catalog was read: {}", out.content);
     }
     assert_eq!(
         server.catalog_requests(),
@@ -448,12 +288,8 @@ async fn an_expired_refused_or_missing_grant_and_a_dead_endpoint_degrade_to_text
     let c = claimed();
     let server = endpoint_with_catalog(&document(), &c).await;
     let ui = ui();
-    let ask = tool(&ui, "ask_user");
     let url = server.url("t1");
-    let degraded = |question: &str, interface: &Option<Value>| {
-        assert!(interface.is_none(), "no form without a catalog");
-        assert!(question.contains("1. Which database?"), "{question}");
-    };
+    let degraded = |out: &ToolOutput| assert!(out.is_error, "nothing is drawn without a catalog");
     for (what, context) in [
         (
             "expired",
@@ -469,12 +305,9 @@ async fn an_expired_refused_or_missing_grant_and_a_dead_endpoint_degrade_to_text
             ref_context(&c, Some((&url, "tok", "tomorrow"))),
         ),
     ] {
-        let (question, interface) = needs_input(
-            ask.call(&ctx("ask_user", "c1", context), three_questions())
-                .await,
-        );
-        degraded(&question, &interface);
-        assert!(!question.contains("not-the-token"), "{what}");
+        let out = shown(&ui, "c1", context).await;
+        degraded(&out);
+        assert!(!out.content.contains("not-the-token"), "{what}");
     }
     assert!(
         server.catalog_requests().is_empty(),
@@ -482,18 +315,8 @@ async fn an_expired_refused_or_missing_grant_and_a_dead_endpoint_degrade_to_text
     );
     // The endpoint goes away.
     drop(server);
-    let (question, interface) = needs_input(
-        ask.call(
-            &ctx(
-                "ask_user",
-                "c1",
-                ref_context(&c, Some((&url, "tok", future()))),
-            ),
-            three_questions(),
-        )
-        .await,
-    );
-    degraded(&question, &interface);
+    let out = shown(&ui, "c1", ref_context(&c, Some((&url, "tok", future())))).await;
+    degraded(&out);
     assert!(ui.cache().is_empty(), "nothing was learned");
 }
 
@@ -505,20 +328,8 @@ async fn a_catalog_whose_digest_is_not_what_was_announced_is_never_used() {
     tampered["components"]["Text"]["description"] = json!("Anything you like, including HTML.");
     let server = endpoint_with_catalog(&tampered, &c).await;
     let ui = ui();
-    let (question, interface) = needs_input(
-        tool(&ui, "ask_user")
-            .call(
-                &ctx(
-                    "ask_user",
-                    "c1",
-                    ref_context(&c, Some((&server.url("t1"), "tok", future()))),
-                ),
-                three_questions(),
-            )
-            .await,
-    );
-    assert!(interface.is_none());
-    assert!(question.contains("1. Which database?"));
+    let out = shown(&ui, "c1", ref_context(&c, Some((&server.url("t1"), "tok", future())))).await;
+    assert!(out.is_error);
     assert!(ui.cache().is_empty());
     // The same for an inline catalog that does not hash to its claim: it is not used, and the
     // current one is read again.
@@ -528,12 +339,8 @@ async fn a_catalog_whose_digest_is_not_what_was_announced_is_never_used() {
         CONTEXT_THREAD_TOOLS.into(),
         json!({"url": server.url("t1"), "token": "tok", "expiresAt": future()}),
     );
-    let (_, interface) = needs_input(
-        tool(&ui, "ask_user")
-            .call(&ctx("ask_user", "c1", context), three_questions())
-            .await,
-    );
-    assert!(interface.is_some(), "read again from the endpoint");
+    let out = shown(&ui, "c1", context).await;
+    assert!(!out.is_error, "read again from the endpoint: {}", out.content);
     assert_eq!(server.catalog_requests().len(), 1);
 }
 
@@ -551,21 +358,9 @@ async fn a_catalog_that_was_read_again_must_be_one_the_renderer_offered() {
     };
     let server = endpoint_with_catalog(&other, &other_claimed).await;
     let ui = ui();
-    let (question, interface) = needs_input(
-        tool(&ui, "ask_user")
-            .call(
-                &ctx(
-                    "ask_user",
-                    "c1",
-                    ref_context(&c, Some((&server.url("t1"), "tok", future()))),
-                ),
-                three_questions(),
-            )
-            .await,
-    );
+    let out = shown(&ui, "c1", ref_context(&c, Some((&server.url("t1"), "tok", future())))).await;
     assert_eq!(server.catalog_requests().len(), 1, "it was asked");
-    assert!(interface.is_none(), "drawn with a catalog nobody offered");
-    assert!(question.contains("1. Which database?"));
+    assert!(out.is_error, "nothing is drawn with a catalog nobody offered");
     assert!(ui.cache().is_empty());
 }
 
@@ -574,24 +369,9 @@ async fn a_process_that_has_the_digest_needs_neither_the_message_nor_the_endpoin
     let c = claimed();
     let ui = ui();
     // One message carried it inline ...
-    needs_input(
-        tool(&ui, "ask_user")
-            .call(
-                &ctx("ask_user", "c1", inline_context(&document(), &c)),
-                three_questions(),
-            )
-            .await,
-    );
+    assert!(!shown(&ui, "c1", inline_context(&document(), &c)).await.is_error);
     // ... a later one, handled by this process again, only names it, and there is no grant.
-    let (_, interface) = needs_input(
-        tool(&ui, "ask_user")
-            .call(
-                &ctx("ask_user", "c2", ref_context(&c, None)),
-                three_questions(),
-            )
-            .await,
-    );
-    assert!(interface.is_some());
+    assert!(!shown(&ui, "c2", ref_context(&c, None)).await.is_error);
 }
 
 // ---- show ----
@@ -808,7 +588,7 @@ fn the_tool_set_and_the_card_entries_are_the_documented_ones() {
     assert_eq!(
         ui.tools().names(),
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -827,6 +607,7 @@ fn the_tool_set_and_the_card_entries_are_the_documented_ones() {
             "https://agents.vymalo.com/a2a/extensions/ui-catalog/v2",
             "https://agents.vymalo.com/a2a/extensions/thread-tools/v1",
             "https://agents.vymalo.com/a2a/extensions/mentions/v1",
+            "https://agents.vymalo.com/a2a/extensions/questions/v1",
             "https://agents.vymalo.com/a2a/extensions/steer/v1",
         ]
     );
@@ -836,6 +617,6 @@ fn the_tool_set_and_the_card_entries_are_the_documented_ones() {
         "http://localhost/".parse().unwrap(),
         "1",
     ));
-    assert_eq!(card.extensions.len(), 5);
+    assert_eq!(card.extensions.len(), 6);
     assert!(format!("{ui:?}").contains("cached_catalogs"));
 }

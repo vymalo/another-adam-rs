@@ -149,7 +149,7 @@ fn table() -> BTreeMap<&'static str, Cases> {
         "merge_pull_request",
         "rename_repository",
         "delete_repository",
-        "ask_user",
+        "questions",
         "plan_work",
         "plan_check",
         "plan_add",

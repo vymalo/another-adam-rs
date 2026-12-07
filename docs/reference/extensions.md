@@ -11,7 +11,7 @@ rest of the server looks from outside: [The A2A server](a2a-server.md). The deci
 
 ## The table
 
-Nineteen URIs, one row each. **Listed** says when the card carries the URI, for the coder (`adam-coder`) and for a
+Twenty-two URIs, one row each. **Listed** says when the card carries the URI, for the coder (`adam-coder`) and for a
 folder agent (`adam-agent`). **Served** says whether anything in adam acts on it once a client activates it. **Contract**
 is the page on [the system's site](https://vymalo.github.io/another-agentic-system/api/extensions), where the
 orchestration layer writes what a client sends and reads. The system's pages were checked to exist on its `main` on
@@ -23,6 +23,7 @@ orchestration layer writes what a client sends and reads. The system's pages wer
 | UI catalog v2 | `https://agents.vymalo.com/a2a/extensions/ui-catalog/v2` | always | always | yes | [`ui-catalog-v2`](https://vymalo.github.io/another-agentic-system/api/ui-catalog-v2) |
 | Thread tools | `https://agents.vymalo.com/a2a/extensions/thread-tools/v1` | always | always | yes, and the contract's `request_upload` tool is called by the coder's `share_file` (see `uploads/v1`) | [`thread-tools-v1`](https://vymalo.github.io/another-agentic-system/api/thread-tools-v1) |
 | Mentions | `https://agents.vymalo.com/a2a/extensions/mentions/v1` | always | always | yes: the mentioned agents are the run's context, and `ask_agent` asks them | [`mentions-v1`](https://vymalo.github.io/another-agentic-system/api/mentions-v1) |
+| Questions | `https://agents.vymalo.com/a2a/extensions/questions/v1` | always | always | yes: the `questions` tool asks a set of up to 8 questions (a data part of `application/vnd.vymalo.questions+json` beside the lines of text), reads the answer (`application/vnd.vymalo.questions-answer+json`), checks it with `adam-questions` and gives the model a summary; no `params` (version 1 fixes the limits); an option's `explore` is not served: it is dropped, as the contract says for a card with no `child-sessions/v1` helper | [`questions-v1`](https://github.com/vymalo/another-agentic-system/blob/main/docs/api/questions-v1.md) |
 | Steer | `https://agents.vymalo.com/a2a/extensions/steer/v1` | always | always | yes | [`steer-v1`](https://vymalo.github.io/another-agentic-system/api/steer-v1) |
 | Steps | `https://agents.vymalo.com/a2a/extensions/steps/v1` | always | always | yes | [`steps-v1`](https://vymalo.github.io/another-agentic-system/api/steps-v1) |
 | Text stream | `https://agents.vymalo.com/a2a/extensions/text-stream/v1` | always | always | yes, the reply and the model's reasoning | [`text-stream-v1`](https://vymalo.github.io/another-agentic-system/api/text-stream-v1) |
@@ -40,6 +41,20 @@ orchestration layer writes what a client sends and reads. The system's pages wer
 | File references | `https://agents.vymalo.com/a2a/extensions/file-refs/v1` | when the model wire is `responses` (the default) | never needed: it needs no activation | yes: a data part of `application/vnd.vymalo.file-ref+json` becomes a file part of the message; a malformed one refuses it. The card also lists the file types in `defaultInputModes` | [`file-refs-v1`](https://vymalo.github.io/another-agentic-system/api/file-refs-v1) |
 | Uploads | `https://agents.vymalo.com/a2a/extensions/uploads/v1` | always | always | yes: the coder's `share_file`, a folder agent's `share_text` (opt-in in `tools:`) and the files of a `files: true` MCP result go by reference over the inline threshold | [`uploads-v1`](https://vymalo.github.io/another-agentic-system/api/uploads-v1) |
 | Promotion | `https://agents.vymalo.com/a2a/extensions/promotion/v1` | never: it is the **delegate's** to declare, a judge of the promotion pass | never | yes, on the client side: `A2aPass` (`adam-memory-a2a`) reads the delegate's card and sends nothing without it; the sample delegate in `dev/promotion-delegate` declares it and answers (`dev/promotion-e2e.sh` runs one pass against it); no shipped agent serves it | no contract page yet; adam's side is [ADR 0096](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md) |
+
+## The questions entry
+
+The `questions/v1` entry has no `params`: version 1 fixes the limits (1 to 8 questions, 2 to 20 options, a set of at
+most 64 KiB, an answer of at most 16 KiB). An agent asks with its tool `questions { title?, intro?, questions[] }`; the
+tool adds `v` and `askId` and checks the set with the crate `adam-questions`, and **refuses an invalid set to the
+model with the error's code**. A valid set parks the run, and its status message holds two parts, in this order: the
+questions as numbered lines of text, and a data part of media type `application/vnd.vymalo.questions+json` with the
+set. The answer is a data part of media type `application/vnd.vymalo.questions-answer+json` (with the files it names
+as `file-refs/v1` parts): it is checked against the set, a broken one is asked again with its code, and a good one
+reaches the model as a short summary. "Not now" (`skipped: true`) ends the call and the run goes on. Words typed
+instead of using the set reach the model as they are, and no words are a consent to a repository or a merge. `ask_user`,
+its `Choices` form and its re-asks are gone; no agent keeps them. An option's `explore` is dropped for now: the agent
+offers no `child-sessions/v1` helper for it, which the contract says to treat that way.
 
 ## The prompt-statement entry
 

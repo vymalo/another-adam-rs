@@ -271,7 +271,7 @@ impl EngineBuilder {
     }
 
     /// The host's own tools (`#[tool]` functions, `tools!`, an `FnTool`), beside the engine's own
-    /// (`ask_user`, `show`, `ui_catalog`, the plan tools): together they are the catalog the
+    /// (`questions`, `show`, `ui_catalog`, the plan tools): together they are the catalog the
     /// agent's `tools:` selects from, as on a server built with `adam-host`. Default none; a later
     /// call replaces the set. A name used twice (one of the engine's included), or one the files
     /// name and nobody gives, is refused at [`start`](Self::start).
@@ -326,7 +326,7 @@ impl EngineBuilder {
     /// restored** by the run: a write stays, a command's changes stay, and the run's report names
     /// what changed.
     ///
-    /// Additive: the screen's tools of an embedded agent (`ask_user`, `show`, `ui_catalog`, the
+    /// Additive: the screen's tools of an embedded agent (`questions`, `show`, `ui_catalog`, the
     /// plan tools) are still there, and the host's own tools given with [`tools`](Self::tools) are
     /// too. The tools a run actually sees are the union, and the file a folder agent's `tools:`
     /// lists (when it lists any).
@@ -399,7 +399,7 @@ impl EngineBuilder {
     /// store's scheduler runs match the folder's `schedules/` (ADR 0060), and start the worker on
     /// the current tokio runtime.
     ///
-    /// The agent gets the screen's tools of an embedded agent (`ask_user`, `show`, `ui_catalog`,
+    /// The agent gets the screen's tools of an embedded agent (`questions`, `show`, `ui_catalog`,
     /// `plan_*`, from `adam_ui::Ui::embedded`) and nothing on the network of its own: a file that
     /// names an MCP server binds only when the host allowed them ([`mcp_policy`](Self::mcp_policy),
     /// feature `mcp`), and one that names a remote subagent only with the feature `remote`.

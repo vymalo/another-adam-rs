@@ -66,13 +66,12 @@ async fn call(
         .await
 }
 
-/// Whether `ask_user` drew a form on this context.
+/// Whether `show` drew on this context: it does when the screen offered the catalog it holds.
 async fn drew(context: &Map<String, Value>) -> bool {
-    let args = json!({"question": "Which?", "choices": [
-        {"id": "db", "question": "Which database?", "options": ["Postgres", "SQLite"]}]});
-    match call(&Ui::new(McpPolicy::default()), "ask_user", context, args).await {
-        Err(ToolError::NeedsInput { ui, .. }) => ui.is_some(),
-        other => panic!("expected a question, got {other:?}"),
+    let args = json!({"blocks": [{"component": "Text", "text": "x"}]});
+    match call(&Ui::new(McpPolicy::default()), "show", context, args).await {
+        Ok(out) => !out.is_error,
+        other => panic!("expected an output, got {other:?}"),
     }
 }
 

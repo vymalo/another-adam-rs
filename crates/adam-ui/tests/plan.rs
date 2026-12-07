@@ -1242,7 +1242,7 @@ async fn the_specs_are_in_the_fixed_order_with_the_exact_schemas() {
     assert_eq!(
         tools.names(),
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",

@@ -204,8 +204,7 @@ async fn a_server_with_files_true_shares_its_images_and_blobs_as_files() {
         shot.content,
         format!(
             "Shared {name} (67 bytes, image/png). To show it in your answer, write \
-             ![description]({name}). To use it as the picture of an `ask_user` option, pass \
-             image {{sha256: \"{hash}\", alt}}. In a `show` block, an `Image` names it: \
+             ![description]({name}). To attach it to an option of a `questions` question, pass attachments [{{sha256: \"{hash}\"}}]. In a `show` block, an `Image` names it: \
              {{component: \"Image\", artifact: \"{hash}\", alt}}."
         )
     );
@@ -1513,8 +1512,8 @@ async fn an_optional_server_with_a_mistake_in_its_file_is_still_an_error() {
     assert!(matches!(&error, Error::Name { .. }), "{error}");
 }
 
-/// What the model reads of an image a server shared names its SHA-256 twice over: as the picture of
-/// an `ask_user` option and as the `artifact` of a `show` `Image` block, so that an image an MCP
+/// What the model reads of an image a server shared names its SHA-256 twice over: as an attachment
+/// of a `questions` option and as the `artifact` of a `show` `Image` block, so that an image an MCP
 /// server made can be put in front of the person.
 #[tokio::test]
 async fn mcp_image_line_has_sha256() {
@@ -1526,8 +1525,8 @@ async fn mcp_image_line_has_sha256() {
     assert!(hash.chars().all(|c| c.is_ascii_hexdigit()), "{hash}");
     assert!(
         out.content
-            .contains(&format!("pass image {{sha256: \"{hash}\", alt}}")),
-        "ask_user: {}",
+            .contains(&format!("pass attachments [{{sha256: \"{hash}\"}}]")),
+        "questions: {}",
         out.content
     );
     assert!(

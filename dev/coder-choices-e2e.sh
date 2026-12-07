@@ -1,8 +1,9 @@
 #!/bin/sh
-# End-to-end test of the coder asking with Choices, against the compose mocks: a task that carries
-# `[mock:choices]` and the screen's UI catalog in its metadata makes the coder ask three questions at once
-# as one form (an A2UI surface beside the question, under the screen's own catalogId); the person answers
-# with one A2UI action; the coder reads the answers and goes on (its next words say what was chosen).
+# End-to-end test of the coder asking a question set (`questions/v1`), against the compose mocks: a task that
+# carries `[mock:choices]` makes the coder ask three questions at once as one set (a data part of
+# `application/vnd.vymalo.questions+json` beside the question's lines); the person answers with a data part
+# of `application/vnd.vymalo.questions-answer+json`; the coder reads the answers and goes on (its next words
+# say what was chosen).
 #
 #   dev/coder-choices-e2e.sh
 #
@@ -12,21 +13,17 @@
 #   docker compose --profile app up -d --build --wait postgres mock-openai mock-github git-server coder
 #
 # Steps:
-#   1. The card lists the extensions that make this work: A2UI v1.0 (taking the catalog inline),
+#   1. The card lists the extensions that make this work: questions/v1, A2UI v1.0 (taking the catalog inline),
 #      ui-catalog/v2 and thread-tools/v1.
 #   2. SendStreamingMessage "[mock:choices] set up the project" with the catalog in the message's metadata
-#      (what the orchestrator sends: ui-catalog/v2 {version, digest, inline}, and the catalog in the A2UI
-#      capabilities): the task ends TASK_STATE_INPUT_REQUIRED, the status message is the question as text and
-#      an `application/a2ui+json` data part: createSurface under the screen's catalogId, and one Choices
-#      with the three questions (db, auth, deploy).
-#   3. A follow-up on the same task with one A2UI action (answers db=pg, auth=keycloak, deploy=compose): the
+#      (what the orchestrator sends): the task ends TASK_STATE_INPUT_REQUIRED, the status message is the
+#      questions as numbered lines and an `application/vnd.vymalo.questions+json` data part with the three
+#      questions (db, auth, deploy).
+#   3. A follow-up on the same task with the answer data part (db=pg, auth=keycloak, deploy=compose): the
 #      coder's next words are "Going with Postgres, Keycloak and Compose." (the mock answers that only when the
-#      tool result it was given holds `db: pg`, which is how the answers read to the model).
+#      tool result it was given holds `chose pg`, which is how the answers read to the model).
 #   4. The same task in another conversation, where the message names a catalog this coder has never seen
-#      (a digest it does not hold) and carries no way to read it (no inline catalog, no thread-tools grant):
-#      the coder cannot draw the form, so the question carries the options as text and no A2UI part (the
-#      tools degrade, the run goes on). A catalog the coder has already read is held by its digest, so step 4
-#      must name another one.
+#      and carries no way to read it: the set needs no catalog, so the question is the same.
 # It prints one "ok" or "FAIL" line per check and exits 1 if any failed.
 #
 # Environment (defaults match compose.yaml on one machine):
@@ -65,6 +62,7 @@ trap 'rm -rf "$tmp"' EXIT
 ui_uri=https://agents.vymalo.com/a2a/extensions/ui-catalog/v2
 tools_uri=https://agents.vymalo.com/a2a/extensions/thread-tools/v1
 a2ui_uri=https://a2ui.org/a2a-extension/a2ui/v1.0
+questions_uri=https://agents.vymalo.com/a2a/extensions/questions/v1
 catalog_id=$(jq -r '.catalogId' "$catalog_file")
 version=$(jq -r '.version' "$catalog_lock")
 digest=$(jq -r '.digest' "$catalog_lock")
@@ -126,7 +124,7 @@ context_id() {
 echo "step 1: the card"
 code=$(curl -s -o "$tmp/card.json" -w '%{http_code}' --max-time 30 "$coder/.well-known/agent-card.json" || true)
 if [ "$code" != 200 ]; then bad "agent card: HTTP $code"; fi
-for uri in "$ui_uri" "$tools_uri" "$a2ui_uri"; do
+for uri in "$questions_uri" "$ui_uri" "$tools_uri" "$a2ui_uri"; do
   if jq -e --arg u "$uri" '.capabilities.extensions[]? | select(.uri == $u)' "$tmp/card.json" >/dev/null 2>&1; then
     ok "the card lists $uri"
   else
@@ -147,36 +145,32 @@ task=$(task_id)
 context=$(context_id)
 if [ -n "$status" ]; then ok "the task ended TASK_STATE_INPUT_REQUIRED"; else bad "the task did not end INPUT_REQUIRED"; fi
 text=$(printf '%s' "${status:-null}" | jq -r '[.message.parts[]? | .text? // empty] | join(" ")')
-if [ "$text" = "Three quick questions before I start" ]; then ok "the question is the text part"; else bad "the text part is '$text'"; fi
-surface=$(printf '%s' "${status:-null}" | jq -c '[.message.parts[]? | select(.mediaType == "application/a2ui+json") | .data] | first // empty')
-if [ -n "$surface" ]; then ok "the status carries an application/a2ui+json data part"; else bad "no application/a2ui+json part in the status"; fi
-if printf '%s' "${surface:-null}" | jq -e --arg id "$catalog_id" '.[0].createSurface.catalogId == $id' >/dev/null 2>&1; then
-  ok "createSurface names the screen's catalog ($catalog_id)"
+case "$text" in
+  "Before I start"*"1. Which database?"*"2. Which login?"*"3. Where does it run?"*) ok "the text part is the questions as numbered lines" ;;
+  *) bad "the text part is '$text'" ;;
+esac
+set=$(printf '%s' "${status:-null}" | jq -c '[.message.parts[]? | select(.mediaType == "application/vnd.vymalo.questions+json") | .data] | first // empty')
+if [ -n "$set" ]; then ok "the status carries an application/vnd.vymalo.questions+json data part"; else bad "no questions part in the status"; fi
+if printf '%s' "${set:-null}" | jq -e '.v == 1 and (.questions | map(.id)) == ["db", "auth", "deploy"] and (.askId | startswith("ask-"))' >/dev/null 2>&1; then
+  ok "one set of three questions (db, auth, deploy)"
 else
-  bad "createSurface does not name $catalog_id: $surface"
+  bad "the set is not one of db, auth, deploy: $set"
 fi
-if printf '%s' "${surface:-null}" | jq -e '.[1].updateComponents.components[0] | .component == "Choices" and (.questions | map(.id)) == ["db", "auth", "deploy"] and .action.event.name == "answer"' >/dev/null 2>&1; then
-  ok "one Choices of three questions (db, auth, deploy) whose action is answer"
-else
-  bad "the surface is not one Choices of db, auth, deploy: $surface"
-fi
-surface_id=$(printf '%s' "${surface:-null}" | jq -r '.[0].createSurface.surfaceId // empty')
+ask_id=$(printf '%s' "${set:-null}" | jq -r '.askId // empty')
 
 # --- 3. The person answers, and the coder goes on ---------------------------------------------
-echo "step 3: the answers (db=pg, auth=keycloak, deploy=compose) as one A2UI action"
-if [ -n "$task" ] && [ -n "$surface_id" ]; then
+echo "step 3: the answers (db=pg, auth=keycloak, deploy=compose) as one answer data part"
+if [ -n "$task" ] && [ -n "$ask_id" ]; then
   answer=$(jq -n --arg id "choices-e2e-answer-$(date +%s)-$$" --arg task "$task" --arg ctx "$context" \
-    --arg surface "$surface_id" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{
+    --arg ask "$ask_id" '{
       jsonrpc: "2.0", id: "2", method: "SendStreamingMessage",
       params: {message: {
         messageId: $id, taskId: $task, contextId: $ctx, role: "ROLE_USER",
-        parts: [{
-          data: [{version: "1.0", action: {
-            name: "answer", surfaceId: $surface, sourceComponentId: "root", timestamp: $ts,
-            context: {answers: [
-              {id: "db", values: ["pg"]}, {id: "auth", values: ["keycloak"]}, {id: "deploy", values: ["compose"]}]}}}],
-          mediaType: "application/a2ui+json",
-          metadata: {mimeType: "application/a2ui+json"}}]}}}')
+        parts: [
+          {text: "Postgres, Keycloak and Compose"},
+          {data: {askId: $ask, answers: [
+              {id: "db", choices: ["pg"]}, {id: "auth", choices: ["keycloak"]}, {id: "deploy", choices: ["compose"]}]},
+           mediaType: "application/vnd.vymalo.questions-answer+json"}]}}}')
   send "$answer"
   # The coder's next words end the turn: they ask nothing, so the task completes with them (a reply
   # that asked would end INPUT_REQUIRED with the same text).
@@ -186,20 +180,20 @@ if [ -n "$task" ] && [ -n "$surface_id" ]; then
     *) bad "the coder's next words are '$said', not the ones the answers should bring" ;;
   esac
 else
-  bad "no task or no surface from step 2: the answer cannot be sent"
+  bad "no task or no set from step 2: the answer cannot be sent"
 fi
 
-# --- 4. A screen the coder cannot read: the options are text ------------------------------------
+# --- 4. A screen the coder cannot read: the set is the same ------------------------------------
 echo "step 4: [mock:choices] naming a catalog the coder does not hold (no inline catalog, no grant)"
 unknown=sha256:$(printf '0%.0s' $(seq 1 64))
 send "$(first_message '[mock:choices] set up the project' false "$unknown")"
 status=$(last_input_required)
 if [ -n "$status" ]; then ok "the task ended TASK_STATE_INPUT_REQUIRED"; else bad "the task did not end INPUT_REQUIRED"; fi
 parts=$(printf '%s' "${status:-null}" | jq -r '[.message.parts[]?] | length')
-if [ "$parts" = 1 ]; then ok "the question is text only: no A2UI part"; else bad "the status has $parts parts, want 1"; fi
+if [ "$parts" = 2 ]; then ok "the question is text and a set: no catalog is needed"; else bad "the status has $parts parts, want 2"; fi
 text=$(printf '%s' "${status:-null}" | jq -r '[.message.parts[]? | .text? // empty] | join(" ")')
 case "$text" in
-  *"1. Which database?"*"a) Postgres"*"b) SQLite"*) ok "the options are in the text" ;;
+  *"1. Which database?"*"Postgres"*"SQLite"*) ok "the options are in the text" ;;
   *) bad "the text does not list the options: $text" ;;
 esac
 

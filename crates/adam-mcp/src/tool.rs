@@ -1001,7 +1001,7 @@ mod tests {
             output.content,
             format!(
                 "the page\nShared {} (67 bytes, image/png). To show it in your answer, write \
-                 ![description]({}). To use it as the picture of an `ask_user` option, pass image {{sha256: \"{hash}\", alt}}. \
+                 ![description]({}). To attach it to an option of a `questions` question, pass attachments [{{sha256: \"{hash}\"}}]. \
                  In a `show` block, an `Image` names it: {{component: \"Image\", artifact: \"{hash}\", alt}}.\nShared {} (13 bytes, application/pdf).\n\
                  Shared {} (16 bytes, audio/wav).\nnotes\n[resource link: file:///c.txt]",
                 names[0], names[0], names[1], names[2]
