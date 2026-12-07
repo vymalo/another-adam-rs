@@ -13,6 +13,7 @@ use adam_cell::Cell;
 use adam_questions::FileRef;
 
 /// The most files kept: the oldest is forgotten first.
+#[cfg(any(feature = "thread-tools", test))]
 pub(crate) const MAX_INDEXED_FILES: usize = 128;
 
 /// The files the agent uploaded, newest last.
@@ -35,7 +36,9 @@ impl FileIndex {
     }
 
     /// Remember `file` under `sha256`; a file with the same hash is replaced, and past
-    /// [`MAX_INDEXED_FILES`] the oldest goes.
+    /// [`MAX_INDEXED_FILES`] the oldest goes. Only an upload fills the index, and uploads come with
+    /// `thread-tools`.
+    #[cfg(any(feature = "thread-tools", test))]
     pub(crate) fn put(&self, sha256: &str, file: FileRef) {
         self.files.with(|files| {
             files.retain(|(hash, _)| hash != sha256);
