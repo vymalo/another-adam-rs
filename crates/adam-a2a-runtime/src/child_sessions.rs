@@ -2752,6 +2752,9 @@ mod tests {
         assert!(why.contains("remote"), "{why}");
         let why = ask(&remote, json!({"tokenBudget": 5_000})).unwrap_err();
         assert!(why.contains("start.config.tokenBudget"), "{why}");
+        let why = ask(&remote, json!({"reasoningEffort": "low"})).unwrap_err();
+        assert!(why.contains("start.config.reasoningEffort"), "{why}");
+        assert!(why.contains("remote"), "{why}");
         let Ok(Asked::Start(start)) = ask(&remote, json!({"timeLimit": 5, "maxRounds": 3})) else {
             panic!("a remote helper takes timeLimit and maxRounds");
         };
@@ -2766,6 +2769,31 @@ mod tests {
             Some(json!({"maxTurns": 3, "timeLimit": 2}))
         );
         assert_eq!(config_value(&SessionConfig::default()), None);
+    }
+
+    /// `reasoningEffort` is a word on the wire (every other option is a whole number), admitted by
+    /// its **shape** here and refused on a remote helper like the other options.
+    #[test]
+    fn a_reasoning_effort_is_a_word_admitted_by_its_shape() {
+        let Ok(Asked::Start(start)) = start_with(json!({"reasoningEffort": "high"})) else {
+            panic!("a level is admitted by its shape");
+        };
+        let config = start.config.expect("the config is read");
+        assert_eq!(config.reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(
+            config_value(&config),
+            Some(json!({"reasoningEffort": "high"}))
+        );
+        // A number, a boolean and a blank string are not a level.
+        for value in [json!(3), json!(true), json!(""), json!("  ")] {
+            let why = start_with(json!({"reasoningEffort": value})).unwrap_err();
+            assert!(why.contains("start.config.reasoningEffort"), "{why}");
+            assert!(why.contains("word"), "{why}");
+        }
+        // A word outside the seven is refused by `admit`, in the wire's spelling.
+        let why = start_with(json!({"reasoningEffort": "turbo"})).unwrap_err();
+        assert!(why.contains("start.config.reasoningEffort"), "{why}");
+        assert!(why.contains("not a reasoning level"), "{why}");
     }
 
     #[test]
