@@ -1,0 +1,4952 @@
+[
+ {
+  "name": "version-2",
+  "code": "unsupported_version",
+  "set": {
+   "v": 2,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ]
+  }
+ },
+ {
+  "name": "version-0",
+  "code": "unsupported_version",
+  "set": {
+   "v": 0,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ]
+  }
+ },
+ {
+  "name": "over-64-kib",
+  "code": "too_large",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q0",
+     "kind": "single",
+     "prompt": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+     "description": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+     "options": [
+      {
+       "id": "o0",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o1",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o2",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o3",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o4",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o5",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o6",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o7",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o8",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o9",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o10",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o11",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o12",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o13",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o14",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o15",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o16",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o17",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o18",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o19",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+     ]
+    },
+    {
+     "id": "q1",
+     "kind": "multiple",
+     "prompt": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+     "description": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+     "options": [
+      {
+       "id": "o0",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o1",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o2",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o3",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o4",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o5",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o6",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o7",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o8",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o9",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o10",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o11",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o12",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o13",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o14",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o15",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o16",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o17",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o18",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o19",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+     ]
+    },
+    {
+     "id": "q2",
+     "kind": "single",
+     "prompt": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+     "description": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+     "options": [
+      {
+       "id": "o0",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o1",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o2",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o3",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o4",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o5",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o6",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o7",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o8",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o9",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o10",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o11",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o12",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o13",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o14",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o15",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o16",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o17",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o18",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o19",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+     ]
+    },
+    {
+     "id": "q3",
+     "kind": "multiple",
+     "prompt": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+     "description": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+     "options": [
+      {
+       "id": "o0",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o1",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o2",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o3",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o4",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o5",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o6",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o7",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o8",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o9",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o10",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o11",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o12",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o13",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o14",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o15",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o16",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o17",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o18",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o19",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+     ]
+    },
+    {
+     "id": "q4",
+     "kind": "single",
+     "prompt": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+     "description": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+     "options": [
+      {
+       "id": "o0",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o1",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o2",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o3",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o4",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o5",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o6",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o7",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o8",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o9",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o10",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o11",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o12",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o13",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o14",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o15",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o16",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o17",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o18",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o19",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+     ]
+    },
+    {
+     "id": "q5",
+     "kind": "multiple",
+     "prompt": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+     "description": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+     "options": [
+      {
+       "id": "o0",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o1",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o2",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o3",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o4",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o5",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o6",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o7",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o8",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o9",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o10",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o11",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o12",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o13",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o14",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o15",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o16",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o17",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o18",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o19",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+     ]
+    },
+    {
+     "id": "q6",
+     "kind": "single",
+     "prompt": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+     "description": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+     "options": [
+      {
+       "id": "o0",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o1",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o2",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o3",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o4",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o5",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o6",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o7",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o8",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o9",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o10",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o11",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o12",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o13",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o14",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o15",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o16",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o17",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o18",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "o19",
+       "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "ask-id-empty",
+  "code": "bad_ask_id",
+  "set": {
+   "v": 1,
+   "askId": "",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ]
+  }
+ },
+ {
+  "name": "ask-id-65",
+  "code": "bad_ask_id",
+  "set": {
+   "v": 1,
+   "askId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ]
+  }
+ },
+ {
+  "name": "ask-id-space",
+  "code": "bad_ask_id",
+  "set": {
+   "v": 1,
+   "askId": "ask 1",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ]
+  }
+ },
+ {
+  "name": "title-empty",
+  "code": "bad_title",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ],
+   "title": ""
+  }
+ },
+ {
+  "name": "title-81",
+  "code": "bad_title",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ],
+   "title": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+  }
+ },
+ {
+  "name": "title-two-lines",
+  "code": "bad_title",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ],
+   "title": "a\nb"
+  }
+ },
+ {
+  "name": "intro-2049",
+  "code": "intro_too_long",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ],
+   "intro": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"
+  }
+ },
+ {
+  "name": "no-questions",
+  "code": "question_count",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": []
+  }
+ },
+ {
+  "name": "nine-questions",
+  "code": "question_count",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q0",
+     "kind": "text",
+     "prompt": "p"
+    },
+    {
+     "id": "q1",
+     "kind": "text",
+     "prompt": "p"
+    },
+    {
+     "id": "q2",
+     "kind": "text",
+     "prompt": "p"
+    },
+    {
+     "id": "q3",
+     "kind": "text",
+     "prompt": "p"
+    },
+    {
+     "id": "q4",
+     "kind": "text",
+     "prompt": "p"
+    },
+    {
+     "id": "q5",
+     "kind": "text",
+     "prompt": "p"
+    },
+    {
+     "id": "q6",
+     "kind": "text",
+     "prompt": "p"
+    },
+    {
+     "id": "q7",
+     "kind": "text",
+     "prompt": "p"
+    },
+    {
+     "id": "q8",
+     "kind": "text",
+     "prompt": "p"
+    }
+   ]
+  }
+ },
+ {
+  "name": "question-id-empty",
+  "code": "bad_question_id",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ]
+  },
+  "question": ""
+ },
+ {
+  "name": "question-id-slash",
+  "code": "bad_question_id",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "a/b",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ]
+  },
+  "question": "a/b"
+ },
+ {
+  "name": "question-id-65",
+  "code": "bad_question_id",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ]
+  },
+  "question": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+ },
+ {
+  "name": "duplicate-question",
+  "code": "duplicate_question",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?"
+    },
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ]
+  },
+  "question": "q"
+ },
+ {
+  "name": "prompt-empty",
+  "code": "bad_prompt",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": ""
+    }
+   ]
+  },
+  "question": "q"
+ },
+ {
+  "name": "prompt-201",
+  "code": "bad_prompt",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+    }
+   ]
+  },
+  "question": "q"
+ },
+ {
+  "name": "prompt-two-lines",
+  "code": "bad_prompt",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "a\nb"
+    }
+   ]
+  },
+  "question": "q"
+ },
+ {
+  "name": "description-2049",
+  "code": "description_too_long",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?",
+     "description": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+   ]
+  },
+  "question": "q"
+ },
+ {
+  "name": "one-option",
+  "code": "option_count",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "twenty-one-options",
+  "code": "option_count",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "multiple",
+     "prompt": "p",
+     "options": [
+      {
+       "id": "o0",
+       "label": "O0"
+      },
+      {
+       "id": "o1",
+       "label": "O1"
+      },
+      {
+       "id": "o2",
+       "label": "O2"
+      },
+      {
+       "id": "o3",
+       "label": "O3"
+      },
+      {
+       "id": "o4",
+       "label": "O4"
+      },
+      {
+       "id": "o5",
+       "label": "O5"
+      },
+      {
+       "id": "o6",
+       "label": "O6"
+      },
+      {
+       "id": "o7",
+       "label": "O7"
+      },
+      {
+       "id": "o8",
+       "label": "O8"
+      },
+      {
+       "id": "o9",
+       "label": "O9"
+      },
+      {
+       "id": "o10",
+       "label": "O10"
+      },
+      {
+       "id": "o11",
+       "label": "O11"
+      },
+      {
+       "id": "o12",
+       "label": "O12"
+      },
+      {
+       "id": "o13",
+       "label": "O13"
+      },
+      {
+       "id": "o14",
+       "label": "O14"
+      },
+      {
+       "id": "o15",
+       "label": "O15"
+      },
+      {
+       "id": "o16",
+       "label": "O16"
+      },
+      {
+       "id": "o17",
+       "label": "O17"
+      },
+      {
+       "id": "o18",
+       "label": "O18"
+      },
+      {
+       "id": "o19",
+       "label": "O19"
+      },
+      {
+       "id": "o20",
+       "label": "O20"
+      }
+     ]
+    }
+   ]
+  },
+  "question": "q"
+ },
+ {
+  "name": "option-id-bad",
+  "code": "bad_option_id",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "a b",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       }
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "option-duplicate",
+  "code": "duplicate_option",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       }
+      },
+      {
+       "id": "iso",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "label-empty",
+  "code": "bad_label",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       }
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "label-121",
+  "code": "bad_label",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "lllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       }
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "option-description-301",
+  "code": "option_description_too_long",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       },
+       "description": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "two-recommended",
+  "code": "many_recommended",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       }
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       },
+       "recommended": true
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "five-attachments-on-an-option",
+  "code": "too_many_attachments",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       },
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        }
+       ]
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "seventeen-attachments-in-a-set",
+  "code": "too_many_attachments",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q0",
+     "kind": "single",
+     "prompt": "p",
+     "options": [
+      {
+       "id": "a",
+       "label": "A",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    },
+    {
+     "id": "q1",
+     "kind": "single",
+     "prompt": "p",
+     "options": [
+      {
+       "id": "a",
+       "label": "A",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    },
+    {
+     "id": "q2",
+     "kind": "single",
+     "prompt": "p",
+     "options": [
+      {
+       "id": "a",
+       "label": "A",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    },
+    {
+     "id": "q3",
+     "kind": "single",
+     "prompt": "p",
+     "options": [
+      {
+       "id": "a",
+       "label": "A",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    },
+    {
+     "id": "q4",
+     "kind": "single",
+     "prompt": "p",
+     "options": [
+      {
+       "id": "a",
+       "label": "A",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        },
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 1
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "attachments-empty",
+  "code": "bad_attachment",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       },
+       "attachments": []
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "attachment-without-id",
+  "code": "bad_attachment",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       },
+       "attachments": [
+        {
+         "fileId": "",
+         "mediaType": "image/png",
+         "size": 1
+        }
+       ]
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "attachment-type-not-a-type",
+  "code": "bad_attachment",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       },
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "png",
+         "size": 1
+        }
+       ]
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "four-explores",
+  "code": "too_many_explores",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "o0",
+       "label": "O0",
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "b"
+       }
+      },
+      {
+       "id": "o1",
+       "label": "O1",
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "b"
+       }
+      },
+      {
+       "id": "o2",
+       "label": "O2",
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "b"
+       }
+      },
+      {
+       "id": "o3",
+       "label": "O3",
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "b"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "explore-no-agent",
+  "code": "bad_explore",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "",
+        "brief": "Show the change to week() that follows ISO 8601."
+       }
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "explore-brief-empty",
+  "code": "bad_explore",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": ""
+       }
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "explore-brief-2049",
+  "code": "bad_explore",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+       }
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "question": "week"
+ },
+ {
+  "name": "multiple-min-above-max",
+  "code": "bad_bounds",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 3,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "activities"
+ },
+ {
+  "name": "multiple-max-zero",
+  "code": "bad_bounds",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 0,
+     "max": 0,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "activities"
+ },
+ {
+  "name": "multiple-required-min-above-default-max",
+  "code": "bad_bounds",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": true,
+     "min": 5,
+     "max": 4,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "activities"
+ },
+ {
+  "name": "number-min-above-max",
+  "code": "bad_bounds",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "10",
+     "max": "5",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "budget"
+ },
+ {
+  "name": "number-min-not-decimal",
+  "code": "bad_bounds",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "1e3",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "budget"
+ },
+ {
+  "name": "number-step-zero",
+  "code": "bad_bounds",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "0",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "budget"
+ },
+ {
+  "name": "number-step-negative",
+  "code": "bad_bounds",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "-5",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "budget"
+ },
+ {
+  "name": "number-bound-31-chars",
+  "code": "bad_bounds",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "1111111111111111111111111111111",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "budget"
+ },
+ {
+  "name": "date-min-after-max",
+  "code": "bad_bounds",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-12-01",
+     "max": "2026-11-01"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "day"
+ },
+ {
+  "name": "date-min-not-a-day",
+  "code": "bad_bounds",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-02-30",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "day"
+ },
+ {
+  "name": "unit-empty",
+  "code": "bad_param",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": ""
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "budget"
+ },
+ {
+  "name": "unit-17",
+  "code": "bad_param",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "uuuuuuuuuuuuuuuuu"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "budget"
+ },
+ {
+  "name": "max-length-zero",
+  "code": "bad_param",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 0
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "name"
+ },
+ {
+  "name": "max-length-2001",
+  "code": "bad_param",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 2001
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "name"
+ },
+ {
+  "name": "media-types-empty",
+  "code": "bad_param",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "guests"
+ },
+ {
+  "name": "media-types-nine",
+  "code": "bad_param",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "image/t0",
+      "image/t1",
+      "image/t2",
+      "image/t3",
+      "image/t4",
+      "image/t5",
+      "image/t6",
+      "image/t7",
+      "image/t8"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "guests"
+ },
+ {
+  "name": "media-type-not-a-type",
+  "code": "bad_param",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "image"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  },
+  "question": "guests"
+ },
+ {
+  "name": "max-files-zero",
+  "code": "bad_param",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 0
+    }
+   ]
+  },
+  "question": "guests"
+ },
+ {
+  "name": "max-files-five",
+  "code": "bad_param",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 5
+    }
+   ]
+  },
+  "question": "guests"
+ },
+ {
+  "name": "unknown-kind",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "ranking",
+     "prompt": "Why?"
+    }
+   ]
+  }
+ },
+ {
+  "name": "options-on-text",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?",
+     "options": [
+      {
+       "id": "a",
+       "label": "A"
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "max-length-on-date",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27",
+     "maxLength": 5
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  }
+ },
+ {
+  "name": "step-on-multiple",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ],
+     "step": "1"
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  }
+ },
+ {
+  "name": "media-types-on-single",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       }
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ],
+     "mediaTypes": [
+      "image/*"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "unknown-question-member",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?",
+     "colour": "red"
+    }
+   ]
+  }
+ },
+ {
+  "name": "unknown-set-member",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "text",
+     "prompt": "Why?"
+    }
+   ],
+   "extra": 1
+  }
+ },
+ {
+  "name": "unknown-option-member",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       },
+       "extra": 1
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "unknown-explore-mode",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "dream",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       }
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "multiple-min-as-string",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": "1",
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": "20000",
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  }
+ },
+ {
+  "name": "number-min-as-number",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "ask-kitchen",
+   "questions": [
+    {
+     "id": "venue",
+     "kind": "single",
+     "prompt": "Which venue?",
+     "options": [
+      {
+       "id": "ilomba",
+       "label": "Ilomba",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Preview it."
+       }
+      },
+      {
+       "id": "framotel",
+       "label": "Framotel",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Dig into it."
+       }
+      },
+      {
+       "id": "pic",
+       "label": "Pic",
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": 2048.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "activities",
+     "kind": "multiple",
+     "prompt": "What should the team do?",
+     "required": false,
+     "min": 1,
+     "max": 2,
+     "options": [
+      {
+       "id": "beach",
+       "label": "Beach"
+      },
+      {
+       "id": "falls",
+       "label": "Falls"
+      },
+      {
+       "id": "market",
+       "label": "Market"
+      }
+     ]
+    },
+    {
+     "id": "day",
+     "kind": "date",
+     "prompt": "Which day?",
+     "min": "2026-11-16",
+     "max": "2026-11-27"
+    },
+    {
+     "id": "budget",
+     "kind": "number",
+     "prompt": "Budget",
+     "min": 20000,
+     "max": "150000",
+     "step": "5000",
+     "unit": "XAF"
+    },
+    {
+     "id": "name",
+     "kind": "text",
+     "prompt": "A short name",
+     "maxLength": 10
+    },
+    {
+     "id": "notes",
+     "kind": "text",
+     "prompt": "Notes",
+     "required": false,
+     "multiline": true
+    },
+    {
+     "id": "guests",
+     "kind": "file",
+     "prompt": "The guest list",
+     "required": false,
+     "mediaTypes": [
+      "text/csv",
+      "image/*"
+     ],
+     "maxFiles": 2
+    }
+   ]
+  }
+ },
+ {
+  "name": "missing-kind",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "prompt": "Why?"
+    }
+   ]
+  }
+ },
+ {
+  "name": "attachment-size-negative",
+  "code": "unparsable",
+  "set": {
+   "v": 1,
+   "askId": "ask-explore",
+   "title": "Week numbering",
+   "questions": [
+    {
+     "id": "week",
+     "kind": "single",
+     "prompt": "Which rule?",
+     "options": [
+      {
+       "id": "iso",
+       "label": "Follow ISO 8601",
+       "recommended": true,
+       "explore": {
+        "mode": "spike",
+        "agent": "planner",
+        "brief": "Show the change to week() that follows ISO 8601."
+       },
+       "attachments": [
+        {
+         "fileId": "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "mediaType": "image/png",
+         "size": -1
+        }
+       ]
+      },
+      {
+       "id": "us",
+       "label": "Sunday first",
+       "explore": {
+        "mode": "implement",
+        "agent": "coder",
+        "brief": "Apply the change."
+       }
+      },
+      {
+       "id": "own",
+       "label": "Our own rule",
+       "explore": {
+        "mode": "investigate",
+        "agent": "researcher",
+        "brief": "Find what the reports use."
+       }
+      }
+     ]
+    }
+   ]
+  }
+ }
+]

@@ -1182,6 +1182,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-questions"
+version = "0.23.1"
+dependencies = [
+ "adam-error",
+ "jsonschema",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "adam-request-verify"
 version = "0.1.0"
 source = "git+https://github.com/vaam-apps/adam-stream?rev=f16ee7301601b5587bf019b3f5e2d0fd150b7d6b#f16ee7301601b5587bf019b3f5e2d0fd150b7d6b"

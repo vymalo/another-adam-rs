@@ -68,6 +68,7 @@ adam-otel = { path = "crates/adam-otel", version = "0.23.1", default-features = 
 adam-plugin = { path = "crates/adam-plugin", version = "0.23.1" } # x-release-please-version
 adam-plugin-testkit = { path = "crates/adam-plugin-testkit", version = "0.23.1" } # x-release-please-version
 adam-postgres = { path = "crates/adam-postgres", version = "0.23.1" } # x-release-please-version
+adam-questions = { path = "crates/adam-questions", version = "0.23.1" } # x-release-please-version
 adam-runtime = { path = "crates/adam-runtime", version = "0.23.1" } # x-release-please-version
 adam-schedule = { path = "crates/adam-schedule", version = "0.23.1" } # x-release-please-version
 adam-service = { path = "crates/adam-service", version = "0.23.1" } # x-release-please-version
