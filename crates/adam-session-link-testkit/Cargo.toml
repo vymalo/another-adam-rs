@@ -1,0 +1,23 @@
+[package]
+name = "adam-session-link-testkit"
+description = "The conformance suite every adam-rs SessionLink adapter must pass, with a deliberately broken adapter that fails each rule once"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+adam-core.workspace = true
+adam-session-link.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+futures.workspace = true
+tokio = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[lints]
+workspace = true
