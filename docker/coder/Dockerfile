@@ -46,17 +46,20 @@
 # published by vymalo/another-agentic-images (merged in #7 as bc97d51). Deployments
 # pin an immutable tag, never `latest`. Bump it when that image changes (the tag
 # of its newest build on main), together with anything here that depends on it.
-# Anonymous pull verified 2026-11-19: the manifest request for this tag with an
-# anonymous ghcr.io token returned 200 and sha256:b465808bfb8a1baae5e59a429bf292726b021e3b37322f759dbda3ee2c57ed67
-# (a single linux/amd64 manifest, 7 layers, 3.05 GB compressed), and the image's config has
+# Anonymous pull verified 2026-12-07: the manifest request for this tag with an
+# anonymous ghcr.io token returned 200 and sha256:0dc2411b957c975de1ac94b9ca1f8464cdea077371342ad594e717fbd377421e
+# (a single linux/amd64 manifest, 7 layers, 3.15 GB compressed). No cosign signature is published for it
+# (`cosign verify`, 2.6.1, found none), so the digest is checked by the anonymous pull only. The image's config has
 # /opt/obscura/bin on PATH (obscura, a headless browser, vymalo/another-agentic-images#11) and
 # the package caches under /cache (CARGO_HOME=/cache/cargo; npm and pnpm by their own config
-# files, checked on 2026-10-11; vymalo/another-agentic-images#12, ADR 0040). This tag is the merge
-# of vymalo/another-agentic-images#15 (commit 8c297d3, 2026-11-17), which adds rust-analyzer,
-# gopls, typescript-language-server and pyright: the servers of the coder's language-server tools
-# (ADR 0044, slice 17). The same build is the chart's run pod image
+# files; vymalo/another-agentic-images#12, ADR 0040), and the four language servers of the coder's
+# language-server tools (ADR 0044, slice 17). This tag is the merge of
+# vymalo/another-agentic-images#34 (commit 1fe0b7d, 2026-12-07). It moves the base to Debian 13.8 and runs
+# `apt-get upgrade`, and it ships no pnpm release (corepack fetches a project's own on first use). Trivy 0.70.0
+# finds 20 fixable HIGH or CRITICAL findings in it, down from 212 in 1.98.1-8c297d3: all 20 are the `tar` 7.5.22
+# that npm bundles, which no released npm fixes yet. The same build is the chart's run pod image
 # (`deploy/coder/values.yaml`, by tag and digest): move both together.
-ARG WORKSPACE_TAG=1.98.1-8c297d3
+ARG WORKSPACE_TAG=1.100.0-1fe0b7d
 
 FROM rust:1.98-trixie@sha256:a8a5f0a1e5fe7dfe1d352591e4a1c7dd2c08fd70475cae872cf3458ba0df0546 AS build
 WORKDIR /src
