@@ -1143,6 +1143,11 @@ impl Tool for Gated {
         ui: Option<&Value>,
         payload: &Value,
     ) -> AnswerCheck {
+        // A tool whose question is a set of its own writing (a consent) reads the answer as the
+        // `questions` tool does: an answer to another set is asked again, a broken one is refused.
+        if consent::asks_a_set(&self.inner.spec().name) {
+            return adam_ui::read_set_answer(ui, payload);
+        }
         self.inner.read_answer(call_id, args, ui, payload)
     }
 

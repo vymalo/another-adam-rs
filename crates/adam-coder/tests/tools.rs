@@ -3020,7 +3020,10 @@ async fn questions_needs_input_with_the_question() {
     let ask = rig.fx.env.ui.tools().get("questions").cloned().unwrap();
     assert!(ask.asks_user());
     let out = ask
-        .call(&rig.ctx, json!({"questions": [{"kind": "text", "prompt": " Which repo? "}]}))
+        .call(
+            &rig.ctx,
+            json!({"questions": [{"kind": "text", "prompt": " Which repo? "}]}),
+        )
         .await;
     assert_eq!(out, Err(ToolError::needs_input("Which repo?")));
     assert!(is_error(&ask.call(&rig.ctx, Value::Null).await));

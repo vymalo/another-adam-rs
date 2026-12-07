@@ -826,12 +826,7 @@ impl RunNotes {
         use super::named::named_in;
         let typed: Vec<(String, When)> = said
             .iter()
-            .map(|heard| {
-                (
-                    super::named::typed_by_the_person(&heard.text),
-                    heard.when,
-                )
-            })
+            .map(|heard| (super::named::typed_by_the_person(&heard.text), heard.when))
             .collect();
         let mut changed = self.name_repos(typed.iter().flat_map(|(text, _)| named_in(text, host)));
         let newest: Vec<&str> = match typed.iter().rev().find(|(_, when)| *when == When::Waiting) {

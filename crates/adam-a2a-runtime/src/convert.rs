@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use a2a::{Artifact, Message, Part, Role, Task, TaskState, TaskStatus};
-use adam_a2a::{A2UI_MEDIA_TYPE, QUESTIONS_MEDIA_TYPE};
 use adam_a2a::REPLACEABLE_ARTIFACT;
+use adam_a2a::{A2UI_MEDIA_TYPE, QUESTIONS_MEDIA_TYPE};
 use adam_core::RunStatus;
 use adam_core::time::Timestamp;
 use adam_runtime::{ArtifactRef, FileSource, Inbound, RunView};
@@ -268,7 +268,9 @@ pub(crate) type StatusKey = (TaskState, Option<String>, Option<String>);
 pub(crate) fn status_key(status: &TaskStatus) -> StatusKey {
     let ui = status.message.as_ref().and_then(|m| {
         m.parts.iter().find_map(|part| match &part.content {
-            a2a::PartContent::Data(set) if crate::vymalo::claims_media(part, QUESTIONS_MEDIA_TYPE) => {
+            a2a::PartContent::Data(set)
+                if crate::vymalo::claims_media(part, QUESTIONS_MEDIA_TYPE) =>
+            {
                 Some(ui_digest(set))
             }
             _ => None,
@@ -1086,8 +1088,16 @@ mod tests {
     #[test]
     fn only_a_set_with_questions_in_input_required_is_a_part() {
         // An A2UI array is no set: a run parked on a form of an earlier build says it in words only.
-        let old = json!([{"version": "1.0", "createSurface": {"surfaceId": "s", "catalogId": "c"}}]);
-        for not_ui in [json!([]), json!({"a": 1}), json!({"questions": []}), json!("x"), Value::Null, old] {
+        let old =
+            json!([{"version": "1.0", "createSurface": {"surfaceId": "s", "catalogId": "c"}}]);
+        for not_ui in [
+            json!([]),
+            json!({"a": 1}),
+            json!({"questions": []}),
+            json!("x"),
+            Value::Null,
+            old,
+        ] {
             let status = status_of(&parked_with(Some(not_ui.clone())), &prompt());
             assert_eq!(status.message.unwrap().parts.len(), 1, "{not_ui}");
         }
@@ -1100,8 +1110,13 @@ mod tests {
 
     #[test]
     fn an_a2ui_artifact_is_marked_in_both_spellings() {
-        let surfaces = json!([{"version": "1.0", "createSurface": {"surfaceId": "s", "catalogId": "c"}}]);
-        let artifact = served(&ArtifactRef::new("ui", Some(A2UI_MEDIA_TYPE.into()), surfaces.clone()));
+        let surfaces =
+            json!([{"version": "1.0", "createSurface": {"surfaceId": "s", "catalogId": "c"}}]);
+        let artifact = served(&ArtifactRef::new(
+            "ui",
+            Some(A2UI_MEDIA_TYPE.into()),
+            surfaces.clone(),
+        ));
         let part = &artifact.parts[0];
         assert_eq!(part.media_type.as_deref(), Some(A2UI_MEDIA_TYPE));
         assert_eq!(

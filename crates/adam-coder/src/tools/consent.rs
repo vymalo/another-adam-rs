@@ -508,11 +508,23 @@ mod tests {
             Answer::No
         );
         for neither in [
-            summary("ask-c1", "- consent \"Add?\"\n  chose yes \"Yes, add acme/lib\"\n  chose no \"No\""),
-            summary("ask-c1", "- consent \"Add?\"\n  chose yes \"Yes, add acme/lib\"\n  other \"x\""),
-            summary("ask-c1", "- consent \"Add?\"\n  chose yes \"Yes, add acme/lib\"\n  note \"x\""),
+            summary(
+                "ask-c1",
+                "- consent \"Add?\"\n  chose yes \"Yes, add acme/lib\"\n  chose no \"No\"",
+            ),
+            summary(
+                "ask-c1",
+                "- consent \"Add?\"\n  chose yes \"Yes, add acme/lib\"\n  other \"x\"",
+            ),
+            summary(
+                "ask-c1",
+                "- consent \"Add?\"\n  chose yes \"Yes, add acme/lib\"\n  note \"x\"",
+            ),
             summary("ask-c1", "- consent \"Add?\"\n  skipped"),
-            summary("ask-c1", "- other \"Add?\"\n  chose yes \"Yes, add acme/lib\""),
+            summary(
+                "ask-c1",
+                "- other \"Add?\"\n  chose yes \"Yes, add acme/lib\"",
+            ),
             summary("ask-c1", &format!("{YES}\n{YES}")),
             // The head must be there: a line that merely looks like an entry is text.
             YES.to_owned(),
@@ -545,7 +557,10 @@ mod tests {
         assert_eq!(surface_of_answer(&ask, &set("ask-c2")), Surface::Stranger);
         assert_eq!(surface_of_answer(&ask, &set("ask-c")), Surface::Stranger);
         // The id of a set the tool did not ask for a call (a retry suffix) is a stranger's.
-        assert_eq!(surface_of_answer(&ask, &set("ask-c1.r1")), Surface::Stranger);
+        assert_eq!(
+            surface_of_answer(&ask, &set("ask-c1.r1")),
+            Surface::Stranger
+        );
         // An answer that names no set is nobody's.
         assert_eq!(
             surface_of_answer(&ask, &format!("The person answered your questions:\n{YES}")),
@@ -609,10 +624,16 @@ mod tests {
             set("ask-m1", &chose("yes")),
             set("ask-m1", &format!("{}\n  other \"x\"", chose("merge"))),
             set("ask-m1", &format!("{}\n  value \"x\"", chose("merge"))),
-            set("ask-m1", &format!("{}\n  chose not_now \"Not now\"", chose("merge"))),
+            set(
+                "ask-m1",
+                &format!("{}\n  chose not_now \"Not now\"", chose("merge")),
+            ),
             set("ask-m1", &format!("- {id} \"Q\"\n  skipped")),
             set("ask-m1", "- consent \"Q\"\n  chose merge \"Merge\""),
-            set("ask-m1", &format!("{}\n- other \"Q\"\n  chose merge \"Merge\"", chose("merge"))),
+            set(
+                "ask-m1",
+                &format!("{}\n- other \"Q\"\n  chose merge \"Merge\"", chose("merge")),
+            ),
             set("ask-m1", ""),
         ] {
             assert_eq!(merge_answer(&call, &no), None, "{no:?}");

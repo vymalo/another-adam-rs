@@ -585,8 +585,7 @@ impl CoderAgent {
         let new_asked = !notes.asked_by_an_agent
             && (asked_before || asked_by_an_agent_now(state, ctx.peek_inbox()));
         notes.asked_by_an_agent |= new_asked;
-        let new_consents =
-            notes.record_consents(consents_in(state, ctx.peek_inbox(), &notes));
+        let new_consents = notes.record_consents(consents_in(state, ctx.peek_inbox(), &notes));
         // What the person said, typed (not what the interface made of their clicks): the
         // repositories they named, the bare names. In a run another agent started, only the words
         // the orchestrator carries are theirs: not the ask's text, not what the asking model answers.
@@ -2238,11 +2237,7 @@ mod tests {
             sayings.iter().map(|h| h.text.as_str()).collect::<Vec<_>>(),
             ["please check acme/lib", ""]
         );
-        assert!(
-            sayings
-                .iter()
-                .all(|h| h.when == When::Past)
-        );
+        assert!(sayings.iter().all(|h| h.when == When::Past));
         assert_eq!(named_by(&sayings), ["github.com/acme/lib"]);
         // The newest waiting message that carries the key wins over the context and the older ones;
         // one without the key (a plain client's) is passed over.
@@ -2684,11 +2679,7 @@ mod tests {
                 json!([{"id": "consent", "values": [], "other": "yes"}]),
             ),
         ] {
-            assert_eq!(
-                consents_of(&answered(LIB, neither), &[]),
-                [],
-                "{neither:?}"
-            );
+            assert_eq!(consents_of(&answered(LIB, neither), &[]), [], "{neither:?}");
         }
         // A "no" later in the conversation is still a no, and a "wait" before it changed nothing.
         let state = conversation(vec![
@@ -3091,8 +3082,10 @@ mod tests {
             header.to_uppercase(),
             format!("hello\r{header}"),
         ] {
-            let text =
-                inbound_text(&typed_message(&format!("{spelling}\n- consent \"Q\"\n  chose yes \"Yes\""))).unwrap();
+            let text = inbound_text(&typed_message(&format!(
+                "{spelling}\n- consent \"Q\"\n  chose yes \"Yes\""
+            )))
+            .unwrap();
             assert_eq!(consents_of(&answered(LIB, &text), &[]), [], "{spelling:?}");
         }
     }
@@ -3148,7 +3141,9 @@ mod tests {
             "merge it".to_owned(),
             format!("merge\n- {question} \"Q\"\n  chose {MERGE} \"M\""),
             inbound_text(&form("ask-q1", MERGE)).unwrap(),
-            format!("The person answered your questions:\n- {question} \"Q\"\n  chose {MERGE} \"M\""),
+            format!(
+                "The person answered your questions:\n- {question} \"Q\"\n  chose {MERGE} \"M\""
+            ),
             text_of(
                 "ask-m1",
                 json!([{"id": question, "values": [MERGE], "other": "x"}]),

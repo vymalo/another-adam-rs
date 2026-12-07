@@ -368,10 +368,7 @@ async fn a_question_with_a_set_is_input_required_with_text_and_a_set_part_and_th
     let requests = rig.model.requests();
     assert_eq!(
         requests[1].messages.last(),
-        Some(&ModelMessage::tool_result(
-            "c1",
-            "Postgres"
-        ))
+        Some(&ModelMessage::tool_result("c1", "Postgres"))
     );
 }
 

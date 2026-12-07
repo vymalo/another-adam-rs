@@ -747,8 +747,9 @@ impl ExtensionConfig {
     /// as data. Optional, no parameters (version 1 fixes the limits).
     pub fn questions() -> Self {
         let mut extension = Self::new(QUESTIONS_EXTENSION);
-        extension.description =
-            Some("Asks the person a set of questions, one step each, and reads the answers.".into());
+        extension.description = Some(
+            "Asks the person a set of questions, one step each, and reads the answers.".into(),
+        );
         extension
     }
 
@@ -925,10 +926,7 @@ mod tests {
             QUESTIONS_ANSWER_MEDIA_TYPE,
             "application/vnd.vymalo.questions-answer+json"
         );
-        assert_eq!(
-            ExtensionConfig::questions().uri,
-            QUESTIONS_EXTENSION
-        );
+        assert_eq!(ExtensionConfig::questions().uri, QUESTIONS_EXTENSION);
         assert_eq!(
             BUILD_EXTENSION,
             "https://agents.vymalo.com/a2a/extensions/build/v1"

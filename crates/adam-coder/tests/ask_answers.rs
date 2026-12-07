@@ -36,13 +36,22 @@ async fn the_answer_to_a_set_is_read_by_questions_through_the_coders_wrappers() 
         panic!("questions did not ask with a set");
     };
     assert_eq!(ui["askId"], "ask-call-1");
-    let AnswerCheck::Refuse(refusal) = tool.read_answer("call-1", &args, Some(&ui), &answer("1500"))
+    let AnswerCheck::Refuse(refusal) =
+        tool.read_answer("call-1", &args, Some(&ui), &answer("1500"))
     else {
         panic!("a budget above its most was accepted: a wrapper does not forward `read_answer`");
     };
     assert_eq!(refusal.rule, "above_max");
-    assert!(refusal.question.contains("above_max"), "{}", refusal.question);
-    assert_eq!(refusal.ui.as_ref(), Some(&ui), "the same set is asked again");
+    assert!(
+        refusal.question.contains("above_max"),
+        "{}",
+        refusal.question
+    );
+    assert_eq!(
+        refusal.ui.as_ref(),
+        Some(&ui),
+        "the same set is asked again"
+    );
     let AnswerCheck::Read(summary) = tool.read_answer("call-1", &args, Some(&ui), &answer("500"))
     else {
         panic!("a good answer is read");
@@ -91,7 +100,10 @@ async fn what_a_refusal_says_never_repeats_a_secret_the_redactor_hides() {
             panic!("a budget above its most was accepted");
         };
         clean("the question asked again", &refusal.question);
-        clean("the set asked again", &refusal.ui.as_ref().unwrap().to_string());
+        clean(
+            "the set asked again",
+            &refusal.ui.as_ref().unwrap().to_string(),
+        );
         ui = refusal.ui.unwrap();
     }
 }

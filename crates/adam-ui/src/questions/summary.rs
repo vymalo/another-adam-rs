@@ -69,7 +69,10 @@ pub(crate) fn answered(set: &QuestionSet, answers: &Answers) -> String {
         if let Some(note) = &entry.description {
             lines.push(format!("  note {}", quoted(note)));
         }
-        if question.spec.kind() == Kind::Multiple && entry.choices.as_deref().is_none_or(<[_]>::is_empty) && entry.other.is_none() {
+        if question.spec.kind() == Kind::Multiple
+            && entry.choices.as_deref().is_none_or(<[_]>::is_empty)
+            && entry.other.is_none()
+        {
             lines.push("  chose nothing".to_owned());
         }
     }

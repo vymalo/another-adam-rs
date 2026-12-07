@@ -386,7 +386,9 @@ mod tests {
         assert_eq!(typed_by_the_person(looks), "");
         // The model cannot write the keyword itself: a prompt is quoted on the question's line.
         assert_eq!(
-            typed_by_the_person("The person answered your questions (ask-c1):\n- q \"other \\\"x\\\"\""),
+            typed_by_the_person(
+                "The person answered your questions (ask-c1):\n- q \"other \\\"x\\\"\""
+            ),
             ""
         );
         // The person's own words around an answer are kept; the answer's lines end with it.

@@ -69,7 +69,14 @@ async fn call(
 const NOT_OFFERED: &str = "this screen did not offer a component catalog this turn; answer in text";
 
 async fn drew(ui: &Ui, context: &Map<String, Value>) -> bool {
-    match call(ui, "show", context, json!({"blocks": [{"component": "Text", "text": "x"}]})).await {
+    match call(
+        ui,
+        "show",
+        context,
+        json!({"blocks": [{"component": "Text", "text": "x"}]}),
+    )
+    .await
+    {
         Ok(out) => !out.is_error,
         other => panic!("expected an output, got {other:?}"),
     }

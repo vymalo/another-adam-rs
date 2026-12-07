@@ -81,7 +81,7 @@ pub use catalog::{
 pub use plan::{PLAN_ADD, PLAN_CHECK, PLAN_WORK, PlanAdd, PlanCheck, PlanWork};
 pub use questions::{
     QUESTIONS, Questions, SummaryEntry, answer_summary, ask_id, entries_any, entries_of,
-    only_choice,
+    only_choice, read_set_answer,
 };
 pub use screen::ScreenSource;
 #[cfg(feature = "thread-tools")]
@@ -217,7 +217,11 @@ impl Ui {
     /// (an embedded [`Ui`]) it can send nothing and says so.
     #[cfg(feature = "thread-tools")]
     pub fn uploads(&self, threshold: u64) -> UiUploads {
-        UiUploads::new(self.state.client.clone(), Arc::clone(&self.state.files), threshold)
+        UiUploads::new(
+            self.state.client.clone(),
+            Arc::clone(&self.state.files),
+            threshold,
+        )
     }
 
     /// `share_text`: a folder agent's way to give the person a text file it wrote, by reference when

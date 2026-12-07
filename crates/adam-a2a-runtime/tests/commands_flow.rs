@@ -11,9 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use a2a::{Message, Part, Role, Task, TaskState};
-use adam_a2a::{
-    A2UI_MEDIA_TYPE, BackendError, COMMANDS_EXTENSION, Caller, STEER_EXTENSION, TaskBackend,
-};
+use adam_a2a::{BackendError, COMMANDS_EXTENSION, Caller, STEER_EXTENSION, TaskBackend};
 use adam_a2a_runtime::{Commands, RuntimeTaskBackend, vymalo_inbound};
 use adam_core::{DynStore, MemoryStore, RunId};
 use adam_llm_agent::{LlmAgent, Tool, ToolCtx, ToolError, ToolOutput};

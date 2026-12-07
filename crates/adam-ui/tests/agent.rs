@@ -9,9 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use a2a::{Message, Part, PartContent, Role, Task, TaskState};
-use adam_a2a::{
-    Caller, THREAD_TOOLS_EXTENSION, TaskBackend, UI_CATALOG_EXTENSION,
-};
+use adam_a2a::{Caller, THREAD_TOOLS_EXTENSION, TaskBackend, UI_CATALOG_EXTENSION};
 use adam_a2a_runtime::{RuntimeTaskBackend, vymalo_inbound};
 use adam_core::{DynStore, MemoryStore};
 use adam_llm_agent::LlmAgent;
@@ -217,7 +215,10 @@ async fn the_agent_asks_three_questions_as_one_form_the_person_answers_and_it_go
     // The question is text and a set: the readable lines, and a data part of the set.
     let status = asked.status.message.as_ref().expect("a status message");
     let text = status.text().unwrap();
-    assert!(text.starts_with("Before I start\n1. Which database?"), "{text}");
+    assert!(
+        text.starts_with("Before I start\n1. Which database?"),
+        "{text}"
+    );
     assert_eq!(status.parts.len(), 2);
     let PartContent::Data(set) = &status.parts[1].content else {
         panic!("the second part is the set: {status:?}");

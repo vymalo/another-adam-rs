@@ -328,7 +328,12 @@ async fn a_catalog_whose_digest_is_not_what_was_announced_is_never_used() {
     tampered["components"]["Text"]["description"] = json!("Anything you like, including HTML.");
     let server = endpoint_with_catalog(&tampered, &c).await;
     let ui = ui();
-    let out = shown(&ui, "c1", ref_context(&c, Some((&server.url("t1"), "tok", future())))).await;
+    let out = shown(
+        &ui,
+        "c1",
+        ref_context(&c, Some((&server.url("t1"), "tok", future()))),
+    )
+    .await;
     assert!(out.is_error);
     assert!(ui.cache().is_empty());
     // The same for an inline catalog that does not hash to its claim: it is not used, and the
@@ -340,7 +345,11 @@ async fn a_catalog_whose_digest_is_not_what_was_announced_is_never_used() {
         json!({"url": server.url("t1"), "token": "tok", "expiresAt": future()}),
     );
     let out = shown(&ui, "c1", context).await;
-    assert!(!out.is_error, "read again from the endpoint: {}", out.content);
+    assert!(
+        !out.is_error,
+        "read again from the endpoint: {}",
+        out.content
+    );
     assert_eq!(server.catalog_requests().len(), 1);
 }
 
@@ -358,9 +367,17 @@ async fn a_catalog_that_was_read_again_must_be_one_the_renderer_offered() {
     };
     let server = endpoint_with_catalog(&other, &other_claimed).await;
     let ui = ui();
-    let out = shown(&ui, "c1", ref_context(&c, Some((&server.url("t1"), "tok", future())))).await;
+    let out = shown(
+        &ui,
+        "c1",
+        ref_context(&c, Some((&server.url("t1"), "tok", future()))),
+    )
+    .await;
     assert_eq!(server.catalog_requests().len(), 1, "it was asked");
-    assert!(out.is_error, "nothing is drawn with a catalog nobody offered");
+    assert!(
+        out.is_error,
+        "nothing is drawn with a catalog nobody offered"
+    );
     assert!(ui.cache().is_empty());
 }
 
@@ -369,7 +386,11 @@ async fn a_process_that_has_the_digest_needs_neither_the_message_nor_the_endpoin
     let c = claimed();
     let ui = ui();
     // One message carried it inline ...
-    assert!(!shown(&ui, "c1", inline_context(&document(), &c)).await.is_error);
+    assert!(
+        !shown(&ui, "c1", inline_context(&document(), &c))
+            .await
+            .is_error
+    );
     // ... a later one, handled by this process again, only names it, and there is no grant.
     assert!(!shown(&ui, "c2", ref_context(&c, None)).await.is_error);
 }

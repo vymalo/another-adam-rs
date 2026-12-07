@@ -14,7 +14,10 @@ fn tool() -> adam_llm_agent::DynTool {
 
 async fn call(args: Value) -> Result<ToolOutput, ToolError> {
     tool()
-        .call(&ToolCtx::detached("questions", "c1", Arc::new(NoopSink)), args)
+        .call(
+            &ToolCtx::detached("questions", "c1", Arc::new(NoopSink)),
+            args,
+        )
         .await
 }
 
@@ -38,13 +41,21 @@ fn args() -> Value {
 /// The set the tool parked with.
 async fn parked() -> (String, Value) {
     match call(args()).await {
-        Err(ToolError::NeedsInput { question, ui: Some(ui) }) => (question, ui),
+        Err(ToolError::NeedsInput {
+            question,
+            ui: Some(ui),
+        }) => (question, ui),
         other => panic!("expected a question with a set, got {other:?}"),
     }
 }
 
 fn read(set: &Value, answer: Value) -> AnswerCheck {
-    tool().read_answer("c1", &json!({}), Some(set), &json!({"text": "x", "questionsAnswer": answer}))
+    tool().read_answer(
+        "c1",
+        &json!({}),
+        Some(set),
+        &json!({"text": "x", "questionsAnswer": answer}),
+    )
 }
 
 #[test]
@@ -54,7 +65,10 @@ fn the_tool_is_named_questions_asks_the_user_and_says_how_to_ask() {
     assert_eq!(spec.name, "questions");
     assert!(tool.asks_user());
     assert!(spec.description.contains("ONE call"));
-    assert!(spec.description.contains("Never write the options in your reply text"));
+    assert!(
+        spec.description
+            .contains("Never write the options in your reply text")
+    );
     assert!(spec.description.contains("`description`"));
     assert!(spec.description.contains("recommended: true"));
     assert_eq!(spec.parameters["required"], json!(["questions"]));
@@ -67,7 +81,10 @@ async fn a_valid_set_parks_the_run_with_the_set_and_readable_lines() {
     assert_eq!(set["askId"], ask_id("c1"));
     assert_eq!(set["askId"], "ask-c1");
     assert_eq!(set["title"], "Before I book");
-    assert_eq!(set["questions"][1]["options"][0]["id"], "o1", "ids are made");
+    assert_eq!(
+        set["questions"][1]["options"][0]["id"], "o1",
+        "ids are made"
+    );
     assert!(set["questions"][1].get("explore").is_none());
     assert_eq!(
         text,
@@ -83,7 +100,8 @@ async fn a_valid_set_parks_the_run_with_the_set_and_readable_lines() {
 #[tokio::test]
 async fn an_explore_the_model_wrote_is_dropped() {
     let mut a = args();
-    a["questions"][0]["options"][0]["explore"] = json!({"mode": "spike", "agent": "x", "brief": "y"});
+    a["questions"][0]["options"][0]["explore"] =
+        json!({"mode": "spike", "agent": "x", "brief": "y"});
     let Err(ToolError::NeedsInput { ui: Some(set), .. }) = call(a).await else {
         panic!("a question was expected");
     };
@@ -115,7 +133,11 @@ async fn a_set_that_breaks_a_rule_is_refused_to_the_model_with_the_code() {
         json!({"questions": [{"kind": "text"}]}),
     ] {
         let out = call(bad.clone()).await.expect("a result");
-        assert!(out.is_error && out.content.contains("unparsable"), "{bad}: {}", out.content);
+        assert!(
+            out.is_error && out.content.contains("unparsable"),
+            "{bad}: {}",
+            out.content
+        );
     }
     let out = call(Value::Null).await.unwrap();
     assert!(out.is_error);
@@ -126,7 +148,11 @@ async fn an_attachment_of_a_file_the_agent_did_not_upload_is_refused() {
     let mut a = args();
     a["questions"][0]["options"][0]["attachments"] = json!([{"sha256": "a".repeat(64)}]);
     let out = call(a).await.unwrap();
-    assert!(out.is_error && out.content.contains("uploaded"), "{}", out.content);
+    assert!(
+        out.is_error && out.content.contains("uploaded"),
+        "{}",
+        out.content
+    );
 }
 
 #[tokio::test]
@@ -185,32 +211,76 @@ async fn an_answer_that_breaks_a_rule_is_asked_again_with_its_code() {
         json!({"askId": "ask-c1", "answers": answers})
     };
     for (what, answer, code) in [
-        ("above the most", json!({"askId": "ask-c1", "answers": [
+        (
+            "above the most",
+            json!({"askId": "ask-c1", "answers": [
             {"id": "venue", "choices": ["ilomba"]}, {"id": "day", "value": "2026-11-20"},
-            {"id": "budget", "value": "150001"}]}), "above_max"),
-        ("off the step", json!({"askId": "ask-c1", "answers": [
+            {"id": "budget", "value": "150001"}]}),
+            "above_max",
+        ),
+        (
+            "off the step",
+            json!({"askId": "ask-c1", "answers": [
             {"id": "venue", "choices": ["ilomba"]}, {"id": "day", "value": "2026-11-20"},
-            {"id": "budget", "value": "21000"}]}), "off_step"),
-        ("a day too early", json!({"askId": "ask-c1", "answers": [
+            {"id": "budget", "value": "21000"}]}),
+            "off_step",
+        ),
+        (
+            "a day too early",
+            json!({"askId": "ask-c1", "answers": [
             {"id": "venue", "choices": ["ilomba"]}, {"id": "day", "value": "2026-11-01"},
-            {"id": "budget", "value": "45000"}]}), "below_min"),
-        ("a required question missing", json!({"askId": "ask-c1", "answers": [
-            {"id": "day", "value": "2026-11-20"}, {"id": "budget", "value": "45000"}]}), "missing_required"),
-        ("another set", json!({"askId": "ask-zzz", "answers": []}), "not_pending"),
-        ("a choice not offered", ok(json!({"id": "acts", "choices": ["nope"]})), "not_offered"),
-        ("too many", ok(json!({"id": "acts", "choices": ["o1", "o2"], "other": "x"})), "too_many"),
-        ("a question twice", ok(json!({"id": "venue", "choices": ["ilomba"]})), "unknown_question"),
-        ("a required one skipped", json!({"askId": "ask-c1", "answers": [
+            {"id": "budget", "value": "45000"}]}),
+            "below_min",
+        ),
+        (
+            "a required question missing",
+            json!({"askId": "ask-c1", "answers": [
+            {"id": "day", "value": "2026-11-20"}, {"id": "budget", "value": "45000"}]}),
+            "missing_required",
+        ),
+        (
+            "another set",
+            json!({"askId": "ask-zzz", "answers": []}),
+            "not_pending",
+        ),
+        (
+            "a choice not offered",
+            ok(json!({"id": "acts", "choices": ["nope"]})),
+            "not_offered",
+        ),
+        (
+            "too many",
+            ok(json!({"id": "acts", "choices": ["o1", "o2"], "other": "x"})),
+            "too_many",
+        ),
+        (
+            "a question twice",
+            ok(json!({"id": "venue", "choices": ["ilomba"]})),
+            "unknown_question",
+        ),
+        (
+            "a required one skipped",
+            json!({"askId": "ask-c1", "answers": [
             {"id": "venue", "skipped": true}, {"id": "day", "value": "2026-11-20"},
-            {"id": "budget", "value": "45000"}]}), "cannot_skip"),
+            {"id": "budget", "value": "45000"}]}),
+            "cannot_skip",
+        ),
     ] {
         let AnswerCheck::Refuse(refusal) = read(&set, answer) else {
             panic!("{what}: expected a refusal");
         };
         assert_eq!(refusal.rule, code, "{what}");
-        assert!(refusal.question.contains(code), "{what}: {}", refusal.question);
+        assert!(
+            refusal.question.contains(code),
+            "{what}: {}",
+            refusal.question
+        );
         assert!(refusal.question.contains("1. Which venue?"), "{what}");
-        assert_eq!(refusal.ui.as_ref(), Some(&set), "{what}: the same set again");
+        assert_eq!(
+            refusal.ui.as_ref(),
+            Some(&set),
+            "{what}: the same set again"
+        );
     }
 }
 
@@ -220,17 +290,31 @@ async fn not_now_ends_the_call_and_words_are_read_as_they_are() {
     let AnswerCheck::Read(text) = read(&set, json!({"askId": "ask-c1", "skipped": true})) else {
         panic!("not now is read");
     };
-    assert!(text.starts_with("The person answered your questions (ask-c1):\nThey chose Not now"), "{text}");
+    assert!(
+        text.starts_with("The person answered your questions (ask-c1):\nThey chose Not now"),
+        "{text}"
+    );
     // Not now with answers beside it is no answer.
     assert!(matches!(
-        read(&set, json!({"askId": "ask-c1", "skipped": true, "answers": [{"id": "day", "skipped": true}]})),
+        read(
+            &set,
+            json!({"askId": "ask-c1", "skipped": true, "answers": [{"id": "day", "skipped": true}]})
+        ),
         AnswerCheck::Refuse(_)
     ));
     // Words typed in the composer answer the set as words.
-    let words = tool().read_answer("c1", &json!({}), Some(&set), &json!({"text": "the beach one"}));
+    let words = tool().read_answer(
+        "c1",
+        &json!({}),
+        Some(&set),
+        &json!({"text": "the beach one"}),
+    );
     assert_eq!(words, AnswerCheck::Accept);
     // A set that cannot be read back is no reason to refuse the person.
-    assert_eq!(read(&json!({"nonsense": 1}), json!({})), AnswerCheck::Accept);
+    assert_eq!(
+        read(&json!({"nonsense": 1}), json!({})),
+        AnswerCheck::Accept
+    );
 }
 
 #[tokio::test]
@@ -248,7 +332,9 @@ async fn a_file_answer_is_checked_against_the_files_of_the_message() {
         )
     };
     assert!(matches!(with("text/csv"), AnswerCheck::Read(_)));
-    let AnswerCheck::Refuse(wrong) = with("image/png") else { panic!() };
+    let AnswerCheck::Refuse(wrong) = with("image/png") else {
+        panic!()
+    };
     assert_eq!(wrong.rule, "wrong_type");
     let AnswerCheck::Refuse(none) = tool().read_answer(
         "c1", &json!({}), Some(&set),

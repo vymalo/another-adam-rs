@@ -455,9 +455,11 @@ pub(crate) async fn apply(
         .flatten();
     let reading = match by_metadata {
         Some(_) if answers_form => {
-            return Err("a message that answers questions cannot also name a command"
-                .to_owned()
-                .into());
+            return Err(
+                "a message that answers questions cannot also name a command"
+                    .to_owned()
+                    .into(),
+            );
         }
         Some((name, arguments)) => Reading::Command { name, arguments },
         None if answers_form => Reading::Plain,

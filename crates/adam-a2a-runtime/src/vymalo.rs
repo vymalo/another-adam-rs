@@ -7,8 +7,7 @@ use std::collections::HashMap;
 use a2a::{Message, Part, PartContent};
 use adam_a2a::{
     A2UI_MEDIA_TYPE, Caller, LOCALE_EXTENSION, Locale, MENTIONS_EXTENSION,
-    QUESTIONS_ANSWER_MEDIA_TYPE, THREAD_TOOLS_EXTENSION,
-    UI_CATALOG_EXTENSION,
+    QUESTIONS_ANSWER_MEDIA_TYPE, THREAD_TOOLS_EXTENSION, UI_CATALOG_EXTENSION,
 };
 use adam_runtime::Inbound;
 use serde_json::{Map, Number, Value, json};
@@ -263,7 +262,8 @@ pub(crate) fn typed_text(text: &str) -> String {
 /// [`QUESTIONS_ANSWER_MEDIA_TYPE`].
 pub(crate) fn carries_questions_answer(message: &Message) -> bool {
     message.parts.iter().any(|part| {
-        matches!(&part.content, PartContent::Data(_)) && claims_media(part, QUESTIONS_ANSWER_MEDIA_TYPE)
+        matches!(&part.content, PartContent::Data(_))
+            && claims_media(part, QUESTIONS_ANSWER_MEDIA_TYPE)
     })
 }
 
@@ -871,11 +871,18 @@ mod tests {
             "mimeType".into(),
             json!("Application/Vnd.Vymalo.Questions-Answer+JSON; charset=utf-8"),
         )]));
-        let read = vymalo_inbound(&Message::new(Role::User, vec![Part::text("x"), spelled])).unwrap();
+        let read =
+            vymalo_inbound(&Message::new(Role::User, vec![Part::text("x"), spelled])).unwrap();
         assert_eq!(read.payload[PAYLOAD_QUESTIONS_ANSWER], answer);
         // A data part of another type is a data line and no answer.
         let other = Message::new(Role::User, vec![Part::text("x"), Part::data(answer)]);
-        assert!(vymalo_inbound(&other).unwrap().payload.get(PAYLOAD_QUESTIONS_ANSWER).is_none());
+        assert!(
+            vymalo_inbound(&other)
+                .unwrap()
+                .payload
+                .get(PAYLOAD_QUESTIONS_ANSWER)
+                .is_none()
+        );
         assert!(!carries_questions_answer(&other));
     }
 
@@ -911,7 +918,10 @@ mod tests {
         let head = format!("{ANSWER_HEAD} (ask-call_1:x.y):");
         assert_eq!(answered_set(&head), Some(Some("ask-call_1:x.y")));
         assert_eq!(answered_set(&format!("{ANSWER_HEAD}:")), Some(None));
-        assert_eq!(answered_set(&format!("{head}  ")), Some(Some("ask-call_1:x.y")));
+        assert_eq!(
+            answered_set(&format!("{head}  ")),
+            Some(Some("ask-call_1:x.y"))
+        );
         for not in [
             "",
             "hello",

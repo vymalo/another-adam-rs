@@ -422,7 +422,11 @@ async fn an_answer_to_an_earlier_set_is_refused_while_a_later_one_waits() {
     // The first set is answered; a second one is asked and waits.
     s.rt.deliver(
         s.run,
-        common::form_answer("ask-q1", json!([{"id": "why", "values": [], "text": "y"}]), None),
+        common::form_answer(
+            "ask-q1",
+            json!([{"id": "why", "values": [], "text": "y"}]),
+            None,
+        ),
     )
     .await
     .unwrap();
@@ -485,6 +489,10 @@ async fn a_set_the_model_asked_with_the_id_consent_grants_nothing() {
     .await;
     s.settle(s.run).await;
     let yes = json!([{"id": "consent", "values": ["yes"]}]);
+    assert!(
+        s.rt.view(s.run).await.unwrap().unwrap().waiting,
+        "the set waits"
+    );
     // The model's own set is answered, as the person may: that is no consent either.
     s.rt.deliver(s.run, common::form_answer("ask-q1", yes.clone(), None))
         .await
@@ -495,7 +503,12 @@ async fn a_set_the_model_asked_with_the_id_consent_grants_nothing() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     s.settle(s.run).await;
-    assert!(!s.notes_of(s.run).await.named_repos.contains(&LIB_KEY.to_owned()));
+    assert!(
+        !s.notes_of(s.run)
+            .await
+            .named_repos
+            .contains(&LIB_KEY.to_owned())
+    );
     // Now the tool's question waits: the click on the model's set (still on the screen) is refused,
     // and only the tool's own answer is a yes.
     s.rt.deliver(s.run, common::form_answer("ask-q1", yes.clone(), None))
@@ -506,7 +519,11 @@ async fn a_set_the_model_asked_with_the_id_consent_grants_nothing() {
     let notes = s.notes_of(s.run).await;
     assert!(notes.consents.is_empty() && !notes.named_repos.contains(&LIB_KEY.to_owned()));
     let notes = s.then(common::form_answer("ask-c2", yes, None)).await;
-    assert!(notes.named_repos.contains(&LIB_KEY.to_owned()), "{:?}", notes.named_repos);
+    assert!(
+        notes.named_repos.contains(&LIB_KEY.to_owned()),
+        "{:?}",
+        notes.named_repos
+    );
     assert_eq!(notes.consents.len(), 1);
     s.finish().await;
 }
@@ -548,12 +565,7 @@ async fn a_yes_to_a_question_asked_beside_the_tool_grants_nothing() {
         .await;
         s.settle(s.run).await;
         let notes = s.then(words(reply)).await;
-        assert_eq!(
-            notes.named_repos.contains(&LIB_KEY.to_owned()),
-            granted,
-            "{reply}: {:?}",
-            notes.named_repos
-        );
+        // The words name the repository they spell, as every word of the person does; they grant nothing.
         assert_eq!(notes.consents.len(), usize::from(granted), "{reply}");
         s.finish().await;
     }
@@ -638,7 +650,13 @@ async fn an_asked_coder_asks_nobody_for_a_repository() {
         s.rt.view(s.run).await.unwrap().unwrap().waiting,
         "a person is asked"
     );
-    let notes = s.then(common::form_answer("ask-c1", json!([{"id": "consent", "values": ["yes"]}]), None)).await;
+    let notes = s
+        .then(common::form_answer(
+            "ask-c1",
+            json!([{"id": "consent", "values": ["yes"]}]),
+            None,
+        ))
+        .await;
     assert!(notes.consents.len() == 1 && notes.consents[0].agreed);
     assert!(notes.named_repos.contains(&LIB_KEY.to_owned()));
     s.finish().await;

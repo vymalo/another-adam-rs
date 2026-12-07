@@ -27,9 +27,7 @@ use adam_llm_agent::{
     parse_args,
 };
 use adam_model::ToolSpec;
-use adam_questions::{
-    Answers, FileLookup, QuestionSet, limits, validate_answers_with,
-};
+use adam_questions::{Answers, FileLookup, QuestionSet, limits, validate_answers_with};
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -243,7 +241,9 @@ pub(crate) fn readable(set: &QuestionSet) -> String {
                 out.push_str(&format!(": {}, or your own answer", list.join(", ")));
             }
             Spec::Date { .. } => out.push_str(" (a day, YYYY-MM-DD)"),
-            Spec::Number { unit: Some(unit), .. } => out.push_str(&format!(" (a number, in {unit})")),
+            Spec::Number {
+                unit: Some(unit), ..
+            } => out.push_str(&format!(" (a number, in {unit})")),
             Spec::Number { .. } => out.push_str(" (a number)"),
             Spec::File { .. } => out.push_str(" (attach files)"),
             Spec::Text { .. } => {}
@@ -318,6 +318,18 @@ fn check_answer(ui: Option<&Value>, payload: &Value) -> Checked {
     Checked::Summary(summary::answered(&set, &answers))
 }
 
+/// [`Tool::read_answer`] for a tool whose question is a set of its own writing (the coder's consent
+/// tools): the same check as `questions` makes, so an answer to another set is asked again and a
+/// broken one is refused with its code.
+#[must_use]
+pub fn read_set_answer(ui: Option<&Value>, payload: &Value) -> AnswerCheck {
+    match check_answer(ui, payload) {
+        Checked::Words => AnswerCheck::Accept,
+        Checked::Summary(text) => AnswerCheck::Read(text),
+        Checked::Refused(refusal) => AnswerCheck::Refuse(refusal),
+    }
+}
+
 /// What the answer in the inbound `payload` says to the pending set `ui`, as the summary the model
 /// reads: `Some` for a good answer and for Not now, `None` for words, an answer that breaks a rule,
 /// or a set that cannot be read. For a reader that must judge an answer before the run does (the
@@ -363,11 +375,7 @@ impl Tool for Questions {
         ui: Option<&Value>,
         payload: &Value,
     ) -> AnswerCheck {
-        match check_answer(ui, payload) {
-            Checked::Words => AnswerCheck::Accept,
-            Checked::Summary(text) => AnswerCheck::Read(text),
-            Checked::Refused(refusal) => AnswerCheck::Refuse(refusal),
-        }
+        read_set_answer(ui, payload)
     }
 
     async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
@@ -400,4 +408,3 @@ impl Tool for Questions {
         Err(ToolError::needs_input_with_ui(text, ui))
     }
 }
-
