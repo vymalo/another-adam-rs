@@ -348,7 +348,8 @@ impl ChildSessions {
 /// `maxRounds` ([ADR 0054], decision 4), so its entry lists only those. `tools` and `denyTools` are
 /// listed only when every name the helper can be offered is known: a partial set would offer less
 /// than the helper takes, and a set longer than a request may name ([`MAX_SESSION_TOOL_ENTRIES`])
-/// would refuse a client that sends all of it.
+/// would refuse a client that sends all of it. `sessionSend` is not listed at all: a boolean is
+/// neither of the two forms a member may take ([`CONFIG_BOOLS`]).
 ///
 /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 fn config_of(helper: &ChildSessionAgent) -> Option<Value> {
@@ -680,7 +681,7 @@ fn refused_to_the_person(view: &SessionView) -> Option<BackendError> {
 
 /// The options of `start.config`, as the wire spells them, and as the model's tool and the
 /// refusals of [`SessionBounds::admit`] spell them.
-const CONFIG_OPTIONS: [(&str, &str); 12] = [
+const CONFIG_OPTIONS: [(&str, &str); 13] = [
     ("maxTurns", "max_turns"),
     ("maxToolCalls", "max_tool_calls"),
     ("maxOutputTokens", "max_output_tokens"),
@@ -693,7 +694,17 @@ const CONFIG_OPTIONS: [(&str, &str); 12] = [
     ("denyTools", "deny_tools"),
     ("reasoningEffort", "reasoning_effort"),
     ("temperature", "temperature"),
+    ("sessionSend", "session_send"),
 ];
+
+/// The members of `start.config` that are a **boolean** rather than a number: `sessionSend`
+/// (session messaging, card C11), the person's switch on one session's `session_send` tool.
+///
+/// A boolean is neither of the two forms a card's `agents[].config` may hold (a range of whole
+/// numbers, a set of names), so a helper's card entry does not list it
+/// ([`config_of`]): a client that knows the option sends `true` or `false`, and one that does not
+/// leaves it out, which is `true`.
+const CONFIG_BOOLS: [&str; 1] = ["sessionSend"];
 
 /// The members of `start.config` that are lists of tool names rather than numbers.
 const CONFIG_LISTS: [&str; 2] = ["tools", "denyTools"];
@@ -709,7 +720,7 @@ const CONFIG_FRACTIONS: [&str; 1] = ["temperature"];
 
 /// The options a remote helper refuses: every one but `timeLimit` and `maxRounds` (ADR 0054
 /// decision 4), the rule `subagent_start` applies to a remote subagent.
-const REMOTE_REFUSED: [&str; 10] = [
+const REMOTE_REFUSED: [&str; 11] = [
     "maxTurns",
     "maxToolCalls",
     "maxOutputTokens",
@@ -720,6 +731,7 @@ const REMOTE_REFUSED: [&str; 10] = [
     "temperature",
     "tools",
     "denyTools",
+    "sessionSend",
 ];
 
 /// `start.config`, read and admitted ([ADR 0054], decisions 1 and 2): **an unknown member is
@@ -783,6 +795,18 @@ fn parse_config(
             if !finite {
                 return Err(format!(
                     "`start.config.{key}` is a number with a fraction, like 0.7"
+                ));
+            }
+            wire.insert(key.clone(), value.clone());
+            continue;
+        }
+        if CONFIG_BOOLS.contains(&key.as_str()) {
+            if value.is_null() {
+                continue;
+            }
+            if !value.is_boolean() {
+                return Err(format!(
+                    "`start.config.{key}` is a boolean: `true` or `false`"
                 ));
             }
             wire.insert(key.clone(), value.clone());
@@ -2847,6 +2871,29 @@ mod tests {
             let why = start_with(json!({"temperature": value})).unwrap_err();
             assert!(why.contains("start.config.temperature"), "{why}");
             assert!(why.contains("fraction"), "{why}");
+        }
+    }
+
+    /// `sessionSend` is a **boolean** on the wire (session messaging, card C11): the person's
+    /// switch on the session's `session_send` tool, refused on a remote helper like the other
+    /// options a remote does not take.
+    #[test]
+    fn a_session_send_switch_is_a_boolean() {
+        let Ok(Asked::Start(start)) = start_with(json!({"sessionSend": false})) else {
+            panic!("a boolean is admitted by its shape");
+        };
+        let config = start.config.expect("the config is read");
+        assert_eq!(config.session_send, Some(false));
+        assert_eq!(config_value(&config), Some(json!({"sessionSend": false})));
+        let Ok(Asked::Start(start)) = start_with(json!({"sessionSend": true})) else {
+            panic!("a boolean is admitted by its shape");
+        };
+        assert_eq!(start.config.and_then(|c| c.session_send), Some(true));
+        // A number, a string and a list are not.
+        for value in [json!(0), json!(1), json!("false"), json!([])] {
+            let why = start_with(json!({"sessionSend": value})).unwrap_err();
+            assert!(why.contains("start.config.sessionSend"), "{why}");
+            assert!(why.contains("boolean"), "{why}");
         }
     }
 

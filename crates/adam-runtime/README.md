@@ -6,8 +6,9 @@ leases, retries and workers.
 ## Where it sits
 
 The core of the framework. It depends on [`adam-core`](../adam-core/README.md)
-only: the store (`DynStore`), the event sink and the clock are swappable
-behind traits. Agents implement `Agent` and become durable; the runtime
+for the store (`DynStore`), on `adam-model` for the token counts of a call and
+on [`adam-session-link`](../adam-session-link/README.md) for the session-message
+hook: the store, the event sink and the clock are swappable behind traits. Agents implement `Agent` and become durable; the runtime
 commits every transition with a compare-and-swap on the run's version, so a
 worker that dies loses nothing. Consumers:
 [`adam-llm-agent`](../adam-llm-agent/README.md) (an `Agent` for model/tool
@@ -22,6 +23,9 @@ over A2A).
 `Eq`**: its `temperature` is an `f32`, and a float has no total equality. `SessionHeader` and
 `SessionEditRequest`, which carry a config, are `PartialEq` too. `admit` checks a temperature's
 *shape* only; the range is a fact of the alias's profile and is refused at the next model call.
+`sessionSend` is the person's boolean switch on a session's `session_send` tool (session messaging,
+card C11): `false` refuses, absent and `true` allow it. `admit` does not range a boolean, and
+`SessionPatch` does not carry it, so an edit cannot change it — it is set when the session starts.
 
 [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 
@@ -49,6 +53,30 @@ Tests: `a_done_that_asked_to_reopen_goes_on_when_a_message_arrived`,
 `a_done_that_asked_to_reopen_finishes_when_nothing_arrived`, `a_done_that_did_not_ask_finishes_past_a_message`,
 `a_childs_notice_that_lands_while_a_run_finishes_does_not_reopen_it` and
 `a_message_beside_a_childs_notice_still_reopens_the_run`, on every store of the suite.
+
+## Session messaging (card C11)
+
+One session of a person can send a message to another of their sessions through
+[`adam_session_link`](../adam-session-link/README.md). This crate is the receiving end:
+
+* `SESSION_MESSAGE_KIND` (`session.message`) is the inbox kind, and `session_message_inbound` builds
+  the item: the message's own id, and its words under `text` behind one line that names the sending
+  session, so the loop reads it as a user message and the model knows whose words they are.
+* `SESSION_DELIVERY_FAILED_KIND` (`session.delivery_failed`) is the notice a sender's own inbox gets
+  when a send failed after the call that asked for it was gone; `delivery_failed_inbound` builds it
+  from `adam_session_link::DeliveryFailed`.
+* `SessionInbox::new(runtime, link)` delivers one session's messages: `serve(me, target)` takes the
+  link's stream for `me`, delivers each message into the run `target` answers (the run that serves
+  the session **now**), and acks the sender after the commit. A session with no run is refused as
+  `not_delivered`: **a session message never starts a run**, because that would touch ADR-0033's
+  closed `src` set and the person envelope. `notify_failed(run, notice)` is the failure notice.
+* `Runtime::deliver_once` is the delivery it uses: the runtime does not deduplicate `Inbound` in
+  general, and this one drops an item whose id the run's inbox already holds. Once the run has read
+  the message, the agent's own read ids (`adam-llm-agent`) drop a repeat, and the link's id table
+  drops it before the runtime is reached.
+
+Tests: `tests/session_messages.rs` (a delivery, a repeat, a refused session, the notice, a notice
+for a run that is gone) and `a_session_send_switch_round_trips_as_camel_case` in `src/session.rs`.
 
 ## Starting without stepping
 

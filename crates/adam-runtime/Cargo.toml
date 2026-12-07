@@ -16,6 +16,9 @@ adam-otel.workspace = true
 # The token counts of a model call (`Usage`), carried by `RunEvent::Usage` and `UsageTotals`: data
 # types only, no client.
 adam-model.workspace = true
+# The inbox hook of session messaging (card C11): the kinds, the inbound item and the delivery
+# into a run that already exists. The port crate holds no key and no runtime.
+adam-session-link.workspace = true
 # Observers of the events that follow a commit (ADR 0050, H4).
 adam-plugin.workspace = true
 async-trait.workspace = true

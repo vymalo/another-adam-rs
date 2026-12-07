@@ -33,6 +33,7 @@ pub use in_process::InProcessLink;
 pub use router::{DEFAULT_SEND_DEADLINE, Router};
 
 use std::fmt;
+use std::sync::Arc;
 
 use adam_core::Timestamp;
 use async_trait::async_trait;
@@ -607,6 +608,9 @@ pub trait SessionLink: Send + Sync + 'static {
     /// The messages for `me`, each with the token to call once it is committed.
     fn subscribe(&self, me: SessionId) -> BoxStream<'static, Incoming>;
 }
+
+/// A link a host shares with what sends on it (a tool, a pump): the port behind one pointer.
+pub type DynSessionLink = Arc<dyn SessionLink>;
 
 /// Which adapter a link is: closed on purpose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

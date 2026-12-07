@@ -162,6 +162,7 @@ mod request;
 mod schedule;
 #[cfg(feature = "schema")]
 mod schema;
+mod session_send;
 mod session_tools;
 mod sessions;
 mod si_memory;
@@ -255,6 +256,10 @@ pub use redact::{REDACTED_MARKER, is_ordinary_word, is_value_position};
 pub use request::{RecordedRequest, RequestContent};
 #[cfg(feature = "schema")]
 pub use schema::{ToolSpecExt, spec_for};
+pub use session_send::{
+    MAX_SESSION_MESSAGE_BYTES, SESSION_MESSAGE_TTL, SESSION_SEND, SESSION_SEND_TIME_LIMIT,
+    SessionSend,
+};
 pub use sessions::{
     MAX_DESCRIPTION_CHARS, MAX_OPEN_SESSIONS, MAX_SESSION_ROUNDS, MAX_TEXT_CHARS,
     MAX_WORKING_ROUNDS, SESSION_TOOL_TIME_LIMIT, SESSION_TOOLS, SUBAGENT_CLOSE, SUBAGENT_EDIT,

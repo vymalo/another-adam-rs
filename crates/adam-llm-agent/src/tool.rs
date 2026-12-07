@@ -1177,6 +1177,9 @@ pub struct ToolCtx {
     /// The skills the run's session lists ([`skills`](Self::skills)), when it narrowed the
     /// catalog: a skills tool refuses one outside it (ADR 0054, slice 7).
     skills: Option<Arc<[String]>>,
+    /// The header of the session this run is a round of ([`session`](Self::session)), when it is
+    /// one: what a tool reads the session's own switches from (`session_send`, card C11).
+    session: Option<Arc<adam_runtime::SessionHeader>>,
     /// What scrubs secrets out of a text ([`scrub`](Self::scrub)); `None` scrubs nothing.
     scrub: Option<Scrubber>,
     /// What the call needs to admit images ([`keep_image`](crate::keep_image)); `None` for a
@@ -1242,6 +1245,7 @@ impl ToolCtx {
             removed_tools: Arc::default(),
             task: None,
             skills: None,
+            session: None,
             scrub: None,
             kept_left: Arc::default(),
             kept: Arc::default(),
@@ -1493,6 +1497,21 @@ impl ToolCtx {
     /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn skills(&self) -> Option<&[String]> {
         self.skills.as_deref()
+    }
+
+    /// The header of the session this run is a round of, or `None` for a run that is nobody's
+    /// round. The agent loop sets it for every call of a round; a test may set it on a detached
+    /// context with [`with_session`](Self::with_session).
+    pub fn session(&self) -> Option<&adam_runtime::SessionHeader> {
+        self.session.as_deref()
+    }
+
+    /// Say which session this run is a round of: [`session`](Self::session). The agent loop does it
+    /// for every call of a round.
+    #[must_use]
+    pub fn with_session(mut self, session: Option<Arc<adam_runtime::SessionHeader>>) -> Self {
+        self.session = session;
+        self
     }
 
     /// Say how many bytes the run may still keep in its own state and what it keeps there:
