@@ -270,7 +270,8 @@ impl std::fmt::Display for SessionMode {
 /// On the wire the header carries `mode` and, for one release, the `keep_open` a reader of before
 /// needs ([`SessionMode::keeps_open`]); a header that has only `keep_open`, written before `mode`
 /// existed, reads as [`SessionMode::of_keep_open`] says.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+// No `Eq`: the header carries a `SessionConfig`, whose `temperature` is an `f32`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "HeaderWire", into = "HeaderWire")]
 pub struct SessionHeader {
     /// The session: round 1's run id.
@@ -421,7 +422,8 @@ pub struct SessionEdit {
 /// bytes and decides the same.
 ///
 /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+// No `Eq`: the edit carries a `SessionConfig`, whose `temperature` is an `f32`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SessionEditRequest {
     /// The config the session runs with from then on.
@@ -1128,7 +1130,10 @@ pub const MAX_REPORT_SCHEMA_BYTES: usize = 16 * 1024;
 /// wire in `start.config` and how it is journaled in a [`SessionHeader`].
 ///
 /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+// `Eq` is gone on purpose: `temperature` is an `f32`, and a float has no total equality. Every
+// comparison this type needs is `PartialEq` (`assert_eq!` in the tests, a value read back from the
+// journal), so nothing was lost; a container that needs `Eq` must not hold a `SessionConfig`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct SessionConfig {
@@ -1216,6 +1221,13 @@ pub struct SessionConfig {
     /// model call, where the alias and its profile are known (ADR 0054 slice 12a).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
+    /// The sampling temperature this session's model calls ask for (ADR 0054 slice 12b): a value
+    /// within the range its alias declares (`ModelProfile.temperature`). `admit` does not range it
+    /// — the alias's range is a fact of the deployment — so a value outside the range, or any value
+    /// when the alias declares none, is refused at the next model call, naming the range. `None`:
+    /// the model's own, and the request sends nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f32>,
 }
 
 /// The most characters a session's `instructions` may hold ([ADR 0054], decision 4).
@@ -1239,6 +1251,7 @@ impl SessionConfig {
             && self.skills.is_none()
             && self.model.is_none()
             && self.reasoning_effort.is_none()
+            && self.temperature.is_none()
     }
 
     /// What a round's context carries of this config under `vymalo.session.tools`
@@ -2101,6 +2114,9 @@ impl SessionBounds {
             // round keeps the one the session was started with.
             model: config.model.clone(),
             reasoning_effort: config.reasoning_effort.clone(),
+            // A range is the alias's fact, not a bound `admit` knows: the model call refuses a
+            // value outside it, so a later round keeps what the session was started with.
+            temperature: config.temperature,
         }
     }
 }
@@ -3845,6 +3861,38 @@ mod tests {
             None
         );
         assert!(SessionConfig::default().is_empty());
+    }
+
+    /// ADR 0054 slice 12b: the temperature is the wire's camelCase, in `is_empty`, kept by
+    /// `clamp`, and **not** ranged by `admit` — the alias's range is a fact of the deployment and
+    /// is refused at the model call, so even a value no alias could take is admitted here.
+    #[test]
+    fn a_temperature_round_trips_and_admit_does_not_range_it() {
+        let config = SessionConfig::from_value(json!({"temperature": 0.7})).expect("a config");
+        assert_eq!(config.temperature, Some(0.7));
+        assert!(!config.is_empty(), "the field is part of is_empty");
+        // f32 through f64 keeps the value.
+        let back: SessionConfig =
+            serde_json::from_value(serde_json::to_value(&config).expect("serialises"))
+                .expect("reads back");
+        assert_eq!(back.temperature, Some(0.7));
+        assert!(SessionConfig::default().is_empty());
+
+        let admitted = bounds().admit(config.clone()).expect("admitted");
+        assert_eq!(admitted.temperature, Some(0.7));
+        assert_eq!(bounds().clamp(&config).temperature, Some(0.7));
+        // The shape is not the range: 9.0 is admitted here and refused at the model call.
+        let outside = SessionConfig {
+            temperature: Some(9.0),
+            ..SessionConfig::default()
+        };
+        assert_eq!(
+            bounds()
+                .admit(outside)
+                .expect("admit does not range it")
+                .temperature,
+            Some(9.0)
+        );
     }
 
     #[test]

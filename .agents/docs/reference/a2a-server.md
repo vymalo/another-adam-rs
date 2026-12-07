@@ -27,9 +27,9 @@ afterwards, byte-identical to the first write (vymalo/another-adam-rs#441, squas
 ## `start.config` of `child-sessions/v1` (ADR 0054)
 
 For people: [the `start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the
-page above. `parse_config` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads the eleven members (eight numbers,
-`reasoningEffort` as one of the seven level words, and `tools` and `denyTools` as lists of non-blank strings) and calls the
-one `SessionBounds::admit` the model's tool calls;
+page above. `parse_config` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads the twelve members (eight numbers,
+`reasoningEffort` as one of the seven level words, `temperature` as a number with a fraction, and `tools` and `denyTools` as
+lists of non-blank strings) and calls the one `SessionBounds::admit` the model's tool calls;
 `put_header` writes `vymalo.session.tools` into every round a person starts, **over** the message's own context, and the loop
 reads the lists from the round's session header first (`crates/adam-llm-agent/src/session_tools.rs`).
 
@@ -70,6 +70,27 @@ For people: the same [`start.config` paragraph](https://github.com/vymalo/anothe
   `an_alias_that_declares_no_levels_refuses_any_reasoning_effort`; `adam-runtime` `session.rs`
   `a_reasoning_effort_outside_the_levels_is_refused_by_name`, `a_reasoning_effort_round_trips_as_camel_case`;
   `adam-a2a-runtime` `child_sessions.rs` `a_reasoning_effort_is_a_word_admitted_by_its_shape` and the remote-helper case.
+
+## A session's `temperature` (ADR 0054 slice 12b)
+
+For people: the same [`start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1).
+
+* `SessionConfig::temperature` (`temperature` on the wire and in the header) is a **number with a
+  fraction**; `parse_config` checks only that shape, and `SessionBounds::admit` does **not** range it
+  — the range is a fact of the deployment's profiles. The round sets `ModelRequest.temperature`
+  from it, and `LlmAgent::model_turn` (`crates/adam-llm-agent/src/agent.rs`) refuses a value outside
+  the alias's `ModelProfile.temperature` (`min..=max`, 0.0 to `MAX_MODEL_TEMPERATURE`) — or any value
+  when the alias declares none — naming the range. Unset sends nothing (no default). A remote helper
+  refuses the option with the others (`REMOTE_REFUSED`).
+* `SessionConfig` is **`PartialEq`, not `Eq`** because of the `f32`; `SessionHeader` and
+  `SessionEditRequest` follow. `SessionPatch` does not carry it, so an edit cannot change it and
+  `apply` keeps the base's value.
+* **Tests:** `adam-llm-agent/tests/session_limits.rs` `a_sessions_temperature_inside_the_alias_range_is_sent_on_every_call`,
+  `an_unset_temperature_sends_nothing`, `a_temperature_outside_the_alias_range_is_refused_with_the_range`,
+  `an_alias_that_declares_no_temperature_range_refuses_any`; `adam-runtime` `session.rs`
+  `a_temperature_round_trips_and_admit_does_not_range_it`; `adam-a2a-runtime` `child_sessions.rs`
+  `a_temperature_is_a_number_with_a_fraction` and the remote-helper case; `adam-model` `profiles.rs`
+  `a_temperature_range_is_zero_to_two_with_min_at_most_max`.
 
 ## A session's `skills` (ADR 0054 decision 4, slice 7, `skills` half)
 

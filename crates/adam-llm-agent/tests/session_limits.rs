@@ -150,6 +150,25 @@ impl Rig {
         )
     }
 
+    /// A rig whose model declares the inclusive temperature range `min..=max` for the agent's
+    /// alias (`test-model`), so a session's temperature is sent, or refused against it.
+    fn with_temperature(min: f32, max: f32) -> Self {
+        let profiles = ModelProfiles::parse_json(
+            &json!({
+                "profiles": {"test-model": {
+                    "temperature": {"min": min, "max": max}
+                }}
+            })
+            .to_string(),
+        )
+        .expect("profiles");
+        Self::with_model(
+            MockModel::new().with_profiles(profiles),
+            Limits::default(),
+            10,
+        )
+    }
+
     fn with_model(model: MockModel, limits: Limits, max_parallel: usize) -> Self {
         let mock = Arc::new(model);
         let probe = Arc::new(Probe {
@@ -393,6 +412,59 @@ async fn an_alias_that_declares_no_levels_refuses_any_reasoning_effort() {
     assert!(requests.is_empty(), "no call was made: {requests:#?}");
     let why = view.error.unwrap_or_default();
     assert!(why.contains("declares no reasoning level"), "{why}");
+}
+
+// ---------------------------------------------------------------------------
+// temperature: the request and the alias's range (ADR 0054 slice 12b)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_sessions_temperature_inside_the_alias_range_is_sent_on_every_call() {
+    let rig = Rig::with_temperature(0.0, 1.5);
+    rig.mock.push_tool_calls(vec![probe_call("c1")]);
+    rig.mock.push_text("done");
+    let (requests, state) = rig.round(Some(json!({"temperature": 0.7}))).await;
+    assert_eq!(requests.len(), 2, "{requests:#?}");
+    assert!(
+        requests.iter().all(|r| r.temperature == Some(0.7)),
+        "every call of the round asks for the session's temperature: {requests:#?}"
+    );
+    // The journal kept it: a later round of the session reads the same value.
+    assert_eq!(state.config().and_then(|c| c.temperature), Some(0.7));
+}
+
+#[tokio::test]
+async fn an_unset_temperature_sends_nothing() {
+    let rig = Rig::with_temperature(0.0, 1.5);
+    rig.mock.push_text("done");
+    let (requests, _) = rig.round(None).await;
+    assert!(
+        requests.iter().all(|r| r.temperature.is_none()),
+        "unset sends nothing, not a default: {requests:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_temperature_outside_the_alias_range_is_refused_with_the_range() {
+    let rig = Rig::with_temperature(0.0, 1.0);
+    let (requests, _, view) = rig
+        .round_until(Some(json!({"temperature": 1.5})), RunStatus::Failed)
+        .await;
+    assert!(requests.is_empty(), "no call was made: {requests:#?}");
+    let why = view.error.unwrap_or_default();
+    assert!(why.contains("1.5"), "{why}");
+    assert!(why.contains("0 to 1 inclusive"), "{why}");
+}
+
+#[tokio::test]
+async fn an_alias_that_declares_no_temperature_range_refuses_any() {
+    let rig = Rig::new(Limits::default(), 10);
+    let (requests, _, view) = rig
+        .round_until(Some(json!({"temperature": 0.5})), RunStatus::Failed)
+        .await;
+    assert!(requests.is_empty(), "no call was made: {requests:#?}");
+    let why = view.error.unwrap_or_default();
+    assert!(why.contains("declares no temperature range"), "{why}");
 }
 
 // ---------------------------------------------------------------------------

@@ -114,9 +114,9 @@ pub use mock::{MockModel, RecordedCall};
 pub use mock_jobs::MockJobs;
 pub use peak::{OffPeakClient, PeakHours, PeakHoursError};
 pub use profiles::{
-    DEFAULT_MAX_OUTPUT_TOKENS, MAX_CONTEXT_WINDOW, ModelProfile, ModelProfiles, NotAWire,
-    NotAnEffort, Preset, RESERVED_EXTRA_BODY_KEYS, ReasoningEffort, ReasoningWire,
-    resolve_context_window,
+    DEFAULT_MAX_OUTPUT_TOKENS, MAX_CONTEXT_WINDOW, MAX_MODEL_TEMPERATURE, ModelProfile,
+    ModelProfiles, NotAWire, NotAnEffort, Preset, RESERVED_EXTRA_BODY_KEYS, ReasoningEffort,
+    ReasoningWire, TemperatureRange, resolve_context_window,
 };
 pub use prompt::{
     MAX_PROMPT_BINDING_BYTES, MAX_PROMPT_SIGNATURE_BYTES, MAX_PROMPT_SOURCE_BYTES,
