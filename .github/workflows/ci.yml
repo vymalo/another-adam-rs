@@ -264,6 +264,22 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - run: cargo check -p adam-engine --locked --target ${{ matrix.target }}
+      # The question set and its checks run on the phone: serde only, no tokio, no I/O.
+      - run: cargo check -p adam-questions --locked --target ${{ matrix.target }}
+
+  # The same crate in a browser build (a web client draws and checks a set with it).
+  wasm-questions:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p adam-questions --locked --target wasm32-unknown-unknown
 
   # A host that installs its own TLS provider builds adam-model-openai, adam-model-responses, adam-model-anthropic and adam-model-oauth without their
   # defaults and must not link aws-lc-rs. The self-test plants it back and expects the check to fail.
@@ -318,7 +334,7 @@ jobs:
     name: lint
     # `changes` is in the list so a failure in the decider cannot pass as "everything was skipped":
     # if it fails, this job fails with it.
-    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, sqlite-rusqlite-minimum, phone-targets, tls-provider]
+    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, sqlite-rusqlite-minimum, phone-targets, wasm-questions, tls-provider]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -338,6 +354,7 @@ jobs:
             "sqlite-probe=${{ needs['sqlite-probe'].result }}" \
             "sqlite-rusqlite-minimum=${{ needs['sqlite-rusqlite-minimum'].result }}" \
             "phone-targets=${{ needs['phone-targets'].result }}" \
+            "wasm-questions=${{ needs['wasm-questions'].result }}" \
             "tls-provider=${{ needs['tls-provider'].result }}"
           do
             name=${pair%%=*}
