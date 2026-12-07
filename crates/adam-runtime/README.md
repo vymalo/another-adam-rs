@@ -14,6 +14,17 @@ worker that dies loses nothing. Consumers:
 loops) and [`adam-a2a-runtime`](../adam-a2a-runtime/README.md) (serves runs
 over A2A).
 
+## A session's configuration
+
+`SessionConfig` ([ADR 0054]) is the set of options a round of a session narrows the folder with. It is
+`#[non_exhaustive]`, serialises camelCase (the wire's `start.config` and the journal's header), and
+`SessionBounds::admit` checks each option against the bounds. **`SessionConfig` is `PartialEq`, not
+`Eq`**: its `temperature` is an `f32`, and a float has no total equality. `SessionHeader` and
+`SessionEditRequest`, which carry a config, are `PartialEq` too. `admit` checks a temperature's
+*shape* only; the range is a fact of the alias's profile and is refused at the next model call.
+
+[ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+
 ## A message that arrives while a run finishes
 
 A message delivered while a transition runs is not in the `Ctx` inbox of that transition: the next transition

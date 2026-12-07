@@ -268,6 +268,30 @@ pub const RESERVED_EXTRA_BODY_KEYS: [&str; 8] = [
 /// One model's profile: the reasoning levels it takes and how they are sent ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md)),
 /// its output cap, the members merged into its requests only, and the preset it starts from
 /// ([ADR 0064](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md)).
+/// The highest sampling temperature a profile may declare (ADR 0054 slice 12b): 0.0 to 2.0, the
+/// range the gateways accept.
+pub const MAX_MODEL_TEMPERATURE: f32 = 2.0;
+
+/// The inclusive range of sampling temperatures a model accepts (ADR 0054 slice 12b).
+///
+/// Absent from a profile: the alias declares no range, and a session cannot set one. `min` and
+/// `max` are inclusive, both within 0.0 to [`MAX_MODEL_TEMPERATURE`], and `min <= max`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemperatureRange {
+    /// The lowest temperature the model accepts.
+    pub min: f32,
+    /// The highest temperature the model accepts.
+    pub max: f32,
+}
+
+impl TemperatureRange {
+    /// Whether `value` is inside the range, both ends included.
+    pub fn contains(&self, value: f32) -> bool {
+        value.is_finite() && (self.min..=self.max).contains(&value)
+    }
+}
+
 /// Every member is optional; a profile may set only a cap or only an extra body. Unknown members are
 /// ignored.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -281,6 +305,9 @@ pub struct ModelProfile {
     pub reasoning_budgets: Option<BTreeMap<ReasoningEffort, u32>>,
     /// The model's own level, one of [`reasoning_efforts`](Self::reasoning_efforts).
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// The inclusive range of sampling temperatures this model accepts (ADR 0054 slice 12b).
+    /// Absent: it declares none, and a session cannot set one.
+    pub temperature: Option<TemperatureRange>,
     /// The output cap asked of this model.
     pub max_output_tokens: Option<u32>,
     /// The model's own documented maximum for one request: a cap above it is refused.
@@ -591,6 +618,7 @@ struct RawProfile {
     reasoning_wire: Option<String>,
     reasoning_budgets: Option<BTreeMap<String, u32>>,
     reasoning_effort: Option<String>,
+    temperature: Option<TemperatureRange>,
     max_output_tokens: Option<u32>,
     max_output_tokens_limit: Option<u32>,
     context_window: Option<u64>,
@@ -743,6 +771,28 @@ fn convert_profile(
             }
         },
     };
+    let temperature = match raw.temperature {
+        None => None,
+        Some(range)
+            if range.min.is_finite()
+                && range.max.is_finite()
+                && (0.0..=MAX_MODEL_TEMPERATURE).contains(&range.min)
+                && (0.0..=MAX_MODEL_TEMPERATURE).contains(&range.max)
+                && range.min <= range.max =>
+        {
+            Some(range)
+        }
+        Some(range) => {
+            problems.push(format!(
+                "{}: a temperature range is 0.0 to {MAX_MODEL_TEMPERATURE} with min <= max, not {} to {}",
+                at("temperature"),
+                range.min,
+                range.max
+            ));
+            ok = false;
+            None
+        }
+    };
     let max_output_tokens = cap(raw.max_output_tokens, &at("maxOutputTokens"), problems);
     if max_output_tokens.is_none() && raw.max_output_tokens.is_some() {
         ok = false;
@@ -764,6 +814,7 @@ fn convert_profile(
         reasoning_wire,
         reasoning_budgets,
         reasoning_effort,
+        temperature,
         max_output_tokens,
         max_output_tokens_limit,
         context_window,
@@ -884,6 +935,7 @@ mod tests {
                 (ReasoningEffort::High, 8192),
             ])),
             reasoning_effort: Some(ReasoningEffort::Low),
+            temperature: Some(TemperatureRange { min: 0.0, max: 1.5 }),
             max_output_tokens: Some(64_000),
             max_output_tokens_limit: Some(131_072),
             context_window: Some(400_000),
@@ -908,10 +960,17 @@ mod tests {
         let with_unknown = json!({
             "reasoningEfforts": ["low"],
             "reasoningWire": "reasoning_effort",
-            "temperature": 0.2
+            "topP": 0.9
         });
         let parsed: ModelProfile = serde_json::from_value(with_unknown).unwrap();
         assert_eq!(parsed.reasoning_efforts, Some(vec![ReasoningEffort::Low]));
+        // A declared range round-trips as an object.
+        let with_temperature = json!({"temperature": {"min": 0.0, "max": 1.5}});
+        let parsed: ModelProfile = serde_json::from_value(with_temperature).unwrap();
+        assert_eq!(
+            parsed.temperature,
+            Some(TemperatureRange { min: 0.0, max: 1.5 })
+        );
     }
 
     #[test]
@@ -1222,6 +1281,39 @@ mod tests {
             problems[0].contains(r#"presets."huge".maxOutputTokens"#),
             "{problems:?}"
         );
+    }
+
+    /// ADR 0054 slice 12b: a temperature range is 0.0 to 2.0, both ends included, with
+    /// `min <= max`; absent is no range. A bad one refuses the document, naming the profile and the
+    /// key.
+    #[test]
+    fn a_temperature_range_is_zero_to_two_with_min_at_most_max() {
+        let good = json!({"profiles": {"m": {"temperature": {"min": 0.0, "max": 1.5}}}});
+        let profiles = ModelProfiles::parse_json(&good.to_string()).expect("valid");
+        assert_eq!(
+            profiles.profile("m").and_then(|p| p.temperature),
+            Some(TemperatureRange { min: 0.0, max: 1.5 })
+        );
+        // Absent is none.
+        let none = ModelProfiles::parse_json(r#"{"profiles":{"m":{}}}"#).expect("valid");
+        assert_eq!(none.profile("m").and_then(|p| p.temperature), None);
+        // The ends are inclusive.
+        let ends = json!({"profiles": {"m": {"temperature": {"min": 0.0, "max": 2.0}}}});
+        assert!(ModelProfiles::parse_json(&ends.to_string()).is_ok());
+        // Out of range or reversed refuses.
+        for (min, max) in [(-0.1, 1.0), (0.0, 2.1), (1.0, 0.5)] {
+            let bad = json!({"profiles": {"m": {"temperature": {"min": min, "max": max}}}});
+            let problems = problems_of(&bad);
+            assert_eq!(problems.len(), 1, "{min}..{max}: {problems:?}");
+            assert!(
+                problems[0].contains(r#"profiles."m".temperature"#),
+                "{problems:?}"
+            );
+            assert!(problems[0].contains("0.0 to 2"), "{problems:?}");
+        }
+        // A member outside the pair is refused, not ignored.
+        let bad = json!({"profiles": {"m": {"temperature": {"min": 0.0}}}});
+        assert!(!problems_of(&bad).is_empty());
     }
 
     /// ADR 0088 decision 1: a window is 1 to 2^53 − 1 tokens, as `DEFAULT_MODEL_CONTEXT_WINDOW` is; `0` and

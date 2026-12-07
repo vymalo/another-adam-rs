@@ -483,7 +483,8 @@ fn owned_session_conversation(
 // ---------------------------------------------------------------------------
 
 /// A `start`, read.
-#[derive(Debug, PartialEq, Eq)]
+// No `Eq`: the config carries a `temperature`, an `f32`.
+#[derive(Debug, PartialEq)]
 pub(crate) struct Start {
     pub agent: String,
     pub description: String,
@@ -495,7 +496,8 @@ pub(crate) struct Start {
 }
 
 /// What a message asks of the child-sessions extension.
-#[derive(Debug, PartialEq, Eq)]
+// No `Eq`: `Start` carries a config whose `temperature` is an `f32`.
+#[derive(Debug, PartialEq)]
 pub(crate) enum Asked {
     Nothing,
     Start(Box<Start>),
@@ -678,7 +680,7 @@ fn refused_to_the_person(view: &SessionView) -> Option<BackendError> {
 
 /// The options of `start.config`, as the wire spells them, and as the model's tool and the
 /// refusals of [`SessionBounds::admit`] spell them.
-const CONFIG_OPTIONS: [(&str, &str); 11] = [
+const CONFIG_OPTIONS: [(&str, &str); 12] = [
     ("maxTurns", "max_turns"),
     ("maxToolCalls", "max_tool_calls"),
     ("maxOutputTokens", "max_output_tokens"),
@@ -690,6 +692,7 @@ const CONFIG_OPTIONS: [(&str, &str); 11] = [
     ("tools", "tools"),
     ("denyTools", "deny_tools"),
     ("reasoningEffort", "reasoning_effort"),
+    ("temperature", "temperature"),
 ];
 
 /// The members of `start.config` that are lists of tool names rather than numbers.
@@ -699,9 +702,14 @@ const CONFIG_LISTS: [&str; 2] = ["tools", "denyTools"];
 /// one of the seven levels (ADR 0063), whose shape `SessionBounds::admit` checks.
 const CONFIG_WORDS: [&str; 1] = ["reasoningEffort"];
 
+/// The members of `start.config` that are a number **with a fraction**: `temperature` (ADR 0054
+/// slice 12b). Whether the alias declares a range for it is refused at the next model call, not
+/// here: the range is a fact of the deployment's profiles.
+const CONFIG_FRACTIONS: [&str; 1] = ["temperature"];
+
 /// The options a remote helper refuses: every one but `timeLimit` and `maxRounds` (ADR 0054
 /// decision 4), the rule `subagent_start` applies to a remote subagent.
-const REMOTE_REFUSED: [&str; 9] = [
+const REMOTE_REFUSED: [&str; 10] = [
     "maxTurns",
     "maxToolCalls",
     "maxOutputTokens",
@@ -709,6 +717,7 @@ const REMOTE_REFUSED: [&str; 9] = [
     "maxParallelToolCalls",
     "tokenBudget",
     "reasoningEffort",
+    "temperature",
     "tools",
     "denyTools",
 ];
@@ -761,6 +770,19 @@ fn parse_config(
             if !named {
                 return Err(format!(
                     "`start.config.{key}` is a list of tool names or patterns, none blank"
+                ));
+            }
+            wire.insert(key.clone(), value.clone());
+            continue;
+        }
+        if CONFIG_FRACTIONS.contains(&key.as_str()) {
+            if value.is_null() {
+                continue;
+            }
+            let finite = value.as_f64().is_some_and(f64::is_finite);
+            if !finite {
+                return Err(format!(
+                    "`start.config.{key}` is a number with a fraction, like 0.7"
                 ));
             }
             wire.insert(key.clone(), value.clone());
@@ -2755,6 +2777,9 @@ mod tests {
         let why = ask(&remote, json!({"reasoningEffort": "low"})).unwrap_err();
         assert!(why.contains("start.config.reasoningEffort"), "{why}");
         assert!(why.contains("remote"), "{why}");
+        let why = ask(&remote, json!({"temperature": 0.5})).unwrap_err();
+        assert!(why.contains("start.config.temperature"), "{why}");
+        assert!(why.contains("remote"), "{why}");
         let Ok(Asked::Start(start)) = ask(&remote, json!({"timeLimit": 5, "maxRounds": 3})) else {
             panic!("a remote helper takes timeLimit and maxRounds");
         };
@@ -2794,6 +2819,35 @@ mod tests {
         let why = start_with(json!({"reasoningEffort": "turbo"})).unwrap_err();
         assert!(why.contains("start.config.reasoningEffort"), "{why}");
         assert!(why.contains("not a reasoning level"), "{why}");
+    }
+
+    /// `temperature` is a number **with a fraction** on the wire (every other number is a whole
+    /// one), admitted by its shape here; whether the alias declares a range is the model call's.
+    #[test]
+    fn a_temperature_is_a_number_with_a_fraction() {
+        let Ok(Asked::Start(start)) = start_with(json!({"temperature": 0.7})) else {
+            panic!("a fraction is admitted by its shape");
+        };
+        let config = start.config.expect("the config is read");
+        assert_eq!(config.temperature, Some(0.7));
+        let wire = config_value(&config).expect("a value");
+        assert_eq!(
+            SessionConfig::from_value(wire)
+                .expect("reads back")
+                .temperature,
+            Some(0.7)
+        );
+        // A whole number is a number too.
+        let Ok(Asked::Start(start)) = start_with(json!({"temperature": 1})) else {
+            panic!("an integer is a number");
+        };
+        assert_eq!(start.config.and_then(|c| c.temperature), Some(1.0));
+        // A string and a boolean are not.
+        for value in [json!("0.7"), json!(true), json!("")] {
+            let why = start_with(json!({"temperature": value})).unwrap_err();
+            assert!(why.contains("start.config.temperature"), "{why}");
+            assert!(why.contains("fraction"), "{why}");
+        }
     }
 
     #[test]

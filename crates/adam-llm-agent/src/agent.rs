@@ -4515,6 +4515,32 @@ impl LlmAgent {
                 )));
             }
         }
+        // A session's temperature is refused where the alias's range is known (ADR 0054 slice
+        // 12b): the profile declares it, and a value outside it — or any value when the alias
+        // declares none — never reaches the wire.
+        let session_temperature = self.session_config(state).and_then(|c| c.temperature);
+        if let Some(temperature) = session_temperature {
+            match self
+                .model
+                .profile(&live_alias)
+                .and_then(|profile| profile.temperature)
+            {
+                Some(range) if range.contains(temperature) => {}
+                Some(range) => {
+                    return Err(AgentError::permanent(format!(
+                        "the session asked for temperature {temperature}, which is outside the \
+                         range the alias {live_alias:?} declares: {} to {} inclusive",
+                        range.min, range.max
+                    )));
+                }
+                None => {
+                    return Err(AgentError::permanent(format!(
+                        "the session asked for temperature {temperature}, but the alias \
+                         {live_alias:?} declares no temperature range"
+                    )));
+                }
+            }
+        }
         let mut request = ModelRequest::new(live_alias.clone());
         request.system = self.system_for(state.config());
         // What is sent about an image is decided here, from the reference and the deployment's
@@ -4539,6 +4565,9 @@ impl LlmAgent {
             Arc::make_mut(&mut request.messages).push(Message::user_text(CLOSING_TURN));
         }
         request.max_output_tokens = (live.max_output_tokens > 0).then_some(live.max_output_tokens);
+        // The session's own temperature, already checked against the alias's range above; unset
+        // leaves the request without one, so the model's own applies (ADR 0054 slice 12b).
+        request.temperature = session_temperature;
         // What the newest message activated wins over the agent's resolved default (ADR 0063).
         request.reasoning_effort = context_effort(context).or(live.reasoning_effort);
         // Kept for the report: a call names the level it asked for, and the request is moved into
