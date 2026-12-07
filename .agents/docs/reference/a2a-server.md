@@ -27,8 +27,9 @@ afterwards, byte-identical to the first write (vymalo/another-adam-rs#441, squas
 ## `start.config` of `child-sessions/v1` (ADR 0054)
 
 For people: [the `start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the
-page above. `parse_config` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads the nine members (seven numbers, and
-`tools` and `denyTools` as lists of non-blank strings) and calls the one `SessionBounds::admit` the model's tool calls;
+page above. `parse_config` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads the eleven members (eight numbers,
+`reasoningEffort` as one of the seven level words, and `tools` and `denyTools` as lists of non-blank strings) and calls the
+one `SessionBounds::admit` the model's tool calls;
 `put_header` writes `vymalo.session.tools` into every round a person starts, **over** the message's own context, and the loop
 reads the lists from the round's session header first (`crates/adam-llm-agent/src/session_tools.rs`).
 
@@ -50,6 +51,25 @@ reads the lists from the round's session header first (`crates/adam-llm-agent/sr
   `a_source_that_declares_a_shape_makes_the_set_complete_and_admits_a_servers_tools`; `bin/adam-agent/tests/agent.rs`
   `a_helpers_bounds_are_complete_and_admit_a_relayed_servers_tools`; `crates/adam-coder/tests/agent_files.rs`
   `the_helpers_bounds_are_complete_and_admit_a_relayed_servers_tools`.
+
+## A session's `reasoningEffort` (ADR 0063, ADR 0054 slice 12a)
+
+For people: the same [`start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1).
+
+* `SessionConfig::reasoning_effort` (`reasoningEffort` on the wire and in the header) is checked by **shape** in
+  `SessionBounds::admit` (`crates/adam-runtime/src/session.rs`): one of the seven `ReasoningEffort` words, and any other
+  word is refused by name with the seven named (`words_sentence`). Whether the helper's alias *declares* that level is a
+  fact of the deployment, so it is refused at the next model call (`LlmAgent::model_turn`,
+  `crates/adam-llm-agent/src/agent.rs`), naming the alias and the levels its `ModelProfile.reasoning_efforts` declares; an
+  alias that declares none refuses any. Unset sends nothing (no default), and the newest message's own level
+  (`vymalo.reasoning_effort` in the context, ADR 0063) wins over the session's, so the session's is not refused when the
+  message names one. The round reads it in `live_model`; the compaction summary asks for no level whatever the session
+  set (ADR 0063 decision 6). A remote helper refuses the option with the others (`REMOTE_REFUSED`).
+* **Tests:** `adam-llm-agent/tests/session_limits.rs` `a_sessions_reasoning_effort_is_sent_on_every_call_of_the_round`,
+  `an_unset_reasoning_effort_sends_nothing`, `a_level_the_alias_does_not_declare_is_refused_with_its_levels`,
+  `an_alias_that_declares_no_levels_refuses_any_reasoning_effort`; `adam-runtime` `session.rs`
+  `a_reasoning_effort_outside_the_levels_is_refused_by_name`, `a_reasoning_effort_round_trips_as_camel_case`;
+  `adam-a2a-runtime` `child_sessions.rs` `a_reasoning_effort_is_a_word_admitted_by_its_shape` and the remote-helper case.
 
 ## A session's `skills` (ADR 0054 decision 4, slice 7, `skills` half)
 

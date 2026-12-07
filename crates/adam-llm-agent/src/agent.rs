@@ -1317,6 +1317,19 @@ fn context_effort(context: Option<&Arc<Map<String, Value>>>) -> Option<Reasoning
         .ok()
 }
 
+/// The reasoning levels an alias declares, as a sentence: `low, medium or high`, or a phrase for
+/// an alias that declares none. Used in the refusal of a session's undeclared level.
+fn levels_sentence(levels: &[ReasoningEffort]) -> String {
+    match levels.split_last() {
+        None => "it declares no reasoning level".to_owned(),
+        Some((last, [])) => format!("its only level is {last}"),
+        Some((last, rest)) => {
+            let words: Vec<&str> = rest.iter().map(|level| level.as_str()).collect();
+            format!("its levels are {} or {last}", words.join(", "))
+        }
+    }
+}
+
 /// The model a run's call may be bound to besides the agent's own, with what its profile resolves
 /// for it: the alias, the output cap and the default reasoning level (ADR 0064, amended 2026-11-23).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3619,6 +3632,18 @@ impl LlmAgent {
                 own => own.min(cap),
             };
         }
+        // A session's reasoning level replaces the model's for the run (ADR 0054 slice 12a). The
+        // word was checked when the config was admitted; whether the alias *declares* it is a
+        // question only the profile can answer, and that refusal belongs where the request is
+        // built. An unparseable word here would be a config that skipped `admit`, so it is left
+        // as the model's rather than silently changed.
+        if let Some(word) = self
+            .session_config(state)
+            .and_then(|c| c.reasoning_effort.clone())
+            && let Ok(effort) = word.parse::<adam_model::ReasoningEffort>()
+        {
+            live.reasoning_effort = Some(effort);
+        }
         live
     }
 
@@ -4466,6 +4491,30 @@ impl LlmAgent {
         let closing = state.limit.is_some();
         let live = self.live_model(state);
         let live_alias = live.alias.to_owned();
+        // A session's reasoning level is refused where the alias and its profile are known
+        // (ADR 0054 slice 12a): a level the alias does not declare never reaches the wire. The
+        // newest message's own level (ADR 0063) wins over the session's, so it is not the
+        // session's to refuse; and an unparseable word is a config that skipped `admit`, which
+        // `live_model` leaves as the model's rather than silently changing.
+        if context_effort(context).is_none()
+            && let Some(effort) = self
+                .session_config(state)
+                .and_then(|c| c.reasoning_effort.as_deref())
+                .and_then(|word| word.parse::<ReasoningEffort>().ok())
+        {
+            let declared = self
+                .model
+                .profile(&live_alias)
+                .and_then(|profile| profile.reasoning_efforts.as_deref())
+                .unwrap_or(&[]);
+            if !declared.contains(&effort) {
+                return Err(AgentError::permanent(format!(
+                    "the session asked for reasoning effort {effort}, which the alias \
+                     {live_alias:?} does not declare: {}",
+                    levels_sentence(declared)
+                )));
+            }
+        }
         let mut request = ModelRequest::new(live_alias.clone());
         request.system = self.system_for(state.config());
         // What is sent about an image is decided here, from the reference and the deployment's

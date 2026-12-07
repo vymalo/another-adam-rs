@@ -21,7 +21,8 @@ use adam_llm_agent::{
     ToolOutput, user_message,
 };
 use adam_model::{
-    Message, MockModel, ModelRequest, ModelResponse, ToolCall, ToolChoice, ToolSpec, Usage,
+    Message, MockModel, ModelProfiles, ModelRequest, ModelResponse, ReasoningEffort, ToolCall,
+    ToolChoice, ToolSpec, Usage,
 };
 use adam_runtime::{RetryPolicy, RunView, Runtime};
 use async_trait::async_trait;
@@ -126,7 +127,31 @@ impl Tool for Shared {
 
 impl Rig {
     fn new(limits: Limits, max_parallel: usize) -> Self {
-        let mock = Arc::new(MockModel::new());
+        Self::with_model(MockModel::new(), limits, max_parallel)
+    }
+
+    /// A rig whose model declares `levels` for the agent's alias (`test-model`), so a session's
+    /// reasoning level is sent, or refused against them (ADR 0063).
+    fn declaring(levels: &[&str]) -> Self {
+        let profiles = ModelProfiles::parse_json(
+            &json!({
+                "profiles": {"test-model": {
+                    "reasoningEfforts": levels,
+                    "reasoningWire": "reasoning_effort"
+                }}
+            })
+            .to_string(),
+        )
+        .expect("profiles");
+        Self::with_model(
+            MockModel::new().with_profiles(profiles),
+            Limits::default(),
+            10,
+        )
+    }
+
+    fn with_model(model: MockModel, limits: Limits, max_parallel: usize) -> Self {
+        let mock = Arc::new(model);
         let probe = Arc::new(Probe {
             running: AtomicUsize::new(0),
             most: AtomicUsize::new(0),
@@ -308,6 +333,66 @@ async fn max_output_tokens_of_the_header_never_raises_the_agents_and_is_never_ze
     rig.mock.push_text("done");
     let (requests, _) = rig.round(Some(json!({"maxOutputTokens": 0}))).await;
     assert_eq!(requests[0].max_output_tokens, Some(4096));
+}
+
+// ---------------------------------------------------------------------------
+// reasoning_effort: the request and the alias's declaration (ADR 0063, slice 12a)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_sessions_reasoning_effort_is_sent_on_every_call_of_the_round() {
+    let rig = Rig::declaring(&["low", "medium", "high"]);
+    // A tool turn and then the answer: two model calls in the round.
+    rig.mock.push_tool_calls(vec![probe_call("c1")]);
+    rig.mock.push_text("done");
+    let (requests, state) = rig.round(Some(json!({"reasoningEffort": "medium"}))).await;
+    assert_eq!(requests.len(), 2, "{requests:#?}");
+    assert!(
+        requests
+            .iter()
+            .all(|r| r.reasoning_effort == Some(ReasoningEffort::Medium)),
+        "every call of the round asks for the session's level: {requests:#?}"
+    );
+    // The journal kept it: a later round of the session reads the same level.
+    assert_eq!(
+        state.config().and_then(|c| c.reasoning_effort.as_deref()),
+        Some("medium")
+    );
+}
+
+#[tokio::test]
+async fn an_unset_reasoning_effort_sends_nothing() {
+    let rig = Rig::declaring(&["low", "medium"]);
+    rig.mock.push_text("done");
+    let (requests, _) = rig.round(None).await;
+    assert!(
+        requests.iter().all(|r| r.reasoning_effort.is_none()),
+        "unset sends nothing, not a default: {requests:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_level_the_alias_does_not_declare_is_refused_with_its_levels() {
+    let rig = Rig::declaring(&["low"]);
+    let (requests, _, view) = rig
+        .round_until(Some(json!({"reasoningEffort": "high"})), RunStatus::Failed)
+        .await;
+    assert!(requests.is_empty(), "no call was made: {requests:#?}");
+    let why = view.error.unwrap_or_default();
+    assert!(why.contains("high"), "{why}");
+    assert!(why.contains("test-model"), "{why}");
+    assert!(why.contains("its only level is low"), "{why}");
+}
+
+#[tokio::test]
+async fn an_alias_that_declares_no_levels_refuses_any_reasoning_effort() {
+    let rig = Rig::new(Limits::default(), 10);
+    let (requests, _, view) = rig
+        .round_until(Some(json!({"reasoningEffort": "low"})), RunStatus::Failed)
+        .await;
+    assert!(requests.is_empty(), "no call was made: {requests:#?}");
+    let why = view.error.unwrap_or_default();
+    assert!(why.contains("declares no reasoning level"), "{why}");
 }
 
 // ---------------------------------------------------------------------------
