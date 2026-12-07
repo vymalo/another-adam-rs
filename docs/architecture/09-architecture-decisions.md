@@ -107,3 +107,4 @@ at commit `1b32453f`, in [`docs/decisions/`](https://github.com/vymalo/another-a
 | 0101 | Only `tokio::sync`: no lock, once-cell or channel of `std` anywhere |
 | 0102 | One image per class of binary: a slim `agent` image for folder agents |
 | 0103 | The A2A server serves a public API catalogue |
+| 0113 | Every endpoint keeps its standard binding and gains the compact signed one; a first-party caller never sends JSON, and bytes travel as bytes |
