@@ -631,14 +631,16 @@ runPods:
   # workers; config.extraEnv may not set it.
   allowCommandsNextToSecrets: false
   # The run container's image: the workspace image of another-agentic-images (the toolchains, user 10001, /work),
-  # by tag AND digest. *Verified 2026-11-19*: an anonymous ghcr.io token and a manifest request for the tag
-  # returned this digest (a single linux/amd64 manifest of 3.05 GB compressed, config `User: agent`,
-  # `Entrypoint: [tini, --]`, `CARGO_HOME=/cache/cargo`: the package caches are under /cache, ADR 0040). It is the image the coder is built on,
-  # and the one with the four language servers (another-agentic-images#15, ADR 0044 slice 17). A node pulls it once: `readyTimeoutSecs`.
+  # by tag AND digest. *Verified 2026-12-07*: an anonymous ghcr.io token and a manifest request for the tag
+  # returned this digest (a single linux/amd64 manifest of 3.15 GB compressed; no cosign signature is published for it).
+  # The tag is the merge of another-agentic-images#34 (Debian 13.8 with `apt-get upgrade`; no pnpm release, corepack
+  # fetches a project's own). It keeps the user `agent`, `Entrypoint: [tini, --]` and the package caches under /cache
+  # (`CARGO_HOME=/cache/cargo`, ADR 0040). It is the image the coder is built on, and the one with the four language
+  # servers (another-agentic-images#15, ADR 0044 slice 17). A node pulls it once: `readyTimeoutSecs`.
   image:
     repository: ghcr.io/vymalo/another-agentic-images/workspace
-    tag: 1.98.1-8c297d3
-    digest: sha256:b465808bfb8a1baae5e59a429bf292726b021e3b37322f759dbda3ee2c57ed67
+    tag: 1.100.0-1fe0b7d
+    digest: sha256:0dc2411b957c975de1ac94b9ca1f8464cdea077371342ad594e717fbd377421e
     pullPolicy: IfNotPresent
   # The init container copies adam-exec out of the coder's image (/opt/adam/bin) into the
   # pod: empty is `image.repository:image.tag` of the coder above.
