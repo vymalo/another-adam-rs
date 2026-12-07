@@ -190,6 +190,51 @@ impl fmt::Display for Name {
     }
 }
 
+/// The store adapter whose pool a `adam.store.pool.*` instrument describes (ANR-1536).
+///
+/// Closed on purpose: only an adapter that really has a pool of its own can be named. The in-memory
+/// store has none, so it has no variant; the MongoDB driver exposes no pool numbers yet (see
+/// ANR-1536), so it gets a variant only when it can answer. A label outside the set cannot be
+/// built, so a backend's cardinality stays what the deployment planned for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum StorePool {
+    /// The PostgreSQL store, over deadpool.
+    Postgres,
+}
+
+impl StorePool {
+    /// Every pool an instrument may name, in the order the instruments should list them.
+    pub const ALL: [StorePool; 1] = [Self::Postgres];
+
+    /// The label value: the adapter's name, `snake_case`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+        }
+    }
+
+    /// The pool a label names, or `None` for a value outside the set.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|pool| pool.as_str() == value)
+    }
+}
+
+impl fmt::Display for StorePool {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl TryFrom<&str> for StorePool {
+    type Error = LabelError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::parse(value).ok_or_else(|| LabelError::OutsideTheSet {
+            value: value.to_owned(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +265,25 @@ mod tests {
                 "{state} did not parse back"
             );
         }
+    }
+
+    /// The pool set is closed and spelled the way the adapter's name is: a store that cannot answer
+    /// (the in-memory one) has no value here, and an adapter that gains a pool gets a variant rather
+    /// than a free string.
+    #[test]
+    fn a_pool_outside_the_set_cannot_be_built() {
+        for value in ["mongodb", "sqlite", "memory", "Postgres", "", "postgres "] {
+            let error = StorePool::try_from(value).expect_err(value);
+            assert_eq!(error.class(), adam_error::ErrorClass::Invalid);
+            assert!(matches!(error, LabelError::OutsideTheSet { .. }), "{value}");
+        }
+        for pool in StorePool::ALL {
+            assert!(
+                matches!(StorePool::try_from(pool.as_str()), Ok(parsed) if parsed == pool),
+                "{pool} did not parse back"
+            );
+        }
+        assert_eq!(StorePool::Postgres.as_str(), "postgres");
     }
 
     #[test]
