@@ -52,6 +52,24 @@ pub const STORE_BUSY: &str = "adam.store.busy";
 /// never a run id or an agent name. A store with nothing due emits nothing rather than a zero.
 pub const STORE_NEXT_DUE: &str = "adam.store.next_due_seconds";
 
+/// The connections a store's pool holds open right now (ANR-1536).
+///
+/// Recorded by `adam-service` where it reads `PoolStats::pool_numbers`: the pool's own number,
+/// never a run, a statement or a person. The label `pool` is one of
+/// [`crate::labels::StorePool`].
+pub const STORE_POOL_OPEN: &str = "adam.store.pool.open";
+
+/// The connections a store's pool has idle and ready to hand out (ANR-1536).
+///
+/// The same source and the same label as [`STORE_POOL_OPEN`].
+pub const STORE_POOL_IDLE: &str = "adam.store.pool.idle";
+
+/// The ceiling a store's pool enforces, when it has one (ANR-1536).
+///
+/// Recorded only when the adapter reports a ceiling: a store whose pool has none emits nothing
+/// rather than a zero that would read as "no connections allowed".
+pub const STORE_POOL_MAX: &str = "adam.store.pool.max";
+
 /// The kind of an instrument, the three [ADR 0075] uses.
 ///
 /// [ADR 0075]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md
@@ -120,6 +138,27 @@ pub const EMITTED: &[Instrument] = &[
         kind: Kind::Gauge,
         unit: "",
         labels: &[],
+        emitted_by: "adam-service",
+    },
+    Instrument {
+        name: STORE_POOL_OPEN,
+        kind: Kind::Gauge,
+        unit: "",
+        labels: &["pool"],
+        emitted_by: "adam-service",
+    },
+    Instrument {
+        name: STORE_POOL_IDLE,
+        kind: Kind::Gauge,
+        unit: "",
+        labels: &["pool"],
+        emitted_by: "adam-service",
+    },
+    Instrument {
+        name: STORE_POOL_MAX,
+        kind: Kind::Gauge,
+        unit: "",
+        labels: &["pool"],
         emitted_by: "adam-service",
     },
     Instrument {
@@ -222,6 +261,22 @@ mod tests {
         assert_eq!(runs.labels, &["state"]);
         let declared: Vec<&str> = RunState::ALL.iter().map(|state| state.as_str()).collect();
         assert_eq!(declared, vec!["runnable", "parked", "done", "failed"]);
+    }
+
+    /// The pool instruments carry one label, `pool`, and its values are the closed
+    /// [`crate::labels::StorePool`] set: a dashboard that groups by it groups by an adapter name the
+    /// code can build, never a free string.
+    #[test]
+    fn the_pool_label_is_the_closed_set() {
+        use crate::labels::StorePool;
+
+        for name in [STORE_POOL_OPEN, STORE_POOL_IDLE, STORE_POOL_MAX] {
+            let instrument = emitted(name).unwrap_or_else(|| panic!("{name} is emitted"));
+            assert_eq!(instrument.kind, Kind::Gauge, "{name}");
+            assert_eq!(instrument.labels, &["pool"], "{name}");
+        }
+        let declared: Vec<&str> = StorePool::ALL.iter().map(|pool| pool.as_str()).collect();
+        assert_eq!(declared, vec!["postgres"]);
     }
 
     #[test]

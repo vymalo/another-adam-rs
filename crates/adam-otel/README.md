@@ -136,16 +136,22 @@ layers; where nothing was started that meter is the no-op one. Ask for it per me
 | `adam.llm.duration` | histogram | `s` | `model` | `adam-llm-agent` |
 | `adam.store.busy` | gauge | — | none | `adam-service` |
 | `adam.store.next_due_seconds` | gauge | `s` | none | `adam-service` |
+| `adam.store.pool.open` | gauge | — | `pool` | `adam-service` |
+| `adam.store.pool.idle` | gauge | — | `pool` | `adam-service` |
+| `adam.store.pool.max` | gauge | — | `pool` | `adam-service` |
 
 `adam.runs` counts committed transitions, not runs: a rate or an increase means something, a value does not.
-`adam.tool.duration` is recorded only when a tool answered, and `adam.store.next_due_seconds` only when something
-is due — a zero would read as "due now". The table is held to [`catalogue::EMITTED`](src/catalogue.rs) by a test, in both directions,
+`adam.tool.duration` is recorded only when a tool answered, `adam.store.next_due_seconds` only when something
+is due — a zero would read as "due now" — and `adam.store.pool.max` only when the adapter reports a ceiling. The
+pool instruments are labelled by `pool`, a [`labels::StorePool`](src/labels.rs); the in-memory store has no pool
+and the MongoDB driver exposes no numbers, so only the PostgreSQL adapter is named today. The table is held to [`catalogue::EMITTED`](src/catalogue.rs) by a test, in both directions,
 so an instrument added to the code without a row here fails the build; [`tests/dashboards.rs`](tests/dashboards.rs) holds the panels to
 the same list.
 
 **Labels are types.** [`labels`] holds the closed sets the instruments use: `RunState` (the four states of
-`adam_core::store::RunStatus`, held to them by a test) and a `Name` for the names a deployment declares (a tool, a
-model alias, a pool), which accepts only `[a-z0-9._-]`, at most 64 bytes. A value outside a set cannot be built, so a
+`adam_core::store::RunStatus`, held to them by a test), `StorePool` (the store adapter whose pool the
+`adam.store.pool.*` instruments describe), and a `Name` for the names a deployment declares (a tool, a
+model alias), which accepts only `[a-z0-9._-]`, at most 64 bytes. A value outside a set cannot be built, so a
 backend's cardinality is what the deployment planned for, and no id, token or amount can travel as a label by
 accident. The shape check is not a secret filter — a token can have a name's shape — so what keeps a secret out is the
 set, never a value at hand.

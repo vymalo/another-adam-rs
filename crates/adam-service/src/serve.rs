@@ -37,11 +37,12 @@ use std::time::Duration;
 use adam_a2a::push::{PushDeliverer, PushDeliveryOptions, PushSupport};
 use adam_a2a::{A2aServer, AgentCardConfig, AuthConfig, ServerOptions};
 use adam_a2a_runtime::InboundFn;
-use adam_core::{ClaimScope, DynStore, Store, StoreError};
+use adam_core::{ClaimScope, DynStore, PoolStats, Store, StoreError};
 use adam_error::BoxError;
 use adam_host::{Host, HostError, Placement, Role};
 #[cfg(feature = "store-postgres")]
 use adam_notify_postgres::PgNotify;
+use adam_otel::labels::StorePool;
 #[cfg(feature = "store-postgres")]
 use adam_postgres::PgConfig;
 use adam_runtime::{BroadcastSink, Runtime, RuntimeBuilder};
@@ -619,6 +620,7 @@ async fn a2a_features(
     config: &ServiceConfig,
     service: &Service,
     agent: &str,
+    pool: Option<(StorePool, Arc<dyn PoolStats>)>,
 ) -> Result<(ServerOptions, Option<PushDeliverer>), ServeError> {
     let mut options = ServerOptions::default()
         .with_standard(config.a2a.standard)
@@ -632,6 +634,7 @@ async fn a2a_features(
                 let runtime = service.runtime.clone();
                 move || runtime.epoch_range()
             },
+            pool,
         ));
     }
     let mut deliverer = None;
@@ -1015,6 +1018,18 @@ async fn run(
     )
     .await?;
     let store = chosen.store.clone();
+    // The pool's numbers (ANR-1536): only an adapter that really has a pool answers, and only the
+    // PostgreSQL one can today — the MongoDB driver exposes no pool statistics, so its store is not
+    // named here rather than reporting zeros.
+    #[cfg(feature = "store-postgres")]
+    let pool: Option<(StorePool, Arc<dyn PoolStats>)> = chosen.postgres.as_ref().map(|pg| {
+        (
+            StorePool::Postgres,
+            Arc::new(pg.clone()) as Arc<dyn PoolStats>,
+        )
+    });
+    #[cfg(not(feature = "store-postgres"))]
+    let pool: Option<(StorePool, Arc<dyn PoolStats>)> = None;
     let push_events = chosen.live.broadcast.clone();
     let options = options_for(config, options);
     let workers = role.runs_workers().then_some(options.concurrency);
@@ -1214,6 +1229,7 @@ async fn run(
                 let runtime = service.runtime.clone();
                 move || runtime.epoch_range()
             },
+            pool.clone(),
         )
     };
     // A worker's probe listener keeps the route only when it has no listener of its own.
@@ -1232,7 +1248,8 @@ async fn run(
     let mut push_delivery = None;
     let host = match card {
         Some(card) if role.runs_control_plane() => {
-            let (options, deliverer) = a2a_features(config, &service, &card.name).await?;
+            let (options, deliverer) =
+                a2a_features(config, &service, &card.name, pool.clone()).await?;
             // The public API catalogue (ADR 0103), listed under the card's own name.
             let options = options.with_catalog(config.catalog(&card.name).map_err(|errors| {
                 ServeError::Catalog(
