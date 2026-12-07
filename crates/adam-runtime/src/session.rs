@@ -1209,6 +1209,13 @@ pub struct SessionConfig {
     /// refused with the set in the message, never silently replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The reasoning effort this session's model calls ask for (ADR 0063), one of the seven levels
+    /// ([`adam_model::ReasoningEffort::ALL`]); `None`: the agent's own, or the model's.
+    ///
+    /// `admit` checks the **word**; whether the alias declares that level is refused at the next
+    /// model call, where the alias and its profile are known (ADR 0054 slice 12a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
 }
 
 /// The most characters a session's `instructions` may hold ([ADR 0054], decision 4).
@@ -1231,6 +1238,7 @@ impl SessionConfig {
             && self.instructions.is_none()
             && self.skills.is_none()
             && self.model.is_none()
+            && self.reasoning_effort.is_none()
     }
 
     /// What a round's context carries of this config under `vymalo.session.tools`
@@ -1817,6 +1825,18 @@ impl SessionBounds {
                 ),
             ));
         }
+        if let Some(effort) = &requested.reasoning_effort
+            && effort.parse::<adam_model::ReasoningEffort>().is_err()
+        {
+            return Err(Refusal::new(
+                Some("reasoning_effort"),
+                format!(
+                    "config.reasoning_effort is {effort:?}, which is not a reasoning level; the \
+                     levels are: {}",
+                    adam_model::ReasoningEffort::words_sentence()
+                ),
+            ));
+        }
         Ok(requested)
     }
 
@@ -2080,6 +2100,7 @@ impl SessionBounds {
             // The alias is a key, not a bound: `admit` refused one outside the set, so a later
             // round keeps the one the session was started with.
             model: config.model.clone(),
+            reasoning_effort: config.reasoning_effort.clone(),
         }
     }
 }
@@ -3766,6 +3787,64 @@ mod tests {
                 .max_output_tokens,
             Some(4_096)
         );
+    }
+
+    /// `reasoning_effort` is checked by **shape** here, not by the alias's declaration (ADR 0054
+    /// slice 12a): the seven words are admitted and any other word is refused by name, while
+    /// whether the alias declares the level is refused at the next model call.
+    #[test]
+    fn a_reasoning_effort_outside_the_levels_is_refused_by_name() {
+        let config = SessionConfig {
+            reasoning_effort: Some("turbo".to_owned()),
+            ..SessionConfig::default()
+        };
+        let why = bounds().admit(config).expect_err("not a level");
+        assert_eq!(why.option(), Some("reasoning_effort"));
+        assert!(why.message().contains("\"turbo\""), "{why}");
+        assert!(why.message().contains("not a reasoning level"), "{why}");
+        assert!(
+            why.message()
+                .contains("none, minimal, low, medium, high, xhigh or max"),
+            "it names the levels: {why}"
+        );
+
+        // The positive control: every level is admitted, and kept.
+        for level in adam_model::ReasoningEffort::ALL {
+            let config = SessionConfig {
+                reasoning_effort: Some(level.as_str().to_owned()),
+                ..SessionConfig::default()
+            };
+            assert_eq!(
+                bounds()
+                    .admit(config)
+                    .expect("a level")
+                    .reasoning_effort
+                    .as_deref(),
+                Some(level.as_str())
+            );
+        }
+    }
+
+    /// The field is the wire's camelCase, it makes a config non-empty, and it survives the
+    /// journal: a round reads the same level the header wrote.
+    #[test]
+    fn a_reasoning_effort_round_trips_as_camel_case() {
+        let config =
+            SessionConfig::from_value(json!({"reasoningEffort": "high"})).expect("a config");
+        assert_eq!(config.reasoning_effort.as_deref(), Some("high"));
+        assert!(!config.is_empty(), "the field is part of is_empty");
+        assert_eq!(
+            serde_json::to_value(&config).expect("serialises")["reasoningEffort"],
+            json!("high")
+        );
+        // Unset is left out, and an empty config stays empty.
+        assert_eq!(
+            serde_json::to_value(SessionConfig::default())
+                .expect("serialises")
+                .get("reasoningEffort"),
+            None
+        );
+        assert!(SessionConfig::default().is_empty());
     }
 
     #[test]

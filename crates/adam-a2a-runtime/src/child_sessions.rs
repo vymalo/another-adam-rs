@@ -678,7 +678,7 @@ fn refused_to_the_person(view: &SessionView) -> Option<BackendError> {
 
 /// The options of `start.config`, as the wire spells them, and as the model's tool and the
 /// refusals of [`SessionBounds::admit`] spell them.
-const CONFIG_OPTIONS: [(&str, &str); 10] = [
+const CONFIG_OPTIONS: [(&str, &str); 11] = [
     ("maxTurns", "max_turns"),
     ("maxToolCalls", "max_tool_calls"),
     ("maxOutputTokens", "max_output_tokens"),
@@ -689,20 +689,26 @@ const CONFIG_OPTIONS: [(&str, &str); 10] = [
     ("tokenBudget", "token_budget"),
     ("tools", "tools"),
     ("denyTools", "deny_tools"),
+    ("reasoningEffort", "reasoning_effort"),
 ];
 
 /// The members of `start.config` that are lists of tool names rather than numbers.
 const CONFIG_LISTS: [&str; 2] = ["tools", "denyTools"];
 
+/// The members of `start.config` that are a word rather than a whole number: `reasoningEffort`,
+/// one of the seven levels (ADR 0063), whose shape `SessionBounds::admit` checks.
+const CONFIG_WORDS: [&str; 1] = ["reasoningEffort"];
+
 /// The options a remote helper refuses: every one but `timeLimit` and `maxRounds` (ADR 0054
 /// decision 4), the rule `subagent_start` applies to a remote subagent.
-const REMOTE_REFUSED: [&str; 8] = [
+const REMOTE_REFUSED: [&str; 9] = [
     "maxTurns",
     "maxToolCalls",
     "maxOutputTokens",
     "contextWindow",
     "maxParallelToolCalls",
     "tokenBudget",
+    "reasoningEffort",
     "tools",
     "denyTools",
 ];
@@ -729,6 +735,19 @@ fn parse_config(
                 key.chars().take(80).collect::<String>().escape_debug(),
                 options.join(", ")
             ));
+        }
+        if CONFIG_WORDS.contains(&key.as_str()) {
+            if value.is_null() {
+                continue;
+            }
+            let word = value.as_str().is_some_and(|word| !word.trim().is_empty());
+            if !word {
+                return Err(format!(
+                    "`start.config.{key}` is a word: a reasoning level, not a number"
+                ));
+            }
+            wire.insert(key.clone(), value.clone());
+            continue;
         }
         if CONFIG_LISTS.contains(&key.as_str()) {
             if value.is_null() {
@@ -2733,6 +2752,9 @@ mod tests {
         assert!(why.contains("remote"), "{why}");
         let why = ask(&remote, json!({"tokenBudget": 5_000})).unwrap_err();
         assert!(why.contains("start.config.tokenBudget"), "{why}");
+        let why = ask(&remote, json!({"reasoningEffort": "low"})).unwrap_err();
+        assert!(why.contains("start.config.reasoningEffort"), "{why}");
+        assert!(why.contains("remote"), "{why}");
         let Ok(Asked::Start(start)) = ask(&remote, json!({"timeLimit": 5, "maxRounds": 3})) else {
             panic!("a remote helper takes timeLimit and maxRounds");
         };
@@ -2747,6 +2769,31 @@ mod tests {
             Some(json!({"maxTurns": 3, "timeLimit": 2}))
         );
         assert_eq!(config_value(&SessionConfig::default()), None);
+    }
+
+    /// `reasoningEffort` is a word on the wire (every other option is a whole number), admitted by
+    /// its **shape** here and refused on a remote helper like the other options.
+    #[test]
+    fn a_reasoning_effort_is_a_word_admitted_by_its_shape() {
+        let Ok(Asked::Start(start)) = start_with(json!({"reasoningEffort": "high"})) else {
+            panic!("a level is admitted by its shape");
+        };
+        let config = start.config.expect("the config is read");
+        assert_eq!(config.reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(
+            config_value(&config),
+            Some(json!({"reasoningEffort": "high"}))
+        );
+        // A number, a boolean and a blank string are not a level.
+        for value in [json!(3), json!(true), json!(""), json!("  ")] {
+            let why = start_with(json!({"reasoningEffort": value})).unwrap_err();
+            assert!(why.contains("start.config.reasoningEffort"), "{why}");
+            assert!(why.contains("word"), "{why}");
+        }
+        // A word outside the seven is refused by `admit`, in the wire's spelling.
+        let why = start_with(json!({"reasoningEffort": "turbo"})).unwrap_err();
+        assert!(why.contains("start.config.reasoningEffort"), "{why}");
+        assert!(why.contains("not a reasoning level"), "{why}");
     }
 
     #[test]
