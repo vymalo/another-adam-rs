@@ -27,5 +27,5 @@ rust = [
 # coder.yml and release.yml: HELM_VERSION and KUBECONFORM_VERSION.
 "aqua:helm/helm" = "4.3.2"
 "aqua:yannh/kubeconform" = "0.7.0"
-# actions/setup-node names only the major (`node-version: 24`), so this does too.
-node = "24"
+# actions/setup-node names only the major (`node-version: 26`), so this does too.
+node = "26"
