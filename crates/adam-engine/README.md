@@ -53,6 +53,34 @@ engine.approve(run, &request.call_id, Decision::Approve).await?;          // or 
 * **Not an A2A extension yet.** The engine is the host's; announcing approvals to A2A clients is a new extension (ADR
   0047's confirmed decision 4), not built.
 
+## Questions (`questions/v1`), typed
+
+When the `questions` tool (or a consent) parks a run on a set of questions, the host reads the set as a value and answers
+with a value: no A2A part in its code. The contract is
+[`questions/v1`](https://github.com/vymalo/another-agentic-system/blob/main/docs/api/questions-v1/2-answers-and-helpers.md), section 11.
+
+```rust
+use adam_engine::adam_questions::{Answer, Answers};
+// `get` says `RunState::Waiting` and `info.questions` holds the set, or the stream says `EngineEvent::QuestionsAsked(set)`:
+let set = info.questions.expect("a set");
+let answers = Answers { ask_id: set.ask_id.clone(), answers: vec![Answer { id: "db".into(), choices: Some(vec!["pg".into()]), ..Answer::default() }], ..Answers::default() };
+engine.answer_questions(run, &set.ask_id, answers).await?;       // or `skipped: Some(true)` for Not now
+```
+
+* **The set.** `RunInfo::questions` is the `QuestionSet` while the run is `Waiting` on one, else `None`; `question`
+  holds the same set as text. `EngineEvent::QuestionsAsked(QuestionSet)` is said once per set (by `ask_id`) in a
+  stream, read from the store, after the `Snapshot`; a stream opened on a waiting run starts with it. `RunInfo`,
+  `Turn` and `Firing` are no longer `Eq`: a set is not.
+* **The answer.** `answer_questions(run, ask_id, Answers)` checks the answer with the function the `questions` tool
+  calls (`adam_ui::read_answers`, over `validate_answers_with`), and only then sends it as the data part the A2A answer
+  is, under the id `questions:<run>:<ask id>:<version>`: the run reads it once, in the same journaled step. Not now
+  (`skipped: Some(true)`) resumes it too. `answer(run, Say)` with that data part is read the same way (`vymalo_inbound`).
+* **A refusal has a code.** `EngineError::Questions(AnswerError)`; `answer_code()` is the closed `AnswerCode`. The
+  class is the code's: `Invalid`, or `Rejected` for `not_pending` (the run waits on no set, or on another). Nothing is
+  delivered and the run keeps waiting. A run that works is `NotWaiting`, one that ended `Finished`.
+* **Files.** For a `file` question, `answer_questions_with_files` takes the `SayPart::File`s the answer names, so
+  `file_not_in_thread` and `wrong_type` are checked as on the A2A path.
+
 ## Parts: data and files
 
 A message may carry data and file ids beside its text (ADR 0112). A message of parts only is valid.

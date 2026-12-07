@@ -81,7 +81,7 @@ pub use catalog::{
 pub use plan::{PLAN_ADD, PLAN_CHECK, PLAN_WORK, PlanAdd, PlanCheck, PlanWork};
 pub use questions::{
     QUESTIONS, Questions, SummaryEntry, answer_summary, ask_id, entries_any, entries_of,
-    only_choice, read_set_answer,
+    only_choice, read_answers, read_set_answer,
 };
 pub use screen::ScreenSource;
 #[cfg(feature = "thread-tools")]

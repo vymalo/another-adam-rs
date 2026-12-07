@@ -93,6 +93,6 @@ pub use vymalo::{
     ANSWER_HEAD, ASK_ID_PREFIX, CONTEXT_A2UI_RENDERER, CONTEXT_LOCALE, CONTEXT_MENTIONS,
     CONTEXT_THREAD_TOOLS, CONTEXT_UI_CATALOG, CONTEXT_UI_REF, MAX_ACTION_CONTEXT_CHARS,
     MAX_MENTIONS, MAX_OFFERED_CATALOG_IDS, PAYLOAD_QUESTIONS_ANSWER, answered_set,
-    integral_numbers, vymalo_inbound,
+    carries_questions_answer, integral_numbers, vymalo_inbound,
 };
 pub use words::{comparable, is_format_or_control};

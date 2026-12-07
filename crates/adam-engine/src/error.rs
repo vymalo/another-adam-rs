@@ -5,6 +5,7 @@ use std::sync::Arc;
 use adam_a2a::BackendError;
 use adam_core::{RunId, StoreError};
 use adam_error::{BoxError, Classify, ErrorClass};
+use adam_questions::{AnswerCode, AnswerError};
 use adam_runtime::RuntimeError;
 
 use crate::RunState;
@@ -18,6 +19,7 @@ use crate::engine::Expected;
 /// | `Agent` | the agent definition's own (`Invalid` for a file that does not bind) |
 /// | `NoRuntime`, `Invalid` | `Invalid` |
 /// | `NotFound` | `NotFound` |
+/// | `Questions` | the code's own: `Invalid`, `Rejected` for `not_pending` |
 /// | `NotWaiting`, `NotAwaitingApproval`, `Finished`, `Stopped`, `WorkerIdInUse`, `Refused` | `Rejected` |
 /// | `Unavailable` (a store that is down, or a run whose state moved under the call: try again) | `Transient` |
 /// | `Store` | the store's own |
@@ -61,6 +63,11 @@ pub enum EngineError {
         /// The call whose approval it does wait for, if any.
         awaited: Option<String>,
     },
+    /// [`answer_questions`](crate::Engine::answer_questions) refused the answer with the rule of the
+    /// `questions/v1` contract it breaks ([`answer_code`](Self::answer_code)): the run keeps waiting
+    /// for the set, and nothing was delivered.
+    #[error("the answer to the questions is refused ({}): {}", .0.code, .0.detail)]
+    Questions(#[source] AnswerError),
     /// A message or a cancel for a run that has ended (a cancel of a cancelled run is not one: it
     /// answers the run as it is).
     #[error("run {run} has ended and cannot take this")]
@@ -136,6 +143,7 @@ impl Classify for EngineError {
             | Self::WorkerIdInUse { .. }
             | Self::Refused(_) => ErrorClass::Rejected,
             Self::Unavailable { .. } => ErrorClass::Transient,
+            Self::Questions(error) => error.class(),
             Self::Store(source) => source.class(),
             Self::Schedules(source) => source.class(),
             Self::Internal { .. } => ErrorClass::Internal,
@@ -149,6 +157,16 @@ fn awaited_text(awaited: Option<&str>) -> String {
 }
 
 impl EngineError {
+    /// The closed code of the contract that refused an answer ([`Questions`](Self::Questions)),
+    /// for a host that shows the person which rule they broke; `None` for any other error.
+    #[must_use]
+    pub fn answer_code(&self) -> Option<AnswerCode> {
+        match self {
+            Self::Questions(error) => Some(error.code),
+            _ => None,
+        }
+    }
+
     pub(crate) fn internal(message: impl Into<String>) -> Self {
         Self::Internal {
             message: message.into(),
@@ -272,6 +290,7 @@ mod tests {
             | EngineError::WorkerIdInUse { .. }
             | EngineError::Refused(_) => ErrorClass::Rejected,
             EngineError::Unavailable { .. } => ErrorClass::Transient,
+            EngineError::Questions(error) => error.class(),
             EngineError::Store(source) => source.class(),
             EngineError::Schedules(source) => source.class(),
             EngineError::Internal { .. } => ErrorClass::Internal,
