@@ -25,9 +25,9 @@ use adam_runtime::{
     AGENT_TEXT_KIND, Agent, AgentError, AgentStarter, CHILD_PARKED_KIND, CHILD_REPORTED_KIND,
     CallUrgency, CancelToken, ChildLook, ChildStarter, ChildStatus, Ctx, Emitter, Inbound,
     MAX_RUN_FILE_BYTES, MAX_SESSION_PAGE, RUN_FINISHED_KIND, ReservedStep, RetryPolicy, RunEvent,
-    SESSION_CLOSE_KIND, SESSION_EDIT_KIND, SandboxUsage, SessionEditRequest, SessionState,
-    SessionSummary, StepEvent, StepIcon, StepKind, StepState, Transition, UsageEvent, UsageTotals,
-    child_run_id,
+    SESSION_CLOSE_KIND, SESSION_EDIT_KIND, SandboxUsage, SessionEditRequest, SessionHeader,
+    SessionState, SessionSummary, StepEvent, StepIcon, StepKind, StepState, Transition, UsageEvent,
+    UsageTotals, child_run_id,
 };
 use async_trait::async_trait;
 use futures::FutureExt;
@@ -772,6 +772,9 @@ struct CallFacts {
     /// The skills the run's session lists (`Conversation`'s header), for a skills tool to refuse
     /// one outside it ([`ToolCtx::skills`]).
     skills: Option<Arc<[String]>>,
+    /// The header of the session the run is a round of, for a tool that reads the session's own
+    /// switches ([`ToolCtx::session`], `session_send`).
+    session: Option<Arc<SessionHeader>>,
     /// What the run has loaded so far (`Conversation::loaded`): what a loader reads to refuse a
     /// second load, and what the source that withholds a group's tools reads.
     loaded: Arc<[Loaded]>,
@@ -826,6 +829,8 @@ struct EarlyFacts {
     task: Option<Arc<str>>,
     /// The skills the run's session lists, as the turn starts ([`CallFacts::skills`]).
     skills: Option<Arc<[String]>>,
+    /// The header of the session the run is a round of, as the turn starts ([`CallFacts::session`]).
+    session: Option<Arc<SessionHeader>>,
     /// What the run has loaded as the turn starts, for the calls that read it.
     loaded: Arc<[Loaded]>,
     /// The loaded tools a request did not carry, as the turn starts.
@@ -987,6 +992,7 @@ impl<'a> Early<'a> {
             images: self.facts.images.clone(),
             task: self.facts.task.clone(),
             skills: self.facts.skills.clone(),
+            session: self.facts.session.clone(),
             loaded: Arc::clone(&self.facts.loaded),
             removed_tools: Arc::clone(&self.facts.removed_tools),
             narrowing: Arc::clone(&self.facts.narrowing),
@@ -4665,6 +4671,7 @@ impl LlmAgent {
             output_cut: state.output_cut,
             task: state.task().map(Arc::from),
             skills: skills_of(state),
+            session: state.session.clone().map(Arc::new),
             loaded: Arc::from(state.loaded.clone()),
             removed_tools: Arc::from(state.removed_tools.clone()),
             narrowing: Arc::new(narrowing_of(
@@ -6160,6 +6167,7 @@ impl LlmAgent {
                 SUBAGENT_READ,
             )
             .with_task(state.task().map(Arc::from))
+            .with_session(state.session.clone().map(Arc::new))
             .with_loaded(Arc::from(state.loaded.clone()))
             .with_removed_tools(Arc::from(state.removed_tools.clone()));
         let in_history = state
@@ -6603,6 +6611,7 @@ impl LlmAgent {
                         images: self.image_gate(state),
                         task: state.task().map(Arc::from),
                         skills: skills_of(state),
+                        session: state.session.clone().map(Arc::new),
                         loaded: Arc::from(state.loaded.clone()),
                         removed_tools: Arc::from(state.removed_tools.clone()),
                         narrowing: Arc::new(narrowing_of(
@@ -7075,6 +7084,7 @@ impl LlmAgent {
                 images: self.image_gate(state),
                 task: state.task().map(Arc::from),
                 skills: skills_of(state),
+                session: state.session.clone().map(Arc::new),
                 loaded: Arc::from(state.loaded.clone()),
                 removed_tools: Arc::from(state.removed_tools.clone()),
                 narrowing: Arc::new(narrowing_of(
@@ -7617,6 +7627,7 @@ impl LlmAgent {
             images,
             task,
             skills,
+            session,
             loaded,
             removed_tools,
             narrowing,
@@ -7631,6 +7642,7 @@ impl LlmAgent {
             .with_note(note.cloned())
             .with_task(task.clone())
             .with_skills(skills)
+            .with_session(session)
             .with_loaded(Arc::clone(&loaded))
             .with_removed_tools(Arc::clone(&removed_tools))
             .with_files_left((MAX_RUN_FILE_BYTES as u64).saturating_sub(files_used))
@@ -8729,6 +8741,7 @@ impl LlmAgent {
                 &wait.tool,
             )
             .with_task(state.task().map(Arc::from))
+            .with_session(state.session.clone().map(Arc::new))
             .with_loaded(Arc::from(state.loaded.clone()))
             .with_removed_tools(Arc::from(state.removed_tools.clone()))
             .with_files_left(

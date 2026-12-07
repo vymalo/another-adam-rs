@@ -904,6 +904,30 @@ impl Inner {
 
     /// Append `inbound` to the inbox of `run`; see [`Runtime::deliver`].
     pub async fn deliver(&self, run: RunId, inbound: Inbound) -> Result<(), RuntimeError> {
+        self.deliver_inner(run, inbound, false).await.map(|_| ())
+    }
+
+    /// [`deliver`](Self::deliver), dropping an inbound whose id the run's inbox already holds.
+    ///
+    /// The runtime does not deduplicate [`Inbound`] in general: a caller that owns the id (the
+    /// session-message hook, card C11) asks for this one. A second copy of a message — a replayed
+    /// step, or a second route that reached the same run — is answered `false` and wakes nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`deliver`](Self::deliver).
+    pub async fn deliver_once(&self, run: RunId, inbound: Inbound) -> Result<bool, RuntimeError> {
+        self.deliver_inner(run, inbound, true).await
+    }
+
+    /// The one delivery loop: `once` checks the id inside the compare-and-swap retry, so two
+    /// copies delivered at the same time still leave one item.
+    async fn deliver_inner(
+        &self,
+        run: RunId,
+        inbound: Inbound,
+        once: bool,
+    ) -> Result<bool, RuntimeError> {
         for _ in 0..MAX_COMMIT_RETRIES {
             let rec = self
                 .store
@@ -919,6 +943,9 @@ impl Inner {
             // The contract read: `load_run` answers the head for a v5 run, so the inbox is changed
             // on the variant that was read and the same variant is written back.
             let mut stored = Stored::decode(run, &rec.state)?;
+            if once && stored.inbox().iter().any(|i| i.id == inbound.id) {
+                return Ok(false);
+            }
             stored.inbox_mut().push(inbound.clone());
             let woke = rec.status == RunStatus::Parked;
             let (status, wake_at) = if woke {
@@ -955,7 +982,7 @@ impl Inner {
                         )
                         .await;
                     }
-                    return Ok(());
+                    return Ok(true);
                 }
                 Err(StoreError::Conflict { .. }) => tokio::task::yield_now().await,
                 Err(e) => return Err(e.into()),
@@ -2141,6 +2168,23 @@ impl Runtime {
     #[tracing::instrument(skip(self, inbound), fields(inbound = %inbound.id))]
     pub async fn deliver(&self, run: RunId, inbound: Inbound) -> Result<(), RuntimeError> {
         self.inner.deliver(run, inbound).await
+    }
+
+    /// Append to the run's inbox **unless it already holds an item with that id**, answering
+    /// whether this call appended it (`true`) or found it there (`false`).
+    ///
+    /// The runtime does not deduplicate [`Inbound`] in general: a caller that owns the id asks for
+    /// this one. The session-message hook ([`SessionInbox`](crate::SessionInbox), card C11) does,
+    /// so a replayed step or a second route that reached the same run leaves one item. The check
+    /// sits inside the commit's compare-and-swap, so two copies delivered at the same time still
+    /// leave one.
+    ///
+    /// # Errors
+    ///
+    /// As [`deliver`](Self::deliver).
+    #[tracing::instrument(skip(self, inbound), fields(inbound = %inbound.id))]
+    pub async fn deliver_once(&self, run: RunId, inbound: Inbound) -> Result<bool, RuntimeError> {
+        self.inner.deliver_once(run, inbound).await
     }
 
     /// Cancel a run: a parked or runnable run becomes `Failed` with

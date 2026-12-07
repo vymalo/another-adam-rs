@@ -100,6 +100,7 @@ mod retry;
 mod runtime;
 mod seal;
 mod session;
+mod session_message;
 mod starter;
 mod step;
 mod text;
@@ -149,6 +150,10 @@ pub use session::{
     SessionEditor, SessionHeader, SessionLimits, SessionList, SessionMode, SessionPatch,
     SessionState, SessionSummary, SessionView, closing_round_payload, editing_round_payload, glob,
     parse_session_conversation_id, session_conversation_id, session_conversation_prefix,
+};
+pub use session_message::{
+    SESSION_DELIVERY_FAILED_KIND, SESSION_MESSAGE_KIND, SessionInbox, delivery_failed_inbound,
+    session_message_inbound,
 };
 pub use starter::{
     OWNED_FIRING_CONTEXT_PREFIX, RunStarter, SCHEDULE_CONVERSATION_PREFIX, UNATTENDED_CONTEXT_KEY,

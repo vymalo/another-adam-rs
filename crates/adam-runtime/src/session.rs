@@ -1228,6 +1228,15 @@ pub struct SessionConfig {
     /// the model's own, and the request sends nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
+    /// Whether this session's model may send a message to another session of the person with the
+    /// `session_send` tool (session messaging, card C11): `None` and `Some(true)` may, `Some(false)`
+    /// makes the tool refuse. It only narrows: the agent's folder must offer the tool at all
+    /// (its `tools:`), and a session that sets `true` cannot widen a folder that does not.
+    ///
+    /// `admit` does not range a boolean. It is not one of the options [`SessionPatch`] carries, so
+    /// an edit does not change it: the person sets it when the session starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_send: Option<bool>,
 }
 
 /// The most characters a session's `instructions` may hold ([ADR 0054], decision 4).
@@ -1252,6 +1261,7 @@ impl SessionConfig {
             && self.model.is_none()
             && self.reasoning_effort.is_none()
             && self.temperature.is_none()
+            && self.session_send.is_none()
     }
 
     /// What a round's context carries of this config under `vymalo.session.tools`
@@ -2117,6 +2127,9 @@ impl SessionBounds {
             // A range is the alias's fact, not a bound `admit` knows: the model call refuses a
             // value outside it, so a later round keeps what the session was started with.
             temperature: config.temperature,
+            // A boolean has no bound to clamp to: `admit` refuses nothing, and the switch is the
+            // person's own, so a later round keeps what the session was started with.
+            session_send: config.session_send,
         }
     }
 }
@@ -3892,6 +3905,36 @@ mod tests {
                 .expect("admit does not range it")
                 .temperature,
             Some(9.0)
+        );
+    }
+
+    /// Session messaging (card C11): the person's switch is a boolean on the wire's camelCase, in
+    /// `is_empty`, kept by `clamp`, and **not** ranged by `admit` — a boolean has no bound.
+    #[test]
+    fn a_session_send_switch_round_trips_as_camel_case() {
+        let config = SessionConfig::from_value(json!({"sessionSend": false})).expect("a config");
+        assert_eq!(config.session_send, Some(false));
+        assert!(!config.is_empty(), "the field is part of is_empty");
+        assert_eq!(
+            serde_json::to_value(&config).expect("serialises")["sessionSend"],
+            json!(false)
+        );
+        assert_eq!(
+            serde_json::to_value(SessionConfig::default())
+                .expect("serialises")
+                .get("sessionSend"),
+            None,
+            "unset is left out"
+        );
+        let admitted = bounds()
+            .admit(config.clone())
+            .expect("a boolean is not ranged");
+        assert_eq!(admitted.session_send, Some(false));
+        assert_eq!(bounds().clamp(&config).session_send, Some(false));
+        let on = SessionConfig::from_value(json!({"sessionSend": true})).expect("a config");
+        assert_eq!(
+            bounds().admit(on).expect("admitted").session_send,
+            Some(true)
         );
     }
 

@@ -26,6 +26,8 @@ adam-model.workspace = true
 # call's journaled step.
 adam-plugin.workspace = true
 adam-runtime.workspace = true
+# The `session_send` tool's port (session messaging, card C11): the message type and the link.
+adam-session-link.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 jiff.workspace = true

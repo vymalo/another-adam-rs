@@ -27,9 +27,9 @@ afterwards, byte-identical to the first write (vymalo/another-adam-rs#441, squas
 ## `start.config` of `child-sessions/v1` (ADR 0054)
 
 For people: [the `start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the
-page above. `parse_config` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads the twelve members (eight numbers,
-`reasoningEffort` as one of the seven level words, `temperature` as a number with a fraction, and `tools` and `denyTools` as
-lists of non-blank strings) and calls the one `SessionBounds::admit` the model's tool calls;
+page above. `parse_config` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads the thirteen members (eight numbers,
+`reasoningEffort` as one of the seven level words, `temperature` as a number with a fraction, `tools` and `denyTools` as
+lists of non-blank strings, and `sessionSend` as a boolean) and calls the one `SessionBounds::admit` the model's tool calls;
 `put_header` writes `vymalo.session.tools` into every round a person starts, **over** the message's own context, and the loop
 reads the lists from the round's session header first (`crates/adam-llm-agent/src/session_tools.rs`).
 
@@ -70,6 +70,22 @@ For people: the same [`start.config` paragraph](https://github.com/vymalo/anothe
   `an_alias_that_declares_no_levels_refuses_any_reasoning_effort`; `adam-runtime` `session.rs`
   `a_reasoning_effort_outside_the_levels_is_refused_by_name`, `a_reasoning_effort_round_trips_as_camel_case`;
   `adam-a2a-runtime` `child_sessions.rs` `a_reasoning_effort_is_a_word_admitted_by_its_shape` and the remote-helper case.
+
+## A session's `sessionSend` (session messaging, card C11, ANR-1725)
+
+For people: the same [`start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1).
+
+* `SessionConfig::session_send` (`sessionSend` on the wire and in the header) is a **boolean**: the person's switch on the
+  session's `session_send` tool. `false` makes the tool refuse with a `not_delivered` the model reads; absent and `true`
+  let it send, when the agent's folder offers the tool at all (`tools:`). It only narrows: a session cannot widen a folder
+  that does not offer the tool. `SessionBounds::admit` does not range a boolean, and `SessionPatch` does not carry it, so an
+  edit cannot change it: it is set when the session starts.
+* The card's `agents[].config` does **not** list it: a boolean is neither of the contract's two forms (a range of whole
+  numbers, a set of names). A client that knows the option sends `true` or `false`; one that does not leaves it out, which
+  is `true`. This is the one option the front takes and the card cannot say.
+* **Tests:** `adam-runtime` `session.rs` `a_session_send_switch_round_trips_as_camel_case`;
+  `adam-a2a-runtime` `child_sessions.rs` `a_session_send_switch_is_a_boolean`;
+  `adam-llm-agent/tests/session_send.rs` `a_switch_that_is_off_refuses_the_send_with_a_reason_the_model_reads`.
 
 ## A session's `temperature` (ADR 0054 slice 12b)
 

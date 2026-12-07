@@ -154,6 +154,12 @@ hours. With a client that serves both a tier and off-peak hours, `UrgencyPolicy:
 
 An inbound payload's `files` (`FILES_KEY`, at most `MAX_INBOUND_FILES`, each `{fileId, mediaType, name?}`) become `ContentPart::File` parts of the user message that carries them (start, continuing run, delivered message). Nothing is kept and no byte is here (`src/files.rs`).
 
+## Session messaging (`session_send`, card C11)
+
+`SessionSend::new(Arc<SessionInbox>)` messages another session of the same person, offered only when
+a folder's `tools:` names it and off with `sessionSend: false`. It answers `delivered`,
+`not_delivered` or `unreachable` with the id, never the reason. Tests: `tests/session_send.rs`.
+
 ## Features and environment
 
 | Feature | Default | What |

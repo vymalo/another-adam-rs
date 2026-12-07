@@ -68,6 +68,8 @@ url = { workspace = true, optional = true }
 [dev-dependencies]
 # The two memory tools' test: an in-process L1 store (ADR 0081).
 adam-memory.workspace = true
+# The folder gate of `session_send` (card C11): the tool needs the link its messages go out on.
+adam-session-link.workspace = true
 # The embedded agent (`build.rs` + `include_agent!`) that the end-to-end tests bind. The fixture
 # depends on `adam`, which depends on this crate: a dev-dependency cycle, which cargo allows.
 adam-agent-fixture = { workspace = true }
