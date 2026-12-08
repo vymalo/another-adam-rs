@@ -800,7 +800,7 @@ impl ExtensionConfig {
     /// The `model-pick/v1` extension: the card lists the model aliases the deployment offers for a
     /// message's run, `params.choices`, each once, with the deployment's endpoint label beside the
     /// alias when it names one (`{"id": "<alias>", "endpoint"?: "<label>", "efforts"?: [..]}`,
-    /// ANR-623), the agent's own model as `params.default` and its levels as `params.defaultEfforts`
+    /// ANR-623), the agent's own model as `params.defaultModel` and its levels as `params.defaultEfforts`
     /// when the deployment names it. `None` when
     /// the agent offers none (a deployment with one alias): such an agent does not list the
     /// extension.
@@ -1481,7 +1481,7 @@ mod tests {
                     {"id": "alias-a", "efforts": ["low", "high"]},
                     {"id": "alias-b"}
                 ],
-                "default": "own",
+                "defaultModel": "own",
                 "defaultEfforts": ["medium"]
             })
         );

@@ -147,7 +147,7 @@ A message that activates both extensions names a model and an effort. The effort
 levels the card lists for the **picked** model (`efforts` beside its choice, from its profile's
 `reasoningEfforts`), not the agent's own, because the picked model answers. A pick whose model lists no
 level keeps the agent's own levels, as before. The card also names the agent's own model as
-`params.default`; it is not a pick, and naming it is still `model_not_offered`. Test:
+`params.defaultModel`; it is not a pick, and naming it is still `model_not_offered`. Test:
 `tests/model_pick.rs` `an_effort_with_a_pick_is_read_against_the_picked_models_levels`.
 
 ## More

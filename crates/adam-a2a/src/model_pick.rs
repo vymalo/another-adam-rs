@@ -21,6 +21,22 @@
 //! `MODEL_ALIASES_FILE` names one ([`ModelProfiles::endpoint_of`](adam_model::ModelProfiles::endpoint_of),
 //! ANR-623): a label only, never a provider, a host, a URL or a key. A deployment that names none
 //! lists no `endpoint`, and a malformed label is omitted rather than guessed.
+//!
+//! So a client can draw a picker that **names the default** and shows each model's levels, the entry
+//! also carries, all additive and all optional:
+//!
+//! * `params.defaultModel`: the alias of the agent's **own** model, the one that answers a message
+//!   that names no pick. It is left out of `choices` and is **not** a pick: naming it is refused like
+//!   any alias outside the list, so a client that means the default sends no pick. The member is not
+//!   called `default`: a client may read `default` as one of the `choices` (the orchestrator does,
+//!   and counts a card whose `default` is no choice as malformed);
+//! * `params.defaultEfforts`: the reasoning levels that model takes, lowest first (the profile's
+//!   `reasoningEfforts`), when it lists any;
+//! * `efforts` beside a choice's `id`: the levels that model's profile lists, lowest first, when it
+//!   lists any.
+//!
+//! A message that picks a model and names a reasoning effort (`reasoning/v1`) is checked against the
+//! **picked** model's levels when the card lists them for it, not the agent's own.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -198,14 +214,14 @@ impl ModelChoices {
             .collect()
     }
 
-    /// The members the card's `model-pick/v1` params carry beside `choices`: `default` (the alias of
+    /// The members the card's `model-pick/v1` params carry beside `choices`: `defaultModel` (the alias of
     /// the agent's own model) and `defaultEfforts` (its levels, when it lists any). Empty when no
     /// default is named.
     pub fn default_params(&self) -> Vec<(&'static str, Value)> {
         let Some(default) = &self.default else {
             return Vec::new();
         };
-        let mut members = vec![("default", json!(default.alias))];
+        let mut members = vec![("defaultModel", json!(default.alias))];
         if !default.efforts.is_empty() {
             members.push(("defaultEfforts", json!(effort_words(&default.efforts))));
         }
@@ -479,7 +495,7 @@ mod tests {
         assert_eq!(
             set.default_params(),
             [
-                ("default", serde_json::json!("own")),
+                ("defaultModel", serde_json::json!("own")),
                 ("defaultEfforts", serde_json::json!(["none", "medium"]))
             ]
         );
@@ -500,7 +516,7 @@ mod tests {
             .with_default("plain", &profiles());
         assert_eq!(
             set.default_params(),
-            [("default", serde_json::json!("plain"))]
+            [("defaultModel", serde_json::json!("plain"))]
         );
         assert!(set.default_efforts().is_empty());
         for alias in ["", "  ", "alias-a"] {
