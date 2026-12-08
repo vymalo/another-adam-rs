@@ -275,3 +275,71 @@ async fn a_message_that_did_not_activate_the_extension_carries_no_pick() {
     stop.send(()).ok();
     handle.await.ok();
 }
+
+/// An effort named with a pick is read against the picked model's levels, not the agent's own.
+#[tokio::test]
+async fn an_effort_with_a_pick_is_read_against_the_picked_models_levels() {
+    use adam_a2a::{REASONING_EXTENSION, ReasoningEfforts};
+    use adam_model::{ModelProfiles, ReasoningEffort};
+
+    let profiles = ModelProfiles::parse_json(
+        r#"{"profiles": {"alias-a": {"reasoningEfforts": ["low", "high"],
+                                      "reasoningWire": "reasoning_effort"}}}"#,
+    )
+    .expect("valid profiles");
+    let mut rig = Rig::new(Some(ModelChoices::from_profiles([A, B], &profiles)));
+    // The agent's own model takes only `medium`.
+    rig.backend = rig
+        .backend
+        .with_reasoning_efforts(ReasoningEfforts::new().with_agent(
+            rig.name.clone(),
+            [ReasoningEffort::Medium],
+            None,
+        ));
+    let who = uniq("dora");
+    let both = || {
+        Caller::new(format!("token-{who}"))
+            .with_extensions([MODEL_PICK_EXTENSION, REASONING_EXTENSION])
+    };
+    let message = |id: &str, model: Option<&str>, effort: &str| {
+        let mut m = bare("go", id);
+        let mut metadata =
+            HashMap::from([(REASONING_EXTENSION.to_owned(), json!({ "effort": effort }))]);
+        if let Some(model) = model {
+            metadata.insert(MODEL_PICK_EXTENSION.to_owned(), json!({ "model": model }));
+        }
+        m.metadata = Some(metadata);
+        m
+    };
+
+    // `high` is the picked model's level, though not the agent's own.
+    rig.backend
+        .submit(both(), message("m-ok", Some(A), "high"), None, None)
+        .await
+        .expect("a level of the picked model");
+    // `medium` is the agent's own level, which the picked model does not take.
+    let error = rig
+        .backend
+        .submit(both(), message("m-own", Some(A), "medium"), None, None)
+        .await
+        .expect_err("not a level of the picked model");
+    assert!(
+        matches!(&error, BackendError::InvalidParams(m) if m.contains("does not take")),
+        "{error:?}"
+    );
+    // No pick: the agent's own levels, as before.
+    rig.backend
+        .submit(
+            Caller::new(format!("token-{who}")).with_extensions([REASONING_EXTENSION]),
+            message("m-plain", None, "medium"),
+            None,
+            None,
+        )
+        .await
+        .expect("a level of the agent's own model");
+    // A pick of a model that lists no level keeps the agent's own levels.
+    rig.backend
+        .submit(both(), message("m-b", Some(B), "medium"), None, None)
+        .await
+        .expect("no levels listed for the pick");
+}

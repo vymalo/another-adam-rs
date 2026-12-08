@@ -2464,7 +2464,7 @@ async fn a_served_agent_offers_the_deployments_other_models_and_takes_a_pick() {
     let model: DynModel = mock.clone();
     let mut parts = worker(model, McpPolicy::default());
     parts.profiles = ModelProfiles::parse_json(
-        r#"{"profiles": {"test-model": {}, "alias-a": {"maxOutputTokens": 2048, "endpoint": "gateway-a"}}}"#,
+        r#"{"profiles": {"test-model": {}, "alias-a": {"maxOutputTokens": 2048, "endpoint": "gateway-a", "reasoningEfforts": ["high", "low"], "reasoningWire": "reasoning_effort"}}}"#,
     )
     .expect("valid profiles");
     let agents = build(def_of(&folder), None, Some(parts)).await.unwrap();
@@ -2476,6 +2476,17 @@ async fn a_served_agent_offers_the_deployments_other_models_and_takes_a_pick() {
         .expect("the deployment offers a model");
     assert_eq!(choices.aliases(), ["alias-a"]);
     assert_eq!(choices.endpoint_of("alias-a"), Some("gateway-a"));
+    assert_eq!(
+        choices.efforts_of("alias-a"),
+        [
+            adam_model::ReasoningEffort::Low,
+            adam_model::ReasoningEffort::High
+        ]
+    );
+    // The agent's own model is named as the default, so a client can say which model it is, and it
+    // is still not a pick.
+    assert_eq!(choices.default_alias(), Some("test-model"));
+    assert!(!choices.offers("test-model"));
     let service = service_over(agents, &store());
     let started = Worker::start(&service);
 

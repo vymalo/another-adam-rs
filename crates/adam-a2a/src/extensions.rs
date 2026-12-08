@@ -799,7 +799,9 @@ impl ExtensionConfig {
 
     /// The `model-pick/v1` extension: the card lists the model aliases the deployment offers for a
     /// message's run, `params.choices`, each once, with the deployment's endpoint label beside the
-    /// alias when it names one (`{"id": "<alias>", "endpoint"?: "<label>"}`, ANR-623). `None` when
+    /// alias when it names one (`{"id": "<alias>", "endpoint"?: "<label>", "efforts"?: [..]}`,
+    /// ANR-623), the agent's own model as `params.default` and its levels as `params.defaultEfforts`
+    /// when the deployment names it. `None` when
     /// the agent offers none (a deployment with one alias): such an agent does not list the
     /// extension.
     /// Optional; the description is this repository's until the orchestration layer publishes the
@@ -813,6 +815,11 @@ impl ExtensionConfig {
         extension
             .params
             .insert("choices".into(), json!(choices.entries()));
+        // The agent's own model, left out of the choices, so a client can name the default and
+        // show its levels; absent when the deployment did not name it.
+        for (name, value) in choices.default_params() {
+            extension.params.insert(name.into(), value);
+        }
         Some(extension)
     }
 
@@ -1452,6 +1459,31 @@ mod tests {
                 {"id": "alias-b"},
                 {"id": "alias-a", "endpoint": "gateway-a"}
             ]})
+        );
+    }
+
+    #[test]
+    fn the_model_pick_entry_names_the_default_and_the_levels() {
+        let profiles = adam_model::ModelProfiles::parse_json(
+            r#"{"profiles": {
+                "alias-a": {"reasoningEfforts": ["high", "low"], "reasoningWire": "reasoning_effort"},
+                "own": {"reasoningEfforts": ["medium"], "reasoningWire": "reasoning_effort"}
+            }}"#,
+        )
+        .expect("valid profiles");
+        let choices = crate::ModelChoices::from_profiles(["alias-a", "alias-b"], &profiles)
+            .with_default("own", &profiles);
+        let e = ExtensionConfig::model_pick(&choices).expect("listed");
+        assert_eq!(
+            serde_json::Value::Object(e.params),
+            json!({
+                "choices": [
+                    {"id": "alias-a", "efforts": ["low", "high"]},
+                    {"id": "alias-b"}
+                ],
+                "default": "own",
+                "defaultEfforts": ["medium"]
+            })
         );
     }
 

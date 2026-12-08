@@ -385,6 +385,8 @@ pub async fn agents(
                 .first()
                 .map(|root| {
                     adam_a2a::ModelChoices::from_profiles(root.model_choices.clone(), &profiles)
+                        // The root's own model, left out of the choices, is the default.
+                        .with_default(&root.model_alias, &profiles)
                 })
                 .filter(|choices| !choices.is_empty());
             // The prompts of the root's MCP servers are commands too, known only now that the
