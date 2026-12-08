@@ -952,6 +952,7 @@ impl RuntimeTaskBackend {
         // A message that activated `model-pick/v1` names the model of its run, one the card
         // offers; anything else is refused before anything is written, and the pick rides the
         // run's context to the loop.
+        let mut picked_levels: &[adam_a2a::ReasoningEffort] = &[];
         if let Some(choices) = &self.model_choices
             && caller.has_extension(MODEL_PICK_EXTENSION)
         {
@@ -959,6 +960,9 @@ impl RuntimeTaskBackend {
                 .requested(&message)
                 .map_err(BackendError::InvalidParams)?;
             model_pick::put(&mut inbound, &alias).map_err(BackendError::InvalidParams)?;
+            // The levels the card lists for the picked model: an effort the same message names is
+            // read against them, as the model that answers is the picked one.
+            picked_levels = choices.efforts_of(&alias);
         }
         // A message that activated `agent-mode/v1` names the mode its run works in, one the agent
         // declares; anything else is refused before anything is written, and the mode rides the
@@ -974,9 +978,12 @@ impl RuntimeTaskBackend {
         if let Some(efforts) = &self.reasoning_efforts
             && caller.has_extension(REASONING_EXTENSION)
         {
-            let level = efforts
-                .requested(&self.agent, &message)
-                .map_err(BackendError::InvalidParams)?;
+            let level = if picked_levels.is_empty() {
+                efforts.requested(&self.agent, &message)
+            } else {
+                ReasoningEfforts::requested_among(&self.agent, picked_levels, &message)
+            }
+            .map_err(BackendError::InvalidParams)?;
             reasoning::put(&mut inbound, level).map_err(BackendError::InvalidParams)?;
         }
 

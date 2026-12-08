@@ -454,16 +454,20 @@ impl CoderAgent {
     }
 
     /// The models a message may pick for its run (`model-pick/v1`): the root's choices, the same
-    /// list its card advertises, each with its endpoint label from `MODEL_ALIASES_FILE` when the
-    /// deployment names one (ANR-623). Empty when the deployment offers no other model.
+    /// list its card advertises, each with its endpoint label and reasoning levels from
+    /// `MODEL_ALIASES_FILE` when the deployment names them (ANR-623), and the root's own model as the
+    /// default. Empty when the deployment offers no other model.
     pub fn model_choices(&self) -> adam_a2a::ModelChoices {
-        let aliases = self
-            .assembly
-            .info()
-            .first()
+        let root = self.assembly.info().first();
+        let aliases = root
             .map(|root| root.model_choices.clone())
             .unwrap_or_default();
-        adam_a2a::ModelChoices::from_profiles(aliases, &self.profiles)
+        let choices = adam_a2a::ModelChoices::from_profiles(aliases, &self.profiles);
+        // The root's own model, left out of the choices, is named as the default with its levels.
+        match root {
+            Some(root) => choices.with_default(&root.model_alias, &self.profiles),
+            None => choices,
+        }
     }
 
     /// The reasoning levels of each agent's model (`reasoning/v1`): the root's and its subagents',

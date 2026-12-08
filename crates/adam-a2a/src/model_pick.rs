@@ -28,7 +28,7 @@ use a2a::Message;
 use serde_json::{Value, json};
 
 use crate::extensions::MODEL_PICK_EXTENSION;
-use adam_model::ModelProfiles;
+use adam_model::{ModelProfiles, ReasoningEffort};
 
 /// The member of the entry under [`MODEL_PICK_EXTENSION`] that carries the alias:
 /// `{"model": "alias-a"}`. It is part of the wire: clients and agents read it by name.
@@ -51,6 +51,29 @@ pub struct ModelChoices {
     /// The endpoint label of each offered alias that names one, and only those: the label is a
     /// property of the choice, so it never outlives the alias.
     endpoints: BTreeMap<String, String>,
+    /// The reasoning levels of each offered alias whose profile lists any, lowest first.
+    efforts: BTreeMap<String, Vec<ReasoningEffort>>,
+    /// The agent's own model, left out of the choices, and the levels it takes.
+    default: Option<DefaultModel>,
+}
+
+/// The agent's own model: what answers a message that names no pick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DefaultModel {
+    alias: String,
+    efforts: Vec<ReasoningEffort>,
+}
+
+/// The levels `profiles` lists for `alias`, lowest first, each once; empty when it lists none.
+fn levels_of(profiles: &ModelProfiles, alias: &str) -> Vec<ReasoningEffort> {
+    let named = profiles
+        .profile(alias)
+        .and_then(|profile| profile.reasoning_efforts.as_deref())
+        .unwrap_or_default();
+    ReasoningEffort::ALL
+        .into_iter()
+        .filter(|effort| named.contains(effort))
+        .collect()
 }
 
 impl ModelChoices {
@@ -74,6 +97,8 @@ impl ModelChoices {
                 .filter(|alias| seen.insert(alias.clone()))
                 .collect(),
             endpoints: BTreeMap::new(),
+            efforts: BTreeMap::new(),
+            default: None,
         }
     }
 
@@ -97,7 +122,47 @@ impl ModelChoices {
                     .map(|endpoint| (alias.clone(), endpoint.to_owned()))
             })
             .collect();
+        choices.efforts = choices
+            .aliases
+            .iter()
+            .map(|alias| (alias.clone(), levels_of(profiles, alias)))
+            .filter(|(_, levels)| !levels.is_empty())
+            .collect();
         choices
+    }
+
+    /// `self` naming `alias`, the agent's **own** model, as the default, with the levels its profile
+    /// lists in `profiles`. The default is left out of the choices and is not a pick: [`Self::offers`]
+    /// still refuses it. A blank alias, and one that is itself a choice, name no default.
+    #[must_use]
+    pub fn with_default(mut self, alias: &str, profiles: &ModelProfiles) -> Self {
+        self.default = (!alias.trim().is_empty() && !self.offers(alias)).then(|| DefaultModel {
+            alias: alias.to_owned(),
+            efforts: levels_of(profiles, alias),
+        });
+        self
+    }
+
+    /// The alias of the agent's own model, when the deployment named it ([`Self::with_default`]).
+    pub fn default_alias(&self) -> Option<&str> {
+        self.default.as_ref().map(|default| default.alias.as_str())
+    }
+
+    /// The levels the agent's own model takes, lowest first; empty when none or no default.
+    pub fn default_efforts(&self) -> &[ReasoningEffort] {
+        self.default
+            .as_ref()
+            .map(|default| default.efforts.as_slice())
+            .unwrap_or_default()
+    }
+
+    /// The levels the offered `alias`'s profile lists, lowest first; empty when it lists none or is
+    /// not offered.
+    pub fn efforts_of(&self, alias: &str) -> &[ReasoningEffort] {
+        self.efforts
+            .get(alias)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 
     /// The aliases offered, in the order the deployment lists them.
@@ -111,17 +176,40 @@ impl ModelChoices {
         self.endpoints.get(alias).map(String::as_str)
     }
 
-    /// The choices as the card's `params.choices` lists them: each `{"id": "<alias>"}`, and
-    /// `"endpoint": "<label>"` beside the `id` when the deployment names one. `label` is left out:
-    /// the alias is the name a person reads, and a client falls back to the `id`.
+    /// The choices as the card's `params.choices` lists them: each `{"id": "<alias>"}`, with
+    /// `"endpoint": "<label>"` beside the `id` when the deployment names one and `"efforts": [..]`
+    /// (lowest first) when its profile lists levels. `label` is left out: the alias is the name a
+    /// person reads, and a client falls back to the `id`.
     pub fn entries(&self) -> Vec<Value> {
         self.aliases
             .iter()
-            .map(|alias| match self.endpoint_of(alias) {
-                Some(endpoint) => json!({ "id": alias, "endpoint": endpoint }),
-                None => json!({ "id": alias }),
+            .map(|alias| {
+                let mut entry = serde_json::Map::new();
+                entry.insert("id".into(), json!(alias));
+                if let Some(endpoint) = self.endpoint_of(alias) {
+                    entry.insert("endpoint".into(), json!(endpoint));
+                }
+                let levels = self.efforts_of(alias);
+                if !levels.is_empty() {
+                    entry.insert("efforts".into(), json!(effort_words(levels)));
+                }
+                Value::Object(entry)
             })
             .collect()
+    }
+
+    /// The members the card's `model-pick/v1` params carry beside `choices`: `default` (the alias of
+    /// the agent's own model) and `defaultEfforts` (its levels, when it lists any). Empty when no
+    /// default is named.
+    pub fn default_params(&self) -> Vec<(&'static str, Value)> {
+        let Some(default) = &self.default else {
+            return Vec::new();
+        };
+        let mut members = vec![("default", json!(default.alias))];
+        if !default.efforts.is_empty() {
+            members.push(("defaultEfforts", json!(effort_words(&default.efforts))));
+        }
+        members
     }
 
     /// Whether the agent offers no model at all.
@@ -190,6 +278,11 @@ impl ModelChoices {
         };
         format!("{MODEL_NOT_OFFERED}: {why}; it offers {offers}")
     }
+}
+
+/// The wire words of `levels`.
+fn effort_words(levels: &[ReasoningEffort]) -> Vec<&'static str> {
+    levels.iter().map(|effort| effort.as_str()).collect()
 }
 
 #[cfg(test)]
@@ -341,5 +434,80 @@ mod tests {
             assert!(error.contains("does not offer"), "{alias:?}: {error}");
             assert!(error.contains("alias-a, alias-b"), "{alias:?}: {error}");
         }
+    }
+
+    fn profiles() -> ModelProfiles {
+        ModelProfiles::parse_json(
+            r#"{"profiles": {
+                "alias-a": {"endpoint": "gateway-a", "reasoningEfforts": ["high", "low"],
+                            "reasoningWire": "reasoning_effort"},
+                "alias-b": {},
+                "own": {"reasoningEfforts": ["none", "medium"], "reasoningWire": "reasoning_effort"}
+            }}"#,
+        )
+        .expect("valid profiles")
+    }
+
+    #[test]
+    fn a_choice_lists_its_levels_lowest_first_and_only_when_it_has_some() {
+        let set = ModelChoices::from_profiles(["alias-a", "alias-b"], &profiles());
+        assert_eq!(
+            set.efforts_of("alias-a"),
+            [ReasoningEffort::Low, ReasoningEffort::High]
+        );
+        assert!(set.efforts_of("alias-b").is_empty());
+        assert!(set.efforts_of("not-offered").is_empty());
+        assert_eq!(
+            set.entries(),
+            [
+                serde_json::json!({"id": "alias-a", "endpoint": "gateway-a",
+                                   "efforts": ["low", "high"]}),
+                serde_json::json!({"id": "alias-b"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_default_is_named_with_its_levels_and_is_not_a_pick() {
+        let set =
+            ModelChoices::from_profiles(["alias-a"], &profiles()).with_default("own", &profiles());
+        assert_eq!(set.default_alias(), Some("own"));
+        assert_eq!(
+            set.default_efforts(),
+            [ReasoningEffort::None, ReasoningEffort::Medium]
+        );
+        assert_eq!(
+            set.default_params(),
+            [
+                ("default", serde_json::json!("own")),
+                ("defaultEfforts", serde_json::json!(["none", "medium"]))
+            ]
+        );
+        // Naming the default stays refused: the choices are the only picks.
+        assert!(!set.offers("own"));
+        assert_eq!(set.aliases(), ["alias-a"]);
+        let error = set
+            .requested(&saying(Some(
+                serde_json::json!({ MODEL_PICK_MEMBER: "own" }),
+            )))
+            .expect_err("refused");
+        assert!(error.starts_with(MODEL_NOT_OFFERED), "{error}");
+    }
+
+    #[test]
+    fn a_default_without_levels_lists_no_efforts_and_a_blank_or_offered_one_is_no_default() {
+        let set = ModelChoices::from_profiles(["alias-a"], &profiles())
+            .with_default("plain", &profiles());
+        assert_eq!(
+            set.default_params(),
+            [("default", serde_json::json!("plain"))]
+        );
+        assert!(set.default_efforts().is_empty());
+        for alias in ["", "  ", "alias-a"] {
+            let set = ModelChoices::from_aliases(["alias-a"]).with_default(alias, &profiles());
+            assert_eq!(set.default_alias(), None, "{alias:?}");
+            assert!(set.default_params().is_empty());
+        }
+        assert!(ModelChoices::new().default_params().is_empty());
     }
 }

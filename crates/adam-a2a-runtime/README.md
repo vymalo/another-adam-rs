@@ -141,6 +141,15 @@ with a `schedules` artifact. A call the backend cannot honour (setting off, exte
 `InvalidParams`, never a message to the agent. The runtime needs `adam_schedule::SchedulerAgent::new(agent)` registered.
 Tests: `tests/schedules.rs`. This crate now depends on `adam-schedule`.
 
+## The effort of a picked model (`model-pick/v1` and `reasoning/v1`)
+
+A message that activates both extensions names a model and an effort. The effort is read against the
+levels the card lists for the **picked** model (`efforts` beside its choice, from its profile's
+`reasoningEfforts`), not the agent's own, because the picked model answers. A pick whose model lists no
+level keeps the agent's own levels, as before. The card also names the agent's own model as
+`params.default`; it is not a pick, and naming it is still `model_not_offered`. Test:
+`tests/model_pick.rs` `an_effort_with_a_pick_is_read_against_the_picked_models_levels`.
+
 ## More
 
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md):

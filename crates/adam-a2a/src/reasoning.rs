@@ -154,7 +154,21 @@ impl ReasoningEfforts {
     ///
     /// The refusal sentence, to be the `InvalidParams` message (ADR 0063, decision 5).
     pub fn requested(&self, agent: &str, message: &Message) -> Result<ReasoningEffort, String> {
-        let levels = self.levels(agent);
+        Self::requested_among(agent, self.levels(agent), message)
+    }
+
+    /// [`Self::requested`] against `levels` instead of the agent's own: the levels of the model a
+    /// message **picked** (`model-pick/v1`), which may differ from the agent's. The refusal names
+    /// `agent` and `levels`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::requested`].
+    pub fn requested_among(
+        agent: &str,
+        levels: &[ReasoningEffort],
+        message: &Message,
+    ) -> Result<ReasoningEffort, String> {
         let entry = message
             .metadata
             .as_ref()
