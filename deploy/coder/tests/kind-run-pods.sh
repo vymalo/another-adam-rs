@@ -514,10 +514,9 @@ through_proxy() {
 until_ok 90 "curl in the run pod to reach https://registry.npmjs.org/ through the proxy" through_proxy
 ok "curl https://registry.npmjs.org/ in the run pod answers 200 through the proxy"
 # The workspace image has no npm (another-agentic-images#35), and the image of this job plays it: none is there to try.
-run_pod_has_no_npm() {
-  in_run_pod sh -c 'test -z "$(command -v npm)" && test -z "$(command -v npx)"'
-}
-run_pod_has_no_npm || die "the run pod has npm or npx: the real run image has none"
+if in_run_pod sh -c 'command -v npm || command -v npx' > /dev/null 2>&1; then
+  die "the run pod has npm or npx: the real run image has none"
+fi
 ok "the run pod has no npm and no npx, as the workspace image has none"
 
 say "refused by the proxy: a host that is not allowed gets 403, and the log has the decision and nothing of the request"
