@@ -70,6 +70,11 @@ pub struct UsageEvent {
     /// as it always was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub urgency: Option<CallUrgency>,
+    /// The id the provider gave the model response of this call (`resp_...`), when its wire stores
+    /// one: what a client names to the model gateway to read the call's context breakdown. Absent
+    /// when the wire holds no response (chat completions, Anthropic) and never invented.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_id: Option<String>,
 }
 
 /// What a model call asked of the provider's speed and how it was served (ADR 0098), as the
@@ -100,6 +105,7 @@ impl UsageEvent {
             context_window: None,
             effort: None,
             urgency: None,
+            response_id: None,
         }
     }
 
@@ -135,6 +141,15 @@ impl UsageEvent {
     #[must_use]
     pub fn with_urgency(mut self, urgency: CallUrgency) -> Self {
         self.urgency = Some(urgency);
+        self
+    }
+
+    /// With the id of the provider's response to the call. An empty one is none; a longer one than
+    /// 128 bytes is cut on a character boundary.
+    #[must_use]
+    pub fn with_response_id(mut self, id: impl AsRef<str>) -> Self {
+        let id = id.as_ref();
+        self.response_id = (!id.is_empty()).then(|| cut(id, MAX_USAGE_LABEL_BYTES));
         self
     }
 }

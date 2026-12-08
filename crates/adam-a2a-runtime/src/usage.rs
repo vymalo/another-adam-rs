@@ -15,6 +15,11 @@
 //! string of at most 128 bytes. It is left out when the gateway sent none. Only a call report has
 //! it: the task's `totals` are sums, and a sum has no one debit.
 //!
+//! A call whose provider stored the response (the Responses wire) carries `responseId`, that
+//! response's id (`resp_...`), an opaque string of at most 128 bytes: a client names it to the model
+//! gateway to read the call's context breakdown (`GET /openai/v1/responses/{id}/context`). It is left
+//! out when the call has none, and never invented. Only a call report has it, not the `totals`.
+//!
 //! A call that asked for more than an interactive stream (a deferred or bulk call, served by a
 //! background request, a tier, off-peak hours or a batch, or served more immediately than asked)
 //! carries an `urgency` member (ADR 0098): `asked`, the `mechanism` that served it, and, only when adam
@@ -97,7 +102,7 @@ pub(crate) fn call_report(task_id: &str, context_id: &str, call: &UsageEvent) ->
 }
 
 /// The members of a call report: `call`, `stepId` when the call ran under a subagent's step, the
-/// `TokenUsage` members, `billingId` when the model gateway named the debit, and `contextWindow` when the deployment said one.
+/// `TokenUsage` members, `billingId` when the model gateway named the debit, `responseId` when the provider stored the response, and `contextWindow` when the deployment said one.
 pub(crate) fn report(call: &UsageEvent) -> Value {
     let mut report = Map::new();
     report.insert("call".into(), cut(&call.call, MAX_USAGE_CALL_BYTES).into());
@@ -113,6 +118,10 @@ pub(crate) fn report(call: &UsageEvent) -> Value {
     // The gateway's debit id, for the call only: a total of calls has none (ADR 0032).
     if let Some(id) = &call.usage.billing_id {
         report.insert("billingId".into(), cut(id, MAX_USAGE_LABEL_BYTES).into());
+    }
+    // The provider's id of the response to the call, for the call only: a total has none.
+    if let Some(id) = &call.response_id {
+        report.insert("responseId".into(), cut(id, MAX_USAGE_LABEL_BYTES).into());
     }
     if let Some(window) = call.context_window {
         report.insert("contextWindow".into(), window.min(MAX_TOKEN_COUNT).into());
@@ -323,6 +332,33 @@ mod tests {
         let mut members = Map::new();
         token_usage(&mut members, None, "m", &totals.entries()[0].usage);
         assert!(members.get("billingId").is_none());
+    }
+
+    /// `responseId` is the provider's response id, in the report of a call and nowhere else: absent
+    /// when the call has none (never invented), and never in a total.
+    #[test]
+    fn a_call_report_carries_the_response_id_only_when_there_is_one() {
+        let with = UsageEvent::new("c", "m", Usage::new(10, 2)).with_response_id("resp_abc123");
+        assert_eq!(report(&with)["responseId"], json!("resp_abc123"));
+        let TaskEvent::Status(update) = call_report("t", "x", &with) else {
+            panic!("a call report is a status update")
+        };
+        let metadata = update.metadata.unwrap();
+        assert_eq!(
+            metadata[USAGE_EXTENSION]["responseId"],
+            json!("resp_abc123")
+        );
+
+        let plain = report(&UsageEvent::new("c", "m", Usage::new(10, 2)));
+        assert!(plain.get("responseId").is_none(), "{plain}");
+        let empty = report(&UsageEvent::new("c", "m", Usage::new(10, 2)).with_response_id(""));
+        assert!(empty.get("responseId").is_none(), "{empty}");
+
+        let mut totals = UsageTotals::default();
+        totals.add_event(&with);
+        let mut members = Map::new();
+        token_usage(&mut members, None, "m", &totals.entries()[0].usage);
+        assert!(members.get("responseId").is_none());
     }
 
     #[test]
