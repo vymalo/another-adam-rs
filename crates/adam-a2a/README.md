@@ -132,3 +132,5 @@ These sections left this page on 2026-12-03 to keep it short. Read them in [the 
 
 - [API at a glance](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a/README.md#api-at-a-glance)
 - [Routes](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a/README.md#routes)
+
+`tests/compact_transport.rs` (ADR 0108, ADR 0110): `CompactTransport` over the signed `/rpc`, for the caller the stamp names. A data part (the answer to a question set, `application/vnd.vymalo.questions-answer+json`) reaches the backend whole, with its media type: the compact wire carries a message's parts as A2A JSON.

@@ -97,6 +97,38 @@ async fn a_valid_set_parks_the_run_with_the_set_and_readable_lines() {
     );
 }
 
+#[test]
+fn the_tool_says_a_limit_goes_in_its_member() {
+    let description = tool().spec().description;
+    assert!(description.contains("`max: 2`"), "{description}");
+    assert!(description.contains("not enforced"), "{description}");
+}
+
+#[tokio::test]
+async fn a_bound_written_in_the_other_type_the_parameters_allow_is_kept() {
+    // `min` and `max` are `["integer", "string"]` in the parameters: a `multiple` bound as a string and a `number` bound as a
+    // number are put in the type the kind takes, so the set keeps the limit instead of being refused for it.
+    let a = json!({"questions": [
+        {"kind": "number", "prompt": "Hours of exercise a week?", "min": 0, "max": 40.5, "step": 1, "unit": "hours"},
+        {"kind": "multiple", "prompt": "Languages you used?", "min": "1", "max": "2",
+         "options": [{"label": "Python"}, {"label": "JavaScript"}, {"label": "Java"}]}
+    ]});
+    let Err(ToolError::NeedsInput { ui: Some(set), .. }) = call(a).await else {
+        panic!("a question was expected");
+    };
+    let (number, multiple) = (&set["questions"][0], &set["questions"][1]);
+    assert_eq!(
+        (&number["min"], &number["max"], &number["step"]),
+        (&json!("0"), &json!("40.5"), &json!("1"))
+    );
+    assert_eq!((&multiple["min"], &multiple["max"]), (&json!(1), &json!(2)));
+    // What is not a bound of that type is still refused.
+    let bad = json!({"questions": [{"kind": "multiple", "prompt": "q", "max": "two",
+        "options": [{"label": "a"}, {"label": "b"}]}]});
+    let out = call(bad).await.expect("a result");
+    assert!(out.is_error, "{}", out.content);
+}
+
 #[tokio::test]
 async fn an_explore_the_model_wrote_is_dropped() {
     let mut a = args();
