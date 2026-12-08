@@ -404,7 +404,7 @@ impl EngineBuilder {
     ///
     /// The agent gets the screen's tools of an embedded agent (`questions`, `show`, `ui_catalog`,
     /// `plan_*`, from `adam_ui::Ui::embedded`) and nothing on the network of its own: a file that
-    /// names an MCP server binds only when the host allowed them ([`mcp_policy`](Self::mcp_policy),
+    /// names an MCP server binds only when the host allowed them (`mcp_policy`,
     /// feature `mcp`), and one that names a remote subagent only with the feature `remote`.
     ///
     /// # Errors
@@ -412,7 +412,7 @@ impl EngineBuilder {
     /// * [`EngineError::NoRuntime`] outside a tokio runtime;
     /// * [`EngineError::Invalid`] for a zero [`Limits::lease_ttl`], an [`Limits::event_capacity`] of
     ///   zero or over 65 536, a [`Limits::worker_id`] of `Some("")`, and for an agent whose files
-    ///   name an MCP server (unless [`mcp_policy`](Self::mcp_policy) allowed them) or a remote
+    ///   name an MCP server (unless `mcp_policy` allowed them) or a remote
     ///   (`a2a:`) subagent without the feature `remote`, its subagents' included, whatever features the build turns on;
     /// * [`EngineError::WorkerIdInUse`] when another live engine of this process uses the same
     ///   [`Limits::worker_id`] on the same store;
