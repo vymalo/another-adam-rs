@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.26.0](https://github.com/vymalo/another-adam-rs/compare/v0.25.0...v0.26.0) (2026-12-08)
+
+
+### Features
+
+* **session:** send a message to another session of the person (C11) ([#863](https://github.com/vymalo/another-adam-rs/issues/863)) ([22c7453](https://github.com/vymalo/another-adam-rs/commit/22c74531273c936796840379f7ce462886b433e7))
+* **usage:** the call report carries the model response's id ([#871](https://github.com/vymalo/another-adam-rs/issues/871)) ([2bb3e2f](https://github.com/vymalo/another-adam-rs/commit/2bb3e2f327a237fb9c3f677777810a27dc2a4f08))
+
+
+### Bug Fixes
+
+* **deps:** bump serde_json past two 2026 advisories (RUSTSEC-2026-0649, -0650) ([#864](https://github.com/vymalo/another-adam-rs/issues/864)) ([2513336](https://github.com/vymalo/another-adam-rs/commit/251333614c49d850109c36ecf0a3a56c2b005cb4))
+* **deps:** serde_json 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 ([#868](https://github.com/vymalo/another-adam-rs/issues/868)) ([3101c52](https://github.com/vymalo/another-adam-rs/commit/3101c52e7f428b547a596f3c5796200adcb10619))
+* **image:** coder builds its GitHub MCP server on Go 1.27.4 and upgrades Debian packages, clears the fixable Debian and Go findings ([#869](https://github.com/vymalo/another-adam-rs/issues/869)) ([49bfc85](https://github.com/vymalo/another-adam-rs/commit/49bfc8523b28822397ba2aabcf80c22604fe13b5))
+* **session-link:** remember an id only after the receiver acked it ([#866](https://github.com/vymalo/another-adam-rs/issues/866)) ([43a5f2a](https://github.com/vymalo/another-adam-rs/commit/43a5f2a2b915c4ce5eab7c35ab6e3f7c867f3a6a))
+
+
+### Build System
+
+* **coder:** move the workspace base to 1.100.0-1fe0b7d ([#870](https://github.com/vymalo/another-adam-rs/issues/870)) ([ebad62d](https://github.com/vymalo/another-adam-rs/commit/ebad62da592d9631a34243cef51137da9e35710e))
+
+
+### Continuous Integration
+
+* **image:** scan the coder and agent images with Trivy before they ship ([#867](https://github.com/vymalo/another-adam-rs/issues/867)) ([0209ccf](https://github.com/vymalo/another-adam-rs/commit/0209ccfc1dad6d2169755c601924c6244ae4c7cf))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-22c7453 ([27fc165](https://github.com/vymalo/another-adam-rs/commit/27fc165bffccd57fe25aa5a0dcd6fe99eaf36a56))
+* **deploy:** bump coder to sha-2513336 ([b985adb](https://github.com/vymalo/another-adam-rs/commit/b985adba1401d113ff93692acc863c2bea31fdcd))
+* **deploy:** bump coder to sha-4150be4 ([e9cd770](https://github.com/vymalo/another-adam-rs/commit/e9cd7707ba78df3098715b8df7d3fb0dd72ea859))
+* **deploy:** bump coder to sha-43a5f2a ([27ce18e](https://github.com/vymalo/another-adam-rs/commit/27ce18e46a9cdca568dbd06aaa62182019c68591))
+* **deploy:** bump coder to sha-49bfc85 ([dff4db6](https://github.com/vymalo/another-adam-rs/commit/dff4db666b45c328677ed1f6549bce2181027381))
+* **deploy:** bump coder to sha-5150168 ([7cec641](https://github.com/vymalo/another-adam-rs/commit/7cec6410ef5125855e2ba5fdc8f5da95fd69b3ab))
+* **deploy:** bump coder to sha-82e2a87 ([01b1cf3](https://github.com/vymalo/another-adam-rs/commit/01b1cf3f5a3792e45c903aff3660deb0b6034aee))
+
 ## [0.25.0](https://github.com/vymalo/another-adam-rs/compare/v0.24.0...v0.25.0) (2026-12-07)
 
 
