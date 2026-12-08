@@ -3036,3 +3036,96 @@ async fn a_start_config_on_a_control_plane_is_admitted_by_the_workers_bounds() {
     }
     panic!("the worker never completed round 1");
 }
+
+// ------------------------------------------------- the attached tools of a lean agent (ADR 0066 S2)
+
+/// A thread-tools endpoint that relays a web search the deployment attaches by default (the
+/// orchestrator marks it `loading: eager`) and a server a person attached (no `loading`), and the
+/// message that carries its grant.
+async fn attached_thread() -> (adam_mcp_testkit::ThreadToolsServer, Message) {
+    let thread = adam_mcp_testkit::ThreadToolsServer::start(&["thread-token"]).await;
+    let schema = json!({"type": "object", "properties": {"q": {"type": "string"}}});
+    thread.add_tool_with_meta(
+        "websearch__search",
+        "Search the web.",
+        schema.clone(),
+        "found",
+        json!({"thread-tools/v1": {"reportsStep": true, "timeoutSecs": 30, "loading": "eager"}}),
+    );
+    thread.add_tool_with_meta(
+        "linear__list_issues",
+        "List the issues of a Linear project.",
+        schema,
+        "issues",
+        json!({"thread-tools/v1": {"reportsStep": true, "timeoutSecs": 30}}),
+    );
+    let mut message = user("hi");
+    message.metadata = Some(std::collections::HashMap::from([(
+        adam_a2a::THREAD_TOOLS_EXTENSION.to_owned(),
+        json!({"url": thread.url("thread-1"), "token": "thread-token",
+               "expiresAt": "2999-01-01T00:00:00Z"}),
+    )]));
+    (thread, message)
+}
+
+/// The tools of the first request of `folder` when a message brings the attached thread.
+async fn first_tools(folder: &tempfile::TempDir) -> Vec<String> {
+    let (_thread, message) = attached_thread().await;
+    let mock = Arc::new(MockModel::new());
+    mock.push_text("Hi.");
+    let model: DynModel = mock.clone();
+    let store = store();
+    let agents = build(def_of(folder), None, Some(worker_parts(model)))
+        .await
+        .unwrap();
+    let service = service_over(agents, &store);
+    let worker = Worker::start(&service);
+    let task = service
+        .backend
+        .submit(alice(), message, None, None)
+        .await
+        .expect("submit");
+    wait_for(&service, &task.id, TaskState::Completed).await;
+    worker.stop().await;
+    mock.requests()[0]
+        .tools
+        .iter()
+        .map(|t| t.name.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_lean_folder_agent_has_the_default_server_and_the_loader_not_a_persons_server() {
+    let tools = first_tools(&chat()).await;
+    assert!(tools.iter().any(|t| t == "questions"), "{tools:?}");
+    assert!(
+        tools.iter().any(|t| t == "websearch__search"),
+        "a server the endpoint marks eager is in the first request: {tools:?}"
+    );
+    assert!(
+        tools.iter().any(|t| t == adam::assembly::ATTACHED_LOADER),
+        "the loader of the attached tools: {tools:?}"
+    );
+    assert!(
+        !tools.iter().any(|t| t == "linear__list_issues"),
+        "a person's server waits for a load: {tools:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_eager_folder_agent_has_every_attached_tool() {
+    let folder = chat();
+    edit_instructions(&folder, |text| {
+        text.replacen("name: chat", "name: chat\ntools_loading: eager", 1)
+    });
+    let tools = first_tools(&folder).await;
+    assert!(tools.iter().any(|t| t == "websearch__search"), "{tools:?}");
+    assert!(
+        tools.iter().any(|t| t == "linear__list_issues"),
+        "{tools:?}"
+    );
+    assert!(
+        !tools.iter().any(|t| t == adam::assembly::ATTACHED_LOADER),
+        "{tools:?}"
+    );
+}

@@ -90,8 +90,9 @@ pub use show::{MAX_BLOCKS, SHOW, Show, UI_CATALOG, UiCatalogTool};
 pub use surface::A2UI_VERSION;
 #[cfg(feature = "thread-tools")]
 pub use thread_tools::{
-    ASK_AGENT, Clock, GET_UI_CATALOG, LISTING_TTL, META_KEY, RELAYED_SHAPE, REQUEST_UPLOAD,
-    TURN_OUTPUT, TURN_OUTPUT_DELIVERED, ThreadTools, ThreadToolsClient, UploadAccess,
+    ASK_AGENT, Clock, GET_UI_CATALOG, LISTING_TTL, LOADING_EAGER, META_KEY, RELAYED_SHAPE,
+    REQUEST_UPLOAD, TURN_OUTPUT, TURN_OUTPUT_DELIVERED, ThreadTools, ThreadToolsClient,
+    UploadAccess,
 };
 #[cfg(feature = "thread-tools")]
 pub use uploads::UiUploads;
