@@ -33,7 +33,7 @@
 //! `tools/embedded-deps/check.sh` fails when its tree holds an HTTP server or client, a database
 //! driver, the Kubernetes client, a TLS stack or the MCP client.
 //!
-//! **MCP servers** (feature `mcp`, off by default): [`EngineBuilder::mcp_policy`] gives the host's
+//! **MCP servers** (feature `mcp`, off by default): `EngineBuilder::mcp_policy` gives the host's
 //! allowance, the policy the server surfaces build from `MCP_ALLOW_*`; without it an agent that
 //! names a server is refused at `start`.
 //!

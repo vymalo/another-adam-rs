@@ -4,8 +4,9 @@ For agents: [the procedure, the files and the evidence](../../.agents/docs/how-t
 is cut, read [How a release happens](../explanation/how-a-release-happens.md). The artifact names are in
 [Release artifacts](../reference/release-artifacts.md).
 
-To deploy a release, pin its image by digest and install its chart. To trust it, check its signatures. No release is
-published yet: see [Before you rely on this page](#before-you-rely-on-this-page).
+To deploy a release, pin its image by digest and install its chart. To trust it, check its signatures. Releases are
+published (the newest whose run passed in full is `v0.25.0`, on 2026-12-07): see
+[Before you rely on this page](#before-you-rely-on-this-page).
 
 ## Which tag to deploy
 
@@ -70,8 +71,6 @@ its tag's own copy, so that tag cannot be repaired. The next release, cut from t
 supersedes it. `ci.yml` now fails a pull request whose workflows or `compose.yaml` name a PostgreSQL image other than
 the one pinned by tag and digest.
 
-No tag has been pushed. The Homebrew path has not run either: the four builds, the signing of `SHA256SUMS`, the
-Homebrew installs and the tap pull request. It needs the App on the tap and a release with the new `--version`.
-
-The App, the release pull request, the build and smoke tests on a tag, the signatures and the chart's first push have
-not run. The release workflow checks each as it goes and stops rather than publish half.
+Since `v0.7.0` (2026-11-28) tags have been pushed and releases published. The release runs of `v0.26.0` and `v0.27.0`
+(2026-12-08) failed at their first job. The Homebrew install jobs passed on `v0.25.0`; the tap pull request and a
+`brew install` by hand were not checked, and nor were the signatures (2026-12-08).

@@ -13,11 +13,12 @@ The feature table by area is in the [README](https://github.com/vymalo/another-a
 Each row names a card (`ANR-NNN`), a GitHub issue, or says "no card yet". Where a row says *proven*, it says what
 proves it. Everything else is built and not yet proven.
 
-## Where it stands (2026-11-28)
+## Where it stands (2026-12-08)
 
-* The library is wide and green on mocks: the durable loop, three stores, A2A 1.0, the coder and the folder agent are built.
-* Almost nothing here has run against a real model, a real GitHub or a real cluster, and no release has ever been published.
-* `v0.7.0` is tagged and its release run is queued, so the first signed image, chart and `adam-agent` binary do not exist yet.
+* The library is wide and green on mocks: the durable loop, three stores, A2A 1.0, the coder and the folder agent.
+* Almost nothing here has run against a real model, a real GitHub or a real cluster.
+* Releases are published: `v0.7.0` (2026-11-28) was the first to pass its release run, and `v0.25.0` (2026-12-07) is the
+  newest that passed. The runs of `v0.26.0` and `v0.27.0` (2026-12-08) failed at their first job; the cause is not read.
 
 ## Built and proven
 
@@ -31,6 +32,7 @@ stands on.
 | Folder agents, `#[tool]`, subagents, MCP servers | CI, on mocks |
 | The coder's tools: paged reads, plan, skills, commands that keep running, language servers ([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)) | CI, on mocks |
 | Run pods, the egress proxy and the git sandbox: the chart's objects on kind | the `run-pods` CI job on kind |
+| The release flow: a tag publishes an `X.Y.Z` coder image, an agent image, a chart and the `adam-agent` archives with `SHA256SUMS` | the `v0.25.0` release run (every job passed); anonymous manifest requests for the three packages answered `200` (2026-12-08). Signatures not verified |
 
 ## Missing: not started
 
@@ -53,8 +55,8 @@ stands on.
 
 | What | State | What would prove it | Card |
 |---|---|---|---|
-| The first release | `v0.6.0` was never published: its smoke test ran PostgreSQL 17, which the store refuses. `v0.7.0` is tagged; its release run is queued | the release run passes: an `X.Y.Z` image, a chart and signatures that resolve anonymously | no card yet |
-| The Homebrew path for `adam-agent` (#495) | built; never run. Four builds, the signed `SHA256SUMS`, the Homebrew installs and the tap pull request wait for the first release. #495 and #530 were merged without CI having run on them | the first release run, then a `brew install` from the tap | ANR-1203 |
+| The Homebrew path for `adam-agent` (#495) | the `v0.25.0` run passed the four builds, the four Homebrew install jobs and the tap proposal. Not checked: the tap pull request. #495 and #530 were merged without CI (the owner, 2026-11-28) | a `brew install` from the tap on a clean machine | ANR-1203 |
+| The release gate on the newest tags | the runs of `v0.26.0` and `v0.27.0` failed at their first job and skipped the rest; the release of `v0.27.0` has no assets | a passing run on the next tag | no card yet |
 | The coder, chat to pull request | proven on a scripted model, a mock GitHub and a local git server; never on GitHub.com, never on a real model | a live run to a real pull request, and the bench on a real model ([bench](bench/README.md)) | [#102](https://github.com/vymalo/another-adam-rs/issues/102) |
 | Model client and credentials | proven on mocks; the nightly live test skips without its secrets; the device sign-in and the injector have never met a real provider | the nightly job with secrets, and the human test of usage and reasoning against a real gateway | [#102](https://github.com/vymalo/another-adam-rs/issues/102) |
 | Run pods | the chart's objects run on kind; a run on a real model through a run pod is not proven | the same run on a real cluster | no card yet |
@@ -74,7 +76,6 @@ stands on.
 | The memory ([ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)) | the ports, the in-folder adapter, the in-process adapter, the PostgreSQL, MongoDB and Redis adapters and the two tools are built, and the coder serves a prepared repository's approved lessons after its `AGENTS.md` ([Project instructions](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#project-instructions), ANR-1461); no promotion, no L1 defaults in the agents | the paired study in the bench | ANR-1461; the rest: no card yet |
 | The engine (`adam-engine`) | a chat agent on SQLite; phones are type-checked only; no MCP servers, no remote subagents, no access tier | an application on a phone | [#275](https://github.com/vymalo/another-adam-rs/issues/275), [#277](https://github.com/vymalo/another-adam-rs/issues/277), [#278](https://github.com/vymalo/another-adam-rs/issues/278) |
 | Parity gaps between surfaces | `uploads/v1` on no card, no access tier on the folder agent, reasoning effort not one setting everywhere | the [parity table](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) with no gap | [#274](https://github.com/vymalo/another-adam-rs/issues/274), [#282](https://github.com/vymalo/another-adam-rs/issues/282), [#284](https://github.com/vymalo/another-adam-rs/issues/284) |
-| Known defects | the model client drops a tool call's `extra_content` (every second Gemini call is a 400); the folder-agent skill omits the reasoning settings; a rustdoc link does not resolve | each issue closed | [#322](https://github.com/vymalo/another-adam-rs/issues/322), [#318](https://github.com/vymalo/another-adam-rs/issues/318), [#249](https://github.com/vymalo/another-adam-rs/issues/249) |
 | Known gaps in the docs | a pinned run whose worker never returns is stranded; subagent calls of one turn run one after the other; a cancel does not reach a remote A2A task a run started | see [Child runs](docs/reference/child-runs.md) | no card yet |
 
 ## Needs more time
@@ -105,8 +106,8 @@ keeps the state and the date it had there; none was checked again.
 
 ## Next
 
-1. Get the first release out: let the queued `v0.7.0` run finish, read its log, and fix what it stops on. Then check an anonymous pull of the image and the chart.
-2. Run the Homebrew path once for real, and run CI on what merged without it (#495, #530).
+1. Make the release gate pass again: read the log of the `v0.27.0` run, fix what the first job stops on, and cut the next tag. Then run `cosign verify` on a release.
+2. Run the Homebrew path once for real: merge the tap pull request, and `brew install vymalo/tap/adam-agent` on a clean machine.
 3. Follow the amended request-signature contract ([#445](https://github.com/vymalo/another-adam-rs/issues/445)): a device's signature is refused today.
 4. Run the coder once against a real model and a real GitHub ([#102](https://github.com/vymalo/another-adam-rs/issues/102)), and the bench with it.
 5. Start the coder's safety for many people with [#119](https://github.com/vymalo/another-adam-rs/issues/119), then [#121](https://github.com/vymalo/another-adam-rs/issues/121).
