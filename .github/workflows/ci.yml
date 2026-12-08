@@ -83,7 +83,7 @@ jobs:
           echo "$changed" | grep -qE '^(\.cargo/|rust-toolchain|mise\.toml$|tools/check-workflow-pins\.sh$|tools/workflow-pins\.txt$)' && rust=true
           echo "$changed" | grep -qE '^(docs/|\.agents/|README|CONTRIBUTING|SECURITY|.*\.md$|tools/docs-check/)' && docs=true
           echo "$changed" | grep -qE '^(compose\.yaml|dev/|docker/)' && compose=true
-          echo "$changed" | grep -qE '^(deploy/|dev/|docker/)' && run_pods=true
+          echo "$changed" | grep -qE '^(deploy/|dev/|docker/|tools/verify-workspace-signature\.sh$)' && run_pods=true
           printf 'rust=%s\ndocs=%s\ncompose=%s\nrun_pods=%s\n' "$rust" "$docs" "$compose" "$run_pods" >> "$GITHUB_OUTPUT"
 
   # Formatting and the repository rules that do not need a compiler. The six compiles are their own jobs below, and
@@ -913,6 +913,21 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v
+
+  # A pinned workspace image must be signed by the workflow that built it (#870 pinned an unsigned one). The digest
+  # is read from deploy/coder/values.yaml; the script says what it checks. Verifying needs no id-token.
+  workspace-signature:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.run_pods == 'true'
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - name: The pinned workspace image is signed by its build workflow
+        run: sh tools/verify-workspace-signature.sh
 
   # The run pods (crates/adam-env-kubernetes, the chart's `runPods`, ADR 0019) against a real cluster:
   # deploy/coder/tests/kind-run-pods.sh applies the chart's run-pod objects (the template, the priority
