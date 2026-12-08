@@ -100,15 +100,36 @@ pub struct Listing {
     /// What the source says about some of them. A note for a tool that is not in `specs`, or that
     /// the agent leaves out (a name taken, past the limit), is dropped.
     pub notes: Vec<ToolNote>,
+    /// The tools of `specs` that must be in **every** request, even for an agent that starts lean
+    /// (ADR 0066, decision 7: a tool whose loading is `eager`). A wrapper that puts the source's
+    /// tools behind a loader (`adam-assembly`'s attached group) leaves these out of the group; the
+    /// loop itself does not read it. A name that is not in `specs` means nothing.
+    pub eager: Vec<String>,
 }
 
 impl Listing {
-    /// A listing of `specs` with no notes.
+    /// A listing of `specs` with no notes, none of them eager.
     pub fn new(specs: Vec<ToolSpec>) -> Self {
         Self {
             specs,
             notes: Vec::new(),
+            eager: Vec::new(),
         }
+    }
+
+    /// Say that the tool `name` of this listing must be in every request ([`eager`](Self::eager)).
+    #[must_use]
+    pub fn with_eager(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        if !self.eager.contains(&name) {
+            self.eager.push(name);
+        }
+        self
+    }
+
+    /// Whether the tool `name` must be in every request.
+    pub fn is_eager(&self, name: &str) -> bool {
+        self.eager.iter().any(|one| one == name)
     }
 
     /// Say something about a tool of this listing.
@@ -582,6 +603,7 @@ pub(crate) async fn offered(
         let Listing {
             specs,
             notes: offered_notes,
+            ..
         } = source.listing(ctx).await;
         let first = out.len();
         // By name, a stable sort, and before the cap and the name clashes below: the order a source
@@ -645,25 +667,31 @@ pub(crate) async fn loaded_by_task(sources: &[DynToolSource], ctx: &SourceCtx) -
     out
 }
 
-/// The loaded tools the sources still hold, each name once, in source order: `None` when no source
-/// tracks them.
+/// The loaded tools the sources still hold, as the sources that track them say
+/// ([`ToolSource::loaded_tools`]): each name once, in source order, and whether **every** source
+/// tracks (`false` with no source at all). When one does not, the loop adds what the request
+/// carried, so that source's loaded tools are not taken for gone; a tool a tracking source still
+/// holds is never taken for gone either, even on a turn its source could not list it (a relayed
+/// tool whose grant had expired, for instance).
 pub(crate) async fn loaded_offered(
     sources: &[DynToolSource],
     ctx: &SourceCtx,
-) -> Option<Vec<String>> {
-    let mut out: Option<Vec<String>> = None;
+) -> (Vec<String>, bool) {
+    let mut out: Vec<String> = Vec::new();
+    let mut every = !sources.is_empty();
     for source in sources {
-        // One source that does not track its loaded tools makes the whole set unknown: the loop
-        // must fall back to what the request carried, not treat that source's tools as gone.
-        let tools = source.loaded_tools(ctx).await?;
-        let out = out.get_or_insert_with(Vec::new);
-        for tool in tools {
-            if !out.contains(&tool) {
-                out.push(tool);
+        match source.loaded_tools(ctx).await {
+            Some(tools) => {
+                for tool in tools {
+                    if !out.contains(&tool) {
+                        out.push(tool);
+                    }
+                }
             }
+            None => every = false,
         }
     }
-    out
+    (out, every)
 }
 
 /// The loaders the sources still offer on this turn, each name once, in source order: what the

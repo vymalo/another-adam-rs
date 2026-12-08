@@ -18,20 +18,19 @@ instructions + a model + a toolset. It is served over A2A by
 
 **`adam.tool.duration`**, a histogram of one tool call's latency in seconds, whose only label is `tool` — the
 name the model called, measured **only when a tool or a source actually answered it**, so a name no tool resolves
-(and that a model can invent) creates no series. The name must also pass
+creates no series. The name must also pass
 [`adam_otel::labels::Name`](../adam-otel/README.md)'s alphabet; one that does not is not measured either.
 
 **`adam.llm.tokens`** and **`adam.llm.duration`** (ANR-1462): the tokens a model call was charged for, by `direction`
 (`input` or `output`, the closed [`Direction`](../adam-otel/src/labels.rs) set) and by `model`; and the call's
-latency in seconds by `model` — for a streamed turn, the time until the last piece was emitted, since the words are
-not separable from the call that produced them. `model` is the **alias the call was made to** — one the deployment configured
+latency in seconds by `model` — for a streamed turn, the time until the last piece was emitted. `model` is the **alias the call was made to** — one the deployment configured
 (`MODEL_ALIASES_FILE` or `MODEL`), so the set is closed by construction. ADR 0075 decision 3 names
-`adam.model.alias_class`; nothing in the tree defines a class, so the alias — the most precise member of that set — is
+`adam.model.alias_class`; nothing in the tree defines a class, so the alias is
 what is recorded, and the ADR's 2026-11-28 amendment says so.
 
 `model` is checked against [`labels::Name`](../adam-otel/src/labels.rs) (`[a-z0-9._-]`, at most 64 bytes). An alias
 outside that alphabet — an upper-case one, one with a `/` — records **nothing**: neither instrument, and no
-substitute label. The alias the deployment declares is therefore also the alias it can measure; ANR-1512 adds a
+substitute label. ANR-1512 adds a
 startup warning that names such an alias, rather than refusing the boot.
 
 Off with the rest: the instruments come from `opentelemetry::global::meter`, a no-op meter in a process where
@@ -159,6 +158,12 @@ An inbound payload's `files` (`FILES_KEY`, at most `MAX_INBOUND_FILES`, each `{f
 `SessionSend::new(Arc<SessionInbox>)` messages another session of the same person, offered only when
 a folder's `tools:` names it and off with `sessionSend: false`. It answers `delivered`,
 `not_delivered` or `unreachable` with the id, never the reason. Tests: `tests/session_send.rs`.
+
+## Tool sources: eager and loaded tools (ADR 0066, S2)
+
+`Listing::eager` (`with_eager`, `is_eager`; a literal needs the field) names the tools a lean agent always gets.
+`ToolCtx::source_ctx` serves a source's loader. A loaded tool a tracking source still holds is never journaled as
+removed.
 
 ## Features and environment
 

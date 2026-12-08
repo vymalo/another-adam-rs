@@ -23,7 +23,10 @@ process (the store, the roles, the notifications, the exit codes) is the same co
 `coder` profile ([`adam-coder`](../../crates/adam-coder/README.md)) has an embedded one and nine tools of its own
 written in Rust (a worktree, its files, checks, a pull request); the `chat` profile has **none of its own**, and the
 only tools it brings are the person's screen and a plan: `questions`, `show`, `ui_catalog`, `plan_work`, `plan_check` and `plan_add`
-([`adam-ui`](../../crates/adam-ui/README.md)). Everything else an agent can do comes from its folder.
+([`adam-ui`](../../crates/adam-ui/README.md)). Everything else an agent can do comes from its folder, and from the servers
+attached to the conversation: an agent whose `tools_loading` is `lazy` (the default) or `searchable` has their tools behind
+one searchable loader, `load__group__mine`, except the contract's own tools; an `eager` agent has them all in
+every request (ADR 0066, S2; `BoundDef::attached_tools` of [`adam-assembly`](../../crates/adam-assembly/README.md)).
 
 ## Profiles
 

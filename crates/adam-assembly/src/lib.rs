@@ -152,6 +152,7 @@
 #![warn(missing_docs)]
 
 mod assembly;
+mod attached;
 mod bounds;
 #[cfg(feature = "a2a")]
 mod card;
@@ -175,6 +176,9 @@ mod template;
 pub mod tier;
 
 pub use assembly::{AgentInfo, Assembly, BoundDef, RemoteInfo};
+pub use attached::{
+    ATTACHED_GROUP, ATTACHED_LOADER, ATTACHED_MAX_PAGE, ATTACHED_PAGE, AttachedGroup,
+};
 pub use def::{AgentDef, DEFAULT_SUBAGENT_MINUTES, IntoManifest, SiMemoryCeiling, SiMemorySetting};
 #[cfg(feature = "dev")]
 pub use dev::{

@@ -1967,6 +1967,23 @@ impl ToolCtx {
         &self.context
     }
 
+    /// What a [`ToolSource`](crate::ToolSource) would see of the run at this call: the same run,
+    /// root, workspace run, conversation, inbound context, task, loaded set and removals. For a
+    /// source that answers a call of its own (a loader) and must read its listing, which takes a
+    /// [`SourceCtx`](crate::SourceCtx).
+    pub fn source_ctx(&self) -> crate::SourceCtx {
+        crate::SourceCtx::new(
+            self.run_id,
+            self.root_run,
+            self.conversation_id.clone(),
+            Arc::clone(&self.context),
+        )
+        .with_task(self.task.as_deref())
+        .with_workspace_run(self.workspace_run)
+        .with_loaded(Arc::clone(&self.loaded))
+        .with_removed_tools(Arc::clone(&self.removed_tools))
+    }
+
     /// The shared value of type `T` the agent was given, if any.
     pub fn state<T: Send + Sync + 'static>(&self) -> Option<State<T>> {
         self.extensions.get::<T>().map(State::from)

@@ -19,7 +19,7 @@
 //! ```ignore
 //! let ui = adam_ui::Ui::new(mcp_policy);
 //! let tools = my_tools.extend(ui.tools());                 // questions, show, ui_catalog, plan_*
-//! let bound = def.bind(tools)?.tool_source(ui.source());   // the thread tools, last
+//! let bound = def.bind(tools)?.attached_tools(ui.source()); // the thread tools, last
 //! let card = adam_ui::with_card_extensions(card);          // announce them
 //! let agents = Agents::new(name, register).inbound(vymalo_inbound);
 //! ```

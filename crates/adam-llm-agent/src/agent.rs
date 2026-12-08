@@ -411,9 +411,20 @@ async fn offered_by(
     // What the sources still hold, before the tier holds anything back: a tool it hides on this
     // message is not one the run lost, while a tool a group no longer holds is. A source that does
     // not track its loaded tools falls back to what the request carried before the withhold.
+    // A tool a tracking source still holds is kept even when the request does not carry it this
+    // turn (its source could not list it): only a source that does not track falls back to what
+    // the request carried.
     let offered = match crate::source::loaded_offered(sources, source_ctx).await {
-        Some(tools) => tools,
-        None => carried_loaded(source_ctx, request),
+        (tools, true) => tools,
+        (tracked, false) => {
+            let mut tools = carried_loaded(source_ctx, request);
+            for tool in tracked {
+                if !tools.contains(&tool) {
+                    tools.push(tool);
+                }
+            }
+            tools
+        }
     };
     // What a source holds back is not shown, the agent's own tools included.
     let names: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
@@ -11204,12 +11215,80 @@ mod failure_tests {
             note_is_server: false,
         }]);
         let sources: Vec<DynToolSource> = vec![Arc::new(Tracks), Arc::new(Untracked)];
+        let (tracked, every) = crate::source::loaded_offered(&sources, &ctx).await;
         assert!(
-            crate::source::loaded_offered(&sources, &ctx)
-                .await
-                .is_none(),
+            !every,
             "one source that does not track makes the set unknown: the loop falls back"
         );
+        assert_eq!(
+            tracked,
+            ["tracked"],
+            "what a tracking source holds is kept beside the fallback"
+        );
+        let (none, every) = crate::source::loaded_offered(&[], &ctx).await;
+        assert!(
+            none.is_empty() && !every,
+            "no source tracks nothing: the loop falls back"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_loaded_tool_a_tracking_source_holds_is_not_removed_when_the_request_lacks_it() {
+        struct Holds;
+        #[async_trait]
+        impl ToolSource for Holds {
+            async fn specs(&self, _ctx: &SourceCtx) -> Vec<ToolSpec> {
+                // The system behind it could not be listed this turn: the loaded tool is absent.
+                Vec::new()
+            }
+            async fn loaded_tools(&self, _ctx: &SourceCtx) -> Option<Vec<String>> {
+                Some(vec!["web__search".into()])
+            }
+            async fn call(
+                &self,
+                _ctx: &ToolCtx,
+                _name: &str,
+                _args: Value,
+            ) -> Option<Result<ToolOutput, ToolError>> {
+                None
+            }
+        }
+        struct Untracked;
+        #[async_trait]
+        impl ToolSource for Untracked {
+            async fn specs(&self, _ctx: &SourceCtx) -> Vec<ToolSpec> {
+                Vec::new()
+            }
+            async fn call(
+                &self,
+                _ctx: &ToolCtx,
+                _name: &str,
+                _args: Value,
+            ) -> Option<Result<ToolOutput, ToolError>> {
+                None
+            }
+        }
+        let ctx = SourceCtx::detached(Map::new()).with_loaded(vec![Loaded {
+            loader: "load__group__mine".into(),
+            tools: vec!["web__search".into()],
+            note: String::new(),
+            note_is_server: false,
+        }]);
+        let sources: Vec<DynToolSource> = vec![Arc::new(Holds), Arc::new(Untracked)];
+        let mut request = ModelRequest::new("m");
+        let (_, offered, _, _, _) =
+            offered_by(&sources, &ctx, &SessionNarrowing::default(), &mut request).await;
+        assert_eq!(
+            offered,
+            ["web__search"],
+            "a tool its source still holds is not journaled removed"
+        );
+        let mut state = Conversation {
+            loaded: ctx.loaded().to_vec(),
+            ..Default::default()
+        };
+        state.note_removed(&offered);
+        assert!(state.removed_tools.is_empty());
     }
 
     #[test]

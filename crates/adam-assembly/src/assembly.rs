@@ -26,6 +26,16 @@ use crate::suggest::closest;
 /// Hands one shared value to an agent under construction.
 type ApplyState = Arc<dyn Fn(LlmAgentBuilder) -> LlmAgentBuilder + Send + Sync>;
 
+/// A source the deployment gave every agent ([`BoundDef::tool_source`] and
+/// [`BoundDef::attached_tools`]).
+#[derive(Clone)]
+enum Deployed {
+    /// Offered as it lists.
+    Plain(DynToolSource),
+    /// The conversation's attached tools: behind the searchable group `mine` for a lean agent.
+    Attached(DynToolSource),
+}
+
 /// An agent definition whose tools are bound and whose prompts are rendered, waiting for the
 /// state its tools need and for a model. Made by [`AgentDef::bind`](crate::AgentDef::bind).
 ///
@@ -37,7 +47,7 @@ pub struct BoundDef {
     nodes: Vec<Node>,
     remotes: Vec<Remote>,
     state: Vec<ApplyState>,
-    sources: Vec<DynToolSource>,
+    sources: Vec<Deployed>,
     aliases: Option<Vec<String>>,
     profiles: ModelProfiles,
     model_choices: bool,
@@ -171,7 +181,30 @@ impl BoundDef {
     /// to have.
     #[must_use]
     pub fn tool_source(mut self, source: impl ToolSource) -> Self {
-        self.sources.push(std::sync::Arc::new(source));
+        self.sources
+            .push(Deployed::Plain(std::sync::Arc::new(source)));
+        self
+    }
+
+    /// Give every agent the tools of the servers **attached to the conversation** (the thread
+    /// tools, `adam_ui::Ui::source`), as [`tool_source`](Self::tool_source) does, in the same
+    /// order among the sources, with one difference that follows the agent's `tools_loading`
+    /// (ADR 0066, slice S2):
+    ///
+    /// * `eager`: every tool the source lists is in every request, as with `tool_source`;
+    /// * `lazy` (the default) and `searchable`: the tools the source does not mark eager
+    ///   ([`Listing::eager`](adam_llm_agent::Listing::eager)) are behind the searchable group
+    ///   [`ATTACHED_GROUP`](crate::ATTACHED_GROUP), whose one loader,
+    ///   [`ATTACHED_LOADER`](crate::ATTACHED_LOADER), searches, lists and loads them
+    ///   ([`AttachedGroup`](crate::AttachedGroup)).
+    ///
+    /// A lazy agent that already has a tool named `load__group__mine` (an `mcp.json` server named
+    /// `mine` with a `when`) is refused at [`model`](Self::model) with
+    /// [`Error::ReservedLoaderName`](crate::Error::ReservedLoaderName).
+    #[must_use]
+    pub fn attached_tools(mut self, source: impl ToolSource) -> Self {
+        self.sources
+            .push(Deployed::Attached(std::sync::Arc::new(source)));
         self
     }
 
@@ -946,8 +979,33 @@ impl BoundDef {
             sources.push(Arc::new(crate::modes::ModeSource::new(Arc::clone(modes))));
         }
         sources.extend(node.sources.iter().cloned());
-        sources.extend(self.sources.iter().cloned());
+        let lean = node.tools_loading != ToolsLoading::Eager;
+        for source in &self.sources {
+            sources.push(match source {
+                Deployed::Plain(source) => Arc::clone(source),
+                Deployed::Attached(source) if lean => {
+                    let own: Vec<String> =
+                        node.tools.iter().map(|(name, _)| name.clone()).collect();
+                    Arc::new(crate::attached::AttachedGroup::new(Arc::clone(source), own))
+                }
+                Deployed::Attached(source) => Arc::clone(source),
+            });
+        }
         sources
+    }
+
+    /// Whether `node` would offer the attached group's loader while one of its own tools already
+    /// has the name: refused, so the group's tools never become unreachable without a word.
+    fn attached_loader_clash(&self, node: &Node) -> bool {
+        node.tools_loading != ToolsLoading::Eager
+            && self
+                .sources
+                .iter()
+                .any(|source| matches!(source, Deployed::Attached(_)))
+            && node
+                .tools
+                .iter()
+                .any(|(name, _)| name == crate::attached::ATTACHED_LOADER)
     }
 
     /// The tool as the agent gets it: a session tool is scrubbed when the deployment gave a scrub.
@@ -988,6 +1046,12 @@ impl BoundDef {
         fallback: Option<ModelBinding>,
         choices: Vec<ModelBinding>,
     ) -> Result<LlmAgent, Error> {
+        if self.attached_loader_clash(node) {
+            return Err(Error::ReservedLoaderName {
+                origin: origin.clone(),
+                tool: crate::attached::ATTACHED_LOADER.to_owned(),
+            });
+        }
         let mut builder = LlmAgent::builder(node.name.clone(), Arc::clone(model), alias)
             .instructions(node.prompt.clone())
             .limits(Limits {
