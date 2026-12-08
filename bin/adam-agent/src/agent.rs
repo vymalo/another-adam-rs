@@ -283,7 +283,10 @@ async fn assemble_parked(
     let bound = def
         .bind(tools)
         .map_err(|e| AgentError::Assembly(Box::new(e)))?
-        .tool_source(ui.source())
+        // The tools of the conversation's endpoint: an agent that starts lean (`tools_loading`
+        // `lazy`, the default) has the attached servers' tools behind `load__group__mine`, except
+        // the ones the endpoint marks eager (ADR 0066, S2); an `eager` one has them all.
+        .attached_tools(ui.source())
         .max_parallel(max_parallel)
         .model_parking(parking)
         .model_switch_confirm(switch_confirm)

@@ -724,10 +724,19 @@ impl ToolSource for ThreadTools {
                         fine
                     })
                     .collect();
-                Listing {
+                let mut listing = Listing {
                     specs: tools.iter().map(|tool| tool.spec()).collect(),
                     notes: tools.iter().filter_map(|tool| note_of(tool)).collect(),
+                    eager: Vec::new(),
+                };
+                // The contract's own tools are part of the conversation, not a server a person
+                // attached: an agent that starts lean has them in every request (ADR 0066).
+                for tool in &tools {
+                    if CONTRACT_TOOLS.contains(&tool.name.as_str()) {
+                        listing = listing.with_eager(tool.name.clone());
+                    }
                 }
+                listing
             }
             Err(e) => {
                 tracing::warn!(error = %e, "the thread tools could not be listed; none are offered this turn");
@@ -1181,6 +1190,24 @@ mod tests {
             "a refused token offers nothing"
         );
         assert_eq!(server.lists(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_contract_tools_are_eager_and_a_relayed_one_is_not() {
+        let server = ThreadToolsServer::start(&["tok"]).await;
+        server.enable_turn_output();
+        server.add_tool(
+            "relay__search",
+            "Search.",
+            json!({"type": "object"}),
+            "found",
+        );
+        let source = source("2026-10-01T12:00:00Z");
+        let ctx = SourceCtx::detached(context(&server.url("t1"), "tok", "2026-10-01T14:00:00Z"));
+        let listing = source.listing(&ctx).await;
+        assert!(listing.specs.iter().any(|s| s.name == "relay__search"));
+        assert!(listing.is_eager(TURN_OUTPUT), "{:?}", listing.eager);
+        assert!(!listing.is_eager("relay__search"), "{:?}", listing.eager);
     }
 
     #[tokio::test]

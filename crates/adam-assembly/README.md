@@ -163,6 +163,27 @@ to a run nobody waits on (a firing of a schedule) and **never to a person's turn
 loader and, for a definition made in code, by `model` with `Error::InvalidUrgency`. `AgentInfo` gains the public field
 `urgency`. Tests: `tests/urgency.rs`.
 
+## The conversation's attached tools (ADR 0066, slice S2)
+
+`BoundDef::attached_tools(source)` gives every agent the tools of the servers attached to the conversation (the thread
+tools, `adam_ui::Ui::source()`), in the same place among the sources as `tool_source` would. What the agent sees follows its
+`tools_loading`:
+
+| `tools_loading` | First request | The rest |
+|---|---|---|
+| `eager` | every tool the source lists, as `tool_source` gives them | nothing to load |
+| `lazy` (the default), `searchable` | the tools the source marks eager (`Listing::eager`; the thread tools mark the contract's own tools) and, when the source lists anything else, the loader `load__group__mine` | behind `load__group__mine` |
+
+`AttachedGroup` is the wrapper (public, with `ATTACHED_GROUP`, `ATTACHED_LOADER`, `ATTACHED_PAGE` and `ATTACHED_MAX_PAGE`). Its
+loader is **searchable**: `{query?, offset?, limit?, list_only?}` finds the tools whose name and description hold the most words
+of `query` (none: every tool, by name), pages them (10 by default, at most 25), and either lists the page (`list_only: true`) or
+loads it. A load records the tools' **names** in the run's loaded set, never the query, and they are offered from the next call;
+its schema and description are constant bytes, so the tools array does not move with what a thread attached. A call to a tool
+the run did not load is refused with what to do. A tool the run loaded is kept loaded on a turn its source cannot list it (an
+expired grant): it is not offered that turn, and it is not journaled as removed. An agent's own tool of the same name is never
+a member. A lean agent that already has a tool named `load__group__mine` (an `mcp.json` server called `mine` with a `when`) is
+refused at `model` with `Error::ReservedLoaderName`. Tests: `src/attached.rs` and `tests/attached.rs`.
+
 ## Access tier (`access-tier/v1`, feature `sessions`)
 
 `adam_assembly::AccessTierSource::new(max)` is the tier a folder agent keeps to (ADR 0036; the coder has its own, `adam_coder::TierSource`).
