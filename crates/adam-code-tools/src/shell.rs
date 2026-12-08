@@ -378,14 +378,16 @@ pub fn project_dependency_hint(dirs: &[&Path], name: &str) -> Option<String> {
                         .any(|key| json.get(key).and_then(|d| d.get(name)).is_some())
                 });
             if declared || NODE_TOOLS.contains(&name) {
+                // The workspace image has no npm (another-agentic-images#35): `corepack npm` fetches it
+                // on first use, as corepack fetches a project's own pnpm.
                 let install = if dir.join("pnpm-lock.yaml").exists() {
                     "pnpm install"
                 } else if dir.join("yarn.lock").exists() {
                     "yarn install"
                 } else if dir.join("package-lock.json").exists() {
-                    "npm ci"
+                    "corepack npm ci"
                 } else {
-                    "npm install"
+                    "corepack npm install"
                 };
                 return Some(install.to_owned());
             }
@@ -1569,15 +1571,15 @@ mod tests {
         .unwrap();
         assert_eq!(
             project_dependency_hint(&here, "jest").as_deref(),
-            Some("npm install")
+            Some("corepack npm install")
         );
         assert_eq!(
             project_dependency_hint(&here, "my-lint").as_deref(),
-            Some("npm install")
+            Some("corepack npm install")
         );
         assert_eq!(
             project_dependency_hint(&here, "left-pad").as_deref(),
-            Some("npm install")
+            Some("corepack npm install")
         );
         assert_eq!(
             project_dependency_hint(&here, "mvn"),
@@ -1594,7 +1596,7 @@ mod tests {
         std::fs::write(dir.path().join("package-lock.json"), "{}").unwrap();
         assert_eq!(
             project_dependency_hint(&here, "tsc").as_deref(),
-            Some("npm ci")
+            Some("corepack npm ci")
         );
         // Python, only with a file that says it is a Python project.
         let py = tempfile::tempdir().unwrap();
@@ -1610,7 +1612,7 @@ mod tests {
         std::fs::create_dir(&sub).unwrap();
         assert_eq!(
             project_dependency_hint(&[sub.as_path(), dir.path()], "eslint").as_deref(),
-            Some("npm ci")
+            Some("corepack npm ci")
         );
     }
 
@@ -1634,7 +1636,7 @@ mod tests {
         std::fs::copy(&target, &package).unwrap();
         assert_eq!(
             project_dependency_hint(&here, "left-pad").as_deref(),
-            Some("npm install")
+            Some("corepack npm install")
         );
     }
 
@@ -1680,7 +1682,7 @@ mod tests {
         std::fs::write(&package, of_size(MAX_PACKAGE_JSON)).unwrap();
         assert_eq!(
             project_dependency_hint(&here, "left-pad").as_deref(),
-            Some("npm install")
+            Some("corepack npm install")
         );
         // One byte over, it is no package.json: not its dependencies, not a well-known tool.
         std::fs::write(&package, of_size(MAX_PACKAGE_JSON + 1)).unwrap();

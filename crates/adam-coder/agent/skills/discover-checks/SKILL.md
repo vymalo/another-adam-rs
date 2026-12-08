@@ -50,7 +50,7 @@ earlier one in this list wins.
 | Ecosystem | Look at | Typical checks (use the project's flags, not these) | Narrow run, while iterating |
 |---|---|---|---|
 | Rust | `Cargo.toml` (workspace, features), `rust-toolchain.toml`, `clippy.toml`, `rustfmt.toml`, `deny.toml` | `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` | `cargo test <name>`, `cargo test -p <crate>` |
-| Node, TypeScript | `package.json` `scripts` (`lint`, `typecheck`, `test`, `build`), the lockfile (`pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`) and `packageManager` for the tool | `pnpm lint`, `pnpm typecheck`, `pnpm test`: the script, not the tool behind it | `pnpm test <file>` / `npm test -- <file>`, or the runner's own file argument when the script passes one |
+| Node, TypeScript | `package.json` `scripts` (`lint`, `typecheck`, `test`, `build`), the lockfile (`pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`) and `packageManager` for the tool | `pnpm lint`, `pnpm typecheck`, `pnpm test`: the script, not the tool behind it | `pnpm test <file>` / `corepack npm test -- <file>`, or the runner's own file argument when the script passes one |
 | Python | `pyproject.toml` (`[tool.ruff]`, `[tool.pytest]`, `[tool.mypy]`), `tox.ini`, `noxfile.py`, `setup.cfg` | `ruff check`, `ruff format --check`, `mypy`, `pytest` | `pytest <file>`, `pytest <file>::<test>` |
 | Go | `go.mod`, `.golangci.yml`, `Makefile` | `go vet ./...`, `go test ./...`, `golangci-lint run` when a config exists | `go test ./pkg -run TestX` |
 | Java, Kotlin | `pom.xml`, `build.gradle(.kts)`, `gradlew` | `mvn -B verify`, `./gradlew check` (the wrapper, not a global Gradle) | `mvn -Dtest=<Class> test` / `./gradlew test --tests <class>` |
