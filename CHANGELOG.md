@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.27.0](https://github.com/vymalo/another-adam-rs/compare/v0.26.0...v0.27.0) (2026-12-08)
+
+
+### Features
+
+* **assembly:** a lean agent loads the conversation's attached tools with a searchable load__group__mine (ADR 0066 S2) ([#878](https://github.com/vymalo/another-adam-rs/issues/878)) ([a03c710](https://github.com/vymalo/another-adam-rs/commit/a03c710397b157af70b4cfdbf2a2cf72888531de))
+* **model-pick:** the card names the agent's own model and each model's levels ([#873](https://github.com/vymalo/another-adam-rs/issues/873)) ([76a58bb](https://github.com/vymalo/another-adam-rs/commit/76a58bb518da806fdbc9460ec2d9c8d5d8bdb66a))
+* **ui:** a relayed tool the endpoint lists with loading eager stays in a lean agent's first request (ADR 0066 S2) ([#879](https://github.com/vymalo/another-adam-rs/issues/879)) ([b7d75a2](https://github.com/vymalo/another-adam-rs/commit/b7d75a23eda5f377822855cbb398a7f6304b3418))
+
+
+### Bug Fixes
+
+* **model-pick:** name the agent's own model defaultModel, not default ([#875](https://github.com/vymalo/another-adam-rs/issues/875)) ([1d7318c](https://github.com/vymalo/another-adam-rs/commit/1d7318ce218f0316eb8a041899351c8c8290298e))
+* **ui:** keep a question's bound when the model writes it as the other type the tool allows ([#872](https://github.com/vymalo/another-adam-rs/issues/872)) ([d0bf83f](https://github.com/vymalo/another-adam-rs/commit/d0bf83f9c70edba4d6221a53297f910449fb722e))
+
+
+### Documentation
+
+* **assembly:** link AttachedGroup to ADR 0066, not to its private module ([#880](https://github.com/vymalo/another-adam-rs/issues/880)) ([d4480d8](https://github.com/vymalo/another-adam-rs/commit/d4480d85fcd2e9c0e96038b3662d45cdea8b1c61))
+
+
+### Tests
+
+* **coder:** keep the no-npm step of run-pods clear of shellcheck ([#877](https://github.com/vymalo/another-adam-rs/issues/877)) ([af21a2c](https://github.com/vymalo/another-adam-rs/commit/af21a2cfba2465b57f1c12294a8a194294357c57))
+
+
+### Build System
+
+* **coder:** move the workspace base to 1.100.0-ff349ed ([#876](https://github.com/vymalo/another-adam-rs/issues/876)) ([32e54bc](https://github.com/vymalo/another-adam-rs/commit/32e54bc755bc003b9c6fe035ca2b01b09792583a))
+
 ## [0.26.0](https://github.com/vymalo/another-adam-rs/compare/v0.25.0...v0.26.0) (2026-12-08)
 
 
