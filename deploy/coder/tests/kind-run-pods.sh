@@ -514,9 +514,10 @@ through_proxy() {
 until_ok 90 "curl in the run pod to reach https://registry.npmjs.org/ through the proxy" through_proxy
 ok "curl https://registry.npmjs.org/ in the run pod answers 200 through the proxy"
 # The workspace image has no npm (another-agentic-images#35), and the image of this job plays it: none is there to try.
-if in_run_pod sh -c 'command -v npm || command -v npx' > /dev/null 2>&1; then
-  die "the run pod has npm or npx: the real run image has none"
-fi
+# The shell in the pod exits 1 when it finds either, and 0 only when it finds neither, so a `kubectl exec` that fails
+# (a gone pod, a refused connection) is a failure here, not "no npm".
+in_run_pod sh -c 'if command -v npm || command -v npx; then exit 1; fi' > /dev/null 2>&1 \
+  || die "the run pod has npm or npx, or the check could not run in it: the real run image has none"
 ok "the run pod has no npm and no npx, as the workspace image has none"
 
 say "refused by the proxy: a host that is not allowed gets 403, and the log has the decision and nothing of the request"
