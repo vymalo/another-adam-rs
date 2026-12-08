@@ -5,18 +5,24 @@ The page for people decides; this page never contradicts it.
 
 ## Checked against
 
-`origin/main` at `e6ce6014` (`chore: release main (#485)`), 2026-11-28, with the GitHub REST API for issues, releases,
+`origin/main` at `4283418d` (`chore(deploy): bump coder to sha-66b0215`), 2026-12-08, with the GitHub REST API for issues, releases,
 tags and workflow runs. GraphQL is not available from a session.
 
 ## Evidence by row
 
 | Row | Check | Seen on 2026-11-28 |
 |---|---|---|
-| `v0.7.0` tagged, run queued | `gh api repos/vymalo/another-adam-rs/git/matching-refs/tags`; `gh api 'repos/vymalo/another-adam-rs/actions/runs?event=push'` and look for `release` on `v0.7.0` | tags `v0.6.0` and `v0.7.0`; a `release` run on `v0.7.0` created 00:17Z, `queued`; `ci`, `coder` and `release-please` on `main` `pending` |
+| Releases published | `gh api 'repos/vymalo/another-adam-rs/releases?per_page=10'`; `gh run list -R vymalo/another-adam-rs --workflow release.yml --limit 40` | releases `v0.27.0` (2026-12-08) back to `v0.19.1`; the `release` run passed on `v0.7.0` and on every tag from `v0.14.0` to `v0.25.0` except `v0.17.0` and `v0.19.0`, and failed on `v0.6.0`, `v0.8.0`, `v0.10.0`, `v0.12.0`, `v0.13.0`, `v0.17.0`, `v0.19.0`, `v0.26.0` and `v0.27.0` |
+| The release run of `v0.25.0` | `gh run view 47779316109 -R vymalo/another-adam-rs --json jobs` | every job `success`, the four Homebrew install jobs and the tap proposal among them; the release holds four archives, `SHA256SUMS` and its `.sigstore.json` |
+| The gate fails on `v0.26.0` and `v0.27.0` | `gh run view 47996441408 -R vymalo/another-adam-rs --json jobs` (and `48034842739`) | "the tag, its versions and coder.yml on its commit" `failure`; the other jobs `skipped` (`v0.26.0`); the GitHub release of `v0.27.0` has no assets. The job's log was not readable from the session (`log not found`) |
+| Packages answer anonymously | `t=$(curl -s "https://ghcr.io/token?scope=repository:vymalo/another-adam-rs/<pkg>:pull" | sed 's/.*"token":"\([^"]*\)".*/\1/')`, then `curl -s -o /dev/null -w '%{http_code}' -I -H "Authorization: Bearer $t" -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' https://ghcr.io/v2/vymalo/another-adam-rs/<pkg>/manifests/<tag>` | `<pkg>` of `coder`, `agent` and `charts/coder`: `200` for `0.25.0` and `0.27.0`, `404` for `0.99.0`. A manifest only; no layer was pulled and no signature verified. `0.27.0` answered although its run failed; why was not read |
 | `v0.6.0` never published | `docs/how-to/releases.md` "What is not proven yet"; `.agents/docs/how-to/releases.md` | PostgreSQL 17 in the smoke test; a workflow runs from its tag's copy, so the tag cannot be repaired |
+| #495 merged | `gh api repos/vymalo/another-adam-rs/issues/495 --jq .state` | `closed` (the date was not read) |
 | #495 and #530 merged without CI | the owner's brief of 2026-11-28; `gh api repos/vymalo/another-adam-rs/commits/<sha>/check-runs` for `1ad5b49c` and `430718b3` | stated by the owner; check-runs not read |
-| Homebrew path never run | `.github/workflows/release.yml` jobs `need: gate`; `node --test "tools/release/test/*.test.mjs"` | only the parts with no runner were run locally ([releases](../how-to/releases.md)) |
-| Open issues | `gh api 'repos/vymalo/another-adam-rs/issues?state=open&per_page=100'` | #445, #330, #322, #318, #284, #282, #278, #277, #275, #274, #249, #127, #123, #122, #121, #119, #102 |
+| Homebrew path | the jobs of run `47779316109` (`v0.25.0`) | the four install jobs and "propose the Homebrew tap update" `success`. The tap's pull request was not found (the session had no access to the tap), and no `brew install` was run |
+| Known defects | `gh api repos/vymalo/another-adam-rs/issues/N --jq '.state,.closed_at'` | #322 `closed` 2026-12-03, fixed by #772 (merged 2026-12-03, "a streamed tool call keeps the provider extra_content split across deltas"); #318 `closed` 2026-12-05 by the owner, with no linked commit, and `.agents/skills/adam-agent-folder/SKILL.md` line 51 now names `reasoning_effort` (#358 is linked from it); #249 fixed by this change, whose `cargo doc --workspace --no-deps` without `--all-features` found no `on_checkpoint` error on `4283418d` (the link is already a code span) but three unresolved `mcp_policy` links in `adam-engine`, now plain code spans |
+| Rustdoc without features | `tools/rustdoc/check.sh` | builds the workspace twice with `-D warnings`, with `--all-features` and without; the `rustdoc` job of `ci.yml` runs it |
+| Open issues | `gh api 'repos/vymalo/another-adam-rs/issues?state=open&per_page=100'` | the earlier list was read on 2026-11-28 (#445, #330, #322, #318, #284, #282, #278, #277, #275, #274, #249, #127, #123, #122, #121, #119, #102). On 2026-12-08 only these were read one by one: #102, #119, #121, #122, #123, #127 and #249 open; #318, #322 and #445 closed (#445 on 2026-12-01; the roadmap's #445 rows were not re-checked against the code) |
 | Open pull requests | `gh api 'repos/vymalo/another-adam-rs/pulls?state=open'` | #532 (every tool source declares its tools, ANR-1319), #531 (release), #487 (runs exported as training records, ADR 0087) |
 | ADR statuses | `grep -n '^Status' docs/decisions/00NN-*.md` | proposed: 0041 (amended), 0072, 0073, 0074, 0075; 0081 and 0082 accepted with slices open; 0086 accepted 2026-11-28, ports only |
 | ADR 0082 slices | the table in the ADR | P0, P1, P2 built; P3 to P7, S1, S2 to do |
@@ -37,5 +43,9 @@ tags and workflow runs. GraphQL is not available from a session.
 ## Unverified
 
 * That CI had not run on #495 and #530 (the owner's statement).
-* That the queued release run will pass: nothing has run it.
+* That a release's signatures verify (`cosign verify` was not run), and that a layer pulls anonymously.
+* Why the release runs of `v0.26.0` and `v0.27.0` failed, and whether the Homebrew tap took the update.
+* Cross-repository links: `another-adam-rs/docs/reference/roadmap.md` does not exist in this repository (the roadmap is
+  `ROADMAP.md`, and the evidence page is `.agents/docs/reference/roadmap.md`). Any link to it from another repository
+  is theirs to fix; none was read from here.
 * The card ids of rows that say "no card yet": the board was not searched for them.
