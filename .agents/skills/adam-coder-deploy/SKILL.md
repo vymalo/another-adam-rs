@@ -177,7 +177,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      with a warning, not exit 69); a plain `http` URL needs `mcp.websearch.allowInsecure` (or
      `config.extraEnv.MCP_ALLOW_INSECURE`). Put the AWS properties in place before turning one on (chart
      README, "Extra MCP servers").
-   * `cache.allowedClaims` (empty by default): the chart mounts **no cache**. The image keeps the caches of npm,
+   * `cache.allowedClaims` (empty by default): the chart mounts **no cache**. The image keeps the caches of
      pnpm and cargo under `/cache`, a directory of each container's own file system; a deployment that wants them
      across pods gives each run its own claim through the platform
      (`AgentConfig.environment.cache.existingClaim`), and this value names the claims a **run pod** may mount besides

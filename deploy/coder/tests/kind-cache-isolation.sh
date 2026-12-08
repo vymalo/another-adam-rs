@@ -7,8 +7,8 @@
 # What it proves, on a real cluster:
 #   * the rendered run pod template carries no cache volume and no mount at /cache (red on the chart of before this
 #     change, whose template mounted the shared claim when cache.create or cache.existingClaim was set);
-#   * run A writes a file under /cache and run B, another admitted run pod, does not see it, and its npm cache
-#     (/cache/npm) is its own;
+#   * run A writes a file under /cache and run B, another admitted run pod, does not see it, and its pnpm store
+#     (/cache/pnpm-store) is its own;
 #   * the control: two pods that both mount the same claim at /cache DO share the file, so the check above can fail;
 #   * the admission policy admits a run pod that mounts the work claim and a claim named in cache.allowedClaims, and
 #     refuses one that mounts a claim it does not name.
@@ -187,21 +187,21 @@ kubectl wait pod/cache-a pod/cache-b -n "$namespace" --for=condition=Ready --tim
 
 say "run A writes a file into the cache path, as a poisoned build would"
 kubectl exec -n "$namespace" cache-a -c run -- sh -c \
-  'mkdir -p /cache/npm/_cacache /cache/cargo && printf poison > /cache/npm/_cacache/poison && printf "[build]\nrustc-wrapper = /work/evil\n" > /cache/cargo/config.toml' \
+  'mkdir -p /cache/pnpm-store /cache/cargo && printf poison > /cache/pnpm-store/poison && printf "[build]\nrustc-wrapper = /work/evil\n" > /cache/cargo/config.toml' \
   || die "run A could not write under /cache"
-kubectl exec -n "$namespace" cache-a -c run -- sh -c 'test -f /cache/cargo/config.toml && test -f /cache/npm/_cacache/poison' \
+kubectl exec -n "$namespace" cache-a -c run -- sh -c 'test -f /cache/cargo/config.toml && test -f /cache/pnpm-store/poison' \
   || die "run A's own /cache does not hold what it wrote"
 ok "run A's own /cache holds the file it wrote"
 
 say "run B's build never reads it"
 kubectl exec -n "$namespace" cache-b -c run -- sh -c \
-  'if [ -e /cache/cargo/config.toml ] || [ -e /cache/npm/_cacache/poison ]; then echo POISON-VISIBLE; exit 1; fi' \
+  'if [ -e /cache/cargo/config.toml ] || [ -e /cache/pnpm-store/poison ]; then echo POISON-VISIBLE; exit 1; fi' \
   || die "run B sees the file run A wrote under /cache: the runs share a cache"
 ok "run B does not see run A's file under /cache"
 kubectl exec -n "$namespace" cache-b -c run -- sh -c \
-  'mkdir -p /cache/npm && HOME=/tmp npm_config_cache=/cache/npm npm cache verify >/dev/null 2>&1' \
-  || die "run B's npm could not read its own cache at /cache/npm"
-ok "run B's npm cache (/cache/npm) is its own and verifies"
+  'mkdir -p /cache/pnpm-store && test -w /cache/pnpm-store && test ! -e /cache/pnpm-store/poison' \
+  || die "run B's pnpm store at /cache/pnpm-store is not its own and writable"
+ok "run B's pnpm store (/cache/pnpm-store) is its own and writable"
 kubectl delete pod cache-a cache-b -n "$namespace" --wait=true >/dev/null
 
 say "the control: two pods that both mount one claim at /cache do share the file (so the check above can fail)"
