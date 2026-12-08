@@ -114,6 +114,16 @@ at most 128 bytes. It is there only when the gateway sent one (a call that was n
 never `null`). The task's `totals` never carry it: a total is a sum of calls and has no one debit. The member is additive, as
 `urgency` is. Test: `src/usage.rs` `a_call_report_carries_the_billing_id_only_when_there_is_one`.
 
+## Usage: the response id of a call
+
+A `usage/v1` call report has an optional `responseId` member beside `billingId`: the id the provider gave the model response
+of the call (`resp_...`), an opaque string of at most 128 bytes. A client names it to the model gateway to read the call's
+context breakdown (`GET /openai/v1/responses/{id}/context`). It is there only when the call's wire stores the response (the
+Responses wire); chat completions and Anthropic calls have none, and the key is left out, never `null`, never invented. A
+summary call of a compaction has none. The task's `totals` never carry it. The member is additive. `adam-runtime`'s
+`UsageEvent::response_id` holds it (`with_response_id`). Test: `src/usage.rs`
+`a_call_report_carries_the_response_id_only_when_there_is_one`.
+
 ## The prompt statement (`prompt-statement/v1`)
 
 A message that activated the extension may carry `{"user": "<envelope>", "binding": "<preimage>"}` in its metadata (both

@@ -145,6 +145,10 @@ The A2A side of this (`referenceTaskIds`) is in
 `None` for an interactive call, and left out of the JSON then, so a stored or notified event of an older build reads as none.
 `UsageEvent` is `#[non_exhaustive]`: no caller breaks.
 
+`UsageEvent::response_id` is `Option<String>` (built with `UsageEvent::with_response_id`): the provider's id of the response to
+the call, when the wire stored one, so a client can read the call's context breakdown from the model gateway. `None` otherwise,
+and left out of the JSON then, so an event of an older build reads as none.
+
 ## Metrics (ANR-1449)
 
 One family, emitted at the commit: **`adam.runs`**, a counter of committed transitions, whose only label is

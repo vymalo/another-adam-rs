@@ -5099,13 +5099,21 @@ impl LlmAgent {
             Ok(r) => {
                 let usage = r.response.usage.clone().accounted();
                 let call = r.call.clone().unwrap_or_else(|| old_call_id(run, turn));
+                // The provider's id of the response, when its wire stored one (never invented).
+                let response_id = match &r.response.message {
+                    Message::Assistant {
+                        provider: Some(turn),
+                        ..
+                    } => turn.response.as_ref().map(|link| link.id.clone()),
+                    _ => None,
+                };
                 self.report_usage(
                     ctx,
                     state,
                     call,
                     &live_alias,
                     usage.clone(),
-                    (call_effort, call_urgency),
+                    (call_effort, call_urgency, response_id),
                 )
                 .await;
                 usage
@@ -5993,7 +6001,7 @@ impl LlmAgent {
                     done.call.clone(),
                     &live_alias,
                     done.usage.clone(),
-                    (None, None),
+                    (None, None, None),
                 )
                 .await;
                 Self::count_tokens(state, done.usage.clone());
@@ -6086,9 +6094,16 @@ impl LlmAgent {
         call: String,
         alias: &str,
         usage: adam_model::Usage,
-        (effort, urgency): (Option<ReasoningEffort>, Option<CallUrgency>),
+        (effort, urgency, response_id): (
+            Option<ReasoningEffort>,
+            Option<CallUrgency>,
+            Option<String>,
+        ),
     ) {
         let mut event = UsageEvent::new(call, alias, usage);
+        if let Some(id) = response_id {
+            event = event.with_response_id(id);
+        }
         if let Some(urgency) = urgency {
             event = event.with_urgency(urgency);
         }
