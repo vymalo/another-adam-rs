@@ -1403,7 +1403,7 @@ check "template: its own name label, not the coder's (the StatefulSet and its Ne
   tpl '^    app.kubernetes.io/name: coder-run$'
 check "template: the run container is named run" tpl '^    - name: run$'
 check "template: the workspace image by tag AND digest" \
-  tpl 'image: "ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-1fe0b7d@sha256:0dc2411b957c975de1ac94b9ca1f8464cdea077371342ad594e717fbd377421e"'
+  tpl 'image: "ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-ff349ed@sha256:c659c6c6f04de5c47b311662a924a1a8117f2f8e0c0e44c88f470946dedae77a"'
 check "template: the memory limit is 2Gi" tpl '^        limits:$'
 check "template: memory: 2Gi" tpl '^          memory: 2Gi$'
 check "template: requests 250m and 512Mi" tpl '^          cpu: 250m$'
@@ -1486,7 +1486,7 @@ check "repository images: ... the first prefix is a startsWith" \
 check "repository images: ... and the second" \
   policy_has coder-coder-ns-run-pods "c.image.startsWith('registry.example:5000/team/')"
 check "repository images: the exact list is still there, so the init containers keep it" \
-  policy_has coder-coder-ns-run-pods "ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-1fe0b7d"
+  policy_has coder-coder-ns-run-pods "ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-ff349ed"
 check "repository images: the tools image is in the exact list too" \
   policy_has coder-coder-ns-run-pods "ghcr.io/vymalo/another-adam-rs/coder:sha-abc1234"
 check "repository images: the prefix branch names the run container, never an init container" \
@@ -1724,7 +1724,7 @@ check "policy: refuses a secretKeyRef and an envFrom secretRef (ADR 0038)" polic
 check "policy: ... and says no Secret volume, secretKeyRef or envFrom in its message" \
   policy_has "$pn" "no Secret volume, no secretKeyRef, no envFrom"
 check "policy: ... or with another image (the run image by digest and the coder's)" \
-  policy_has "$pn" "c.image in ['ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-1fe0b7d@sha256:0dc2411b957c975de1ac94b9ca1f8464cdea077371342ad594e717fbd377421e', 'ghcr.io/vymalo/another-adam-rs/coder:sha-abc1234']"
+  policy_has "$pn" "c.image in ['ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-ff349ed@sha256:c659c6c6f04de5c47b311662a924a1a8117f2f8e0c0e44c88f470946dedae77a', 'ghcr.io/vymalo/another-adam-rs/coder:sha-abc1234']"
 check "policy: ... or a hostPath: only emptyDir and the work claim" \
   policy_has "$pn" "has(v.emptyDir) || (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'work-coder-0'))"
 check "policy: ... or a Secret as a volume (a run pod mounts no Secret at all)" \

@@ -25,7 +25,7 @@ pinned run whose owner is gone is stranded: keep worker ids stable and do not sc
 Slots, the environments' sequences and states, and the mirror lock are in
 [Workspace and environments](../reference/workspace-and-environments.md).
 
-The **package caches** (npm, pnpm, cargo) are not part of a workspace: they are one deployment-level volume at `/cache`, mounted
+The **package caches** (pnpm, cargo) are not part of a workspace: they are one deployment-level volume at `/cache`, mounted
 by every pod that runs toolchains (the coder, its run pods) and shared by all of them, off by default
 ([ADR 0040](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0040-a-shared-package-cache-at-cache.md); chart value `cache`). Installed trees (`node_modules`, `target/`) stay in the workspace.
 

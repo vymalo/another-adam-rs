@@ -591,7 +591,7 @@ persistence:
     - ReadWriteOnce
 
 # The package cache (ADR 0040, amended 2026-11-26). The chart mounts no cache: the workspace image keeps the caches
-# of npm (/cache/npm), pnpm (/cache/pnpm-store) and cargo (/cache/cargo: registry and git sources) under /cache, and
+# of pnpm (/cache/pnpm-store) and cargo (/cache/cargo: registry and git sources) under /cache, and
 # /cache is a directory of each container's own file system, lost with the pod. A deployment that wants its runs to
 # keep them across pods gives each run its own claim through the platform
 # (`AgentConfig.environment.cache.existingClaim` of the operator); there is no shared writable cache. This chart only
@@ -631,16 +631,18 @@ runPods:
   # workers; config.extraEnv may not set it.
   allowCommandsNextToSecrets: false
   # The run container's image: the workspace image of another-agentic-images (the toolchains, user 10001, /work),
-  # by tag AND digest. *Verified 2026-12-07*: an anonymous ghcr.io token and a manifest request for the tag
-  # returned this digest (a single linux/amd64 manifest of 3.15 GB compressed; no cosign signature is published for it).
-  # The tag is the merge of another-agentic-images#34 (Debian 13.8 with `apt-get upgrade`; no pnpm release, corepack
-  # fetches a project's own). It keeps the user `agent`, `Entrypoint: [tini, --]` and the package caches under /cache
-  # (`CARGO_HOME=/cache/cargo`, ADR 0040). It is the image the coder is built on, and the one with the four language
-  # servers (another-agentic-images#15, ADR 0044 slice 17). A node pulls it once: `readyTimeoutSecs`.
+  # by tag AND digest. *Verified 2026-12-08*: an anonymous ghcr.io token and a manifest request for the tag
+  # returned this digest (a single linux/amd64 manifest of 3.15 GB compressed), and `cosign verify` (2.5.3) passed with the
+  # certificate identity https://github.com/vymalo/another-agentic-images/.github/workflows/workspace.yml@refs/heads/main
+  # and the OIDC issuer https://token.actions.githubusercontent.com (the command is in docker/coder/Dockerfile).
+  # The tag is the merge of another-agentic-images#36 (Debian 13.8 with `apt-get upgrade`; no pnpm release, corepack
+  # fetches a project's own; no npm and no npx, #35). It keeps the user `agent`, `Entrypoint: [tini, --]` and the package
+  # caches under /cache (`CARGO_HOME=/cache/cargo`, ADR 0040). It is the image the coder is built on, and the one with the four
+  # language servers (another-agentic-images#15, ADR 0044 slice 17). A node pulls it once: `readyTimeoutSecs`.
   image:
     repository: ghcr.io/vymalo/another-agentic-images/workspace
-    tag: 1.100.0-1fe0b7d
-    digest: sha256:0dc2411b957c975de1ac94b9ca1f8464cdea077371342ad594e717fbd377421e
+    tag: 1.100.0-ff349ed
+    digest: sha256:c659c6c6f04de5c47b311662a924a1a8117f2f8e0c0e44c88f470946dedae77a
     pullPolicy: IfNotPresent
   # The init container copies adam-exec out of the coder's image (/opt/adam/bin) into the
   # pod: empty is `image.repository:image.tag` of the coder above.
@@ -771,7 +773,7 @@ runPods:
   # coder's own image (`image.*`; no other image to pin). It accepts `CONNECT host:443` to the hosts below and nothing
   # else, resolves the name itself and connects to public IPv4 addresses only. The run pod template sets HTTPS_PROXY,
   # HTTP_PROXY (lower case too) to its Service and NO_PROXY to `localhost,127.0.0.1` plus `extraNoProxy`; curl, git,
-  # npm, cargo, pip and go read them (the `run-pods` job tries curl and npm, *unverified* until CI has run it; the others
+  # cargo, pip and go read them (the `run-pods` job tries curl, *unverified* until CI has run it; the others
   # are *unverified*).
   # A tool that ignores them gets no connection at all. There is no switch to turn it off: it is on with
   # `runPods.enabled`. Plain HTTP is refused (run pods are not root, so there is no apt).
@@ -784,7 +786,7 @@ runPods:
     # A suffix covers everything below it: name the registrable domain, never a bare `.com`. Keep this list and add
     # yours to `extraAllow`, which survives a change of the defaults.
     allow:
-      # npm
+      # the npm registry (pnpm and corepack read it)
       - registry.npmjs.org
       # PyPI
       - pypi.org

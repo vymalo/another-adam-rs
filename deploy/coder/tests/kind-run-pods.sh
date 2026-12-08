@@ -30,7 +30,7 @@
 #         Service name, which DNS resolves, and by its address) and to another pod's IP is refused;
 #       - the proxy's pod itself reaches a public address on 443 and not on 80, and no pod of the cluster, and a pod that
 #         is not a run pod cannot use the proxy;
-#       - through the proxy (the HTTPS_PROXY of the template): `curl` and `npm view` reach registry.npmjs.org, and
+#       - through the proxy (the HTTPS_PROXY of the template): `curl` reaches registry.npmjs.org, and
 #         https://example.com/ is answered 403 by the proxy, which logs the refusal (decision, host) and nothing of the
 #         request: a Proxy-Authorization header and a query sent to it are in no log line;
 #       - no rule of any policy names an IPv6 range (kind is IPv4 only: IPv6 egress cannot be tried here, only the absence
@@ -52,7 +52,7 @@
 #   * not that the coder runs a task over a model through it, and not a cluster whose plugin does not enforce NetworkPolicy.
 #
 # The image is one small local image (docker/coder/test/run-pod.Dockerfile) that plays the run container, the coder's image for
-# the init container, the coder's image for the egress proxy (with adam-egress built here, npm and curl) and the coder's image for
+# the init container, the coder's image for the egress proxy (with adam-egress built here and curl) and the coder's image for
 # the coder pod's two containers (with adam-git-sandbox and adam-git built here), loaded into kind.
 # NAMESPACE and KIND_NAME can be set.
 set -eu
@@ -513,12 +513,12 @@ through_proxy() {
 }
 until_ok 90 "curl in the run pod to reach https://registry.npmjs.org/ through the proxy" through_proxy
 ok "curl https://registry.npmjs.org/ in the run pod answers 200 through the proxy"
-npm_view() {
-  n_out=$(in_run_pod env HOME=/tmp npm_config_update_notifier=false npm view is-number version 2>&1) || { printf '%s\n' "$n_out"; return 1; }
-  printf '%s\n' "$n_out" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+' || { printf 'not a version: %s\n' "$n_out"; return 1; }
+# The workspace image has no npm (another-agentic-images#35), and the image of this job plays it: none is there to try.
+run_pod_has_no_npm() {
+  in_run_pod sh -c 'test -z "$(command -v npm)" && test -z "$(command -v npx)"'
 }
-until_ok 120 "npm view is-number version in the run pod to succeed through the proxy" npm_view
-ok "npm view is-number version in the run pod succeeds through the proxy"
+run_pod_has_no_npm || die "the run pod has npm or npx: the real run image has none"
+ok "the run pod has no npm and no npx, as the workspace image has none"
 
 say "refused by the proxy: a host that is not allowed gets 403, and the log has the decision and nothing of the request"
 not_allowed=$(curl_in "$run_pod" run -sS -m 20 -o /dev/null -w 'http=%{http_code} connect=%{http_connect}\n' https://example.com/) \

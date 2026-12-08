@@ -96,12 +96,19 @@ if docker exec "$name" bash -lc 'git --version && opencode --version && github-m
 else
   bad "a tool is missing from PATH in a login shell"
 fi
-# The package caches (ADR 0040): npm, pnpm and cargo write under /cache, a directory the runtime user owns with
+# The package caches (ADR 0040): pnpm and cargo write under /cache, a directory the runtime user owns with
 # the sticky bit, where a deployment mounts the shared volume; installed binaries stay in the home.
-if docker exec "$name" bash -lc 'test -O /cache && test -w /cache && test -k /cache && test "$CARGO_HOME" = /cache/cargo && test "$CARGO_INSTALL_ROOT" = "$HOME/.cargo" && test "$(npm config get cache)" = /cache/npm && test "$(pnpm config get store-dir)" = /cache/pnpm-store' >/dev/null; then
+if docker exec "$name" bash -lc 'test -O /cache && test -w /cache && test -k /cache && test "$CARGO_HOME" = /cache/cargo && test "$CARGO_INSTALL_ROOT" = "$HOME/.cargo" && test "$(pnpm config get store-dir)" = /cache/pnpm-store' >/dev/null; then
   ok "the package caches are under /cache and installed binaries stay in the home"
 else
   bad "the package caches are not under /cache (ADR 0040)"
+fi
+# The workspace image ships no npm and no npx (vymalo/another-agentic-images#35): the coder needs neither, and the
+# global tools it uses (typescript-language-server, pyright, opencode) are installed. Node and corepack stay.
+if docker exec "$name" bash -lc 'test -z "$(command -v npm)" && test -z "$(command -v npx)" && test ! -e /usr/local/lib/node_modules/npm && node --version && corepack --version && typescript-language-server --version && pyright --version' >/dev/null; then
+  ok "no npm and no npx in the image; node, corepack, typescript-language-server and pyright answer"
+else
+  bad "the image has npm or npx, or lost node, corepack or a language server"
 fi
 # ADR 0052: the image carries no devcontainer CLI and no container engine's client, and nothing
 # needs them: the coder runs a repository's commands in this container or in a run pod.

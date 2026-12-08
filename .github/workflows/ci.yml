@@ -926,8 +926,8 @@ jobs:
   # 122032008830). And it proves the NETWORK POLICY of run pods (ADR 0042): the run pods reach the internet
   # only through the chart's egress proxy (`adam-egress`, built in the job and loaded into kind). A direct
   # connection from a run pod to a public address, to the API server and to another pod is refused, DNS still
-  # works, and the proxy's own pod reaches the public address (the control); curl and `npm view` in the run
-  # pod reach registry.npmjs.org through the proxy; example.com is answered 403 and the proxy logs the refusal
+  # works, and the proxy's own pod reaches the public address (the control); curl in the run
+  # pod reaches registry.npmjs.org through the proxy; example.com is answered 403 and the proxy logs the refusal
   # and nothing of the request. It FAILS when a policy is not enforced (ADAM_TEST_CNI_MAY_IGNORE_POLICIES=1,
   # which this job does not set, is for a cluster known not to enforce them). And it proves the GIT SANDBOX
   # (ADR 0041, open decision 6; issue #118): a pod made from the chart's own StatefulSet (the coder container
