@@ -76,7 +76,7 @@ const LISTED_DESCRIPTION_CHARS: usize = 160;
 const NOTE: &str = "the tools of the servers attached to this conversation";
 
 /// The tools of an inner [`ToolSource`] (the thread tools) behind the searchable loader
-/// `load__group__mine`, for an agent that starts lean. See the [module](self) for the rules.
+/// `load__group__mine`, for an agent that starts lean (adam-rs ADR 0066, S2).
 ///
 /// `own` are the agent's own tool names: a listed tool of the same name is the agent's (its own
 /// tool wins the name clash), so the group never holds it nor refuses a call to it.
