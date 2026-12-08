@@ -81,7 +81,7 @@ struct Args {
     questions: Vec<Value>,
 }
 
-const DESCRIPTION: &str = "Ask the person one or more questions and wait for the answers. Use it only when you cannot go on without them, or to get explicit consent before something that cannot be undone. Ask everything you need in ONE call: the person answers the set a step at a time and sends it once. Never write the options in your reply text. Keep each `prompt` short (one line); put the detail, why you ask or what an option means, in `description`. When there is a sensible default, mark that one option `recommended: true`. A question's `kind` is `single` (pick one option; the person can always write their own answer), `multiple` (pick several; `min`, `max`), `text` (a typed answer; `multiline`, `maxLength`), `number` (`min`, `max`, `step`, `unit`, as decimal strings like \"12.5\"), `date` (YYYY-MM-DD; `min`, `max`) or `file` (the person attaches files; `mediaTypes`, `maxFiles`). `single` and `multiple` take 2 to 20 `options`, each with a `label` (a few words), an optional `description` and `recommended`, and `attachments` (1 to 4 files you uploaded, each `{sha256, caption?}`, never a URL). A question is required unless you say `required: false`. At most 8 questions. Ids are optional (q1, q2, ... and o1, o2, ...). The answers come back as a short summary: each question, what was chosen or written, the person's notes, and what was skipped. If the person chooses Not now, you get no answers and carry on without them. A set that breaks a rule is refused with its error code: fix it and call again.";
+const DESCRIPTION: &str = "Ask the person one or more questions and wait for the answers. Use it only when you cannot go on without them, or to get explicit consent before something that cannot be undone. Ask everything you need in ONE call: the person answers the set a step at a time and sends it once. Never write the options in your reply text. Keep each `prompt` short (one line); put the detail, why you ask or what an option means, in `description`. When there is a sensible default, mark that one option `recommended: true`. A question's `kind` is `single` (pick one option; the person can always write their own answer), `multiple` (pick several; `min`, `max`), `text` (a typed answer; `multiline`, `maxLength`), `number` (`min`, `max`, `step`, `unit`, as decimal strings like \"12.5\"), `date` (YYYY-MM-DD; `min`, `max`) or `file` (the person attaches files; `mediaTypes`, `maxFiles`). `single` and `multiple` take 2 to 20 `options`, each with a `label` (a few words), an optional `description` and `recommended`, and `attachments` (1 to 4 files you uploaded, each `{sha256, caption?}`, never a URL). A limit goes in its member (`max: 2` for \"pick up to 2\", `min: \"0\"` for a number that cannot be negative): a limit written only in a `prompt` or a `description` is not enforced, and the person can answer past it. A question is required unless you say `required: false`. At most 8 questions. Ids are optional (q1, q2, ... and o1, o2, ...). The answers come back as a short summary: each question, what was chosen or written, the person's notes, and what was skipped. If the person chooses Not now, you get no answers and carry on without them. A set that breaks a rule is refused with its error code: fix it and call again.";
 
 fn parameters() -> Value {
     let id = json!({"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$"});
@@ -155,6 +155,7 @@ fn build(ask_id: &str, args: Args, files: &FileIndex) -> Result<Value, String> {
         question
             .entry("id")
             .or_insert_with(|| json!(format!("q{}", n + 1)));
+        bounds(&mut question);
         if let Some(Value::Array(options)) = question.get_mut("options") {
             for (m, option) in options.iter_mut().enumerate() {
                 let Value::Object(option) = option else {
@@ -177,6 +178,38 @@ fn build(ask_id: &str, args: Args, files: &FileIndex) -> Result<Value, String> {
     }
     set.insert("questions".into(), Value::Array(questions));
     Ok(Value::Object(set))
+}
+
+/// The bounds of a question in the type its kind takes, when the model wrote them in the other one that `parameters` allows
+/// (`["integer", "string"]`): the whole numbers of a `multiple` question (`"max": "2"` is `2`), the decimal strings of a `number`
+/// question (`"min": 0` is `"0"`). Without it such a set is refused, and a model that drops the bound to get past the refusal
+/// leaves the person a limit in words only, which nothing enforces. Anything else is left for the set's checks to refuse.
+fn bounds(question: &mut Map<String, Value>) {
+    let kind = question
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    match kind.as_str() {
+        "multiple" => {
+            for name in ["min", "max"] {
+                if let Some(Value::String(text)) = question.get(name)
+                    && let Ok(n) = text.trim().parse::<u32>()
+                {
+                    question.insert(name.into(), json!(n));
+                }
+            }
+        }
+        "number" => {
+            for name in ["min", "max", "step"] {
+                if let Some(Value::Number(n)) = question.get(name) {
+                    let text = n.to_string();
+                    question.insert(name.into(), json!(text));
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// `[{sha256, caption?}]` as file references.

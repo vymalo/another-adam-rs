@@ -18,7 +18,7 @@ plan_check	966	241
 plan_work	1213	303
 prepare_workspace	1463	365
 publish_scratch	2110	527
-questions	4243	1060
+questions	4460	1115
 read_file	1333	333
 read_files	1332	333
 read_output	936	234

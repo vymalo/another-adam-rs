@@ -83,6 +83,47 @@ async fn a_message_and_a_task_read_go_over_the_signed_wire_for_the_caller() {
     assert!(other.get_task(&params, &read).await.is_err());
 }
 
+/// The orchestrator sends the answer to a question set (`questions/v1`) as a data part of its own media type: the compact wire
+/// carries a message's parts as A2A JSON, so the agent gets the part whole, media type and data.
+#[tokio::test]
+async fn a_data_part_goes_over_the_signed_wire_whole() {
+    let (idp, server) = rig().await;
+    let t = transport(
+        &server,
+        idp.leaf("orchestrator", "orchestrator", "chat").await,
+        "alice",
+    );
+    let answer = json!({"askId": "ask-c1", "answers": [
+        {"id": "q3", "value": "-42"},
+        {"id": "q4", "choices": ["o1", "o2"], "other": "Even rust"}
+    ]});
+    let request: SendMessageRequest = serde_json::from_value(json!({"message": {
+        "messageId": "m1", "role": "ROLE_USER", "parts": [
+            {"text": "my answers"},
+            {"data": answer, "mediaType": "application/vnd.vymalo.questions-answer+json"}
+        ]
+    }}))
+    .unwrap();
+    let params = ServiceParams::default();
+    let SendMessageResponse::Task(task) = t.send_message(&params, &request).await.unwrap() else {
+        panic!("the backend answers a task");
+    };
+    let read = GetTaskRequest {
+        id: task.id.clone(),
+        history_length: None,
+        tenant: None,
+    };
+    let history = t.get_task(&params, &read).await.unwrap().history.unwrap();
+    let parts = serde_json::to_value(&history[0].parts).unwrap();
+    assert_eq!(
+        parts,
+        json!([
+            {"text": "my answers"},
+            {"data": answer, "mediaType": "application/vnd.vymalo.questions-answer+json"}
+        ])
+    );
+}
+
 #[tokio::test]
 async fn a_leaf_nobody_sealed_is_refused_and_a_holder_with_no_leaf_sends_nothing() {
     let (idp, server) = rig().await;
