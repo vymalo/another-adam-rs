@@ -172,7 +172,7 @@ tools, `adam_ui::Ui::source()`), in the same place among the sources as `tool_so
 | `tools_loading` | First request | The rest |
 |---|---|---|
 | `eager` | every tool the source lists, as `tool_source` gives them | nothing to load |
-| `lazy` (the default), `searchable` | the tools the source marks eager (`Listing::eager`; the thread tools mark the contract's own tools) and, when the source lists anything else, the loader `load__group__mine` | behind `load__group__mine` |
+| `lazy` (the default), `searchable` | the tools the source marks eager (`Listing::eager`; the thread tools mark the contract's own tools and every tool the endpoint lists with `loading: eager`) and, when the source lists anything else, the loader `load__group__mine` | behind `load__group__mine` |
 
 `AttachedGroup` is the wrapper (public, with `ATTACHED_GROUP`, `ATTACHED_LOADER`, `ATTACHED_PAGE` and `ATTACHED_MAX_PAGE`). Its
 loader is **searchable**: `{query?, offset?, limit?, list_only?}` finds the tools whose name and description hold the most words

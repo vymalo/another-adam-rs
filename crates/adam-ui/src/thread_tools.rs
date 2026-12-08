@@ -80,6 +80,9 @@ use crate::resolve::UiState;
 /// The key of the thread-tools extension in a tool's `_meta` and in a request's `_meta`.
 pub const META_KEY: &str = "thread-tools/v1";
 
+/// The value of `_meta["thread-tools/v1"].loading` that keeps a listed tool in every request.
+pub const LOADING_EAGER: &str = "eager";
+
 /// The longest `callId` the contract takes, in bytes.
 const MAX_CALL_ID_BYTES: usize = 256;
 
@@ -484,6 +487,19 @@ fn listing_key(grant: &Grant) -> (String, String) {
     (grant.url.clone(), hex)
 }
 
+/// Whether the endpoint's listing says `tool` is in every request, even for an agent that starts
+/// lean: `_meta["thread-tools/v1"].loading` is `"eager"` (ADR 0066, decision 7). The orchestrator
+/// says it for the tools of a server the deployment attaches to this agent's new threads by default.
+/// `"lazy"`, `"searchable"`, any other value or none: the tool is behind the agent's loader, the
+/// default (a value nobody knows never shows a tool more than the default does).
+fn is_eager(tool: &RemoteTool) -> bool {
+    tool.meta
+        .get(META_KEY)
+        .and_then(|meta| meta.get("loading"))
+        .and_then(Value::as_str)
+        == Some(LOADING_EAGER)
+}
+
 /// What the endpoint's listing says about `tool` for the agent (`_meta["thread-tools/v1"]`): whether
 /// the orchestrator reports each call as a step (`reportsStep: true`) and how long it lets a call run
 /// (`timeoutSecs`, a positive whole number). `None` when it says neither, or says something that is not
@@ -730,9 +746,10 @@ impl ToolSource for ThreadTools {
                     eager: Vec::new(),
                 };
                 // The contract's own tools are part of the conversation, not a server a person
-                // attached: an agent that starts lean has them in every request (ADR 0066).
+                // attached, and the endpoint marks a server the deployment attaches by default:
+                // an agent that starts lean has both in every request (ADR 0066).
                 for tool in &tools {
-                    if CONTRACT_TOOLS.contains(&tool.name.as_str()) {
+                    if CONTRACT_TOOLS.contains(&tool.name.as_str()) || is_eager(tool) {
                         listing = listing.with_eager(tool.name.clone());
                     }
                 }
@@ -1208,6 +1225,45 @@ mod tests {
         assert!(listing.specs.iter().any(|s| s.name == "relay__search"));
         assert!(listing.is_eager(TURN_OUTPUT), "{:?}", listing.eager);
         assert!(!listing.is_eager("relay__search"), "{:?}", listing.eager);
+    }
+
+    #[tokio::test]
+    async fn a_tool_the_endpoint_marks_eager_is_eager_and_any_other_loading_is_not() {
+        let server = ThreadToolsServer::start(&["tok"]).await;
+        let schema = json!({"type": "object"});
+        server.add_tool_with_meta(
+            "websearch__search",
+            "Search the web.",
+            schema.clone(),
+            "found",
+            json!({"thread-tools/v1": {"reportsStep": true, "loading": "eager"}}),
+        );
+        server.add_tool_with_meta(
+            "linear__list",
+            "List issues.",
+            schema.clone(),
+            "found",
+            json!({"thread-tools/v1": {"reportsStep": true, "loading": "lazy"}}),
+        );
+        server.add_tool_with_meta(
+            "odd__one",
+            "Odd.",
+            schema.clone(),
+            "found",
+            json!({"thread-tools/v1": {"loading": "EAGER"}}),
+        );
+        server.add_tool("plain__one", "Plain.", schema, "found");
+        let source = source("2026-10-01T12:00:00Z");
+        let ctx = SourceCtx::detached(context(&server.url("t1"), "tok", "2026-10-01T14:00:00Z"));
+        let listing = source.listing(&ctx).await;
+        assert!(listing.is_eager("websearch__search"), "{:?}", listing.eager);
+        for lazy in ["linear__list", "odd__one", "plain__one"] {
+            assert!(!listing.is_eager(lazy), "only the exact word keeps {lazy}");
+            assert!(
+                listing.specs.iter().any(|s| s.name == lazy),
+                "{lazy} is still listed"
+            );
+        }
     }
 
     #[tokio::test]

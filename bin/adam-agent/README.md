@@ -25,7 +25,8 @@ written in Rust (a worktree, its files, checks, a pull request); the `chat` prof
 only tools it brings are the person's screen and a plan: `questions`, `show`, `ui_catalog`, `plan_work`, `plan_check` and `plan_add`
 ([`adam-ui`](../../crates/adam-ui/README.md)). Everything else an agent can do comes from its folder, and from the servers
 attached to the conversation: an agent whose `tools_loading` is `lazy` (the default) or `searchable` has their tools behind
-one searchable loader, `load__group__mine`, except the contract's own tools; an `eager` agent has them all in
+one searchable loader, `load__group__mine`, except the contract's own tools and the ones the orchestrator lists with
+`loading: eager` (a server the deployment attaches by default); an `eager` agent has them all in
 every request (ADR 0066, S2; `BoundDef::attached_tools` of [`adam-assembly`](../../crates/adam-assembly/README.md)).
 
 ## Profiles
