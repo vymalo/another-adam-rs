@@ -34,7 +34,7 @@
 //! capability, and a server that asks anyway is answered `applied: false`), and every process of
 //! it is killed by group and by the environment's own `kill` at each stop point. The processes of
 //! a run end with the run: [`Servers::stop_run`] is called wherever
-//! [`Commands::stop_run`](super::super::background::Commands::stop_run) is.
+//! `Commands::stop_run` of the coder is.
 
 use adam_cell::Cell;
 use std::collections::HashMap;
@@ -51,12 +51,16 @@ use tokio::io::AsyncReadExt as _;
 use tokio::process::Child;
 use tokio::sync::{Notify, watch};
 
-use super::position::{Encoding, file_uri, path_of_uri};
-use super::rpc::{Client, Peer, RpcError};
-use super::table::{Language, Mode, ServerSpec, Settings};
-use crate::redact::Redactor;
-use crate::tools::inspect::Snapshot;
-use crate::tools::shell::{Hold, RunError, seat_of, spawn_seated};
+use crate::position::{Encoding, file_uri, path_of_uri};
+use crate::rpc::{Client, Peer, RpcError};
+use crate::table::{Language, Mode, ServerSpec, Settings};
+use adam_code_tools::confine::open_for_read;
+use adam_code_tools::redact::Redactor;
+use adam_code_tools::shell::{
+    Hold, RunError, kill_group, kill_group_blocking, kill_leftovers, seat_of, shell_spec,
+    spawn_seated,
+};
+use std::any::Any;
 
 /// How long `initialize` may take.
 pub const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -487,7 +491,7 @@ impl Drop for StartGuard {
             return;
         }
         if let Some(pid) = self.pid {
-            crate::tools::background::kill_group_blocking(pid);
+            kill_group_blocking(pid);
         }
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let (session, exec, wait) = (self.session.clone(), self.exec.clone(), self.kill_wait);
@@ -515,7 +519,7 @@ struct Work {
     /// When `watched` was taken: the walk is repeated at most once per [`WATCHED_TTL`].
     walked_at: Option<Instant>,
     /// A reference's state when the server started: what it must leave as it found it.
-    reference: Option<Snapshot>,
+    reference: Option<Box<dyn Any + Send + Sync>>,
 }
 
 impl Work {
@@ -891,10 +895,10 @@ fn watched_changes(
 }
 
 /// Read the text of `rel` below `root`, through the held descriptor of the slot.
-pub(super) fn read_text(root: &SlotDir, rel: &Path) -> Result<String, String> {
+pub fn read_text(root: &SlotDir, rel: &Path) -> Result<String, String> {
     use std::io::Read as _;
     let shown = rel.display().to_string();
-    let (file, meta) = crate::tools::files::open_for_read(root, &shown)?;
+    let (file, meta) = open_for_read(root, &shown)?;
     if !meta.is_file() {
         return Err(format!("`{shown}` is not a regular file"));
     }
@@ -1097,13 +1101,21 @@ impl Gate<'_> {
 
     /// Keep the state a reference was in when the server started: taken now, and compared at each
     /// later call.
-    pub(super) fn remember_reference(&mut self, state: Snapshot) {
-        self.work.reference = Some(state);
+    ///
+    /// The state is the caller's own type: the server only keeps it, and gives it back to the
+    /// caller that knows its type ([`reference`](Self::reference)).
+    pub fn remember_reference<T: Any + Send + Sync>(&mut self, state: T) {
+        self.work.reference = Some(Box::new(state));
     }
 
     /// What a reference must be, when this server runs in one.
-    pub(super) fn reference(&self) -> Option<&Snapshot> {
-        self.work.reference.as_ref()
+    ///
+    /// `None` when none was kept, or when the one kept is not a `T`.
+    pub fn reference<T: Any>(&self) -> Option<&T> {
+        self.work
+            .reference
+            .as_deref()
+            .and_then(|s| (s as &dyn Any).downcast_ref())
     }
 
     /// The diagnostics of `target`, errors and warnings: asked for with a pull when the server
@@ -1238,7 +1250,7 @@ impl Drop for Inner {
         let list = self.list.get();
         for server in list.iter().filter(|s| s.is_alive()) {
             if let Some(pid) = server.pid {
-                crate::tools::background::kill_group_blocking(pid);
+                kill_group_blocking(pid);
             }
         }
     }
@@ -1658,7 +1670,7 @@ impl Drop for StartGate<'_> {
 /// Start a server and get it through `initialize`.
 async fn start(want: &Want<'_>) -> Result<Arc<Server>, StartError> {
     let key = &want.key;
-    let mut spec = crate::tools::shell::shell_spec(&key.root, &want.spec.launch).background();
+    let mut spec = shell_spec(&key.root, &want.spec.launch).background();
     for (name, value) in &want.spec.env {
         spec = spec.env(name, value);
     }
@@ -1899,11 +1911,11 @@ async fn stop_unheld(
     exec: &ExecId,
     kill_wait: Duration,
 ) -> String {
-    crate::tools::shell::kill_group(pid).await;
+    kill_group(pid).await;
     let _ = child.kill().await;
     let _ = tokio::time::timeout(kill_wait, session.kill(exec)).await;
     if let Some(group) = pid {
-        crate::tools::background::kill_leftovers(group).await;
+        kill_leftovers(group).await;
     }
     match tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
         Ok(Ok(status)) => format!(" (the process ended: {status})"),
@@ -1913,8 +1925,8 @@ async fn stop_unheld(
 
 /// Remove what a server built in its scratch directory, where it ran.
 async fn remove_scratch(server: &Server, dir: &str) {
-    let command = format!("rm -rf -- {}", super::sh_quote(dir));
-    let spec = crate::tools::shell::shell_spec(&server.key.root, &command);
+    let command = format!("rm -rf -- {}", crate::ask::sh_quote(dir));
+    let spec = shell_spec(&server.key.root, &command);
     let Ok(prepared) = server.session.prepare(&spec) else {
         return;
     };
@@ -1982,7 +1994,7 @@ async fn supervise(
             Err(e) => format!("the process could not be waited for: {e}"),
         },
         None => {
-            crate::tools::shell::kill_group(pid).await;
+            kill_group(pid).await;
             let _ = child.kill().await;
             let _ = child.wait().await;
             format!(
@@ -1996,7 +2008,7 @@ async fn supervise(
     // What the leader left in its group is the server's too, and so is what the environment holds
     // for its exec id.
     if let Some(group) = pid {
-        crate::tools::background::kill_leftovers(group).await;
+        kill_leftovers(group).await;
     }
     if tokio::time::timeout(server.kill_wait, server.session.kill(&server.exec))
         .await

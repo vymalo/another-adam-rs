@@ -37,6 +37,8 @@ adam-export.workspace = true
 adam-hook-exec.workspace = true
 adam-host.workspace = true
 adam-llm-agent.workspace = true
+# The language-server client behind `file_diagnostics`, `find_definition` and `find_references`.
+adam-lsp.workspace = true
 # The L2 lesson port (`adam_memory::Memory`) whose handle `CoderSettings` carries, and its two
 # database adapters, built from `MEMORY_URL` exactly as `bin/adam-agent` builds them.
 adam-memory.workspace = true
