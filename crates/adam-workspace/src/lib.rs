@@ -4,7 +4,7 @@
 //!   run an isolated [`Worktree`] on its own `agent/<run>` branch.
 //! * A worktree can be inspected ([`Worktree::status`], [`Worktree::diff_stat`]),
 //!   committed ([`Worktree::commit_all`]) and pushed ([`Worktree::push`]).
-//! * A [`CodeHost`] ([`GitHub`]) turns the pushed branch into a pull request,
+//! * A [`CodeHost`] (`adam_code_host_github::GitHub`, in its own crate) turns the pushed branch into a pull request,
 //!   idempotently.
 //! * [`GitCredentials`] supplies the token ([`ScopedToken`] for one host,
 //!   [`StaticToken`] for any). [`Workspaces::allow_hosts`] and
@@ -19,15 +19,16 @@
 //!
 //! # Swapping implementations
 //!
-//! The traits ([`GitCredentials`], [`CodeHost`]) and their implementations
-//! ([`StaticToken`], [`GitHub`]) live in this one crate. Nothing
-//! implementation-specific appears in a trait signature; the `reqwest`
-//! dependency and [`GitHub`] are behind the default-on `github` feature, and
-//! the `test-util` feature adds `MemoryCodeHost`, an in-memory [`CodeHost`]
-//! for tests.
+//! The traits ([`GitCredentials`], [`CodeHost`]) and the credentials that
+//! need no network ([`StaticToken`], [`ScopedToken`]) live in this crate.
+//! Nothing implementation-specific appears in a trait signature. The GitHub
+//! adapter (the REST client and the GitHub App credentials) is the crate
+//! `adam-code-host-github`, so this crate compiles neither `reqwest` nor a TLS
+//! provider. The `test-util` feature adds `MemoryCodeHost`, an in-memory
+//! [`CodeHost`] for tests.
 //!
 //! ```no_run
-//! # async fn demo() -> Result<(), adam_workspace::WorkspaceError> {
+//! # async fn demo(host: impl adam_workspace::CodeHost) -> Result<(), adam_workspace::WorkspaceError> {
 //! use std::sync::Arc;
 //! use adam_workspace::*;
 //!
@@ -40,7 +41,7 @@
 //! let me = GitIdentity::new("adam", "adam@example.com");
 //! if wt.commit_all("fix the thing", &me).await?.is_some() {
 //!     wt.push().await?;
-//!     let pr = GitHub::new(creds)?
+//!     let pr = host
 //!         .open_pull_request(NewPullRequest {
 //!             repo: repo.clone(),
 //!             head: wt.branch().to_owned(),
@@ -66,16 +67,10 @@ mod error;
 mod git;
 mod git_env;
 mod git_gate;
-#[cfg(feature = "github")]
-mod github;
-#[cfg(feature = "github")]
-mod github_app;
 mod mirror_config;
 mod repo;
 mod run_workspace;
 pub mod safe_fs;
-#[cfg(all(feature = "github", feature = "test-util"))]
-pub mod testing;
 #[cfg(feature = "test-util")]
 pub mod testing_sandbox;
 #[cfg(feature = "test-util")]
@@ -107,10 +102,6 @@ pub use git::{
 };
 pub use git_env::{GIT_INHERITED_ENV, confine_git_env};
 pub use git_gate::govern_git;
-#[cfg(feature = "github")]
-pub use github::GitHub;
-#[cfg(feature = "github")]
-pub use github_app::{AppKey, AppOwners, GitHubApp, Installation, MAX_CACHED_INSTALLATIONS};
 pub use repo::{RepoLocation, RepoRef};
 pub use run_workspace::{Collision, CopyReport, RunWorkspace, Scratch, Slot, SlotKind, copy_into};
 pub use safe_fs::SlotDir;

@@ -243,6 +243,7 @@ dependencies = [
  "adam-a2a",
  "adam-a2a-runtime",
  "adam-cell",
+ "adam-code-host-github",
  "adam-coder",
  "adam-config",
  "adam-core",
@@ -376,6 +377,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-code-host-github"
+version = "0.27.0"
+dependencies = [
+ "adam-cell",
+ "adam-code-host-github",
+ "adam-error",
+ "adam-workspace",
+ "async-trait",
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "jiff 0.2.37",
+ "reqwest",
+ "rustls-pki-types",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "wiremock",
+]
+
+[[package]]
 name = "adam-code-tools"
 version = "0.27.0"
 dependencies = [
@@ -428,6 +452,7 @@ dependencies = [
  "adam-agent-fs",
  "adam-budget",
  "adam-cell",
+ "adam-code-host-github",
  "adam-code-tools",
  "adam-code-tools-testkit",
  "adam-config",
@@ -1498,15 +1523,11 @@ dependencies = [
  "adam-git-sandbox",
  "adam-workspace",
  "async-trait",
- "aws-lc-rs",
  "base64 0.22.1",
- "jiff 0.2.37",
  "jsonc-parser",
  "libc",
  "proptest",
- "reqwest",
  "rustix",
- "rustls-pki-types",
  "secrecy",
  "serde",
  "serde_json",

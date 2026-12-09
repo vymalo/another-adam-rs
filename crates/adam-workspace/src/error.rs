@@ -146,7 +146,7 @@ impl Classify for WorkspaceError {
 
 impl WorkspaceError {
     /// A failure that is likely to go away on retry, with a scrubbed message.
-    pub(crate) fn transient(message: impl Into<String>) -> Self {
+    pub fn transient(message: impl Into<String>) -> Self {
         Self::Transient {
             message: message.into(),
             source: None,
@@ -154,10 +154,7 @@ impl WorkspaceError {
     }
 
     /// Keep `err` as the source of a [`Transient`](Self::Transient).
-    pub(crate) fn with_source(
-        mut self,
-        err: impl std::error::Error + Send + Sync + 'static,
-    ) -> Self {
+    pub fn with_source(mut self, err: impl std::error::Error + Send + Sync + 'static) -> Self {
         if let Self::Transient { source, .. } = &mut self {
             *source = Some(Box::new(err));
         }

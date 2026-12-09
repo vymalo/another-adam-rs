@@ -9,14 +9,14 @@
 //! One test, run in order: the `already-exists` scenario is a state machine
 //! inside the mock, so parallel tests would see each other's state.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
-#![cfg(feature = "github")]
 
 use std::sync::Arc;
 
-use adam_workspace::testing::TestAppKey;
+use adam_code_host_github::testing::TestAppKey;
+use adam_code_host_github::{AppKey, AppOwners, GitHub, GitHubApp};
 use adam_workspace::{
-    AppKey, AppOwners, CodeHost, GitCredentials, GitHub, GitHubApp, HostScoped, NewPullRequest,
-    PullRequest, RepoRef, StaticToken, WorkspaceError,
+    CodeHost, GitCredentials, HostScoped, NewPullRequest, PullRequest, RepoRef, StaticToken,
+    WorkspaceError,
 };
 use secrecy::ExposeSecret as _;
 

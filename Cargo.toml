@@ -81,6 +81,7 @@ adam-store-sqlite = { path = "crates/adam-store-sqlite", version = "0.27.0" } # 
 adam-store-testkit = { path = "crates/adam-store-testkit", version = "0.27.0" } # x-release-please-version
 adam-ui = { path = "crates/adam-ui", version = "0.27.0", default-features = false } # x-release-please-version
 adam-workspace = { path = "crates/adam-workspace", version = "0.27.0", default-features = false } # x-release-please-version
+adam-code-host-github = { path = "crates/adam-code-host-github", version = "0.27.0", default-features = false } # x-release-please-version
 
 # The public stream repository (ADR 0109): the codec of a signed request, the workload's own signing leaf and the check of
 # a signed request (ADR 0108). One revision for all three, so one copy of each is in the graph. Pinned to the merge commit of
@@ -101,7 +102,7 @@ agent-client-protocol = "2.2"
 aho-corasick = "1"
 anyhow = "1"
 async-trait = "0.1"
-# Signs the JWT of a GitHub App (adam-workspace): already in the tree under rustls, with the features
+# Signs the JWT of a GitHub App (adam-code-host-github): already in the tree under rustls, with the features
 # rustls asks for; the defaults would add `untrusted` 0.7 for ring's I/O types, which nothing here uses.
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "alloc"] }
 axum = "0.8"
@@ -181,7 +182,7 @@ rusqlite = { version = ">=0.38, <0.42", default-features = false, features = ["b
 ring = "0.17"
 rustix = { version = "1", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["std"] }
-# Reads the PEM of a GitHub App's private key (adam-workspace): already in the tree under rustls.
+# Reads the PEM of a GitHub App's private key (adam-code-host-github): already in the tree under rustls.
 rustls-pki-types = "1"
 # ECMAScript number formatting for the JSON Canonicalization Scheme (RFC 8785, adam-core): what signs an
 # agent card (adam-a2a) and a turn (ADR 0068).

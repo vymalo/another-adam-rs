@@ -1590,7 +1590,7 @@ async fn the_embedded_agent_connects_the_real_github_mcp_server() {
         return;
     };
     let tmp = tempfile::tempdir().unwrap();
-    let key = Arc::new(adam_workspace::testing::TestAppKey::generate());
+    let key = Arc::new(adam_code_host_github::testing::TestAppKey::generate());
     let branches = |slug: &str, branch: &str| {
         (
             format!("/api/v3/repos/{slug}/branches"),
@@ -2948,7 +2948,7 @@ async fn every_removed_devcontainer_variable_is_warned_about_once_without_its_va
 fn app_env(
     database_url: &str,
     workspace: &Path,
-    key: &adam_workspace::testing::TestAppKey,
+    key: &adam_code_host_github::testing::TestAppKey,
     dir: &Path,
 ) -> Vec<(String, String)> {
     let mut env = app_env_refused_by_default(database_url, workspace, key, dir);
@@ -2963,7 +2963,7 @@ fn app_env(
 fn app_env_refused_by_default(
     database_url: &str,
     workspace: &Path,
-    key: &adam_workspace::testing::TestAppKey,
+    key: &adam_code_host_github::testing::TestAppKey,
     dir: &Path,
 ) -> Vec<(String, String)> {
     let file = dir.join("github-app.pem");
@@ -2986,7 +2986,7 @@ fn app_env_refused_by_default(
 fn owners_env(
     database_url: &str,
     workspace: &Path,
-    key: &adam_workspace::testing::TestAppKey,
+    key: &adam_code_host_github::testing::TestAppKey,
     dir: &Path,
     owners: &str,
 ) -> Vec<(String, String)> {
@@ -3027,7 +3027,7 @@ impl Respond for MintFixed {
 /// complete App configuration is accepted (the process gets as far as Postgres).
 #[tokio::test]
 async fn a_github_app_configuration_is_checked_at_startup_and_exits_78_with_every_problem() {
-    let key = adam_workspace::testing::TestAppKey::generate();
+    let key = adam_code_host_github::testing::TestAppKey::generate();
     let tmp = tempfile::tempdir().unwrap();
     let unreachable = "postgres://u:p@127.0.0.1:1/x";
     let failed = |env: Vec<(String, String)>| {
@@ -3168,7 +3168,7 @@ fn warned(p: &Proc, needle: &str) -> bool {
 /// inline is not a file and needs no acceptance.
 #[tokio::test]
 async fn an_app_key_file_next_to_local_commands_is_refused_at_startup_unless_accepted() {
-    let key = adam_workspace::testing::TestAppKey::generate();
+    let key = adam_code_host_github::testing::TestAppKey::generate();
     let tmp = tempfile::tempdir().unwrap();
     let unreachable = "postgres://u:p@127.0.0.1:1/x";
     let warning = "NO access tier holds against a command";
@@ -3269,7 +3269,7 @@ async fn a_github_app_without_an_installation_id_opens_pull_requests_for_two_own
     let Some(db) = TestDb::create().await else {
         return;
     };
-    let key = Arc::new(adam_workspace::testing::TestAppKey::generate());
+    let key = Arc::new(adam_code_host_github::testing::TestAppKey::generate());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     // Two remotes, and the private git config that makes each repository on github.com point at one.
@@ -3517,7 +3517,7 @@ async fn a_github_app_without_an_installation_id_opens_pull_requests_for_two_own
 /// so are a pin together with owners, and owners with a token.
 #[tokio::test]
 async fn an_app_with_neither_installation_nor_owners_is_refused_at_startup() {
-    let key = adam_workspace::testing::TestAppKey::generate();
+    let key = adam_code_host_github::testing::TestAppKey::generate();
     let tmp = tempfile::tempdir().unwrap();
     let unreachable = "postgres://u:p@127.0.0.1:1/x";
     let refused = |env: Vec<(String, String)>| async move {
@@ -3577,7 +3577,7 @@ async fn an_app_with_neither_installation_nor_owners_is_refused_at_startup() {
 /// What GitHub does with the trade of a JWT for an installation token: checks the signature against
 /// the App's public key, and gives the same token (good for years, so that the whole run uses one).
 struct MintToken {
-    key: Arc<adam_workspace::testing::TestAppKey>,
+    key: Arc<adam_code_host_github::testing::TestAppKey>,
     minted: Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -3617,7 +3617,7 @@ async fn a_github_app_installation_gets_its_token_minted_and_opens_the_pull_requ
     let Some(db) = TestDb::create().await else {
         return;
     };
-    let key = Arc::new(adam_workspace::testing::TestAppKey::generate());
+    let key = Arc::new(adam_code_host_github::testing::TestAppKey::generate());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let (remote, home) = seed_remote(dir);

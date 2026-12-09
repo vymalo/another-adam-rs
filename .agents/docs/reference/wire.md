@@ -45,7 +45,7 @@ One route pattern is one endpoint; a procedure counts once.
 | Thread tools | `crates/adam-mcp/src/connection.rs:167`, `crates/adam-mcp/src/sign.rs:23`, `:96` | **MCP JSON-RPC, JSON**, detached `Request-Signature` |
 | Model calls | `crates/adam-model-http/src/client.rs:263-305`, `:375`; `crates/adam-service/src/leaf.rs:290` (`MODEL_AUTH=leaf`) | **a JSON body** (inside the signature with `leaf`); `Accept: text/event-stream` |
 | Push | `crates/adam-a2a/src/push/sender.rs:108` | JSON to a third-party webhook |
-| GitHub | `crates/adam-workspace/src/github.rs` | JSON, third-party |
+| GitHub | `crates/adam-code-host-github/src/github.rs` | JSON, third-party |
 | OAuth | `crates/adam-model-oauth/src/lib.rs:641` | standard |
 | Presigned upload | `crates/adam-ui/src/thread_tools.rs:330` | bytes to object storage |
 

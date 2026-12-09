@@ -54,7 +54,8 @@ adam-memory-redis.workspace = true
 adam-store-mongodb = { workspace = true, features = ["memory"] }
 adam-store-postgres = { workspace = true, features = ["memory"] }
 adam-ui = { workspace = true, default-features = true }
-adam-workspace = { workspace = true, default-features = true }
+adam-code-host-github.workspace = true
+adam-workspace.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
@@ -91,7 +92,8 @@ adam-store-postgres.workspace = true
 adam-store-testkit.workspace = true
 adam-code-tools = { workspace = true, default-features = true, features = ["test-util"] }
 adam-code-tools-testkit.workspace = true
-adam-workspace = { workspace = true, default-features = true, features = ["test-util"] }
+adam-code-host-github = { workspace = true, features = ["test-util"] }
+adam-workspace = { workspace = true, features = ["test-util"] }
 kube.workspace = true
 proptest.workspace = true
 rustls = { workspace = true, features = ["aws_lc_rs"] }

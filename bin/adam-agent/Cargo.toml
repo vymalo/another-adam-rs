@@ -55,7 +55,8 @@ url.workspace = true
 
 [dev-dependencies]
 # For the coder profile's tests of the binary (`tests/coder_*.rs`), which share the helpers of `adam-coder`'s tests.
-adam-workspace = { workspace = true, default-features = true, features = ["test-util"] }
+adam-code-host-github = { workspace = true, features = ["test-util"] }
+adam-workspace = { workspace = true, features = ["test-util"] }
 base64.workspace = true
 adam-config = { workspace = true, features = ["testkit"] }
 a2a-client-lf.workspace = true

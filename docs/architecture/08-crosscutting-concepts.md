@@ -79,8 +79,8 @@ classDiagram
 | `Agent`, `AgentStarter` | `adam-runtime` | `LlmAgent`/`LlmStarter`, `CoderAgent`/`CoderStarter` | test agents |
 | `Tool`, `ToolSource` | `adam-llm-agent` | the coder's tools, `FnTool`, MCP tools, `Groups` (`adam-assembly`: the group loaders and their withheld members), `ThreadTools` (`adam-ui`) | test tools |
 | `CodeWorkspace` | `adam-code-tools` | `ToolEnv` (`adam-coder`: the slots of a run's workspace) | `DirWorkspace` (`adam-code-tools-testkit`, the reference of its conformance cases) |
-| `CodeHost` | `adam-workspace` | `GitHub` (feature `github`) | `MemoryCodeHost` (feature `test-util`) |
-| `GitCredentials` | `adam-workspace` | `ScopedToken`, `GitHubApp` (inside `HostScoped`), `StaticToken` | none needed |
+| `CodeHost` | `adam-workspace` | `GitHub` (`adam-code-host-github`) | `MemoryCodeHost` (feature `test-util`) |
+| `GitCredentials` | `adam-workspace` | `ScopedToken`, `GitHubApp` (`adam-code-host-github`, inside `HostScoped`), `StaticToken` | none needed |
 | `Environment` | `adam-workspace` | `Local`, `KubeEnvironment` (`adam-env-kubernetes`) | a fake API server and exec seam in the tests |
 | `CallBearer` | `adam-mcp` | `GitHubReadBearer` (`adam-coder`) | test bearers |
 | `Admission` | `adam-budget` | `LocalAdmission` (`adam-admission-local`): semaphores per pool and per conversation, one token bucket | the conformance suite `admission_conformance!` is the reference |
