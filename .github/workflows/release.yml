@@ -694,8 +694,10 @@ jobs:
   adam-agent-smoke:
     name: Homebrew install, ${{ matrix.name }}
     needs: [gate, adam-agent-preflight, adam-agent-publish]
-    # After `publish`, or, when the assets were all there already, without it.
-    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.adam-agent-preflight.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.adam-agent-publish.result) }}
+    # After a successful `publish`, or, on a re-run where the preflight found all six assets already, without it.
+    # A skipped `publish` with assets `none` means the build failed or was cancelled: the smoke must not run then,
+    # or it reports a missing release as a smoke failure.
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.adam-agent-preflight.result == 'success' && (needs.adam-agent-publish.result == 'success' || (needs.adam-agent-preflight.outputs.assets == 'complete' && needs.adam-agent-publish.result == 'skipped')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     permissions:
