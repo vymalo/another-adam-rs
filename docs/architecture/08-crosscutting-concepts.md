@@ -1,6 +1,6 @@
 # Cross-cutting concepts
 
-Two concepts apply in every crate: infrastructure sits behind ports, and every error carries a class.
+Four concepts hold across crates. Infrastructure sits behind ports. State is synchronized with `tokio::sync` only. Every error carries a class. Plugins decide at fixed points of the loop. [Resource governance](08a-resource-governance.md) and [configuration, secrets and telemetry](08b-configuration-secrets-and-telemetry.md) are on their own pages.
 
 ## Ports and implementations
 
@@ -103,77 +103,20 @@ Rules the code follows:
   one line ([testing](../how-to/testing.md#adding-a-backend)).
 * The guarantee is the version compare-and-swap in `Store::commit_run`, not the lease.
 
-### Admission: the budget, the pools and the permit
+The two ports with a longer story, `Admission` and `Confine`, are on [resource governance](08a-resource-governance.md).
 
-Before a unit of work starts, it asks the process's `Admission` for a seat of its
-[`Pool`](../../crates/adam-budget/README.md) ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)):
-`Pool::ModelCalls` around a model call, `Pool::ToolCalls` around a tool call, and the pools the later
-slices add for processes, git, MCP servers and command memory. The **`Permit` is released by dropping
-it**, so a cancelled, failed or panicking holder frees its share and nothing releases a permit twice.
+## Synchronization
 
-```mermaid
-stateDiagram-v2
-  [*] --> Asked
-  Asked --> Admitted: room in the budget
-  Asked --> Waiting: no room now
-  Waiting --> Admitted: room frees within the wait
-  Waiting --> Parked: the wait ran out
-  Parked --> Asked: retry_after passes or a slot frees
-  Asked --> NeedsPerson: disk budget full
-  NeedsPerson --> Asked: space freed or limit raised
-  Asked --> Refused: can never fit
-  Admitted --> [*]
-  Refused --> [*]
-```
+Only `tokio::sync` synchronizes state ([ADR 0101](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0101-only-tokio-sync-no-std-locks.md)). `clippy.toml` lists `std::sync` locks, `std::sync::mpsc`, `parking_lot` and `once_cell::sync` as disallowed types, in code, tests, test kits and build scripts, so `cargo clippy -D warnings` fails on one.
 
-| Where | What it asks | A refusal does what |
-|---|---|---|
-| `gate::Admitted`, wrapping the agent's model client | one seat of `Pool::ModelCalls` per `complete`/`stream`, held until the answer or the stream ends; the tokens it estimates when the budget meters them | a full pool is a `RateLimited` model failure with the refusal's `retry_after`, so the run waits and then parks (ADR 0061, ADR 0067) |
-| The tool loop (`LlmAgent::drive_one`) | one seat of `Pool::ToolCalls` per call, held until its work ends | the call waits up to a minute and then runs anyway with a warning: **a run never fails because a slot was busy** |
-| `commands::run` (`adam-code-tools`) | one seat of `Pool::Processes` per command of this container, held until the process is gone, and the command runs confined (below) | the command waits up to a minute; past it the tool call fails as retryable (`RateLimited`) and the run tries again |
+| The state is | Use |
+|---|---|
+| held by async code | `tokio::sync::Mutex` or `RwLock` |
+| changed by code with no `await` (a `Drop`, a callback, a plain getter, a non-async port method, an in-memory fake) | `adam_cell::Cell`, a `watch` channel used as a cell. `with` takes a closure, so the state never crosses an `await` |
+| a one-time static | `tokio::sync::OnceCell`, through `adam_cell::get_or_init` where there is no `await`, or `adam_cell::Lazy` |
+| owned by one task | a `tokio::sync::mpsc` channel |
 
-The ceiling comes from the deployment or the device; a folder's or a person's budget is combined with
-`Budget::lower`, which takes the smaller value field by field, so nothing built from it can raise what
-the deployment allows. In an embedded engine the host's device lowers the admission further, at each ask
-and never below one run: `Engine::set_device_state` pushes the readings and `adam_budget::Throttled` applies the
-`DeviceRules` table (a battery below 20 % or in low-power mode admits one `Pool::Runs` at a time; a `Serious` or
-hotter device holds new `Pool::ModelCalls` and `Pool::ToolCalls` asks, which the tool loop's wait above then lets
-through after a minute). `LocalAdmission` is one process: it persists nothing, and two replicas each
-admit up to the whole budget (counting them in the store is `StoreAdmission`, undecided).
-
-### Confine: the OS limits on a command
-
-Admission says whether a command may start; the operating system holds it to what it was given. A
-command of this container takes a seat, then `Confine::confine` limits it before it starts, and
-`Confined::finish` says afterwards whether the OS stopped it ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
-decision 6). **A command stopped for a limit is not an error**: the tool result says `stopped: memory limit 2 GB` and the
-run goes on, so the model can change approach. adam itself is never stopped.
-
-```mermaid
-sequenceDiagram
-  participant T as commands::run
-  participant A as Admission
-  participant C as Confine
-  participant P as the command
-  T->>A: admit(Processes, root run), waits up to a minute
-  A-->>T: Permit
-  T->>C: confine(cmd, limits)
-  C-->>T: Confined (a scope, or rlimits set in the child)
-  T->>P: spawn
-  P-->>T: ends, or is stopped by the OS
-  T->>C: finish(how it ended)
-  C-->>T: Stopped (memory, cpu, file size) or none
-  T-->>A: the Permit is dropped
-```
-
-| Backend | Enforces | `describe()` |
-|---|---|---|
-| `SystemdScope` | a transient scope per command: `MemoryMax`, `CPUQuota`, `TasksMax`, plus the rlimits below except the address space | `Full`, or `Partial` naming each controller the user manager does not delegate |
-| `Rlimits` | `RLIMIT_FSIZE`, `RLIMIT_NOFILE`, `RLIMIT_CPU`, `RLIMIT_AS` (Linux), `nice` 10, a process group; never `RLIMIT_NPROC` | `Partial`: no CPU share, no process count, address space instead of resident memory |
-| `NoConfine` | nothing (an environment that runs the command elsewhere) | `None` |
-
-`adam-coder` probes at start (`adam_confine::best_effort`) and logs what is enforced. macOS and Windows backends are
-not built yet.
+`adam-cell` is the only crate with a hand-written cell. Most other crates depend on it ([the core](05a-core.md#the-chain)).
 
 ## Errors
 
@@ -221,3 +164,24 @@ flowchart LR
 | `Corrupt`, `Internal` | no, and alert | `-32603` internal error | 70 |
 
 The tree of enums and the exit codes are in [Errors](../reference/errors.md).
+
+## Plugins and hooks
+
+A hook decides at a fixed point of the agent loop. [`adam-plugin`](../../crates/adam-plugin/README.md) holds the vocabulary: `Plugin`, `Decision` and `HookSet`. [`adam-hook-exec`](../../crates/adam-hook-exec/README.md) adds a program on stdio behind the same trait.
+
+| Point | A hook may |
+|---|---|
+| `message_received` | allow, rewrite or refuse a person's message before the model sees it |
+| `model_request` | rewrite a call's temperature, token bound, metadata or headers, or stop the run |
+| `compaction_before` | add context to the summary request, or deny it |
+| `before_tool` | rewrite the call, refuse it, ask a person, or stop the run |
+| `after_tool` | rewrite what the tool answered |
+| `run_ending` | keep the run going, with a reason |
+
+What holds:
+
+* **The first decision other than `Continue` wins.** At `before_tool` an `Ask` lets later plugins decide, and a later `Deny` or `Stop` wins.
+* **A hook fails closed.** An error, a panic or a missed deadline refuses the call or message. A transient failure is retried within the same step, then refused.
+* **A replay asks no hook again.** `adam-llm-agent` records the verdict in the journaled step it affects.
+* **Programs are the deployment's.** `adam-service` reads them from `ADAM_HOOKS_FILE`, and `HOOKS_ALLOW_PROGRAMS=true` lets the process run them. An agent file names compiled plugins only, and a message never declares one.
+* **A command's environment is not a plugin point.** It is `adam_workspace::ExecHook`.

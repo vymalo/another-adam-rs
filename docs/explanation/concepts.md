@@ -38,7 +38,7 @@ and [signals and events](../architecture/06-runtime-view.md#across-processes-sig
 
 **Host roles.** One process can be the control plane (the network front), the workers (the loops that claim runs), or
 both. `Role` is a closed enum (`all`, `control-plane`, `worker`) and `adam-host` supervises the components of the role;
-`adam-service`'s `serve` is the whole process for every binary. See [processes and roles](../architecture/05-building-block-view.md#processes-and-roles).
+`adam-service`'s `serve` is the whole process for every binary. See [processes and roles](../architecture/05d-processes-and-profiles.md#processes-and-roles).
 
 **Agent folder.** An agent can be only a folder: `instructions.md` and a card, plus optional `skills/`, `subagents/`,
 `commands/` and `mcp.json`. `adam-agent-fs` parses and validates it, `adam-assembly` binds it to a running agent, and the

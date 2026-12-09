@@ -33,7 +33,7 @@ each step. Any worker can resume a run another one left: [the architecture](READ
 | Neighbour | What crosses the boundary | Source |
 |---|---|---|
 | An A2A client: a chat, an orchestrator | JSON-RPC requests with a bearer token in, SSE events out | the diagram above; [the A2A server](../reference/a2a-server.md) |
-| The store: PostgreSQL, MongoDB or SQLite | runs, journal and leases; `DATABASE_URL`'s scheme picks the store | [processes and roles](05-building-block-view.md#processes-and-roles) |
+| The store: PostgreSQL, MongoDB or SQLite | runs, journal and leases; `DATABASE_URL`'s scheme picks the store | [processes and roles](05d-processes-and-profiles.md#processes-and-roles) |
 | The model: the chat-completions, Responses or Anthropic Messages wire | model calls over HTTP | [the `ModelClient` port](08-crosscutting-concepts.md#ports-and-implementations) |
 | GitHub | the coder's code host, behind the `CodeHost` port | [ports and implementations](08-crosscutting-concepts.md#ports-and-implementations) |
 | Kubernetes | the run pods of `KubeEnvironment`, behind the `Environment` port | [ports and implementations](08-crosscutting-concepts.md#ports-and-implementations) |
