@@ -14,7 +14,7 @@ tags and workflow runs. GraphQL is not available from a session.
 |---|---|---|
 | Releases published | `gh api 'repos/vymalo/another-adam-rs/releases?per_page=10'`; `gh run list -R vymalo/another-adam-rs --workflow release.yml --limit 40` | releases `v0.27.0` (2026-12-08) back to `v0.19.1`; the `release` run passed on `v0.7.0` and on every tag from `v0.14.0` to `v0.25.0` except `v0.17.0` and `v0.19.0`, and failed on `v0.6.0`, `v0.8.0`, `v0.10.0`, `v0.12.0`, `v0.13.0`, `v0.17.0`, `v0.19.0`, `v0.26.0` and `v0.27.0` |
 | The release run of `v0.25.0` | `gh run view 47779316109 -R vymalo/another-adam-rs --json jobs` | every job `success`, the four Homebrew install jobs and the tap proposal among them; the release holds four archives, `SHA256SUMS` and its `.sigstore.json` |
-| The gate fails on `v0.26.0` and `v0.27.0` | `gh run view 47996441408 -R vymalo/another-adam-rs --json jobs` (and `48034842739`) | "the tag, its versions and coder.yml on its commit" `failure`; the other jobs `skipped` (`v0.26.0`); the GitHub release of `v0.27.0` has no assets. The job's log was not readable from the session (`log not found`) |
+| The gate fails on `v0.26.0` and `v0.27.0` | `gh run view 47996441408 -R vymalo/another-adam-rs --json jobs` (and `48034842739`) | "the tag, its versions and coder.yml on its commit" `failure`; the other jobs `skipped` (`v0.26.0`); the GitHub release of `v0.27.0` has no assets. Read 2026-12-08: `v0.26.0`, coder.yml run 47996351181 failed at "Scan the image with Trivy" (HIGH tar CVEs in the workspace base image; #876 moved the pin); `v0.27.0`, job `adam-agent darwin amd64` failed with "The hosted runner lost communication with the server", so publish was skipped, 0 assets, Homebrew smoke failed on "no assets"; #887 gates the smoke on publish. Re-publishing is the owner's decision |
 | Packages answer anonymously | `t=$(curl -s "https://ghcr.io/token?scope=repository:vymalo/another-adam-rs/<pkg>:pull" | sed 's/.*"token":"\([^"]*\)".*/\1/')`, then `curl -s -o /dev/null -w '%{http_code}' -I -H "Authorization: Bearer $t" -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' https://ghcr.io/v2/vymalo/another-adam-rs/<pkg>/manifests/<tag>` | `<pkg>` of `coder`, `agent` and `charts/coder`: `200` for `0.25.0` and `0.27.0`, `404` for `0.99.0`. A manifest only; no layer was pulled and no signature verified. `0.27.0` answered although its run failed; why was not read |
 | `v0.6.0` never published | `docs/how-to/releases.md` "What is not proven yet"; `.agents/docs/how-to/releases.md` | PostgreSQL 17 in the smoke test; a workflow runs from its tag's copy, so the tag cannot be repaired |
 | #495 merged | `gh api repos/vymalo/another-adam-rs/issues/495 --jq .state` | `closed` (the date was not read) |
@@ -44,7 +44,7 @@ tags and workflow runs. GraphQL is not available from a session.
 
 * That CI had not run on #495 and #530 (the owner's statement).
 * That a release's signatures verify (`cosign verify` was not run), and that a layer pulls anonymously.
-* Why the release runs of `v0.26.0` and `v0.27.0` failed, and whether the Homebrew tap took the update.
+* Whether the Homebrew tap took the update.
 * Cross-repository links: `another-adam-rs/docs/reference/roadmap.md` does not exist in this repository (the roadmap is
   `ROADMAP.md`, and the evidence page is `.agents/docs/reference/roadmap.md`). Any link to it from another repository
   is theirs to fix; none was read from here.
