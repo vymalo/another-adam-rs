@@ -60,7 +60,7 @@ For people: the same [`start.config` paragraph](https://github.com/vymalo/anothe
   `SessionBounds::admit` (`crates/adam-runtime/src/session.rs`): one of the seven `ReasoningEffort` words, and any other
   word is refused by name with the seven named (`words_sentence`). Whether the helper's alias *declares* that level is a
   fact of the deployment, so it is refused at the next model call (`LlmAgent::model_turn`,
-  `crates/adam-llm-agent/src/agent.rs`), naming the alias and the levels its `ModelProfile.reasoning_efforts` declares; an
+  `crates/adam-llm-agent/src/agent/model_turn.rs`), naming the alias and the levels its `ModelProfile.reasoning_efforts` declares; an
   alias that declares none refuses any. Unset sends nothing (no default), and the newest message's own level
   (`vymalo.reasoning_effort` in the context, ADR 0063) wins over the session's, so the session's is not refused when the
   message names one. The round reads it in `live_model`; the compaction summary asks for no level whatever the session
@@ -94,7 +94,7 @@ For people: the same [`start.config` paragraph](https://github.com/vymalo/anothe
 * `SessionConfig::temperature` (`temperature` on the wire and in the header) is a **number with a
   fraction**; `parse_config` checks only that shape, and `SessionBounds::admit` does **not** range it
   — the range is a fact of the deployment's profiles. The round sets `ModelRequest.temperature`
-  from it, and `LlmAgent::model_turn` (`crates/adam-llm-agent/src/agent.rs`) refuses a value outside
+  from it, and `LlmAgent::model_turn` (`crates/adam-llm-agent/src/agent/model_turn.rs`) refuses a value outside
   the alias's `ModelProfile.temperature` (`min..=max`, 0.0 to `MAX_MODEL_TEMPERATURE`) — or any value
   when the alias declares none — naming the range. Unset sends nothing (no default). A remote helper
   refuses the option with the others (`REMOTE_REFUSED`).

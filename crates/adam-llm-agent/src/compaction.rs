@@ -1,7 +1,7 @@
 //! Compaction (ADR 0044 decision 11, ADR 0039 decision 5): a run whose history nears the model's
 //! budget is summarised once, at a journaled step, and the turns the summary covers leave the
 //! history. The pure parts live here: when it is due, where the cut goes, and the lines of the
-//! marker that stands in for what was cut. The loop's use of them is in `agent.rs`.
+//! marker that stands in for what was cut. The loop's use of them is in `agent/`.
 //!
 //! **Every line of the marker after the summary is written by code**, from the messages that were
 //! cut: the plan, the kept-output pointers (built from the call's own output id), the names of the

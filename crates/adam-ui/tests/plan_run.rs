@@ -398,7 +398,7 @@ async fn another_conversation_draws_on_another_surface() {
     assert_ne!(surfaces[0], surfaces[1], "{surfaces:?}");
 }
 
-/// How slice 10 keys a repeat (`call_key` and `record_answer` of `adam-llm-agent`'s `agent.rs`): a
+/// How slice 10 keys a repeat (`call_key` and `record_answer` of `adam-llm-agent`'s `agent/tool_call.rs`): a
 /// call is refused when it is the **same call** as the one before (the tool name and the canonical
 /// arguments) and the two before it had **the same result** (`is_error` and the text, hashed), or
 /// failed, or carried the same repeat key. So the same call three times in a row with different
