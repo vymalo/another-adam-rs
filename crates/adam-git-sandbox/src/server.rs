@@ -177,13 +177,34 @@ fn make_room(path: &Path) -> io::Result<()> {
 }
 
 /// Bind `path` so that it never exists with a mode other than `0600`.
+///
+/// The socket is bound inside a fresh `0700` directory next to `path`, made `0600`, then renamed
+/// into place. The process-wide umask is not touched: a thread that creates a file or a
+/// directory while it was changed would get the wrong mode (a directory without `x` fails with
+/// `PermissionDenied`).
 fn bind_private(path: &Path) -> io::Result<UnixListener> {
-    let previous = rustix::process::umask(rustix::fs::Mode::from_bits_truncate(0o177));
-    let bound = UnixListener::bind(path);
-    rustix::process::umask(previous);
-    let listener = bound?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
+    use std::os::unix::fs::DirBuilderExt as _;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let stage = parent.join(format!(
+        ".bind-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::DirBuilder::new().mode(0o700).create(&stage)?;
+    let staged = stage.join("s");
+    let placed = UnixListener::bind(&staged).and_then(|listener| {
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(&staged, path)?;
+        Ok(listener)
+    });
+    let _ = std::fs::remove_file(&staged);
+    let _ = std::fs::remove_dir(&stage);
+    placed
 }
 
 /// What the server will run, once the request is accepted.
