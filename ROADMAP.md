@@ -18,7 +18,7 @@ proves it. Everything else is built and not yet proven.
 * The library is wide and green on mocks: the durable loop, three stores, A2A 1.0, the coder and the folder agent.
 * Almost nothing here has run against a real model, a real GitHub or a real cluster.
 * Releases are published: `v0.7.0` (2026-11-28) was the first to pass its release run, and `v0.25.0` (2026-12-07) is the
-  newest that passed. The runs of `v0.26.0` and `v0.27.0` (2026-12-08) failed at their first job; the cause is not read.
+  newest that passed. The runs of `v0.26.0` and `v0.27.0` (2026-12-08) failed; the causes are read (release gate row).
 
 ## Built and proven
 
@@ -56,7 +56,7 @@ stands on.
 | What | State | What would prove it | Card |
 |---|---|---|---|
 | The Homebrew path for `adam-agent` (#495) | the `v0.25.0` run passed the four builds, the four Homebrew install jobs and the tap proposal. Not checked: the tap pull request. #495 and #530 were merged without CI (the owner, 2026-11-28) | a `brew install` from the tap on a clean machine | ANR-1203 |
-| The release gate on the newest tags | the runs of `v0.26.0` and `v0.27.0` failed at their first job and skipped the rest; the release of `v0.27.0` has no assets | a passing run on the next tag | no card yet |
+| The release gate on the newest tags | `v0.26.0`: coder.yml failed its Trivy scan (HIGH tar CVEs in the workspace base image); #876 moved the pin. `v0.27.0`: the runner was lost on `adam-agent darwin amd64`; publish was skipped, 0 assets; #887 gates the Homebrew smoke on publish. Re-publishing both is the owner's decision, not done | a passing run on the next tag | no card yet |
 | The coder, chat to pull request | proven on a scripted model, a mock GitHub and a local git server; never on GitHub.com, never on a real model | a live run to a real pull request, and the bench on a real model ([bench](bench/README.md)) | [#102](https://github.com/vymalo/another-adam-rs/issues/102) |
 | Model client and credentials | proven on mocks; the nightly live test skips without its secrets; the device sign-in and the injector have never met a real provider | the nightly job with secrets, and the human test of usage and reasoning against a real gateway | [#102](https://github.com/vymalo/another-adam-rs/issues/102) |
 | Run pods | the chart's objects run on kind; a run on a real model through a run pod is not proven | the same run on a real cluster | no card yet |
@@ -65,7 +65,7 @@ stands on.
 | A git mirror per person | not built: two people on one repository can read each other's unpushed work | a run pod cannot read another person's refs | [#122](https://github.com/vymalo/another-adam-rs/issues/122) |
 | The package cache | no shared cache: the chart mounts none, and a deployment admits its own claim per run through the platform (ADR 0040, amended 2026-11-26) | a run cannot read what another's build wrote ([`kind-cache-isolation.sh`](deploy/coder/tests/kind-cache-isolation.sh)) | [#123](https://github.com/vymalo/another-adam-rs/issues/123) |
 | The Helm chart | renders and goldens only; never applied with more than one worker; no database backups; `flock` on network volumes unverified | a rollout of several workers on a real cluster | [#127](https://github.com/vymalo/another-adam-rs/issues/127) |
-| The coder's database for scale and pruning of finished runs | not built: nothing deletes a finished run | a periodic sweep and chart values for several instances | [#127](https://github.com/vymalo/another-adam-rs/issues/127) |
+| The coder's database for scale | pruning is built (`RUN_RETENTION_DAYS`, default 90). Not built: backups, the transaction-mode pooler | backups, a pooler check, chart values for several instances | [#127](https://github.com/vymalo/another-adam-rs/issues/127) |
 | The SQL adapters keep their rules in the database ([ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)) | P0 to P2 built; P3 to P7 and the two SQLite slices to do | the store suite after each slice | ANR-1148 |
 | The activity route for scaling ([ADR 0083](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0083-the-activity-route-has-a-listener-and-tokens-of-its-own.md)) | the listener and its tokens are built; no scaler has used them on a cluster | the platform's operator reads it on a cluster | no card yet |
 | A run's signed requests ([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md), [0086](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md)) | turns and heads are signed. adam signs no model request (ADR 0104, 2026-12-03): the run certificate and its ports are gone, and the person's COSE envelope and its binding go with each call; [#445](https://github.com/vymalo/another-adam-rs/issues/445) closed 2026-12-01 | a real gateway checks the pair | [#102](https://github.com/vymalo/another-adam-rs/issues/102) |
@@ -105,7 +105,7 @@ keeps the state and the date it had there; none was checked again.
 
 ## Next
 
-1. Make the release gate pass again: read the log of the `v0.27.0` run, fix what the first job stops on, and cut the next tag. Then run `cosign verify` on a release.
+1. Cut the next tag so the release gate passes again; the owner decides whether to re-publish the assets of `v0.26.0` and `v0.27.0`. Then run `cosign verify` on a release.
 2. Run the Homebrew path once for real: merge the tap pull request, and `brew install vymalo/tap/adam-agent` on a clean machine.
 3. Run the person's envelope and its binding through a real gateway ([#102](https://github.com/vymalo/another-adam-rs/issues/102)). A device's COSE envelope is accepted today; a compact JWS is refused.
 4. Run the coder once against a real model and a real GitHub ([#102](https://github.com/vymalo/another-adam-rs/issues/102)), and the bench with it.
