@@ -1901,6 +1901,29 @@ async fn a_host_starts_lists_and_closes_a_child_session() {
         first.conversation, parent.conversation,
         "a conversation of its own"
     );
+    // A session's level is its helper's and its config's: no message to it asks for one.
+    let high = || Say::new("think harder").with_reasoning_effort(ReasoningEffort::High);
+    for refused in [
+        engine
+            .start_session(
+                &parent.conversation,
+                StartSession::new("planner", "Plan hard"),
+                high(),
+            )
+            .await
+            .map(drop),
+        engine
+            .send(Some(&first.conversation), high())
+            .await
+            .map(drop),
+        engine.steer(first.run, high()).await.map(drop),
+    ] {
+        let refused = refused.expect_err("a session takes no level");
+        assert!(
+            matches!(&refused, EngineError::Invalid(why) if why.contains("reasoning effort")),
+            "{refused:?}"
+        );
+    }
     assert_eq!(
         wait(first.run, RunState::Done).await.output.as_deref(),
         Some("Plan one.")

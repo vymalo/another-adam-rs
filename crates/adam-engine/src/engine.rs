@@ -915,11 +915,12 @@ impl Shared {
         let Some(effort) = say.reasoning_effort else {
             return Ok(());
         };
-        let alias = match (&say.model, run) {
-            (Some(alias), _) => alias.clone(),
-            (None, Some((run, open))) => self.model_of(run, open).await,
-            (None, None) => self.own_model.clone(),
+        // The run's state is read even when the message names a model: a child run refuses a level.
+        let on = match run {
+            Some((run, open)) => self.model_of(run, open).await?,
+            None => self.own_model.clone(),
         };
+        let alias = say.model.clone().unwrap_or(on);
         let levels = self.levels.get(&alias).map(Vec::as_slice).unwrap_or(&[]);
         if levels.contains(&effort) {
             return Ok(());
@@ -940,29 +941,40 @@ impl Shared {
     /// fallback `run` switched to while it is `open`, else the model its context names (or the one
     /// it kept when the person declined a switch, ADR 0097), else the agent's own. A run whose
     /// state cannot be read is on the agent's own model.
-    async fn model_of(&self, run: RunId, open: bool) -> String {
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Invalid`] when `run` is a child run or a session's round: its model is its
+    /// helper's, and its level is its helper's and its config's, never a message's.
+    async fn model_of(&self, run: RunId, open: bool) -> Result<String, EngineError> {
         let state = match self.runtime.state(run).await {
             Ok(Some(state)) => serde_json::from_value::<adam_llm_agent::Conversation>(state).ok(),
             _ => None,
         };
-        state
-            .and_then(|state| {
-                if open && let Some(switch) = state.model_switch {
-                    return Some(switch.to);
-                }
-                let named = state
-                    .context
-                    .get(MODEL_KEY)?
-                    .get("model")?
-                    .as_str()
-                    .filter(|alias| !alias.is_empty())?
-                    .to_owned();
-                match state.model_hold {
-                    Some(hold) if hold.declined == named => Some(hold.keep),
-                    _ => Some(named),
-                }
-            })
-            .unwrap_or_else(|| self.own_model.clone())
+        let Some(state) = state else {
+            return Ok(self.own_model.clone());
+        };
+        if state.root_run.is_some() || state.session.is_some() {
+            return Err(EngineError::Invalid(format!(
+                "run {run} works for another run, so a message to it cannot ask for a reasoning \
+                 effort: its level is its helper's and its config's"
+            )));
+        }
+        if open && let Some(switch) = state.model_switch {
+            return Ok(switch.to);
+        }
+        let named = state
+            .context
+            .get(MODEL_KEY)
+            .and_then(|entry| entry.get("model"))
+            .and_then(serde_json::Value::as_str)
+            .filter(|alias| !alias.is_empty())
+            .map(str::to_owned);
+        Ok(match (named, state.model_hold) {
+            (Some(named), Some(hold)) if hold.declined == named => hold.keep,
+            (Some(named), _) => named,
+            (None, _) => self.own_model.clone(),
+        })
     }
 
     /// The approval `view` waits for, and the question a person reads for it, both through the
