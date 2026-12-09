@@ -83,7 +83,7 @@ tests cover the subcommand. Add each new one to this table by name.
 
 Three cases are not detectable from the state, so they are not marked:
 
-* An answer the loop dropped as stale (a lost commit, then a message; `agent.rs`, `answered_stale`). It shifts the
+* An answer the loop dropped as stale (a lost commit, then a message; `agent/model_turn.rs`, `answered_stale`). It shifts the
   placement of the earlier answers in a continued or compacted run. In a run from nothing the count catches it.
 * The reports a stale answer with calls was told are not in the history.
 * A call whose request recording failed while the tools changed reads the entry before.
