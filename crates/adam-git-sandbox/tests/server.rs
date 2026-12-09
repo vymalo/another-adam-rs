@@ -611,3 +611,44 @@ async fn a_process_that_left_the_group_does_not_hold_the_call_for_ever() {
         .status();
     fx.stop().await;
 }
+
+/// Binding the socket must not change the process umask: a directory another thread creates in
+/// the meantime would lose its `x` bit and fail with `PermissionDenied` (ADAM-4).
+#[test]
+fn binding_a_socket_does_not_change_the_umask_of_other_threads() {
+    use std::os::unix::fs::DirBuilderExt as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut n = 0_u32;
+            while !stop.load(Ordering::Relaxed) {
+                let dir = tmp.path().join(n.to_string());
+                n += 1;
+                std::fs::DirBuilder::new().mode(0o777).create(&dir).unwrap();
+                let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+                // The test process runs with the usual `022` or `002`: the owner keeps `rwx`.
+                assert_eq!(mode & 0o700, 0o700, "{} got mode {mode:o}", dir.display());
+            }
+        });
+        for _ in 0..300 {
+            let tmp = tempfile::tempdir().unwrap();
+            let socket = tmp.path().join("git.sock");
+            let config = Config {
+                listen: socket,
+                root: tmp.path().to_owned(),
+                git: real_git(),
+                max_commands: 1,
+            };
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let _guard = rt.enter();
+            drop(Server::bind(&config).unwrap());
+        }
+        stop.store(true, Ordering::Relaxed);
+        watcher.join().unwrap();
+    });
+}

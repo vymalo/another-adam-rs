@@ -39,7 +39,7 @@ adam-error.workspace = true
 adam-otel.workspace = true
 base64.workspace = true
 mimalloc = { workspace = true, optional = true }
-# `kill_process_group`, `umask` and `openat` as safe functions, so the crate stays `forbid(unsafe_code)`.
+# `kill_process_group` and `openat` as safe functions, so the crate stays `forbid(unsafe_code)`.
 # Already in the tree through `adam-service` and `adam-workspace`.
 rustix = { workspace = true, features = ["fs", "process", "std"] }
 serde.workspace = true
