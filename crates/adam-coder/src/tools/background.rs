@@ -94,7 +94,8 @@ use tokio_util::sync::CancellationToken;
 use super::inspect::Snapshot;
 use super::sandbox::Meter;
 use super::shell::{
-    Hold, KeptNote, ShellOutcome, kill_group, resolve_cwd, seat_of, shell_spec, spawn_seated,
+    Hold, KeptNote, ShellOutcome, kill_group, kill_group_blocking, kill_leftovers, resolve_cwd,
+    seat_of, shell_spec, spawn_seated,
 };
 use super::{Outcome, ToolEnv, cancelled, non_empty, output, run_error};
 use crate::kept::{FileKept, size_text};
@@ -1147,84 +1148,6 @@ fn proc_start(pid: u32) -> Option<u64> {
     rest.split_whitespace().nth(19)?.parse().ok()
 }
 
-/// The pids of the processes that are members of the process group `group`.
-fn group_members(group: u32) -> Vec<u32> {
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    for entry in entries.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-            continue;
-        };
-        let Some(rest) = stat.rsplit_once(") ").map(|(_, rest)| rest) else {
-            continue;
-        };
-        if rest
-            .split_whitespace()
-            .nth(2)
-            .and_then(|g| g.parse::<u32>().ok())
-            == Some(group)
-            && pid != std::process::id()
-        {
-            found.push(pid);
-        }
-    }
-    found
-}
-
-/// SIGKILL these processes (the shell's `kill`: this crate forbids `unsafe`).
-async fn kill_pids(pids: &[u32]) {
-    if pids.is_empty() {
-        return;
-    }
-    let list: Vec<String> = pids.iter().map(u32::to_string).collect();
-    let _ = tokio::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("kill -s KILL -- {}", list.join(" ")))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
-}
-
-/// What a command's process group left after the leader ended: killed (they are ours: a group id
-/// is not reused while a member lives).
-pub(crate) async fn kill_leftovers(group: u32) {
-    kill_pids(&group_members(group)).await;
-}
-
-/// SIGKILL these processes, waiting for the shell (for a `Drop`).
-fn kill_pids_blocking(pids: &[u32], group: Option<u32>) {
-    let mut targets: Vec<String> = pids.iter().map(u32::to_string).collect();
-    if let Some(group) = group {
-        targets.push(format!("-{group}"));
-    }
-    if targets.is_empty() {
-        return;
-    }
-    let _ = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("kill -s KILL -- {}", targets.join(" ")))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-/// SIGKILL the process group `pid` leads, and what is left of it, without waiting on a runtime.
-pub(crate) fn kill_group_blocking(pid: u32) {
-    kill_pids_blocking(&group_members(pid), Some(pid));
-}
-
 /// Kill what a record says runs: through the environment, by exec id (when there is a session), and
 /// the processes this machine holds, **when the record names this machine** (a pid means something
 /// only there; another machine's record, or one that names none, is killed by exec id alone). The leader is killed by pid only when it is still the process
@@ -2082,6 +2005,7 @@ pub(crate) fn slot_note(env: &ToolEnv, run: &str, slot: &str) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use super::super::shell::group_members;
     use super::*;
 
     #[test]

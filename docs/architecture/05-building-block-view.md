@@ -51,6 +51,7 @@ flowchart TB
         oauth["adam-model-oauth"]
         ws["adam-workspace"]
         codetools["adam-code-tools"]
+        lsp["adam-lsp"]
         gitsb["adam-git-sandbox"]
         kube["adam-env-kubernetes"]
         acp["adam-acp"]
@@ -62,6 +63,7 @@ flowchart TB
     coder --> facade
     coder --> ws
     coder --> codetools
+    coder --> lsp
     codetools --> ws
     coder --> kube
     coder --> acp
@@ -120,6 +122,7 @@ flowchart TB
 |---|---|---|
 | Contracts | [`adam-error`](../../crates/adam-error/README.md), [`adam-core`](../../crates/adam-core/README.md), [`adam-model`](../../crates/adam-model/README.md), [`adam-a2a`](../../crates/adam-a2a/README.md), [`adam-host`](../../crates/adam-host/README.md) | Error classes, the `Store` port and run types, the `ModelClient` port, the `TaskBackend` port with the A2A 1.0 server, the process `Role` and `Placement` with a supervisor. |
 | Implementations | `adam-store-postgres`, `adam-store-mongodb`, `adam-store-sqlite`, `adam-model-openai`, [`adam-model-responses`](../../crates/adam-model-responses/README.md), [`adam-model-anthropic`](../../crates/adam-model-anthropic/README.md), [`adam-model-http`](../../crates/adam-model-http/README.md), [`adam-model-oauth`](../../crates/adam-model-oauth/README.md), [`adam-workspace`](../../crates/adam-workspace/README.md), [`adam-code-tools`](../../crates/adam-code-tools/README.md) (the file and command tools as a library, ADR 0047; moving out of the coder in steps), [`adam-git-sandbox`](../../crates/adam-git-sandbox/README.md), [`adam-env-kubernetes`](../../crates/adam-env-kubernetes/README.md), [`adam-acp`](../../crates/adam-acp/README.md), `adam-notify-postgres` | Each in a crate of its own, so a binary links only what it uses. |
+| Language servers | [`adam-lsp`](../../crates/adam-lsp/README.md) | The coder's language-server client (the table of servers, JSON-RPC, positions, the per-run server registry), over `adam-code-tools`; the three tools stay in `adam-coder`. |
 | Runtime | [`adam-runtime`](../../crates/adam-runtime/README.md), [`adam-a2a-runtime`](../../crates/adam-a2a-runtime/README.md), [`adam-service`](../../crates/adam-service/README.md), [`adam-schedule`](../../crates/adam-schedule/README.md) (a folder's schedules, [ADR 0060](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md): when they are due, the ids of their firings, each agent's scheduler `<agent>/adam.schedule` and `reconcile`; `adam-agent` and the coder run them with a `schedules` worker component, `reconcile_until_stopped`, and `adam-engine` with one `reconcile` at `start`), [`adam-export`](../../crates/adam-export/README.md) (runs as training records, [ADR 0087](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0087-runs-are-exported-as-training-records.md): one JSON Lines record per run in the chat shape, from one or several sources into one sink (both ports, with [`adam-export-testkit`](../../crates/adam-export-testkit/README.md)), read through the runtime by the binaries' `export` subcommand; see [Export runs for training](../how-to/export-runs-for-training.md)) | The run state machine, journal, workers and retry policy; the A2A backend over it; the composition every agent binary shares; the export of runs. |
 | Agents and authoring | [`adam-llm-agent`](../../crates/adam-llm-agent/README.md), [`adam-ui`](../../crates/adam-ui/README.md), [`adam-mcp`](../../crates/adam-mcp/README.md), [`adam-agent-fs`](../../crates/adam-agent-fs/README.md), [`adam-assembly`](../../crates/adam-assembly/README.md), [`adam-macros`](../../crates/adam-macros/README.md), [`adam`](../../crates/adam/README.md) | The model-and-tools loop; the screen's tools; MCP tools; the agent-folder parser; binding a folder to agents; `#[tool]`; the facade. See [Write an agent](../how-to/write-an-agent.md). |
 | Embedded | [`adam-engine`](../../crates/adam-engine/README.md) | adam-rs in an application with no server and nothing on the network of its own ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md)): the embedded set, the runtime and its agent crates with `adam-a2a`'s `server`, `adam-a2a-runtime`'s `push` and `adam-ui`'s `thread-tools` off, checked by `tools/embedded-deps/check.sh`. Its API (slice 4: send, steer, answer, cancel, list, over `RuntimeTaskBackend` and a store and a model the host gives) is built; its stream of events is not yet. |

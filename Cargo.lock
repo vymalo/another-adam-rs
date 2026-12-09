@@ -439,6 +439,7 @@ dependencies = [
  "adam-hook-exec",
  "adam-host",
  "adam-llm-agent",
+ "adam-lsp",
  "adam-mcp-testkit",
  "adam-memory",
  "adam-memory-a2a",
@@ -803,6 +804,23 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "adam-lsp"
+version = "0.27.0"
+dependencies = [
+ "adam-budget",
+ "adam-cell",
+ "adam-code-tools",
+ "adam-error",
+ "adam-llm-agent",
+ "adam-workspace",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

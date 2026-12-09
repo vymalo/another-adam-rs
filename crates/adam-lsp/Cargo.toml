@@ -1,0 +1,30 @@
+[package]
+name = "adam-lsp"
+description = "The language-server client of the adam-rs coder: the closed table of servers, JSON-RPC over stdio, position mapping, and the per-run server registry"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+adam-budget.workspace = true
+adam-cell.workspace = true
+# The shell the servers run in (`shell_spec`, the process pool's seats, the process-group kills), the
+# confined read of a file and the redactor. Not the tools themselves: the coder declares those.
+adam-code-tools.workspace = true
+adam-error.workspace = true
+adam-llm-agent.workspace = true
+adam-workspace.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

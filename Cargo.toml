@@ -44,6 +44,7 @@ adam-git-sandbox = { path = "crates/adam-git-sandbox", version = "0.27.0", defau
 adam-hook-exec = { path = "crates/adam-hook-exec", version = "0.27.0" } # x-release-please-version
 adam-host = { path = "crates/adam-host", version = "0.27.0" } # x-release-please-version
 adam-llm-agent = { path = "crates/adam-llm-agent", version = "0.27.0" } # x-release-please-version
+adam-lsp = { path = "crates/adam-lsp", version = "0.27.0" } # x-release-please-version
 adam-macros = { path = "crates/adam-macros", version = "0.27.0" } # x-release-please-version
 adam-mcp = { path = "crates/adam-mcp", version = "0.27.0" } # x-release-please-version
 adam-mcp-testkit = { path = "crates/adam-mcp-testkit", version = "0.27.0" } # x-release-please-version

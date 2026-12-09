@@ -1,10 +1,10 @@
 //! The closed table of language servers: which program serves which files, how it is started and
 //! what it is told. It is code, never a setting: a deployment cannot name a program to run here.
-//! A test points [`ServerTable`] at the scripted server of `src/bin/adam-lsp-script.rs`.
+//! A test points [`ServerTable`] at the scripted server of `crates/adam-coder/src/bin/adam-lsp-script.rs`.
 //!
 //! The names of the servers' own settings below are **unverified** (written from memory of each
 //! server's documentation, 2026-11-17). A name a server does not know is ignored by it, so a wrong
-//! one costs a weaker result and nothing else. `tests/real_language_servers.rs` is a gated suite for the
+//! one costs a weaker result and nothing else. `crates/adam-coder/tests/real_language_servers.rs` is a gated suite for the
 //! real servers (`ADAM_TEST_LANGUAGE_SERVERS=1`): `rust-analyzer` and `pyright` were run on
 //! 2026-11-17 and reported an error at its line, a definition and references; the other two were not
 //! installed there. `dart language-server` takes `--protocol=lsp` (*verified* 2026-11-18 in
