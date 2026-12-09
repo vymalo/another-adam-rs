@@ -2,7 +2,7 @@
 //! every call through the code the A2A server calls.
 
 use adam_cell::{Cell, Lazy};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -504,6 +504,15 @@ impl EngineBuilder {
         // The deployment's profiles answer the window of a model the host's client has no profile
         // of (ADR 0088, slice W1 amended), so the assembly and every agent read one window.
         let model = crate::profiled::profiled(model, &profiles);
+        // What a message's reasoning level is checked against (`Say::with_reasoning_effort`).
+        let levels: BTreeMap<String, Vec<ReasoningEffort>> = profiles
+            .profiles
+            .iter()
+            .filter_map(|(alias, profile)| {
+                let levels = profile.reasoning_efforts.clone()?;
+                (!levels.is_empty()).then(|| (alias.clone(), levels))
+            })
+            .collect();
         // The local agent's directory (ADR 0047 slice 7): opened once, here, or refused. Its
         // tools and hook are gathered alongside the host's, so `bind` sees both.
         let person = person_dir
@@ -580,15 +589,16 @@ impl EngineBuilder {
         let sessions = assembly.child_sessions().cloned();
         // The models a message may name: what the root agent can be bound to (its own, and each
         // model with a profile that its caps and the deployment's aliases allow).
-        let models: Vec<String> = assembly
-            .info()
-            .iter()
-            .find(|info| info.parent.is_none())
+        let root = assembly.info().iter().find(|info| info.parent.is_none());
+        let models: Vec<String> = root
             .map(|root| {
                 let mut models = root.model_choices.clone();
                 models.push(root.model_alias.clone());
                 models
             })
+            .unwrap_or_default();
+        let own_model = root
+            .map(|root| root.model_alias.clone())
             .unwrap_or_default();
         store.migrate().await.map_err(EngineError::Store)?;
         // Held until the worker task has ended, so a second engine of this process with the same id
@@ -688,6 +698,8 @@ impl EngineBuilder {
         Ok(Engine {
             shared: Arc::new(Shared {
                 models,
+                own_model,
+                levels,
                 step_io: step_io.unwrap_or_default(),
                 steering,
                 helpers,
@@ -824,6 +836,13 @@ pub(crate) struct Shared {
     /// The aliases a [`Say::model`] may name: the root agent's own and the models it can be bound
     /// to (they have a profile).
     models: Vec<String>,
+    /// The root agent's own model alias: the model of a message that names none, in a conversation
+    /// whose runs name none either.
+    own_model: String,
+    /// The reasoning levels each profiled alias lists, lowest first
+    /// ([`ModelProfile::reasoning_efforts`](adam_model::ModelProfile::reasoning_efforts)): what a
+    /// [`Say::reasoning_effort`] is checked against. An alias with no entry takes no level.
+    levels: BTreeMap<String, Vec<ReasoningEffort>>,
     /// What the agents' steps show of a call ([`EngineBuilder::step_io`]): an approval shows its
     /// call through it too.
     step_io: StepIo,
@@ -886,6 +905,64 @@ impl Shared {
             ))),
             None => Ok(()),
         }
+    }
+
+    /// Refuse a message whose reasoning level ([`Say::reasoning_effort`]) the model of its run does
+    /// not list. That model is the one the message names; else, when the message goes to the
+    /// conversation of `run` (`open`: to `run` itself, which has not ended), the one that run is
+    /// on; else the agent's own. A message that asks for no level is not checked here.
+    async fn refuse_level(&self, say: &Say, run: Option<(RunId, bool)>) -> Result<(), EngineError> {
+        let Some(effort) = say.reasoning_effort else {
+            return Ok(());
+        };
+        let alias = match (&say.model, run) {
+            (Some(alias), _) => alias.clone(),
+            (None, Some((run, open))) => self.model_of(run, open).await,
+            (None, None) => self.own_model.clone(),
+        };
+        let levels = self.levels.get(&alias).map(Vec::as_slice).unwrap_or(&[]);
+        if levels.contains(&effort) {
+            return Ok(());
+        }
+        let listed = if levels.is_empty() {
+            "it lists no level".to_owned()
+        } else {
+            let words: Vec<&str> = levels.iter().map(|level| level.as_str()).collect();
+            format!("it lists {}", words.join(", "))
+        };
+        Err(EngineError::Invalid(format!(
+            "the message asks for the reasoning effort `{effort}`, which the model `{alias}` does \
+             not take ({listed}, `EngineBuilder::models`)"
+        )))
+    }
+
+    /// The model alias a message that names none is answered by in `run`'s conversation: the
+    /// fallback `run` switched to while it is `open`, else the model its context names (or the one
+    /// it kept when the person declined a switch, ADR 0097), else the agent's own. A run whose
+    /// state cannot be read is on the agent's own model.
+    async fn model_of(&self, run: RunId, open: bool) -> String {
+        let state = match self.runtime.state(run).await {
+            Ok(Some(state)) => serde_json::from_value::<adam_llm_agent::Conversation>(state).ok(),
+            _ => None,
+        };
+        state
+            .and_then(|state| {
+                if open && let Some(switch) = state.model_switch {
+                    return Some(switch.to);
+                }
+                let named = state
+                    .context
+                    .get(MODEL_KEY)?
+                    .get("model")?
+                    .as_str()
+                    .filter(|alias| !alias.is_empty())?
+                    .to_owned();
+                match state.model_hold {
+                    Some(hold) if hold.declined == named => Some(hold.keep),
+                    _ => Some(named),
+                }
+            })
+            .unwrap_or_else(|| self.own_model.clone())
     }
 
     /// The approval `view` waits for, and the question a person reads for it, both through the
@@ -1034,6 +1111,9 @@ impl Engine {
         let shared = &self.shared;
         let context = conversation.map(|c| c.as_str().to_owned());
         let session = conversation.filter(|c| is_session(c));
+        if session.is_some() {
+            refuse_level_in_session(&say)?;
+        }
         // The runs this message may start: at the root, a run of the agent; in a child session, a
         // round of its helper (one of the helpers: the session's is not known before it is read).
         // The backend derives each the same way, so a repeat finds what its first attempt started.
@@ -1066,15 +1146,20 @@ impl Engine {
                 let latest = self.latest_run(conversation).await?;
                 // Continued once it has ended; while it is open, the backend delivers to it.
                 message.reference_task_ids = Some(vec![latest.run.to_string()]);
-                if matches!(
+                let open = matches!(
                     latest.state,
                     RunState::Working | RunState::Waiting | RunState::AwaitingApproval
-                ) {
+                );
+                if open {
                     shared.refuse_pick_after_switch(latest.run, &say).await?;
                 }
+                shared.refuse_level(&say, Some((latest.run, open))).await?;
                 Some(latest)
             }
-            None => None,
+            None => {
+                shared.refuse_level(&say, None).await?;
+                None
+            }
         };
         let task = shared
             .backend
@@ -1118,6 +1203,7 @@ impl Engine {
         say.check()?;
         self.shared.allows(&say)?;
         self.shared.refuse_pick_after_switch(run, &say).await?;
+        self.shared.refuse_level(&say, Some((run, true))).await?;
         let shared = &self.shared;
         let steered = shared
             .backend
@@ -1149,6 +1235,7 @@ impl Engine {
         say.check()?;
         self.shared.allows(&say)?;
         self.shared.refuse_pick_after_switch(run, &say).await?;
+        self.shared.refuse_level(&say, Some((run, true))).await?;
         let shared = &self.shared;
         let answered = shared
             .backend
@@ -1721,6 +1808,7 @@ impl Engine {
         let _writing = self.writable().await?;
         say.check()?;
         self.shared.allows(&say)?;
+        refuse_level_in_session(&say)?;
         let shared = &self.shared;
         if shared.helpers.is_empty() {
             return Err(EngineError::Invalid(
@@ -2155,6 +2243,23 @@ const MODEL_KEY: &str = adam_llm_agent::MODEL_CONTEXT_KEY;
 /// ([`adam_llm_agent::ACCESS_TIER_CONTEXT_KEY`]).
 const ACCESS_TIER_KEY: &str = adam_llm_agent::ACCESS_TIER_CONTEXT_KEY;
 
+/// Refuse a reasoning level in a message to a child session: a session's level is its helper's
+/// and its config's (ADR 0054 slice 12a), never a message's.
+fn refuse_level_in_session(say: &Say) -> Result<(), EngineError> {
+    match say.reasoning_effort {
+        Some(effort) => Err(EngineError::Invalid(format!(
+            "a message to a child session cannot ask for a reasoning effort (`{effort}`): the \
+             session's level is its helper's and its config's"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The metadata key a [`Say::reasoning_effort`] travels under, and the context key the agent
+/// reads ([`adam_llm_agent::REASONING_EFFORT_CONTEXT_KEY`]): `{"effort": "<level>"}`, or `null`
+/// to clear the level an earlier message asked for.
+const REASONING_KEY: &str = adam_llm_agent::REASONING_EFFORT_CONTEXT_KEY;
+
 /// How the engine's backend reads a message: as [`default_inbound`] does, and the model the message
 /// names (its metadata under [`MODEL_KEY`]) goes into the run's context. Only this engine reads it
 /// there: a served agent's front does not, so a remote caller cannot pick a run's model.
@@ -2187,6 +2292,26 @@ fn inbound(message: &Message) -> Result<adam_runtime::Inbound, String> {
             ACCESS_TIER_KEY.to_owned(),
             serde_json::json!({ "tier": tier }),
         );
+    }
+    // The level the message asks for, or `null`: the message names a model and no level, so the
+    // level an earlier message asked for is cleared and that model starts at its own.
+    match message
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get(REASONING_KEY))
+    {
+        Some(serde_json::Value::Null) => {
+            context.insert(REASONING_KEY.to_owned(), serde_json::Value::Null);
+        }
+        Some(entry) => {
+            if let Some(effort) = entry.get("effort").and_then(serde_json::Value::as_str) {
+                context.insert(
+                    REASONING_KEY.to_owned(),
+                    serde_json::json!({ "effort": effort }),
+                );
+            }
+        }
+        None => {}
     }
     if let (false, Some(payload)) = (context.is_empty(), inbound.payload.as_object_mut()) {
         // `vymalo_inbound` has put its own context in: add to it.
@@ -2250,6 +2375,19 @@ fn message(say: &Say) -> Message {
             serde_json::json!({ "tier": tier.as_str() }),
         );
     }
+    match (say.reasoning_effort, &say.model) {
+        (Some(effort), _) => {
+            metadata.insert(
+                REASONING_KEY.to_owned(),
+                serde_json::json!({ "effort": effort.as_str() }),
+            );
+        }
+        // A model picked with no level starts at its own: the earlier level is cleared.
+        (None, Some(_)) => {
+            metadata.insert(REASONING_KEY.to_owned(), serde_json::Value::Null);
+        }
+        (None, None) => {}
+    }
     if let Some(prompt) = &say.prompt_statement
         && let Ok(entry) = serde_json::to_value(prompt)
     {
@@ -2269,6 +2407,32 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    /// A `Say`'s level reaches the run's context under the key the agent reads; one that names a
+    /// model and no level clears it (`null`); one that names neither adds nothing.
+    #[test]
+    fn a_say_carries_its_level_or_clears_it_for_a_new_model() {
+        let level = Say::new("hi").with_reasoning_effort(ReasoningEffort::High);
+        let got = inbound(&message(&level)).expect("an inbound");
+        assert_eq!(
+            got.payload["context"][REASONING_KEY],
+            json!({ "effort": "high" })
+        );
+
+        let picked = Say::new("hi").with_model("lite");
+        let got = inbound(&message(&picked)).expect("an inbound");
+        let context = got.payload["context"].as_object().expect("a context");
+        assert_eq!(context.get(REASONING_KEY), Some(&Value::Null));
+
+        let plain = message(&Say::new("hi"));
+        assert!(plain.metadata.is_none(), "nothing to carry");
+        let got = inbound(&plain).expect("an inbound");
+        assert!(
+            got.payload
+                .get("context")
+                .is_none_or(|c| c.get(REASONING_KEY).is_none())
+        );
+    }
 
     /// A `Say` that names an access tier carries it into the run's context under the key the agent
     /// reads, beside the model a message may also name; a message that names none adds nothing.
