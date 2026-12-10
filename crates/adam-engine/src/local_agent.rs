@@ -19,7 +19,7 @@
 
 use std::sync::Arc;
 
-use adam_code_tools::{PersonDir, files, inspect, make};
+use adam_code_tools::{PersonDir, files, find, inspect, make};
 use adam_llm_agent::{
     Decision, HookResult, HookedCall, Plugin, State, ToolCtx, ToolError, ToolOutput,
 };
@@ -117,7 +117,8 @@ impl Plugin for AsksBeforeWritingOrCommand {
                     format!("Run a command {in_dir} with `{tool}`: `{command}`?")
                 }
             }
-            // Reads — `read_file`, `read_files`, and any future read-only tool the host adds.
+            // Reads — `read_file`, `read_files`, `list_files`, `find_files`, `search_files`, and any
+            // future read-only tool the host adds.
             _ => return Ok(Decision::Continue),
         };
         Ok(Decision::Ask(question))
@@ -253,6 +254,100 @@ pub async fn read_files(
     paths: Vec<String>,
 ) -> Result<ToolOutput, ToolError> {
     files::read_files(&*person, ctx, paths, None).await
+}
+
+/// List one directory of the person's directory (not recursive), sorted; a directory ends in /, a
+/// link in @. Names are shown escaped (\n, \t, \\ and \xNN for other control or non-UTF-8 bytes).
+/// A link is listed and never followed out of the directory. Example: {"path":"notes"}
+///
+/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
+#[tool(
+    label = "List a directory",
+    icon = "search",
+    paged,
+    parallel = "read",
+    path = "path",
+    crate = ::adam_llm_agent
+)]
+pub async fn list_files(
+    person: State<PersonDir>,
+    ctx: &ToolCtx,
+    /// Directory relative to the person's directory; leave out for the directory itself
+    path: Option<String>,
+    /// First entry, from 1; -20 = the last 20
+    offset: Option<i64>,
+    /// Most entries (at most 200)
+    limit: Option<i64>,
+) -> Result<ToolOutput, ToolError> {
+    find::list_files(&*person, ctx, path, offset, limit, None).await
+}
+
+/// Find files by name pattern (glob) in the person's directory. Where it is a git repository the
+/// files git ignores are left out; elsewhere nothing is left out but `.git`. * stays within one
+/// directory, ** crosses directories; a pattern with no / matches file names anywhere. Paths are
+/// shown escaped (\n, \t, \\ and \xNN for other control or non-UTF-8 bytes). Example:
+/// {"pattern":"**/*.md"}
+///
+/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
+#[tool(
+    label = "Find files",
+    icon = "search",
+    paged,
+    parallel = "read",
+    path = "path",
+    crate = ::adam_llm_agent
+)]
+pub async fn find_files(
+    person: State<PersonDir>,
+    ctx: &ToolCtx,
+    /// Glob, e.g. `*.md` or `notes/**/*.txt`
+    pattern: String,
+    /// Directory to look in, relative to the person's directory; leave out for all of it
+    path: Option<String>,
+    /// First path, from 1; -20 = the last 20
+    offset: Option<i64>,
+    /// Most paths (at most 100)
+    limit: Option<i64>,
+) -> Result<ToolOutput, ToolError> {
+    find::find_files(&*person, ctx, pattern, path, offset, limit, None).await
+}
+
+/// Search file contents of the person's directory for a pattern (a regular expression; literal:true
+/// for plain text). Gives path:line:text, sorted. Where it is a git repository the files git ignores
+/// are left out. A binary file, a file over 4 MiB and a link are not searched. Paths are shown
+/// escaped (\n, \t, \\ and \xNN for other control or non-UTF-8 bytes), and control characters of
+/// a line as \xNN. Example: {"pattern":"TODO","include":"*.md"}
+///
+/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
+#[tool(
+    label = "Search files",
+    icon = "search",
+    paged,
+    parallel = "read",
+    path = "path",
+    crate = ::adam_llm_agent
+)]
+#[allow(clippy::too_many_arguments)] // the model's arguments, one each
+pub async fn search_files(
+    person: State<PersonDir>,
+    ctx: &ToolCtx,
+    /// Regular expression (`(?i)` ignores case), or plain text with `literal`
+    pattern: String,
+    /// Directory (or file) to search, relative to the person's directory; leave out for all of it
+    path: Option<String>,
+    /// Glob the file paths must match, e.g. `*.md`
+    include: Option<String>,
+    /// Take the pattern as plain text, not a regular expression
+    literal: Option<bool>,
+    /// First match, from 1; -20 = the last 20
+    offset: Option<i64>,
+    /// Most matches (at most 100)
+    limit: Option<i64>,
+) -> Result<ToolOutput, ToolError> {
+    find::search_files(
+        &*person, ctx, pattern, path, include, literal, offset, limit, None,
+    )
+    .await
 }
 
 /// Create a file, or replace one, with exactly `content`. Parent directories are created. The path
@@ -397,7 +492,16 @@ pub async fn run(
 /// with the hook.
 pub fn tool_set() -> adam_llm_agent::ToolSet {
     adam_llm_agent::tools![
-        ReadFile, ReadFiles, WriteFile, EditFile, ApplyPatch, RunCommand, Run,
+        ReadFile,
+        ReadFiles,
+        ListFiles,
+        FindFiles,
+        SearchFiles,
+        WriteFile,
+        EditFile,
+        ApplyPatch,
+        RunCommand,
+        Run,
     ]
 }
 
@@ -658,6 +762,19 @@ mod tests {
             matches!(verdict, Decision::Continue),
             "read_files is Continue: got {verdict:?}"
         );
+
+        for (tool, mut args) in [
+            ("list_files", json!({ "path": "notes" })),
+            ("find_files", json!({ "pattern": "*.md" })),
+            ("search_files", json!({ "pattern": "todo" })),
+        ] {
+            let mut call = build_call(tool, &mut args);
+            let verdict = plugin.before_tool(&mut call).expect("the hook returns Ok");
+            assert!(
+                matches!(verdict, Decision::Continue),
+                "{tool} is Continue: got {verdict:?}"
+            );
+        }
     }
 
     /// A patch with more than `PATHS_IN_QUESTION` paths names the first eight and says "and N more".

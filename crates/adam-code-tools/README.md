@@ -13,7 +13,7 @@ Below the coder and above [`adam-workspace`](../adam-workspace/README.md), which
 now: the commands run through a login shell and kill a process group (Windows is slice 8).
 
 It holds what the tools are built on and, so far, the tools that read: `list_files`, `find_files` and
-`search_files` (`find`), then `read_file` and `read_files` (`files`), and three that write, `write_file`, `edit_file`
+`search_files` (`find`; over a person's own directory they walk it when git cannot list its files), then `read_file` and `read_files` (`files`), and three that write, `write_file`, `edit_file`
 and `apply_patch` (`files`). The commands have their port, `CommandWorkspace` with the guard of a command, and the
 plumbing `run_command` and `run` share (`commands`, `output`); `run_command` (`inspect`) and `run` (`make`) are here. The
 background commands (`start_command`, `stop_command`, `list_commands`), `run_checks` and the worktree's `Snapshot` and its

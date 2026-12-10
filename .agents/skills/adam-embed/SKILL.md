@@ -176,7 +176,8 @@ https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.
   approves only on a clear yes (`yes`, `ok`): show buttons. Approvals are not announced to A2A clients yet.
 * **A local agent over the person's directory** (ADR 0047 slice 7 part 2): `EngineBuilder::local_agent(dir)` opens
   `dir` once at `start` (a missing path, a file, or a symlink is `EngineError::Invalid`) and gives the agent the file and
-  command tools of [`adam-code-tools`] over a `PersonDir` (`read_file`, `read_files`, `write_file`, `edit_file`,
+  command tools of [`adam-code-tools`] over a `PersonDir` (`read_file`, `read_files`, `list_files`, `find_files`,
+  `search_files`, `write_file`, `edit_file`,
   `apply_patch`, `run_command`, `run`), with a host-side hook that asks before every write or command (reads are never
   asked; the five mutating tools return `Decision::Ask` always — a missing or empty argument still asks, fail-closed, so
   the run never bypasses the approval). The directory is **never owned, cleaned or restored**: a write stays, a
