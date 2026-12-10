@@ -19,10 +19,11 @@
 //! an idle sweep, so a restarted coder reads it back from the pod. It is **not** in the run's
 //! metadata: a pod the idle sweep deleted before a restart, or a new run of the conversation, starts
 //! again on the deployment's image. `off: true` is the way back; a run whose file is gone has the
-//! tool withheld, so it keeps its image until it ends. Lifecycle commands, `containerEnv` and
-//! `remoteEnv` are **not** run or set by this slice and are listed as ignored in the result; the
-//! digest the node pulled is not reported, and a changed file does not reset the run (ADR 0052
-//! decision 5's file-changed reset is not in this slice).
+//! tool withheld, so it keeps its image until it ends. The result names the digest the node pulled
+//! (`digest:`), read from the run container's status, or says the node reported none. Lifecycle
+//! commands, `containerEnv` and `remoteEnv` are **not** run or set yet and are listed as ignored in
+//! the result, and a changed file does not reset the run (ADR 0052 decision 5's file-changed reset
+//! is not built).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -136,8 +137,13 @@ pub async fn use_repository_environment(
     // Make it now: the pull and the start are this call's steps, and a failure is its result.
     let session = env.session(ctx).await?;
     let summary = session.describe().summary;
+    // The tag is what the file asked for; the digest is what the node pulled, so the person can tell
+    // which bytes ran. A node that reports none is said so, never filled in.
+    let digest = session
+        .image_digest()
+        .unwrap_or_else(|| "not reported by the node".to_owned());
     let mut text = format!(
-        "The run's commands now run in the repository's image.\nimage: {image}\nfile: {}\n{summary}",
+        "The run's commands now run in the repository's image.\nimage: {image}\ndigest: {digest}\nfile: {}\n{summary}",
         super::repository_file(&found.source)
     );
     let ignored = found.ignored();

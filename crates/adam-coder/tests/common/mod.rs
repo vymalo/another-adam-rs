@@ -1549,6 +1549,8 @@ pub struct FakeSession {
     pub extra_env: Cell<BTreeMap<String, String>>,
     /// What the session says it is; this container when not set.
     pub kind: Cell<Option<EnvKind>>,
+    /// The digest the session says the node pulled (`EnvSession::image_digest`); none when not set.
+    pub digest: Cell<Option<String>>,
     /// What the session says its processes reserve (`EnvSession::sandbox_shape`); `None`: it is not
     /// metered.
     pub shape: Cell<Option<SandboxShape>>,
@@ -1692,6 +1694,10 @@ impl EnvSession for FakeSession {
 
     fn sandbox_shape(&self) -> Option<SandboxShape> {
         self.shape.get()
+    }
+
+    fn image_digest(&self) -> Option<String> {
+        self.digest.get()
     }
 
     fn prepare(&self, spec: &ExecSpec) -> Result<PreparedCommand, EnvError> {

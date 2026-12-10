@@ -31,6 +31,8 @@ pub(crate) struct KubeSession {
     /// The image the pod runs: the repository's when the run chose one (ADR 0052), else the
     /// template's.
     pub(crate) image: Option<String>,
+    /// The digest the node reports for the run container's image, once the pod is ready.
+    pub(crate) digest: Option<String>,
     /// `<root>/workspaces/<run>`: where every cwd is.
     pub(crate) run_dir: PathBuf,
 }
@@ -199,5 +201,9 @@ impl EnvSession for KubeSession {
 
     fn sandbox_shape(&self) -> Option<SandboxShape> {
         Some(self.inner.template.sandbox_shape())
+    }
+
+    fn image_digest(&self) -> Option<String> {
+        self.digest.clone()
     }
 }

@@ -190,6 +190,12 @@ async fn a_repository_that_names_its_image_moves_the_run_to_it() {
     let out = rig.call(json!({"repo": "app"})).await;
     assert!(!out.is_error, "{}", out.content);
     assert!(
+        out.content
+            .contains("image: ghcr.io/acme/dev:1\ndigest: not reported by the node\n"),
+        "a node that reports no digest is said so: {}",
+        out.content
+    );
+    assert!(
         out.content.contains("image: ghcr.io/acme/dev:1")
             && out
                 .content
@@ -208,6 +214,22 @@ async fn a_repository_that_names_its_image_moves_the_run_to_it() {
         rig.fake.ensured.get(),
         [run],
         "the pod was made now, as this call's step"
+    );
+}
+
+#[tokio::test]
+async fn the_result_names_the_digest_the_node_pulled() {
+    let rig = Rig::run_pods().await;
+    let digest = format!("sha256:{}", "ab".repeat(32));
+    rig.fake.session.digest.set(Some(digest.clone()));
+    rig.write_config(r#"{"image":"ghcr.io/acme/dev:1"}"#).await;
+    let out = rig.call(json!({"repo": "app"})).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(
+        out.content
+            .contains(&format!("image: ghcr.io/acme/dev:1\ndigest: {digest}\n")),
+        "{}",
+        out.content
     );
 }
 

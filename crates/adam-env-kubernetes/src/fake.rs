@@ -83,9 +83,18 @@ fn failure(code: u16, reason: &str, message: &str) -> Response<Body> {
     )
 }
 
+/// The `imageID` the fake's node reports for a ready pod's run container.
+pub(crate) const FAKE_IMAGE_ID: &str =
+    "ghcr.io/acme/dev@sha256:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
 fn ready_status() -> PodStatus {
     PodStatus {
         phase: Some("Running".to_owned()),
+        container_statuses: Some(vec![ContainerStatus {
+            name: "run".to_owned(),
+            image_id: FAKE_IMAGE_ID.to_owned(),
+            ..ContainerStatus::default()
+        }]),
         conditions: Some(vec![PodCondition {
             type_: "Ready".to_owned(),
             status: "True".to_owned(),
@@ -1282,6 +1291,64 @@ mod tests {
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
         assert_ne!(template_image, "ghcr.io/acme/dev:1");
+    }
+
+    /// ADR 0052: the session says which bytes the node pulled, from the run container's `imageID`.
+    #[tokio::test]
+    async fn a_session_reports_the_digest_the_node_pulled() {
+        let fx = fixture(settings());
+        let session = fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
+        assert_eq!(
+            session.image_digest().as_deref(),
+            Some("sha256:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
+        );
+    }
+
+    fn pod_with_image_id(container: &str, image_id: &str) -> Pod {
+        Pod {
+            status: Some(PodStatus {
+                container_statuses: Some(vec![ContainerStatus {
+                    name: container.to_owned(),
+                    image_id: image_id.to_owned(),
+                    ..ContainerStatus::default()
+                }]),
+                ..PodStatus::default()
+            }),
+            ..Pod::default()
+        }
+    }
+
+    #[test]
+    fn a_digest_is_read_from_every_form_of_image_id_and_never_guessed() {
+        let hex = "ab".repeat(32);
+        let read = |container: &str, id: &str| {
+            crate::environment::pulled_digest(&pod_with_image_id(container, id), "run")
+        };
+        for id in [
+            format!("ghcr.io/acme/dev@sha256:{hex}"),
+            format!("docker-pullable://acme/dev@sha256:{hex}"),
+            format!("sha256:{hex}"),
+            format!("docker://sha256:{hex}"),
+        ] {
+            assert_eq!(read("run", &id), Some(format!("sha256:{hex}")), "{id}");
+        }
+        // Not a digest: empty (not pulled yet), short, upper case, not hexadecimal, no `sha256:`.
+        for id in [
+            String::new(),
+            "ghcr.io/acme/dev:1".to_owned(),
+            format!("ghcr.io/acme/dev@sha256:{}", "ab".repeat(31)),
+            format!("ghcr.io/acme/dev@sha256:{}", "AB".repeat(32)),
+            format!("ghcr.io/acme/dev@sha256:{}", "zz".repeat(32)),
+            format!("ghcr.io/acme/dev@sha512:{}", "ab".repeat(64)),
+        ] {
+            assert_eq!(read("run", &id), None, "{id}");
+        }
+        // Another container's image is not the run container's.
+        assert_eq!(read("sidecar", &format!("x@sha256:{hex}")), None);
+        assert_eq!(
+            crate::environment::pulled_digest(&Pod::default(), "run"),
+            None
+        );
     }
 
     #[tokio::test]

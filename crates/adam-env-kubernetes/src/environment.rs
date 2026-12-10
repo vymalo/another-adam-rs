@@ -705,6 +705,29 @@ fn annotation<'a>(pod: &'a Pod, key: &str) -> Option<&'a str> {
         .map(String::as_str)
 }
 
+/// The digest the node pulled for the image of `container`, the run container (ADR 0052): the `sha256:` part of the
+/// container status's `imageID`, which the runtime writes as `<repository>@sha256:<hex>`, with a
+/// `docker-pullable://` prefix on some, or as the bare `sha256:<hex>` of the local image when the
+/// image has no repository digest. `None` when the container has no status yet or the field holds
+/// anything else: a digest is reported only when it is well formed, never guessed.
+pub(crate) fn pulled_digest(pod: &Pod, container: &str) -> Option<String> {
+    let id = pod
+        .status
+        .as_ref()?
+        .container_statuses
+        .as_ref()?
+        .iter()
+        .find(|s| s.name == container)?
+        .image_id
+        .as_str();
+    let hex = id.rsplit_once("sha256:")?.1;
+    (hex.len() == 64
+        && hex
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+    .then(|| format!("sha256:{hex}"))
+}
+
 /// The phase of a pod.
 fn phase(pod: &Pod) -> Option<&str> {
     pod.status.as_ref()?.phase.as_deref()
@@ -805,12 +828,14 @@ impl Environment for KubeEnvironment {
         let mounts = self.inner.template.mounts_for(workspace).await?;
         let pod = self.ready_pod(&run, &name, &mounts, progress).await?;
         let image = annotation(&pod, REPOSITORY_IMAGE_ANNOTATION).map(str::to_owned);
+        let digest = pulled_digest(&pod, &self.inner.settings.container);
         self.inner.touch(&run);
         Ok(Arc::new(KubeSession {
             inner: Arc::clone(&self.inner),
             run,
             pod: name,
             image,
+            digest,
             run_dir: PathBuf::from(workspace.path()),
         }))
     }
