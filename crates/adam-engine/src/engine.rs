@@ -342,7 +342,7 @@ impl EngineBuilder {
     }
 
     /// Run the local agent's commands under `governor`: a seat of its pool, and its
-    /// [`Confine`](adam_workspace::Confine), which for a sandbox (`adam_confine::sandbox_best_effort`)
+    /// `Confine` (`adam_workspace::Confine`), which for a sandbox (`adam_confine::sandbox_best_effort`)
     /// confines files, network and sockets (ADR 0116) and **refuses** a command when the sandbox
     /// cannot be made. Read `governor.confine().isolation()` before offering a mode that never asks.
     /// Without it, commands run as the person and are asked for each time.
