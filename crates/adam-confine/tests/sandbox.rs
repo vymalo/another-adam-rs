@@ -101,9 +101,15 @@ impl Fx {
             !required,
             "ADAM_TEST_REQUIRE_SANDBOX is set but {level:?} is not available here: {got}"
         );
-        eprintln!("SKIPPED ({level:?} not available here: {got})");
+        skipped(&format!("{level:?} not available here: {got}"));
         None
     }
+}
+
+/// A test that did not run says so where CI shows it (a GitHub annotation), and not only on stderr.
+fn skipped(why: &str) {
+    println!("::warning title=sandbox test skipped::{why}");
+    eprintln!("SKIPPED: {why}");
 }
 
 #[derive(Debug)]
@@ -709,7 +715,7 @@ async fn sysv_shared_memory_of_another_program_cannot_be_attached() {
         .args(["-M", "4096"])
         .output();
     let Ok(made) = made else {
-        eprintln!("SKIPPED: no ipcmk");
+        skipped("no ipcmk");
         return;
     };
     let text = String::from_utf8_lossy(&made.stdout).into_owned();
@@ -1068,7 +1074,7 @@ async fn a_cargo_build_of_a_checked_out_project_works() {
     if !Path::new(&real_home).join(".cargo/bin/cargo").exists()
         && !Path::new("/usr/bin/cargo").exists()
     {
-        eprintln!("SKIPPED: no cargo");
+        skipped("no cargo");
         return;
     }
     let w = fx.work();
@@ -1110,7 +1116,7 @@ async fn node_runs() {
     let fx = Fx::new();
     let real_home = std::env::var("HOME").unwrap();
     if !Path::new(&real_home).join(".nvm/versions/node").exists() {
-        eprintln!("SKIPPED: no nvm node");
+        skipped("no nvm node");
         return;
     }
     for level in LEVELS {
@@ -1177,5 +1183,422 @@ async fn killing_the_command_group_takes_the_whole_sandbox() {
             !pgrep(&format!("sleep {}", tag + 1)),
             "{level:?}: a process survived the group kill"
         );
+    }
+}
+
+// --- review of #901: what the first version got wrong --------------------------------------------
+
+use adam_workspace::{Confined, Ended};
+
+/// `script` in `sb`, keeping the confinement so that the test decides when the command is over.
+async fn boxed_keep(sb: &Sandbox, cwd: &Path, script: &str) -> (Out, Confined) {
+    let mut cmd = Command::new("bash");
+    cmd.arg("-c").arg(script).current_dir(cwd);
+    let held = sb
+        .confine(&mut cmd, &ProcessLimits::new())
+        .expect("the sandbox refused the command");
+    (finish(cmd).await, held)
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let st = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "a")
+        .env("GIT_AUTHOR_EMAIL", "a@b.c")
+        .env("GIT_COMMITTER_NAME", "a")
+        .env("GIT_COMMITTER_EMAIL", "a@b.c")
+        .status()
+        .unwrap();
+    assert!(st.success(), "git {args:?}");
+}
+
+/// A command writes a `.git` file naming a directory of its choosing; the next command must not get
+/// that directory. What the folder's git directory is was decided before the first command.
+#[tokio::test]
+async fn a_git_file_a_command_writes_is_never_followed() {
+    let fx = Fx::new();
+    let outside = fx.p("run/canary-dir");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("canary"), "CANARY-CONTENT").unwrap();
+    for level in LEVELS {
+        let _ = std::fs::remove_file(fx.work().join(".git"));
+        let Some(sb) = fx.sandbox(level) else {
+            continue;
+        };
+        let first = boxed(
+            &sb,
+            &fx.work(),
+            &format!("echo 'gitdir: {}' > .git; echo written", outside.display()),
+        )
+        .await;
+        assert!(first.said("written"), "{first:?}");
+        let second = boxed(
+            &sb,
+            &fx.work(),
+            &format!("cat {}/canary && echo ESC", outside.display()),
+        )
+        .await;
+        assert!(
+            !second.said("CANARY") && !second.said("ESC"),
+            "{level:?}: {second:?}"
+        );
+        let _ = std::fs::remove_file(fx.work().join(".git"));
+    }
+}
+
+#[tokio::test]
+async fn a_planted_commondir_or_config_is_put_back_and_a_dot_git_cannot_be_moved() {
+    let fx = Fx::new();
+    let w = fx.work();
+    git(&w, &["init", "-q", "."]);
+    let config = std::fs::read(w.join(".git/config")).unwrap();
+    for level in LEVELS {
+        let Some(sb) = fx.sandbox(level) else {
+            continue;
+        };
+        // Where there is a mount namespace the `.git` directory cannot be moved: its hooks and config
+        // are mount points. Without one it can, and the sandbox says so.
+        let mv = if level == Level::Full {
+            "mv .git .git-moved 2>/dev/null && echo MOVED; "
+        } else {
+            ""
+        };
+        let (out, held) = boxed_keep(
+            &sb,
+            &w,
+            &format!(
+                "echo /elsewhere > .git/commondir; \\
+                 printf '[core]\\n\\tfsmonitor = x\\n' >> .git/config 2>/dev/null; \\
+                 {mv}echo '#!/bin/sh' > .git/hooks/pre-commit 2>/dev/null; echo done"
+            ),
+        )
+        .await;
+        assert!(out.said("done") && !out.said("MOVED"), "{level:?}: {out:?}");
+        drop(held);
+        assert!(
+            !w.join(".git/commondir").exists(),
+            "{level:?}: commondir stayed"
+        );
+        assert_eq!(
+            std::fs::read(w.join(".git/config")).unwrap(),
+            config,
+            "{level:?}"
+        );
+        assert!(
+            !w.join(".git/hooks/pre-commit").exists(),
+            "{level:?}: a hook stayed"
+        );
+        assert!(w.join(".git").is_dir() && !w.join(".git-moved").exists());
+    }
+}
+
+#[tokio::test]
+async fn a_missing_hooks_folder_cannot_be_made_in_the_namespace() {
+    let fx = Fx::new();
+    let w = fx.work();
+    git(&w, &["init", "-q", "."]);
+    std::fs::remove_dir_all(w.join(".git/hooks")).unwrap();
+    let Some(sb) = fx.sandbox(Level::Full) else {
+        return;
+    };
+    let (out, held) = boxed_keep(
+        &sb,
+        &w,
+        "mkdir -p .git/hooks 2>/dev/null; echo '#!/bin/sh' > .git/hooks/post-checkout 2>/dev/null && echo ESC; true",
+    )
+    .await;
+    assert!(!out.said("ESC"), "{out:?}");
+    drop(held);
+    assert!(!w.join(".git/hooks/post-checkout").exists());
+}
+
+#[tokio::test]
+async fn a_linked_worktree_works_and_a_forged_one_is_refused() {
+    let fx = Fx::new();
+    let main = fx.p("main");
+    std::fs::create_dir_all(&main).unwrap();
+    git(&main, &["init", "-q", "."]);
+    git(&main, &["commit", "-q", "--allow-empty", "-m", "i"]);
+    let wt = fx.p("wt");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            wt.to_str().unwrap(),
+            "-b",
+            "feature",
+        ],
+    );
+    let policy = SandboxPolicy::new(&wt, fx.p("troot"))
+        .with_home(fx.home())
+        .with_helper(HELPER);
+    if let Some(sb) = fx.sandbox_with(policy, Level::Full) {
+        let got = boxed(
+            &sb,
+            &wt,
+            "echo x > f && git add f && git -c user.name=a -c user.email=b@c commit -qm w && git log --oneline | wc -l && echo OK",
+        )
+        .await;
+        assert!(got.said("OK") && got.said("2"), "{got:?}");
+    }
+    // A `.git` file that names a directory no worktree owns is not followed, and says so.
+    let forged = fx.p("forged");
+    std::fs::create_dir_all(&forged).unwrap();
+    std::fs::write(
+        forged.join(".git"),
+        format!("gitdir: {}\n", fx.p("run").display()),
+    )
+    .unwrap();
+    let policy = SandboxPolicy::new(&forged, fx.p("troot"))
+        .with_home(fx.home())
+        .with_helper(HELPER);
+    let sb = adam_confine::sandbox_best_effort(policy);
+    assert!(
+        matches!(sb.isolation(), Isolation::Partial(m) if m.iter().any(|x| x.contains(".git file"))),
+        "{}",
+        sb.isolation()
+    );
+}
+
+#[tokio::test]
+async fn a_layer_that_is_missing_is_said_and_the_command_still_runs() {
+    let fx = Fx::new();
+    // Landlock missing, namespaces and seccomp there: `Partial`, and the helper is told not to apply
+    // what is not there (it used to refuse every command).
+    let policy = fx.policy(Level::Full).without(Guard::Landlock);
+    let sb = adam_confine::sandbox_best_effort(policy);
+    match sb.isolation() {
+        Isolation::Partial(m) => assert!(m.iter().any(|x| x.contains("Landlock")), "{m:?}"),
+        other => {
+            let required = std::env::var("ADAM_TEST_REQUIRE_SANDBOX").is_ok();
+            assert!(!required, "expected Partial, got {other}");
+            skipped(&format!("no namespaces here: {other}"));
+            return;
+        }
+    }
+    let got = boxed(&sb, &fx.work(), "echo ran").await;
+    assert!(got.ok() && got.said("ran"), "{got:?}");
+    let policy = fx.policy(Level::Full).without(Guard::Seccomp);
+    let sb = adam_confine::sandbox_best_effort(policy);
+    assert!(boxed(&sb, &fx.work(), "echo ran").await.said("ran"));
+}
+
+#[tokio::test]
+async fn a_bwrap_that_fails_its_probe_is_not_used() {
+    let fx = Fx::new();
+    let policy = fx.policy(Level::Full).with_bwrap("/usr/bin/false");
+    let sb = adam_confine::sandbox_best_effort(policy);
+    let said = sb.isolation().to_string();
+    assert!(!sb.isolation().is_full(), "{said}");
+    assert!(said.contains("false"), "the failed probe is named: {said}");
+    // And it still runs the command under Landlock and seccomp, or refuses; never through that bwrap.
+    if let Isolation::Partial(_) = sb.isolation() {
+        let got = boxed(&sb, &fx.work(), "echo ran").await;
+        assert!(got.said("ran"), "{got:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_helper_refuses_what_it_cannot_apply() {
+    let fx = Fx::new();
+    let marker = fx.p("run/ran");
+    let mut cmd = Command::new(HELPER);
+    cmd.args(["--bogus", "--", "touch"]).arg(&marker);
+    let got = finish(cmd).await;
+    assert_eq!(got.code, Some(125), "{got:?}");
+    assert!(!marker.exists());
+    let mut cmd = Command::new(HELPER);
+    cmd.args(["--ro"]);
+    assert_eq!(finish(cmd).await.code, Some(125));
+}
+
+#[tokio::test]
+async fn a_helper_deleted_after_start_stops_the_command() {
+    let fx = Fx::new();
+    let copy = fx.p("run/helper-copy");
+    std::fs::copy(HELPER, &copy).unwrap();
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let marker = fx.p("run/ran");
+    for level in LEVELS {
+        let policy = fx.policy(level).with_helper(&copy);
+        let Some(sb) = fx.sandbox_with(policy, level) else {
+            continue;
+        };
+        std::fs::remove_file(&copy).unwrap();
+        let mut cmd = Command::new("bash");
+        cmd.arg("-c")
+            .arg(format!("touch {}", marker.display()))
+            .current_dir(fx.work());
+        let held = sb.confine(&mut cmd, &ProcessLimits::new());
+        if held.is_ok() {
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let ran = cmd.status().await;
+            assert!(
+                ran.map_or(true, |s| !s.success()),
+                "{level:?}: the command ran without its helper"
+            );
+        }
+        assert!(!marker.exists(), "{level:?}: the command ran bare");
+        std::fs::copy(HELPER, &copy).unwrap();
+        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_commands_directory_is_removed_with_it_and_sandboxes_do_not_collide() {
+    let fx = Fx::new();
+    let Some(a) = fx.sandbox(Level::Full) else {
+        return;
+    };
+    // A second sandbox on the same temporary root, as two engines of one app would have.
+    let b = adam_confine::sandbox_best_effort(fx.policy(Level::Full));
+    let script = "sleep 0.3; echo \"$TMPDIR\"; ls /tmp | wc -l";
+    let (x, y) = tokio::join!(
+        boxed_keep(&a, &fx.work(), script),
+        boxed_keep(&b, &fx.work(), script)
+    );
+    assert!(x.0.ok() && y.0.ok(), "{x:?} {y:?}");
+    let runs = |root: &Path| {
+        std::fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("run-"))
+            .count()
+    };
+    assert_eq!(runs(&fx.p("troot")), 2, "one directory per live command");
+    drop(x.1);
+    drop(y.1);
+    assert_eq!(runs(&fx.p("troot")), 0, "nothing left after the commands");
+}
+
+#[tokio::test]
+async fn the_sandboxs_own_variables_cannot_be_replaced_by_the_host() {
+    let fx = Fx::new();
+    for level in LEVELS {
+        let Some(sb) = fx.sandbox(level) else {
+            continue;
+        };
+        let mut cmd = Command::new("bash");
+        cmd.arg("-c")
+            .arg("echo \"PATH=$PATH\"; echo \"LDP=$LD_PRELOAD\"; echo \"TMP=$TMPDIR\"; echo \"CI=$CI\"")
+            .current_dir(fx.work())
+            .env("PATH", "/nonexistent")
+            .env("LD_PRELOAD", "/evil.so")
+            .env("TMPDIR", "/")
+            .env("CI", "1");
+        let _held = sb.confine(&mut cmd, &ProcessLimits::new()).unwrap();
+        let got = finish(cmd).await;
+        assert!(
+            got.said("PATH=") && got.stdout.contains("/usr/bin"),
+            "{level:?}: {got:?}"
+        );
+        assert!(
+            !got.stdout.contains("nonexistent") && got.said("LDP=\n") && got.said("CI=1"),
+            "{level:?}: {got:?}"
+        );
+        assert!(!got.said("TMP=/\n"), "{level:?}: {got:?}");
+    }
+}
+
+#[tokio::test]
+async fn full_is_not_reported_for_the_network_on_a_missing_folder_or_a_dangerous_one() {
+    let fx = Fx::new();
+    let Some(sb) = fx.sandbox(Level::Full) else {
+        return;
+    };
+    assert!(sb.isolation().is_full());
+    fx.net.set(Network::On);
+    assert!(
+        matches!(sb.isolation(), Isolation::Partial(m) if m.iter().any(|x| x.contains("network is on"))),
+        "{}",
+        sb.isolation()
+    );
+    fx.net.set(Network::Off);
+    assert!(sb.isolation().is_full());
+    let not_full = |work: PathBuf, troot: PathBuf| {
+        let p = SandboxPolicy::new(work, troot)
+            .with_home(fx.home())
+            .with_helper(HELPER);
+        let sb = adam_confine::sandbox_best_effort(p);
+        let got = sb.isolation();
+        assert!(!got.is_full(), "{got}");
+    };
+    not_full(fx.p("does-not-exist"), fx.p("troot"));
+    not_full(PathBuf::from("/usr"), fx.p("troot"));
+    not_full(PathBuf::from("/etc"), fx.p("troot"));
+    std::fs::create_dir_all(fx.home().join(".mozilla/profile")).unwrap();
+    not_full(fx.home().join(".mozilla"), fx.p("troot"));
+    not_full(fx.home().join(".mozilla/profile"), fx.p("troot"));
+    // The temporary folder inside the work folder.
+    not_full(fx.work(), fx.work().join("tmp"));
+}
+
+#[tokio::test]
+async fn the_private_tmp_has_a_size() {
+    let fx = Fx::new();
+    let policy = fx.policy(Level::Full).with_tmp_size(8 << 20);
+    let Some(sb) = fx.sandbox_with(policy, Level::Full) else {
+        return;
+    };
+    let got = boxed(
+        &sb,
+        &fx.work(),
+        "dd if=/dev/zero of=/tmp/big bs=1M count=64 2>/dev/null && echo ESC; dd if=/dev/zero of=/tmp/small bs=1M count=2 2>/dev/null && echo small-ok",
+    )
+    .await;
+    assert!(!got.said("ESC") && got.said("small-ok"), "{got:?}");
+}
+
+#[tokio::test]
+async fn name_resolution_works_with_the_network_on() {
+    let fx = Fx::new();
+    if std::fs::read_to_string("/etc/resolv.conf").is_err() {
+        skipped("no /etc/resolv.conf");
+        return;
+    }
+    for level in LEVELS {
+        let Some(sb) = fx.sandbox(level) else {
+            continue;
+        };
+        fx.net.set(Network::On);
+        let got = boxed(&sb, &fx.work(), "cat /etc/resolv.conf | grep -c nameserver").await;
+        fx.net.set(Network::Off);
+        assert!(
+            got.ok() && !got.said("0\n"),
+            "{level:?}: resolv.conf is not readable: {got:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_file_size_limit_reaches_the_host_through_the_wrapper() {
+    use adam_workspace::Stopped;
+    let fx = Fx::new();
+    for level in LEVELS {
+        let Some(sb) = fx.sandbox(level) else {
+            continue;
+        };
+        let mut cmd = Command::new("bash");
+        cmd.arg("-c")
+            .arg("head -c 200000 /dev/zero > big")
+            .current_dir(fx.work());
+        let limits = ProcessLimits::new().with_file_size(1000);
+        let held = sb.confine(&mut cmd, &limits).unwrap();
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let status = cmd.status().await.unwrap();
+        let stopped = held.finish(Ended::from(status)).await;
+        assert!(
+            matches!(stopped, Some(Stopped::FileSize { .. })),
+            "{level:?}: {status:?} {stopped:?}"
+        );
+        let _ = std::fs::remove_file(fx.work().join("big"));
     }
 }

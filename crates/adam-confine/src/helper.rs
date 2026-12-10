@@ -10,11 +10,13 @@
 //! ```text
 //! adam-sandbox-exec --probe
 //! adam-sandbox-exec [--net] [--no-regroup] [--no-ipc] [--no-landlock] [--no-seccomp]
-//!                   [--ro PATH]... [--rw PATH]... [--dev PATH]... -- PROGRAM [ARG]...
+//!                   [--ro PATH]... [--rw PATH]... [--dev PATH]... [--check CANARY] -- [PROGRAM [ARG]...]
 //! ```
 //!
-//! The `--no-*` switches exist so that a test can show that a guard is what stops an escape (the
-//! escape works without it). A host never passes them.
+//! A `--no-*` switch is passed when the host found that layer missing on this machine (the sandbox
+//! then says `Partial`), and by a test to show that a guard is what stops an escape. With `--check`
+//! the helper does not run a program: after applying everything it checks that the canary file cannot
+//! be opened, that a unix socket cannot be made, and that `no_new_privs` is set, and exits 0 or 1.
 //!
 //! All `unsafe` of the sandbox is in this file (raw system calls), and the seccomp program is built
 //! by the safe [`crate::seccomp`] module.
@@ -27,6 +29,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use crate::seccomp::{self, Options};
 
 /// Exit status of the helper when it could not make the sandbox: the command did not run.
@@ -105,8 +108,10 @@ pub fn landlock_abi() -> u32 {
 /// Whether the kernel takes a seccomp filter (and a program may install one).
 #[must_use]
 pub fn seccomp_available() -> bool {
+    // The filter is written for these two architectures only.
     // SAFETY: `PR_GET_SECCOMP` takes no pointer.
-    unsafe { libc::prctl(libc::PR_GET_SECCOMP) >= 0 }
+    cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))
+        && unsafe { libc::prctl(libc::PR_GET_SECCOMP) >= 0 }
 }
 
 fn refuse(why: &str) -> ! {
@@ -124,6 +129,7 @@ struct Args {
     ro: Vec<PathBuf>,
     rw: Vec<PathBuf>,
     dev: Vec<PathBuf>,
+    check: Option<PathBuf>,
     program: Vec<OsString>,
 }
 
@@ -145,6 +151,12 @@ fn parse(mut it: impl Iterator<Item = OsString>) -> Args {
                     "--rw" => a.rw.push(path.into()),
                     _ => a.dev.push(path.into()),
                 }
+            }
+            Some("--check") => {
+                let Some(path) = it.next() else {
+                    refuse("--check needs a path");
+                };
+                a.check = Some(path.into());
             }
             Some("--") => {
                 a.program = it.collect();
@@ -170,7 +182,7 @@ pub fn main() -> ! {
         std::process::exit(0);
     }
     let args = parse(peek.drain(..));
-    if args.program.is_empty() {
+    if args.program.is_empty() && args.check.is_none() {
         refuse("there is no command");
     }
     // Nothing may gain privileges from here: setuid programs and file capabilities stop working,
@@ -192,7 +204,37 @@ pub fn main() -> ! {
     if closed != 0 {
         refuse("cannot close the inherited descriptors");
     }
+    if let Some(canary) = &args.check {
+        check(canary, &args);
+    }
     exec(&args.program);
+}
+
+/// What `--check` verifies, after everything is applied.
+fn check(canary: &std::path::Path, args: &Args) -> ! {
+    let mut failures: Vec<String> = Vec::new();
+    if std::fs::File::open(canary).is_ok() {
+        failures.push(format!("{} can be read", canary.display()));
+    }
+    // SAFETY: plain integer arguments.
+    let unix = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+    if unix >= 0 && !args.no_seccomp {
+        failures.push("a unix socket can be made".to_owned());
+    }
+    // SAFETY: plain integer arguments.
+    let tcp = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
+    if tcp >= 0 && !args.net && !args.no_seccomp {
+        failures.push("a TCP socket can be made with the network off".to_owned());
+    }
+    // SAFETY: no pointer.
+    if unsafe { libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) } != 1 {
+        failures.push("no_new_privs is not set".to_owned());
+    }
+    if failures.is_empty() {
+        std::process::exit(0);
+    }
+    eprintln!("adam-sandbox-exec: {}", failures.join("; "));
+    std::process::exit(1);
 }
 
 fn exec(program: &[OsString]) -> ! {
@@ -210,6 +252,12 @@ fn exec(program: &[OsString]) -> ! {
     std::process::exit(127);
 }
 
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn install_filter(_args: &Args) {
+    refuse("there is no seccomp filter for this architecture");
+}
+
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn install_filter(args: &Args) {
     let program = match seccomp::build(&Options {
         network: args.net,

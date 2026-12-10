@@ -8,6 +8,11 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# `Guard`, `SandboxPolicy::without` and `with_bwrap`: remove a layer of the sandbox, for the tests that
+# show the layer is what stops an escape. Never for a host.
+test-util = []
+
 [dependencies]
 adam-workspace = { workspace = true }
 async-trait.workspace = true
@@ -19,6 +24,7 @@ tracing.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+adam-confine = { path = ".", features = ["test-util"] }
 adam-confine-testkit = { workspace = true }
 tempfile.workspace = true
 tokio = { workspace = true }

@@ -1,4 +1,4 @@
-//! The command sandbox of a local agent ([ADR 0116]): what a command may read, write, reach and
+//! The command sandbox of a local agent (ADR 0116): what a command may read, write, reach and
 //! signal, chosen at start by what the machine supports and reported by
 //! [`Confine::isolation`](adam_workspace::Confine::isolation).
 //!
@@ -7,21 +7,23 @@
 //! | Layer | Provided by | What it closes |
 //! |---|---|---|
 //! | mount, pid, ipc, uts and (network off) net namespaces | the host's `bwrap` (bubblewrap), at a fixed root-owned path, **probed** at start | the rest of the home folder does not exist (so no `chmod`, `stat` or listing of it either: Landlock cannot see metadata), a private `/tmp`, `/dev/shm` and `/proc`, no `/run/user`, no other process |
-//! | Landlock | `adam-sandbox-exec` | files by path, `connect`-less TCP when the network is off, abstract sockets, signals to other processes |
+//! | Landlock | `adam-sandbox-exec` | files by path, TCP when the network is off, abstract sockets, signals to other processes |
 //! | seccomp | `adam-sandbox-exec` | sockets, ptrace, keyrings, namespaces, `TIOCSTI`, other-architecture calls ([`seccomp`](crate::seccomp)) |
 //!
-//! [`Isolation::Full`] needs all three. Without `bwrap` the command still runs under Landlock and
-//! seccomp, and the sandbox says [`Partial`](Isolation::Partial) naming what is missing; a host
-//! never offers a mode that does not ask on anything but `Full`. A sandbox that cannot be made at all
+//! [`Isolation::Full`] needs all three, **shown working** at start by running the real wrapper on a
+//! canary, and the network off: a command with the network on can send what it reads anywhere, so
+//! while the [`NetworkSwitch`] is on the sandbox says [`Partial`](Isolation::Partial). `Full` also
+//! needs a Landlock of ABI 6 (Linux 6.12) for the signal and abstract-socket scopes. Without `bwrap`
+//! the command still runs under Landlock and seccomp and the sandbox says `Partial`; a host never
+//! offers a mode that does not ask on anything but `Full`. A sandbox that cannot be made at all
 //! **refuses** the command ([`ConfineError::Unavailable`]): it never runs it bare.
-//!
-//! [ADR 0116]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0116-a-local-agents-commands-run-in-a-sandbox-chosen-at-start-and-reported-honestly.md
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use adam_workspace::{
     Confine, ConfineError, Confined, Confinement, Ended, Enforcement, Isolation, ProcessLimits,
@@ -31,6 +33,7 @@ use async_trait::async_trait;
 use tokio::process::Command;
 
 use crate::child;
+use crate::gitguard::{GitPlan, Snapshot};
 use crate::rlimits;
 
 /// Whether a command may use the network.
@@ -39,7 +42,8 @@ pub enum Network {
     /// No network at all (not even loopback). The default.
     Off,
     /// TCP and UDP over IPv4 and IPv6, and nothing else. Loopback services and the local network are
-    /// reachable: the person turns this on for a command that needs it (`npm install`).
+    /// reachable: the person turns this on for a command that needs it (`npm install`). The sandbox
+    /// is then only [`Partial`](Isolation::Partial): never unattended.
     On,
 }
 
@@ -72,7 +76,8 @@ impl NetworkSwitch {
     }
 }
 
-/// A guard the tests of this crate remove, to show that it is what stops an escape.
+/// A guard the tests of this crate remove, to show that it is what stops an escape. Only usable with
+/// the `test-util` feature.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Guard {
@@ -84,28 +89,23 @@ pub enum Guard {
     Seccomp,
 }
 
-/// What a command may touch.
+/// What a command may touch. Decided once, when it is made: nothing in the folder is read again to
+/// widen it.
 #[derive(Debug, Clone)]
 pub struct SandboxPolicy {
-    /// The folder the command works in: read and written. `.git/hooks` and `.git/config` of it are
-    /// read-only (a later unsandboxed `git` would run what a command put there).
-    pub work: PathBuf,
-    /// A folder of the host's own, outside `work`, where each command gets a private directory of
-    /// the files it needs made for it (removed when it ends).
-    pub temp_root: PathBuf,
-    /// What is read (and executed), never written: the system and the person's toolchains.
-    pub read: Vec<PathBuf>,
-    /// The network, held by the host.
-    pub network: NetworkSwitch,
-    /// The names of the host's variables a command inherits, besides the ones the sandbox sets
-    /// (`PATH`, `HOME`, `TMPDIR`): a short list; secrets are never in it.
-    pub env_allow: Vec<String>,
-    /// `adam-sandbox-exec`: next to the program by default.
-    pub helper: Option<PathBuf>,
-    /// Remove a guard, in a test.
-    #[doc(hidden)]
-    pub without: Vec<Guard>,
+    work: PathBuf,
+    temp_root: PathBuf,
+    read: Vec<PathBuf>,
+    network: NetworkSwitch,
+    env_allow: Vec<String>,
+    helper: Option<PathBuf>,
     home: Option<PathBuf>,
+    tmp_size: u64,
+    git: GitPlan,
+    #[cfg(feature = "test-util")]
+    without: Vec<Guard>,
+    #[cfg(feature = "test-util")]
+    bwrap: Option<PathBuf>,
 }
 
 /// The variables a command inherits unless the policy says more: locale and terminal, no secrets.
@@ -130,6 +130,30 @@ pub const ENV_ALLOW: &[&str] = &[
 /// The read-only system directories.
 const SYSTEM: &[&str] = &[
     "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc",
+];
+
+/// Where a folder may not be: a system directory, or a place the desktop keeps live sockets.
+const NOT_A_WORK_FOLDER: &[&str] = &[
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/libx32",
+    "/etc",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/boot",
+    "/var",
+    "/root",
+    "/run/user",
+    "/run/systemd",
+    "/run/dbus",
+    "/run/docker",
+    "/run/podman",
+    "/snap",
 ];
 
 /// The developer toolchains under the home folder, each read (and executed), none written: a
@@ -175,11 +199,19 @@ const DEVICES: &[&str] = &[
     "/dev/urandom",
 ];
 
+/// The default size of a command's private `/tmp`.
+pub const TMP_SIZE: u64 = 1 << 30;
+/// The size of its private home folder.
+const HOME_SIZE: u64 = 256 << 20;
+/// The size of its private `/dev/shm`.
+const SHM_SIZE: u64 = 64 << 20;
+
 impl SandboxPolicy {
     /// The policy for a command in `work`, with `temp_root` for what the sandbox makes per command
-    /// (outside `work`, and not under any directory in `read`).
+    /// (a folder of the host's own, outside `work`, which the sandbox creates private to the user).
     #[must_use]
     pub fn new(work: impl Into<PathBuf>, temp_root: impl Into<PathBuf>) -> Self {
+        let work = work.into();
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|h| h.is_absolute());
@@ -187,16 +219,28 @@ impl SandboxPolicy {
         if let Some(home) = &home {
             read.extend(TOOLCHAINS.iter().map(|t| home.join(t)));
         }
+        let git = GitPlan::decide(&work);
         Self {
-            work: work.into(),
+            work,
             temp_root: temp_root.into(),
             read,
             network: NetworkSwitch::default(),
             env_allow: ENV_ALLOW.iter().map(|s| (*s).to_owned()).collect(),
             helper: None,
-            without: Vec::new(),
             home,
+            tmp_size: TMP_SIZE,
+            git,
+            #[cfg(feature = "test-util")]
+            without: Vec::new(),
+            #[cfg(feature = "test-util")]
+            bwrap: None,
         }
+    }
+
+    /// The work folder.
+    #[must_use]
+    pub fn work(&self) -> &Path {
+        &self.work
     }
 
     /// The same, for a home folder other than `$HOME` (a test's, or an account the app runs as).
@@ -225,6 +269,13 @@ impl SandboxPolicy {
         self
     }
 
+    /// The same, inheriting the host's variable `name` too (a short list: no secrets).
+    #[must_use]
+    pub fn inheriting(mut self, name: impl Into<String>) -> Self {
+        self.env_allow.push(name.into());
+        self
+    }
+
     /// The same, with the helper at `path`.
     #[must_use]
     pub fn with_helper(mut self, path: impl Into<PathBuf>) -> Self {
@@ -232,7 +283,15 @@ impl SandboxPolicy {
         self
     }
 
-    /// The same, without `guard` (a test shows the escape it closes).
+    /// The same, with a private `/tmp` of at most `bytes`.
+    #[must_use]
+    pub fn with_tmp_size(mut self, bytes: u64) -> Self {
+        self.tmp_size = bytes;
+        self
+    }
+
+    /// The same, without `guard`.
+    #[cfg(feature = "test-util")]
     #[doc(hidden)]
     #[must_use]
     pub fn without(mut self, guard: Guard) -> Self {
@@ -240,34 +299,71 @@ impl SandboxPolicy {
         self
     }
 
-    /// Why the folder is too much to run unattended in, if it is: the home folder itself, a folder
-    /// that holds it, or one that holds the person's credentials.
-    fn folder_problem(&self) -> Option<&'static str> {
-        let work = std::fs::canonicalize(&self.work).ok()?;
-        let home = self
-            .home
-            .as_ref()
-            .and_then(|h| std::fs::canonicalize(h).ok());
-        if let Some(home) = home {
-            if home.starts_with(&work) {
-                return Some("the folder is the home folder or holds it");
-            }
-            for secret in [
-                ".ssh",
-                ".gnupg",
-                ".aws",
-                ".config",
-                ".kube",
-                ".docker",
-                ".password-store",
-            ] {
-                if home.join(secret).starts_with(&work) || work.starts_with(home.join(secret)) {
-                    return Some("the folder holds or is inside a credentials folder");
-                }
-            }
+    /// The same, with `path` as the only `bwrap` to try.
+    #[cfg(feature = "test-util")]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_bwrap(mut self, path: impl Into<PathBuf>) -> Self {
+        self.bwrap = Some(path.into());
+        self
+    }
+
+    fn without_guard(&self, _guard: Guard) -> bool {
+        #[cfg(feature = "test-util")]
+        {
+            self.without.contains(&_guard)
+        }
+        #[cfg(not(feature = "test-util"))]
+        {
+            false
+        }
+    }
+
+    /// Why the folder is too much to run unattended in, if it is.
+    fn folder_problem(&self) -> Option<String> {
+        let Ok(work) = std::fs::canonicalize(&self.work) else {
+            return Some("the folder does not exist".to_owned());
+        };
+        if !work.is_dir() {
+            return Some("the folder is not a directory".to_owned());
         }
         if work == Path::new("/") {
-            return Some("the folder is the root");
+            return Some("the folder is the root".to_owned());
+        }
+        for bad in NOT_A_WORK_FOLDER {
+            if work.starts_with(bad) {
+                return Some(format!("the folder is inside {bad}"));
+            }
+        }
+        for sys in SYSTEM {
+            if Path::new(sys).starts_with(&work) {
+                return Some("the folder holds system directories".to_owned());
+            }
+        }
+        if let Some(home) = self
+            .home
+            .as_ref()
+            .and_then(|h| std::fs::canonicalize(h).ok())
+        {
+            if home.starts_with(&work) {
+                return Some("the folder is the home folder or holds it".to_owned());
+            }
+            // Hidden folders of the home (`~/.ssh`, `~/.mozilla`, `~/.config`, `~/.local/share/keyrings`)
+            // are where a person keeps credentials and profiles: none is a work folder.
+            if let Ok(rel) = work.strip_prefix(&home)
+                && rel
+                    .components()
+                    .next()
+                    .and_then(|c| c.as_os_str().to_str())
+                    .is_some_and(|c| c.starts_with('.'))
+            {
+                return Some("the folder is inside a hidden folder of the home folder".to_owned());
+            }
+        }
+        if let Ok(root) = std::fs::canonicalize(&self.temp_root)
+            && (root.starts_with(&work) || work.starts_with(&root))
+        {
+            return Some("the sandbox's temporary folder and the work folder overlap".to_owned());
         }
         None
     }
@@ -277,10 +373,11 @@ impl SandboxPolicy {
 #[derive(Debug, Clone)]
 struct Found {
     bwrap: Option<PathBuf>,
-    bwrap_note: Option<String>,
     helper: Option<PathBuf>,
     landlock: u32,
     seccomp: bool,
+    /// Why a layer is missing, in words a person reads.
+    notes: Vec<String>,
 }
 
 /// The sandbox of a local agent's commands: a [`Confine`] that wraps the command in the layers the
@@ -289,7 +386,6 @@ struct Found {
 pub struct Sandbox {
     policy: SandboxPolicy,
     found: Found,
-    run: AtomicU64,
 }
 
 /// Where a trusted `bwrap` may be: fixed paths, never `PATH`.
@@ -306,6 +402,14 @@ fn root_owned(path: &Path) -> bool {
     ok(&real) && real.ancestors().skip(1).all(ok)
 }
 
+/// Whether the helper may be trusted: ours or root's, and nobody else can write it.
+fn helper_trusted(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let me = rustix::process::geteuid().as_raw();
+    std::fs::metadata(path)
+        .is_ok_and(|m| m.is_file() && (m.uid() == 0 || m.uid() == me) && m.mode() & 0o022 == 0)
+}
+
 /// Pick the sandbox this machine supports for `policy`: probes once (a few commands), so call it at
 /// start. Read [`isolation`](Confine::isolation) of the result before offering a mode that never
 /// asks.
@@ -314,10 +418,85 @@ pub fn sandbox_best_effort(policy: SandboxPolicy) -> Arc<Sandbox> {
     Arc::new(Sandbox::detect(policy))
 }
 
+/// A random suffix for a directory name.
+fn random_hex() -> String {
+    use std::io::Read as _;
+    let mut b = [0u8; 8];
+    if std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .is_err()
+    {
+        let n = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        b = (n as u64).to_le_bytes();
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// A new private directory `<root>/<prefix>-<pid>-<random>`: never one that exists.
+fn make_private_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(root)?;
+    for _ in 0..8 {
+        let dir = root.join(format!("{prefix}-{}-{}", std::process::id(), random_hex()));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free name for a private directory",
+    ))
+}
+
+/// Remove what a process that is gone left in `root`.
+fn sweep(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let mut parts = name.splitn(3, '-');
+        let (Some(prefix), Some(pid)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if !matches!(prefix, "run" | "probe") {
+            continue;
+        }
+        if let Ok(pid) = pid.parse::<u32>()
+            && !Path::new(&format!("/proc/{pid}")).exists()
+        {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// What a wrapped command runs.
+enum Target<'a> {
+    /// The command.
+    Program(&'a OsStr, &'a [OsString]),
+    /// The helper's own check of what was applied, with a file that must not be readable.
+    Check(&'a Path),
+}
+
 impl Sandbox {
     /// [`sandbox_best_effort`], not shared.
     #[must_use]
     pub fn detect(policy: SandboxPolicy) -> Self {
+        let mut notes = Vec::new();
+        if let Ok(()) = std::fs::DirBuilder::new()
+            .recursive(true)
+            .create(&policy.temp_root)
+        {
+            sweep(&policy.temp_root);
+        }
         let helper = policy
             .helper
             .clone()
@@ -327,96 +506,204 @@ impl Sandbox {
                     .and_then(|e| Some(e.parent()?.join("adam-sandbox-exec")))
             })
             .filter(|h| h.is_file());
-        let (landlock, seccomp) = helper.as_deref().map_or((0, false), probe_helper);
+        let helper = match helper {
+            Some(h) if helper_trusted(&h) => Some(h),
+            Some(h) => {
+                notes.push(format!("{} is writable by others or not ours", h.display()));
+                None
+            }
+            None => None,
+        };
+        let (mut landlock, mut seccomp) = helper.as_deref().map_or((0, false), probe_helper);
+        if policy.without_guard(Guard::Landlock) {
+            landlock = 0;
+        }
+        if policy.without_guard(Guard::Seccomp) {
+            seccomp = false;
+        }
         let mut found = Found {
             bwrap: None,
-            bwrap_note: None,
             helper,
-            landlock: if policy.without.contains(&Guard::Landlock) {
-                0
-            } else {
-                landlock
-            },
-            seccomp: seccomp && !policy.without.contains(&Guard::Seccomp),
+            landlock,
+            seccomp,
+            notes,
         };
         let mut sandbox = Self {
             policy,
             found: found.clone(),
-            run: AtomicU64::new(0),
         };
-        if !sandbox.policy.without.contains(&Guard::Namespaces) {
-            for candidate in BWRAP {
-                let path = Path::new(candidate);
-                if !path.exists() {
+        // The namespaces, with the real wrapper (bwrap and the helper), on a canary.
+        if !sandbox.policy.without_guard(Guard::Namespaces) {
+            for candidate in sandbox.bwrap_candidates() {
+                if !candidate.exists() {
                     continue;
                 }
-                if !root_owned(path) {
-                    found.bwrap_note = Some(format!("{candidate} is not owned by root alone"));
+                if !root_owned(&candidate) {
+                    found.notes.push(format!(
+                        "{} is not owned by root alone",
+                        candidate.display()
+                    ));
                     continue;
                 }
-                sandbox.found.bwrap = Some(path.to_path_buf());
-                match sandbox.probe_namespaces() {
+                sandbox.found.bwrap = Some(candidate.clone());
+                match sandbox.probe() {
                     Ok(()) => {
-                        found.bwrap = Some(path.to_path_buf());
-                        found.bwrap_note = None;
+                        found.bwrap = Some(candidate);
                         break;
                     }
                     Err(why) => {
+                        found
+                            .notes
+                            .push(format!("bwrap {}: {why}", candidate.display()));
                         sandbox.found.bwrap = None;
-                        found.bwrap_note = Some(why);
                     }
                 }
             }
+        }
+        sandbox.found = found.clone();
+        // Without namespaces, the helper alone must show its guards work too.
+        if found.bwrap.is_none()
+            && found.helper.is_some()
+            && let Err(why) = sandbox.probe()
+        {
+            found.notes.push(format!("the helper alone: {why}"));
+            found.landlock = 0;
+            found.seccomp = false;
         }
         sandbox.found = found;
         sandbox
     }
 
-    /// Run a command in the namespaces and check that what must be hidden is: a file of the host's
-    /// outside the folder, the user's runtime directory, and the home folder's own entries.
-    fn probe_namespaces(&self) -> Result<(), String> {
-        let dir = self.policy.temp_root.join("probe");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("no private directory: {e}"))?;
-        let canary = dir.join("canary");
-        std::fs::write(&canary, b"x").map_err(|e| format!("no private directory: {e}"))?;
-        let script = format!(
-            "test ! -e '{}' && test ! -e /run/user && test -x /usr/bin/env && \
-             ! (exec 3<>/dev/tcp/127.0.0.1/9) 2>/dev/null && test \"$(id -u)\" = \"$(stat -c %u /tmp)\"",
-            canary.display()
-        );
-        let mut cmd = std::process::Command::new(self.found.bwrap.as_ref().ok_or("no bwrap")?);
-        cmd.args(self.namespace_args(&self.policy.work, Network::Off, &dir));
-        cmd.args(["--", "/bin/bash", "-c", &script]);
-        cmd.env_clear().env("PATH", "/usr/bin:/bin");
-        let out = cmd
-            .output()
-            .map_err(|e| format!("bwrap cannot start: {e}"))?;
-        let _ = std::fs::remove_dir_all(&dir);
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "bwrap runs but does not hide what it should here: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ))
+    fn bwrap_candidates(&self) -> Vec<PathBuf> {
+        #[cfg(feature = "test-util")]
+        if let Some(b) = &self.policy.bwrap {
+            return vec![b.clone()];
         }
+        BWRAP.iter().map(PathBuf::from).collect()
     }
 
-    /// The paths of `read` that exist, with the system links `/bin` and the like resolved the way
-    /// the host has them.
-    fn read_paths(&self) -> Vec<PathBuf> {
+    /// Run the real wrapper on a canary: a file outside the folder must not be readable, and a unix
+    /// socket and (network off) a TCP socket must be refused.
+    fn probe(&self) -> Result<(), String> {
+        let dir = make_private_dir(&self.policy.temp_root, "probe")
+            .map_err(|e| format!("no private directory: {e}"))?;
+        let result = (|| {
+            let canary = dir.join("canary");
+            std::fs::write(&canary, b"x").map_err(|e| format!("no canary: {e}"))?;
+            let run = RunDir::at(dir.clone());
+            let mut cmd = if self.found.helper.is_some() {
+                self.wrap(
+                    Target::Check(&canary),
+                    &self.policy.work,
+                    Network::Off,
+                    &run,
+                    &BTreeMap::new(),
+                )
+            } else {
+                let script = format!("test ! -e '{}' && test ! -e /run/user", canary.display());
+                self.wrap(
+                    Target::Program(
+                        OsStr::new("/bin/bash"),
+                        &[OsString::from("-c"), OsString::from(script)],
+                    ),
+                    &self.policy.work,
+                    Network::Off,
+                    &run,
+                    &BTreeMap::new(),
+                )
+            }
+            .map_err(|e| e.to_string())?;
+            let out = cmd
+                .as_std_mut()
+                .output()
+                .map_err(|e| format!("cannot start: {e}"))?;
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "the canary check failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ))
+            }
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
+    /// The paths of `read` that exist.
+    fn read_paths(&self, network: Network) -> Vec<PathBuf> {
         let mut seen: Vec<PathBuf> = Vec::new();
         for p in &self.policy.read {
             if p.exists() && !seen.contains(p) {
                 seen.push(p.clone());
             }
         }
+        if network == Network::On {
+            for p in resolver_dirs() {
+                if !seen.contains(&p) {
+                    seen.push(p);
+                }
+            }
+        }
         seen
     }
 
-    /// `bwrap`'s arguments up to the program: the namespaces and what the command sees.
-    fn namespace_args(&self, cwd: &Path, network: Network, run_dir: &Path) -> Vec<OsString> {
-        let mut a2: Vec<OsString> = Vec::new();
+    fn canonical_work(&self) -> PathBuf {
+        std::fs::canonicalize(&self.policy.work).unwrap_or_else(|_| self.policy.work.clone())
+    }
+
+    /// The command that runs `target` in the layers this machine has.
+    fn wrap(
+        &self,
+        target: Target<'_>,
+        cwd: &Path,
+        network: Network,
+        run: &RunDir,
+        env: &BTreeMap<OsString, OsString>,
+    ) -> Result<Command, ConfineError> {
+        let namespaced = self.found.bwrap.is_some();
+        let mut cmd = if let Some(bwrap) = &self.found.bwrap {
+            let mut c = Command::new(bwrap);
+            c.args(self.namespace_args(cwd, network, run, env));
+            c.arg("--");
+            if self.found.helper.is_some() {
+                c.arg("/.adam/exec");
+                c.args(self.helper_args(network, true, run, &target));
+            }
+            c
+        } else if let Some(helper) = &self.found.helper {
+            let mut c = Command::new(helper);
+            c.args(self.helper_args(network, false, run, &target));
+            c
+        } else {
+            return Err(ConfineError::Unavailable("no sandbox backend".to_owned()));
+        };
+        match target {
+            Target::Program(program, args) => {
+                cmd.arg(program).args(args);
+            }
+            Target::Check(_) => {}
+        }
+        cmd.current_dir(cwd);
+        // The wrapper itself starts from nothing: what the command sees is set by `--setenv` (inside
+        // `bwrap`), or is the helper's own environment.
+        cmd.env_clear();
+        if !namespaced {
+            cmd.envs(env);
+        }
+        Ok(cmd)
+    }
+
+    /// `bwrap`'s arguments up to the program: the namespaces, the environment and what the command
+    /// sees.
+    fn namespace_args(
+        &self,
+        cwd: &Path,
+        network: Network,
+        run: &RunDir,
+        env: &BTreeMap<OsString, OsString>,
+    ) -> Vec<OsString> {
+        let mut a: Vec<OsString> = Vec::new();
         for f in [
             "--die-with-parent",
             "--new-session",
@@ -425,76 +712,82 @@ impl Sandbox {
             "--unshare-ipc",
             "--unshare-uts",
             "--unshare-cgroup-try",
+            "--clearenv",
         ] {
-            a2.push(f.into());
+            a.push(f.into());
         }
         if network == Network::Off {
-            a2.push("--unshare-net".into());
+            a.push("--unshare-net".into());
+        }
+        for (k, v) in env {
+            a.push("--setenv".into());
+            a.push(k.into());
+            a.push(v.into());
         }
         // The system: a link (`/bin` -> `usr/bin`) is made again, a directory is bound read-only.
         for dir in SYSTEM {
             let p = Path::new(dir);
             match std::fs::read_link(p) {
                 Ok(target) => {
-                    a2.push("--symlink".into());
-                    a2.push(target.into());
-                    a2.push(p.into());
+                    a.push("--symlink".into());
+                    a.push(target.into());
+                    a.push(p.into());
                 }
-                Err(_) if p.is_dir() => bind(&mut a2, "--ro-bind", p, p),
+                Err(_) if p.is_dir() => bind(&mut a, "--ro-bind", p, p),
                 Err(_) => {}
             }
         }
-        for flag in [["--proc", "/proc"], ["--dev", "/dev"], ["--tmpfs", "/tmp"]] {
-            a2.push(flag[0].into());
-            a2.push(flag[1].into());
+        let tmpfs = |a: &mut Vec<OsString>, size: u64, at: &Path| {
+            a.push("--size".into());
+            a.push(size.to_string().into());
+            a.push("--tmpfs".into());
+            a.push(at.into());
+        };
+        for flag in [["--proc", "/proc"], ["--dev", "/dev"]] {
+            a.push(flag[0].into());
+            a.push(flag[1].into());
         }
+        tmpfs(&mut a, SHM_SIZE, Path::new("/dev/shm"));
+        tmpfs(&mut a, self.policy.tmp_size, Path::new("/tmp"));
         // The home folder is an empty, private, throw-away folder with only the toolchains in it.
         if let Some(home) = &self.policy.home {
-            a2.push("--tmpfs".into());
-            a2.push(home.into());
+            tmpfs(&mut a, HOME_SIZE, home);
         }
-        if network == Network::On {
-            // Name resolution on a systemd host: `/etc/resolv.conf` points into `/run/systemd`.
-            let resolve = Path::new("/run/systemd/resolve");
-            if resolve.is_dir() {
-                bind(&mut a2, "--ro-bind", resolve, resolve);
-            }
-        }
-        for p in self.read_paths() {
+        for p in self.read_paths(network) {
             if SYSTEM.iter().any(|s| Path::new(s) == p) {
                 continue;
             }
-            bind(&mut a2, "--ro-bind", &p, &p);
+            bind(&mut a, "--ro-bind", &p, &p);
         }
-        let work =
-            std::fs::canonicalize(&self.policy.work).unwrap_or_else(|_| self.policy.work.clone());
-        bind(&mut a2, "--bind", &work, &work);
-        for p in git_readonly(&work) {
-            bind(&mut a2, "--ro-bind", &p, &p);
+        let work = self.canonical_work();
+        bind(&mut a, "--bind", &work, &work);
+        for p in self.policy.git.writable() {
+            bind(&mut a, "--bind", &p, &p);
         }
-        if let Some(extra) = git_dirs(&work) {
-            for p in extra.rw {
-                bind(&mut a2, "--bind", &p, &p);
-            }
-            for p in extra.ro {
-                bind(&mut a2, "--ro-bind", &p, &p);
-            }
+        for (from, to) in self.policy.git.read_only_binds(&run.empty()) {
+            bind(&mut a, "--ro-bind", &from, &to);
         }
-        let profile = run_dir.join("profile");
+        let profile = run.path.join("profile");
         if profile.exists()
             && let Some(home) = &self.policy.home
         {
-            bind(&mut a2, "--ro-bind", &profile, &home.join(".profile"));
+            bind(&mut a, "--ro-bind", &profile, &home.join(".profile"));
         }
         if let Some(helper) = &self.found.helper {
-            bind(&mut a2, "--ro-bind", helper, Path::new("/.adam/exec"));
+            bind(&mut a, "--ro-bind", helper, Path::new("/.adam/exec"));
         }
-        a2.push("--chdir".into());
-        a2.push(cwd.into());
-        a2
+        a.push("--chdir".into());
+        a.push(cwd.into());
+        a
     }
 
-    fn helper_args(&self, network: Network, namespaced: bool, tmp: &Path) -> Vec<OsString> {
+    fn helper_args(
+        &self,
+        network: Network,
+        namespaced: bool,
+        run: &RunDir,
+        target: &Target<'_>,
+    ) -> Vec<OsString> {
         let mut a: Vec<OsString> = Vec::new();
         let mut flag = |f: &str| a.push(f.into());
         if network == Network::On {
@@ -505,19 +798,19 @@ impl Sandbox {
             flag("--no-regroup");
             flag("--no-ipc");
         }
-        if self.policy.without.contains(&Guard::Landlock) {
+        // A layer the machine does not have is said, not assumed: the sandbox reports `Partial`.
+        if self.found.landlock == 0 {
             flag("--no-landlock");
         }
-        if self.policy.without.contains(&Guard::Seccomp) {
+        if !self.found.seccomp {
             flag("--no-seccomp");
         }
-        let work =
-            std::fs::canonicalize(&self.policy.work).unwrap_or_else(|_| self.policy.work.clone());
+        let work = self.canonical_work();
         let mut rule = |kind: &str, p: &Path| {
             a.push(kind.into());
             a.push(p.into());
         };
-        for p in self.read_paths() {
+        for p in self.read_paths(network) {
             rule("--ro", &p);
         }
         for p in PROC_FILES {
@@ -531,7 +824,8 @@ impl Sandbox {
                 rule("--rw", home);
             }
         } else {
-            rule("--rw", tmp);
+            rule("--rw", &run.path.join("tmp"));
+            rule("--rw", &run.path.join("home"));
         }
         for p in DEVICES {
             rule("--dev", Path::new(p));
@@ -542,10 +836,12 @@ impl Sandbox {
             rule("--dev", Path::new("/dev/pts"));
         }
         rule("--rw", &work);
-        if let Some(extra) = git_dirs(&work) {
-            for p in extra.rw {
-                rule("--rw", &p);
-            }
+        for p in self.policy.git.writable() {
+            rule("--rw", &p);
+        }
+        if let Target::Check(canary) = target {
+            a.push("--check".into());
+            a.push((*canary).into());
         }
         a.push("--".into());
         a
@@ -556,6 +852,19 @@ fn bind(a: &mut Vec<OsString>, flag: &str, from: &Path, to: &Path) {
     a.push(flag.into());
     a.push(from.into());
     a.push(to.into());
+}
+
+/// The directories name resolution needs besides `/etc`: where `/etc/resolv.conf` leads.
+fn resolver_dirs() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(real) = std::fs::canonicalize("/etc/resolv.conf")
+        && !real.starts_with("/etc")
+        && !real.starts_with("/usr")
+        && let Some(dir) = real.parent()
+    {
+        out.push(dir.to_path_buf());
+    }
+    out
 }
 
 fn probe_helper(helper: &Path) -> (u32, bool) {
@@ -573,58 +882,7 @@ fn probe_helper(helper: &Path) -> (u32, bool) {
     (field("landlock"), field("seccomp") == 1)
 }
 
-/// The files under a work folder's `.git` that a later unsandboxed `git` would run or obey: made
-/// read-only inside the sandbox. A decision, stated in the ADR: the rest of `.git` stays writable so
-/// that `git add`, `commit` and `checkout` work.
-fn git_readonly(work: &Path) -> Vec<PathBuf> {
-    let git = work.join(".git");
-    if !git.is_dir() {
-        return Vec::new();
-    }
-    ["hooks", "config", "info/attributes", "modules"]
-        .iter()
-        .map(|p| git.join(p))
-        .filter(|p| p.exists())
-        .collect()
-}
-
-struct GitDirs {
-    rw: Vec<PathBuf>,
-    ro: Vec<PathBuf>,
-}
-
-/// A work folder that is a linked worktree or a submodule has a `.git` **file** naming a directory
-/// elsewhere: that directory (and the common one) must be there for `git` to work.
-fn git_dirs(work: &Path) -> Option<GitDirs> {
-    let text = std::fs::read_to_string(work.join(".git")).ok()?;
-    let gitdir = PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
-    let gitdir = std::fs::canonicalize(if gitdir.is_absolute() {
-        gitdir
-    } else {
-        work.join(gitdir)
-    })
-    .ok()?;
-    let common = std::fs::read_to_string(gitdir.join("commondir"))
-        .ok()
-        .and_then(|c| std::fs::canonicalize(gitdir.join(c.trim())).ok())
-        .unwrap_or_else(|| gitdir.clone());
-    let mut ro = Vec::new();
-    for base in [&gitdir, &common] {
-        for p in ["hooks", "config", "info/attributes"] {
-            let p = base.join(p);
-            if p.exists() {
-                ro.push(p);
-            }
-        }
-    }
-    let mut rw = vec![gitdir];
-    if rw[0] != common {
-        rw.push(common);
-    }
-    Some(GitDirs { rw, ro })
-}
-
-/// The toolchain directories that exist, newest `nvm` node last in the list but first on `PATH`.
+/// The directories of toolchains that exist, newest `nvm` node first.
 fn toolchain_path(home: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let node = home.join(".nvm/versions/node");
@@ -660,6 +918,49 @@ fn version_key(p: &Path) -> Vec<u64> {
 
 const SYSTEM_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
+/// The variables the sandbox sets itself, which the host's own setting never replaces.
+const OWN: &[&str] = &["PATH", "HOME", "TMPDIR", "BASH_ENV", "ENV", "IFS"];
+
+/// Whether a variable the host set on the command may reach it: never one that changes how a program
+/// starts (`LD_*`), and never one the sandbox sets itself.
+fn host_may_set(name: &str) -> bool {
+    !(name.starts_with("LD_") || OWN.contains(&name))
+}
+
+/// The environment of a command: the sandbox's own variables, the inherited ones on the allow-list,
+/// then what the host set on the command by name (a `None` removes). The sandbox's own are final.
+fn command_env(
+    allow: &[String],
+    inherited: impl Fn(&str) -> Option<OsString>,
+    own: BTreeMap<OsString, OsString>,
+    explicit: &BTreeMap<OsString, Option<OsString>>,
+) -> BTreeMap<OsString, OsString> {
+    let mut env: BTreeMap<OsString, OsString> = BTreeMap::new();
+    for name in allow {
+        if host_may_set(name)
+            && let Some(v) = inherited(name)
+        {
+            env.insert(name.into(), v);
+        }
+    }
+    for (k, v) in explicit {
+        let name = k.to_string_lossy();
+        if !host_may_set(&name) {
+            continue;
+        }
+        match v {
+            Some(v) => {
+                env.insert(k.clone(), v.clone());
+            }
+            None => {
+                env.remove(k);
+            }
+        }
+    }
+    env.extend(own);
+    env
+}
+
 impl Confine for Sandbox {
     fn confine(&self, cmd: &mut Command, limits: &ProcessLimits) -> Result<Confined, ConfineError> {
         match self.isolation() {
@@ -671,19 +972,7 @@ impl Confine for Sandbox {
             Isolation::Full | Isolation::Partial(_) => {}
             _ => return Err(ConfineError::Unavailable("unknown isolation".into())),
         }
-        let network = self.policy.network.get();
-        let n = self.run.fetch_add(1, Ordering::Relaxed);
-        let run_dir = self
-            .policy
-            .temp_root
-            .join(format!("run-{}-{n}", std::process::id()));
-        make_private_dir(&run_dir).map_err(|e| {
-            ConfineError::Unavailable(format!("cannot make the command's private directory: {e}"))
-        })?;
-        let held = Held {
-            dir: run_dir.clone(),
-            via_shell: rlimits::is_shell(cmd.as_std().get_program()),
-        };
+        let work = self.canonical_work();
         let std_cmd = cmd.as_std();
         let program = std_cmd.get_program().to_owned();
         let args: Vec<OsString> = std_cmd.get_args().map(OsStr::to_owned).collect();
@@ -691,112 +980,81 @@ impl Confine for Sandbox {
             .get_current_dir()
             .map_or_else(|| self.policy.work.clone(), Path::to_path_buf);
         let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
-        if !cwd.starts_with(
-            std::fs::canonicalize(&self.policy.work).unwrap_or_else(|_| self.policy.work.clone()),
-        ) {
+        if !cwd.starts_with(&work) {
             return Err(ConfineError::Invalid(format!(
                 "the command's directory {} is not inside the sandbox's folder",
                 cwd.display()
             )));
         }
-        // What the host set on this command by name, kept; what the host's own process has, dropped.
         let explicit: BTreeMap<OsString, Option<OsString>> = std_cmd
             .get_envs()
             .map(|(k, v)| (k.to_owned(), v.map(OsStr::to_owned)))
             .collect();
-
+        let via_shell = rlimits::is_shell(&program);
+        let network = self.policy.network.get();
         let namespaced = self.found.bwrap.is_some();
+
+        let run = RunDir::make(&self.policy.temp_root).map_err(|e| {
+            ConfineError::Unavailable(format!("cannot make the command's private directory: {e}"))
+        })?;
         let home = self.policy.home.clone();
-        let mut env: BTreeMap<OsString, OsString> = BTreeMap::new();
-        for name in &self.policy.env_allow {
-            if let Some(v) = std::env::var_os(name) {
-                env.insert(name.into(), v);
-            }
-        }
-        let mut path = home.as_deref().map(toolchain_path).unwrap_or_default();
+        let mut own: BTreeMap<OsString, OsString> = BTreeMap::new();
+        let dirs = home.as_deref().map(toolchain_path).unwrap_or_default();
+        let mut path = dirs.clone();
         path.extend(SYSTEM_PATH.split(':').map(PathBuf::from));
         let path = std::env::join_paths(path).unwrap_or_else(|_| SYSTEM_PATH.into());
-        // The login shell of a command resets `PATH` in `/etc/profile`; the person's own `~/.profile`
-        // is not here, so the sandbox writes the one that puts the toolchains back.
-        let profile = format!(
-            "export PATH={}:\"$PATH\"\n",
-            shell_quote(
-                &path
-                    .to_string_lossy()
-                    .split(':')
-                    .take_while(|d| *d != "/usr/local/sbin")
-                    .collect::<Vec<_>>()
-                    .join(":")
+        own.insert("PATH".into(), path);
+        // The login shell of a command resets `PATH` in `/etc/profile`, and the person's own
+        // `~/.profile` is not here: the sandbox writes the one that puts the toolchains back.
+        if !dirs.is_empty() {
+            let list = std::env::join_paths(&dirs)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            std::fs::write(
+                run.path.join("profile"),
+                format!("export PATH={}:\"$PATH\"\n", shell_quote(&list)),
             )
-        );
-        std::fs::write(run_dir.join("profile"), profile).map_err(|e| {
-            ConfineError::Unavailable(format!("cannot write the command's profile: {e}"))
-        })?;
-        env.insert("PATH".into(), path);
-        let tmp: PathBuf = if namespaced {
-            "/tmp".into()
-        } else {
-            run_dir.join("tmp")
-        };
-        if !namespaced {
-            std::fs::create_dir_all(&tmp).map_err(|e| {
-                ConfineError::Unavailable(format!("cannot make the temporary folder: {e}"))
+            .map_err(|e| {
+                ConfineError::Unavailable(format!("cannot write the command's profile: {e}"))
             })?;
         }
-        env.insert("TMPDIR".into(), tmp.clone().into());
-        if let Some(home) = &home {
-            if namespaced {
-                env.insert("HOME".into(), home.into());
-            } else {
+        if namespaced {
+            own.insert("TMPDIR".into(), "/tmp".into());
+            if let Some(home) = &home {
+                own.insert("HOME".into(), home.into());
+            }
+        } else {
+            let (tmp, private) = (run.path.join("tmp"), run.path.join("home"));
+            for d in [&tmp, &private] {
+                std::fs::create_dir_all(d).map_err(|e| {
+                    ConfineError::Unavailable(format!("cannot make the command's folders: {e}"))
+                })?;
+            }
+            own.insert("TMPDIR".into(), tmp.into());
+            own.insert("HOME".into(), private.into());
+            if let Some(home) = &home {
                 // No namespace to hide the real home folder: the command gets a private one, and is
                 // told where the toolchains and the git identity are.
-                let private = run_dir.join("home");
-                std::fs::create_dir_all(&private).map_err(|e| {
-                    ConfineError::Unavailable(format!("cannot make the home folder: {e}"))
-                })?;
-                env.insert("HOME".into(), private.into());
-                env.insert("CARGO_HOME".into(), home.join(".cargo").into());
-                env.insert("RUSTUP_HOME".into(), home.join(".rustup").into());
+                own.insert("CARGO_HOME".into(), home.join(".cargo").into());
+                own.insert("RUSTUP_HOME".into(), home.join(".rustup").into());
                 if home.join(".gitconfig").is_file() {
-                    env.insert("GIT_CONFIG_GLOBAL".into(), home.join(".gitconfig").into());
+                    own.insert("GIT_CONFIG_GLOBAL".into(), home.join(".gitconfig").into());
                 }
             }
         }
-        for (k, v) in explicit {
-            match v {
-                Some(v) if !DENIED.contains(&k.to_string_lossy().as_ref()) => {
-                    env.insert(k, v);
-                }
-                _ => {
-                    env.remove(&k);
-                }
-            }
-        }
-
-        let mut wrapped = match (&self.found.bwrap, &self.found.helper) {
-            (Some(bwrap), helper) => {
-                let mut c = Command::new(bwrap);
-                c.args(self.namespace_args(&cwd, network, &run_dir));
-                c.arg("--");
-                if helper.is_some() {
-                    c.arg("/.adam/exec");
-                    c.args(self.helper_args(network, true, &tmp));
-                }
-                c
-            }
-            (None, Some(helper)) => {
-                let mut c = Command::new(helper);
-                c.args(self.helper_args(network, false, &tmp));
-                c
-            }
-            (None, None) => {
-                return Err(ConfineError::Unavailable("no sandbox backend".to_owned()));
-            }
-        };
-        wrapped.arg(&program).args(&args);
-        wrapped.current_dir(&cwd);
-        wrapped.env_clear().envs(&env);
+        let env = command_env(
+            &self.policy.env_allow,
+            |n| std::env::var_os(n),
+            own,
+            &explicit,
+        );
+        let mut wrapped = self.wrap(Target::Program(&program, &args), &cwd, network, &run, &env)?;
         child::install(&mut wrapped, rlimits::plan(limits, true));
+        let held = Held {
+            run,
+            via_shell,
+            git: self.policy.git.snapshot(),
+        };
         *cmd = wrapped;
         Ok(Confined::held(*limits, Arc::new(held)))
     }
@@ -810,15 +1068,15 @@ impl Confine for Sandbox {
         let landlock_ok = f.helper.is_some() && f.landlock >= 1 && f.seccomp;
         if f.bwrap.is_none() && !landlock_ok {
             let mut why = String::from("no namespaces and no Landlock with seccomp");
-            if let Some(n) = &f.bwrap_note {
-                why.push_str(&format!(" (bwrap: {n})"));
+            for n in &f.notes {
+                why.push_str(&format!("; {n}"));
             }
             if f.helper.is_none() {
-                why.push_str(" (adam-sandbox-exec not found)");
+                why.push_str("; adam-sandbox-exec not found");
             } else if f.landlock == 0 {
-                why.push_str(" (Landlock is not enabled in this kernel)");
+                why.push_str("; Landlock is not enabled in this kernel");
             } else if !f.seccomp {
-                why.push_str(" (seccomp is not available)");
+                why.push_str("; seccomp is not available");
             }
             return Isolation::None(why);
         }
@@ -826,14 +1084,15 @@ impl Confine for Sandbox {
         if f.bwrap.is_none() {
             missing.push(
                 "mount namespace: the home folder's other files exist and their metadata (mode, owner, \
-                 times, listing) can be read and changed; no private /tmp, /dev/shm, /proc"
+                 times) can be read and changed; no private /tmp, /dev/shm, /proc; .git is restored \
+                 after a command, not protected during it"
                     .to_owned(),
             );
             missing
                 .push("pid and ipc namespaces: setsid and SysV IPC are refused instead".to_owned());
-            if let Some(n) = &f.bwrap_note {
-                missing.push(format!("(bwrap: {n})"));
-            }
+        }
+        for n in &f.notes {
+            missing.push(format!("({n})"));
         }
         if f.helper.is_none() {
             missing.push("Landlock and seccomp (adam-sandbox-exec not found)".to_owned());
@@ -842,7 +1101,7 @@ impl Confine for Sandbox {
                 missing.push("Landlock (not enabled in this kernel)".to_owned());
             } else if f.landlock < 6 {
                 missing.push(format!(
-                    "Landlock scoping of signals and abstract sockets (ABI {} of 6)",
+                    "Landlock scoping of signals and abstract sockets (ABI {} of 6, Linux 6.12)",
                     f.landlock
                 ));
             }
@@ -851,7 +1110,16 @@ impl Confine for Sandbox {
             }
         }
         if let Some(problem) = self.policy.folder_problem() {
+            missing.push(problem);
+        }
+        if let Some(problem) = self.policy.git.problem() {
             missing.push(problem.to_owned());
+        }
+        if self.policy.network.get() == Network::On {
+            missing.push(
+                "the network is on: a command can send what it reads to anywhere, so it is not unattended"
+                    .to_owned(),
+            );
         }
         if missing.is_empty() {
             Isolation::Full
@@ -861,44 +1129,68 @@ impl Confine for Sandbox {
     }
 }
 
-/// What a host's own variables on the command may never override.
-const DENIED: &[&str] = &[
-    "LD_PRELOAD",
-    "LD_LIBRARY_PATH",
-    "LD_AUDIT",
-    "BASH_ENV",
-    "ENV",
-    "PATH",
-    "HOME",
-    "TMPDIR",
-];
-
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-fn make_private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    if let Some(parent) = dir.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)?;
-    }
-    let _ = std::fs::remove_dir_all(dir);
-    std::fs::DirBuilder::new().mode(0o700).create(dir)
+/// A command's private directory: made new, never one that exists, removed with the command.
+struct RunDir {
+    path: PathBuf,
+    owned: bool,
 }
 
-/// What the sandbox keeps for one command: its private directory, removed when the command's handle
-/// is dropped (a command a timeout or a cancel ended included).
+impl RunDir {
+    fn make(root: &Path) -> io::Result<Self> {
+        let path = make_private_dir(root, "run")?;
+        std::fs::create_dir(path.join("empty"))?;
+        Ok(Self { path, owned: true })
+    }
+
+    /// A directory that someone else removes (the probe's).
+    fn at(path: PathBuf) -> Self {
+        let _ = std::fs::create_dir(path.join("empty"));
+        Self { path, owned: false }
+    }
+
+    /// An empty directory, bound over a `hooks` that is not there.
+    fn empty(&self) -> PathBuf {
+        self.path.join("empty")
+    }
+}
+
+impl Drop for RunDir {
+    fn drop(&mut self) {
+        if self.owned {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+/// What the sandbox keeps for one command: its private directory, and what the command may not leave
+/// changed in the folder's git directory. Both are settled when the command's handle is dropped (a
+/// command a timeout or a cancel ended included).
 struct Held {
-    dir: PathBuf,
+    run: RunDir,
     via_shell: bool,
+    git: Snapshot,
+}
+
+impl Held {
+    fn settle(&self) {
+        let changed = self.git.restore();
+        if !changed.is_empty() {
+            tracing::warn!(
+                ?changed,
+                "a command changed what a later git would run in the folder's git directory: put back"
+            );
+        }
+    }
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        self.settle();
+        let _ = &self.run;
     }
 }
 
@@ -907,6 +1199,69 @@ impl Confinement for Held {
     async fn stop(&self) {}
 
     async fn finish(&self, limits: &ProcessLimits, ended: Ended) -> Option<Stopped> {
+        self.settle();
         rlimits::stopped_by_rlimit(limits, ended, self.via_shell)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(x: &str) -> OsString {
+        x.into()
+    }
+
+    #[test]
+    fn the_sandboxs_own_variables_are_final_and_ld_variables_never_pass() {
+        let own: BTreeMap<_, _> = [
+            (s("PATH"), s("/own")),
+            (s("HOME"), s("/h")),
+            (s("TMPDIR"), s("/t")),
+        ]
+        .into();
+        let explicit: BTreeMap<_, _> = [
+            (s("PATH"), Some(s("/host"))),
+            (s("HOME"), Some(s("/hosthome"))),
+            (s("TMPDIR"), None),
+            (s("LD_PRELOAD"), Some(s("/evil.so"))),
+            (s("LD_LIBRARY_PATH"), Some(s("/evil"))),
+            (s("CI"), Some(s("1"))),
+        ]
+        .into();
+        let env = command_env(
+            &["LANG".to_owned(), "LD_AUDIT".to_owned()],
+            |n| Some(s(&format!("inherited-{n}"))),
+            own,
+            &explicit,
+        );
+        assert_eq!(env.get(&s("PATH")), Some(&s("/own")));
+        assert_eq!(env.get(&s("HOME")), Some(&s("/h")));
+        assert_eq!(env.get(&s("TMPDIR")), Some(&s("/t")));
+        assert_eq!(env.get(&s("CI")), Some(&s("1")));
+        assert!(env.keys().all(|k| !k.to_string_lossy().starts_with("LD_")));
+        assert_eq!(env.get(&s("LANG")), Some(&s("inherited-LANG")));
+    }
+
+    #[test]
+    fn private_directories_never_collide_and_never_remove_what_exists() {
+        let root = tempfile::tempdir().unwrap();
+        let a = make_private_dir(root.path(), "run").unwrap();
+        let b = make_private_dir(root.path(), "run").unwrap();
+        assert_ne!(a, b);
+        std::fs::write(a.join("keep"), "x").unwrap();
+        let c = make_private_dir(root.path(), "run").unwrap();
+        assert!(a.join("keep").exists() && c != a);
+    }
+
+    #[test]
+    fn a_dead_process_leaves_nothing_after_the_sweep() {
+        let root = tempfile::tempdir().unwrap();
+        let dead = root.path().join("run-4294967290-ab");
+        let alive = root.path().join(format!("run-{}-ab", std::process::id()));
+        std::fs::create_dir_all(&dead).unwrap();
+        std::fs::create_dir_all(&alive).unwrap();
+        sweep(root.path());
+        assert!(!dead.exists() && alive.exists());
     }
 }

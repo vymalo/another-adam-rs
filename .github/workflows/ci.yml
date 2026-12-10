@@ -333,7 +333,7 @@ jobs:
     name: lint
     # `changes` is in the list so a failure in the decider cannot pass as "everything was skipped":
     # if it fails, this job fails with it.
-    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, sqlite-rusqlite-minimum, phone-targets, wasm-questions, tls-provider]
+    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, sqlite-rusqlite-minimum, phone-targets, wasm-questions, tls-provider, sandbox]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -354,7 +354,8 @@ jobs:
             "sqlite-rusqlite-minimum=${{ needs['sqlite-rusqlite-minimum'].result }}" \
             "phone-targets=${{ needs['phone-targets'].result }}" \
             "wasm-questions=${{ needs['wasm-questions'].result }}" \
-            "tls-provider=${{ needs['tls-provider'].result }}"
+            "tls-provider=${{ needs['tls-provider'].result }}" \
+            "sandbox=${{ needs.sandbox.result }}"
           do
             name=${pair%%=*}
             result=${pair#*=}
