@@ -2691,9 +2691,15 @@ async fn an_agent_whose_own_model_takes_no_level_serves_the_levels_of_a_picked_o
     };
     // (c) A level the picked model does not list, and (d) any level on the own model, are refused.
     for (model, effort) in [(Some("alias-a"), "max"), (None, "low")] {
+        // a message that names no model does not activate `model-pick/v1`
+        let caller = if model.is_some() {
+            both()
+        } else {
+            Caller::new("token-0").with_extensions([REASONING_EXTENSION])
+        };
         let error = service
             .backend
-            .submit(both(), naming(model, effort), None, None)
+            .submit(caller, naming(model, effort), None, None)
             .await
             .expect_err("no model of the run takes it");
         assert!(
