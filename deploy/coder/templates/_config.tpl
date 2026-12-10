@@ -586,6 +586,13 @@ serves A2A reads them, so both lists below include it. Nothing is rendered while
       key: {{ .Values.config.memoryPromotion.tokenSecret.key }}
 {{- end }}
 {{- end }}
+{{- if include "coder.hooks" . }}
+{{- /* config.hooks: the deployment's hook programs (ADR 0050, slice P3). The switch is the deployment's own and is validated true. */}}
+- name: ADAM_HOOKS_FILE
+  value: {{ include "coder.hooksFile" . | quote }}
+- name: HOOKS_ALLOW_PROGRAMS
+  value: {{ .Values.config.hooks.allowPrograms | quote }}
+{{- end }}
 {{- if include "coder.references" . }}
 {{- /* config.references: the read-only repositories file. */}}
 - name: ADAM_REFERENCES_FILE

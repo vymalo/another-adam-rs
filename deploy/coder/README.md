@@ -134,6 +134,27 @@ without them fails (`githubToken` only with `github.auth: token`; see [GitHub](h
 The orchestrator holds one of the bearer tokens (its agent list names the
 environment variable it reads it from).
 
+## Hook programs
+
+A deployment may run programs that decide what the coder may do, such as one that refuses `git push`
+([the protocol](../../docs/reference/hooks-protocol.md), ADR 0050 slice P3). They are off by default and the default
+render does not change. To turn them on, make a ConfigMap that holds the hooks file and every program it names, and set:
+
+```yaml
+config:
+  hooks:
+    configMap: my-hooks        # an existing ConfigMap, in the release's namespace
+    file: hooks.json           # its key for the hooks file (default)
+    allowPrograms: true        # the deployment's switch (HOOKS_ALLOW_PROGRAMS)
+```
+
+The chart mounts the ConfigMap read-only at `/etc/adam/hooks` with mode `0555`, so a program in it can run, and sets
+`ADAM_HOOKS_FILE` to the file. A relative `command` in the file is resolved against that directory. The directory is
+outside the agent's folder and the workspace, which is where a repository could plant a file. Put no secret in the
+ConfigMap. Only the roles that run workers get the mount and the variables. The chart refuses a ConfigMap without the
+switch, the switch without a ConfigMap, a file key with a slash, and `ADAM_HOOKS_FILE` or `HOOKS_ALLOW_PROGRAMS` in
+`config.extraEnv`. A program that cannot start stops the coder at startup (exit 78).
+
 ## One main process per memory folder
 
 An agent is a single main process: it may have subprocesses, never a second main process over its local state. The
