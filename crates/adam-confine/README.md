@@ -40,9 +40,10 @@ let confined = confine.confine(&mut cmd, &ProcessLimits::new().with_memory(2 << 
 
 ## `unsafe`
 
-Setting a limit in the child needs `Command::pre_exec`, which is `unsafe`, so the backends are in this small crate,
-which does not forbid it. The only `unsafe` is in `src/child.rs`: a closure that makes system calls (`getrlimit`,
-`setrlimit`, `setpriority`, `ioprio_set`) and nothing else. Every other crate keeps `forbid(unsafe_code)`.
+Two places, both here; every other crate keeps `forbid(unsafe_code)`. `src/child.rs`: setting a limit in the child needs
+`Command::pre_exec`, a closure that makes system calls (`getrlimit`, `setrlimit`, `setpriority`, `ioprio_set`) and
+nothing else. `src/helper.rs`: the raw system calls of Landlock, seccomp, `prctl` and `close_range` in the
+`adam-sandbox-exec` program, which runs after `exec` in a process of its own (so it may allocate and lock freely).
 
 ## Not here
 
@@ -64,14 +65,25 @@ systemd-run --user --scope -p MemoryMax=4G -p TasksMax=4096 cargo test -p adam-c
 
 ## The command sandbox (ADR 0116)
 
-`Sandbox` (Linux) is a `Confine` that also restricts what a command can read, write, reach and signal. It
-wraps the command in the host's `/usr/bin/bwrap` (root-owned, probed at start) for mount, pid, ipc and
-network namespaces, and in the `adam-sandbox-exec` helper (ship it next to the app) for Landlock and a
-seccomp filter. `isolation()` says `Full` (all three), `Partial(missing)` or `None(reason)`; a host offers a
-mode that never asks only on `Full`, and a sandbox that is `None` refuses the command instead of running it
-bare. The network is off unless the host's `NetworkSwitch` is on. `tests/sandbox.rs` runs every escape without
-the sandbox first (it must work) and then in it; CI sets `ADAM_TEST_REQUIRE_SANDBOX=1` so a runner that cannot
-make the sandbox fails instead of skipping.
+`Sandbox` (Linux) is a `Confine` that also restricts what a command can read, write, reach and signal. It wraps the
+command in the host's `/usr/bin/bwrap` (root-owned, probed at start by running the real wrapper on a canary) for
+mount, pid, ipc and network namespaces, and in the `adam-sandbox-exec` helper (ship it next to the app) for Landlock
+and a seccomp filter.
+
+* `isolation()` says `Full` (all three layers, shown working, **the network off**, a Landlock of ABI 6, which is Linux
+  6.12, and a folder that is not the home folder, a system folder or a hidden folder of the home), `Partial(missing)` or
+  `None(reason)`. A host offers a mode that never asks only on `Full`. With the network on the sandbox says `Partial`.
+* A sandbox that is `None` refuses the command (`ConfineError::Unavailable`); it never runs it bare. A layer that is
+  missing is said and not applied (the helper is told), never assumed.
+* The network is off unless the host's `NetworkSwitch` is on. The environment is cleared and given back a short list;
+  the host's own `PATH`, `HOME`, `TMPDIR` and `LD_*` never reach the command.
+* The folder's git directory is decided once, at `SandboxPolicy::new` (a linked worktree's `.git` file is followed only
+  when the worktree names it back), and what a later unsandboxed `git` would run (`config`, `hooks`, `commondir`,
+  `info/attributes`, `modules`) is read-only in the namespace and **put back after every command** in any case.
+* `tests/sandbox.rs` runs every escape without the sandbox first (it must work) and then in it. CI sets
+  `ADAM_TEST_REQUIRE_SANDBOX=1` (job `sandbox`, part of the required `lint`), so a runner that cannot make the sandbox
+  fails instead of skipping; a skip anywhere else is printed as a CI annotation.
+* The `test-util` feature adds `SandboxPolicy::without(Guard)` and `with_bwrap`, for the tests only.
 
 ```rust
 use adam_confine::{Network, NetworkSwitch, SandboxPolicy, sandbox_best_effort};
