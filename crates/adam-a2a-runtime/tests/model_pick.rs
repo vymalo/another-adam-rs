@@ -390,9 +390,15 @@ async fn a_picked_models_level_is_read_when_the_agent_takes_none() {
         ("m-no-levels", Some(B), "low"),
         ("m-own", None, "low"),
     ] {
+        // a message that names no model does not activate `model-pick/v1`: it runs on the agent's own
+        let caller = if model.is_some() {
+            both()
+        } else {
+            Caller::new(format!("token-{who}")).with_extensions([REASONING_EXTENSION])
+        };
         let error = rig
             .backend
-            .submit(both(), message(id, model, effort), None, None)
+            .submit(caller, message(id, model, effort), None, None)
             .await
             .expect_err("no model of the run takes it");
         assert!(
