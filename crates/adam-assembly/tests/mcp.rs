@@ -260,7 +260,10 @@ async fn pattern_selects_mcp_tools() {
         .iter()
         .map(|t| t.name.clone())
         .collect();
-    assert_eq!(offered, ["linear__pid", "linear__echo", "read_output"]);
+    assert_eq!(
+        offered,
+        ["linear__pid", "linear__echo", "read_output", "current_time"]
+    );
     let echo = &model.requests()[0].tools[1];
     assert_eq!(echo.description, "Answers with the text it is given.");
     assert_eq!(echo.parameters["required"], json!(["text"]));

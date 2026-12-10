@@ -563,7 +563,11 @@ async fn a_changed_tool_set_applies_to_runs_that_start_later() {
         wait_done(&rt, second).await;
         let requests = model.requests();
         assert_eq!(requests.len(), 2, "{backend}");
-        assert_eq!(tool_names(&requests[1]), ["ask"], "{backend}");
+        assert_eq!(
+            tool_names(&requests[1]),
+            ["ask", "current_time"],
+            "{backend}"
+        );
         assert_eq!(
             plain(&requests[1].system).as_deref(),
             Some("New prompt."),
@@ -582,7 +586,11 @@ async fn a_changed_tool_set_applies_to_runs_that_start_later() {
         assert_eq!(later_calls.load(SeqCst), 1, "{backend}");
         let requests = model.requests();
         assert_eq!(requests.len(), 3, "{backend}");
-        assert_eq!(tool_names(&requests[2]), ["ask", "later"], "{backend}");
+        assert_eq!(
+            tool_names(&requests[2]),
+            ["ask", "later", "current_time"],
+            "{backend}"
+        );
         assert_eq!(
             plain(&requests[2].system).as_deref(),
             Some("Old prompt."),
