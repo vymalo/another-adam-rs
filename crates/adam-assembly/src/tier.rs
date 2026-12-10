@@ -64,12 +64,12 @@ pub fn reads(name: &str) -> bool {
 pub fn needs(tool: &str) -> AccessTier {
     match tool {
         // Look, read, ask, think: nothing changes anywhere that matters.
-        "questions" | "show" | "ui_catalog" | "plan_work" | "plan_check" | "plan_add"
-        | "ask_agent" | "subagent_start" | "subagent_send" | "subagent_read" | "subagent_edit"
-        | "subagent_close" | "subagent_list" | "load_skill" | "read_skill_file" | "read_output"
-        | "current_time" | "turn_output" | "read_file" | "read_files" | "list_files"
-        | "find_files" | "search_files" | "file_diagnostics" | "find_definition"
-        | "find_references" => AccessTier::Plan,
+        "questions" | "find_tools" | "show" | "ui_catalog" | "plan_work" | "plan_check"
+        | "plan_add" | "ask_agent" | "subagent_start" | "subagent_send" | "subagent_read"
+        | "subagent_edit" | "subagent_close" | "subagent_list" | "load_skill"
+        | "read_skill_file" | "read_output" | "current_time" | "turn_output" | "read_file"
+        | "read_files" | "list_files" | "find_files" | "search_files" | "file_diagnostics"
+        | "find_definition" | "find_references" => AccessTier::Plan,
         // Change files.
         "write_file" | "edit_file" | "apply_patch" => AccessTier::Edits,
         _ => match tool.split_once("__") {

@@ -582,6 +582,293 @@ impl Tool for GroupLoader {
     }
 }
 
+/// The name of the one tool that finds the tools behind every group (ADR 0066 amended, ADR 0115).
+pub const FIND_TOOLS: &str = "find_tools";
+
+/// The most groups one `find_tools` call may load: a find loads whole groups, and a loose query
+/// must not load every group at once.
+pub const MAX_FIND_GROUPS: usize = 3;
+
+/// `find_tools`: the one loader that searches every group of the agent. The model says what it
+/// needs; the tool ranks the groups it has not loaded by how much their tools' names and
+/// descriptions share with the words, loads the best few (at most [`MAX_FIND_GROUPS`]) and says
+/// what it added. A query that matches nothing says which groups exist.
+///
+/// Its description names the groups the agent was bound with and the line each is for, and never a
+/// member or a count: it is fixed at bind, so the first request of a run does not move when a
+/// server is attached later. The loads are the ones [`GroupLoader`] makes (`load__group__<name>`):
+/// the same journaled entry, the same append-only growth of the tools array (ADR 0044).
+pub(crate) struct FindTools {
+    groups: Vec<Arc<Groups>>,
+    description: String,
+}
+
+impl FindTools {
+    /// The tool over `groups`, or `None` when they hold no group.
+    pub(crate) fn new(groups: Vec<Arc<Groups>>) -> Option<Self> {
+        let mut named: Vec<(&str, &str)> = groups
+            .iter()
+            .flat_map(|g| g.groups.iter())
+            .map(|group| (group.name.as_str(), group.short_note.as_str()))
+            .collect();
+        if named.is_empty() {
+            return None;
+        }
+        named.sort_unstable();
+        let list: Vec<String> = named
+            .iter()
+            .map(|(name, note)| {
+                if note.is_empty() {
+                    format!("`{name}`")
+                } else {
+                    format!("`{name}` ({note})")
+                }
+            })
+            .collect();
+        let description = format!(
+            "Find tools you do not have yet, and load them. Say what you need to do in a few \
+             words (\"draw a table\", \"write a plan\", \"search the web\"); the best matching \
+             groups of tools are loaded, at most {MAX_FIND_GROUPS} at a time, and the result says \
+             what was added. They are available from your next call. Groups you can find: {}.",
+            list.join(", ")
+        );
+        Some(Self {
+            groups,
+            description,
+        })
+    }
+
+    /// Every group the tool searches, with the `Groups` that holds its members' specs.
+    fn all(&self) -> impl Iterator<Item = (&Groups, &Group)> {
+        self.groups.iter().flat_map(|groups| {
+            groups
+                .groups
+                .iter()
+                .map(move |group| (groups.as_ref(), group))
+        })
+    }
+}
+
+/// The lower-case words of `text` of two characters or more.
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().count() >= 2)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether `name` matches `pattern`, where `*` stands for any run of characters.
+fn glob_matches(pattern: &str, name: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == name;
+    }
+    let (first, last) = (parts[0], parts[parts.len() - 1]);
+    if !name.starts_with(first) || name.len() < first.len() + last.len() || !name.ends_with(last) {
+        return false;
+    }
+    let mut rest = &name[first.len()..name.len() - last.len()];
+    for part in &parts[1..parts.len() - 1] {
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
+/// What this run may see of the tools of a group: the person's own limits, read where the search
+/// can read them. A tool above the run's access tier, one the session's `tools` list leaves out
+/// or its `denyTools` names is not the person's to have, so the search neither loads a group for
+/// it nor names it. (The loop holds such a tool back whatever a load adds; this keeps its name,
+/// and a group that holds nothing else, out of what the model reads.)
+struct Allowed {
+    #[cfg(feature = "sessions")]
+    tier: adam_a2a::AccessTier,
+    only: Option<Vec<String>>,
+    deny: Vec<String>,
+}
+
+impl Allowed {
+    fn of(ctx: &ToolCtx) -> Self {
+        let entry = ctx.context(adam_llm_agent::SESSION_TOOLS_CONTEXT_KEY);
+        let list = |key: &str| -> Option<Vec<String>> {
+            entry?.get(key)?.as_array().map(|names| {
+                names
+                    .iter()
+                    .filter_map(|n| n.as_str().map(str::to_owned))
+                    .collect()
+            })
+        };
+        Self {
+            #[cfg(feature = "sessions")]
+            tier: crate::tier::named_in_context(ctx.context_map())
+                .unwrap_or(crate::tier::DEFAULT_TIER),
+            only: list("tools"),
+            deny: list("denyTools").unwrap_or_default(),
+        }
+    }
+
+    fn lets(&self, tool: &str) -> bool {
+        #[cfg(feature = "sessions")]
+        if crate::tier::needs(tool) > self.tier {
+            return false;
+        }
+        !self.deny.iter().any(|p| glob_matches(p, tool))
+            && self
+                .only
+                .as_ref()
+                .is_none_or(|only| only.iter().any(|p| glob_matches(p, tool)))
+    }
+}
+
+#[async_trait]
+impl Tool for FindTools {
+    /// Loads state; it touches no file.
+    fn access(&self, _args: &Value) -> ToolAccess {
+        ToolAccess::Independent
+    }
+
+    fn step_style(&self) -> StepStyle {
+        StepStyle::default().with_label("Find tools")
+    }
+
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: FIND_TOOLS.to_owned(),
+            description: self.description.clone(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "What you need to do, in a few words."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "At most this many groups to load (1 to 3)."
+                    }
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
+        let Some(query) = args
+            .get("query")
+            .and_then(Value::as_str)
+            .filter(|q| !q.trim().is_empty())
+        else {
+            return Ok(ToolOutput::error(
+                "`query` is the words for what you need to do; give a few.",
+            ));
+        };
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_i64)
+            .map_or(MAX_FIND_GROUPS, |n| {
+                usize::try_from(n).unwrap_or(1).clamp(1, MAX_FIND_GROUPS)
+            });
+        let terms = words(query);
+        let allowed = Allowed::of(ctx);
+        let loaded_now: Vec<Loaded> = ctx.loaded().to_vec();
+        let is_loaded = |group: &Group| {
+            group.matches(ctx.task()) || loaded_now.iter().any(|one| one.loader == group.loader())
+        };
+        // A group none of whose tools the person lets this run have does not exist for the model.
+        let offered =
+            |group: &Group| !is_loaded(group) && group.members.iter().any(|m| allowed.lets(m));
+        // Score: how many of the query's words the group's name, its line and each member's name
+        // and description hold. A word in a member's name counts double.
+        let mut ranked: Vec<(usize, &Groups, &Group)> = Vec::new();
+        for (groups, group) in self.all() {
+            if !offered(group) {
+                continue;
+            }
+            let mut score = 0usize;
+            let own = format!("{} {}", group.name, group.short_note).to_lowercase();
+            for term in &terms {
+                if own.contains(term.as_str()) {
+                    score += 2;
+                }
+                for member in group.members.iter().filter(|m| allowed.lets(m)) {
+                    if member.to_lowercase().contains(term.as_str()) {
+                        score += 2;
+                    }
+                    if let Some(spec) = groups.spec(member)
+                        && spec.description.to_lowercase().contains(term.as_str())
+                    {
+                        score += 1;
+                    }
+                }
+            }
+            if score > 0 {
+                ranked.push((score, groups, group));
+            }
+        }
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.name.cmp(&b.2.name)));
+        ranked.truncate(limit);
+        if ranked.is_empty() {
+            let not_loaded: Vec<String> = self
+                .all()
+                .filter(|(_, group)| offered(group))
+                .map(|(_, group)| {
+                    if group.short_note.is_empty() {
+                        format!("`{}`", group.name)
+                    } else {
+                        format!("`{}` ({})", group.name, group.short_note)
+                    }
+                })
+                .collect();
+            let text = if not_loaded.is_empty() {
+                format!(
+                    "No group of tools matches \"{query}\", and there is nothing more you can load: what you have is all there is."
+                )
+            } else {
+                format!(
+                    "No group of tools matches \"{query}\". The groups you can load are: {}. \
+                     Try other words. Tools of a server the person attached are behind \
+                     `load__group__mine`, if you have it.",
+                    not_loaded.join(", ")
+                )
+            };
+            return Ok(ToolOutput::text(text));
+        }
+        let mut loaded = loaded_now;
+        let mut text = String::from(
+            "Loaded the groups below. Their tools are available from your next call, added after \
+             the ones you have.\n",
+        );
+        for (_, _, group) in &ranked {
+            loaded.push(Loaded {
+                loader: group.loader(),
+                tools: group.members.clone(),
+                note: group.short_note.clone(),
+                note_is_server: group.server.is_some(),
+            });
+            let shown: Vec<&str> = group
+                .members
+                .iter()
+                .map(String::as_str)
+                .filter(|m| allowed.lets(m))
+                .collect();
+            text.push_str(&format!("\n`{}`: {}", group.name, shown.join(", ")));
+            if !group.note.is_empty() {
+                text.push('\n');
+                text.push_str(&group.note);
+            }
+        }
+        text.push_str(
+            "\nThat call re-reads the whole prompt, because the tool list grew: it is slower than \
+             the calls before it.",
+        );
+        Ok(ToolOutput::text(text).with_loaded(loaded))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -988,5 +1275,69 @@ mod tests {
         let out = loader.call(&ctx, json!({})).await.unwrap();
         assert!(out.is_error);
         assert!(out.content.contains("the task mentions"), "{}", out.content);
+    }
+
+    /// The search reads `*` like `tools:` does.
+    #[test]
+    fn a_pattern_matches_by_its_star() {
+        assert!(glob_matches("github__*", "github__search"));
+        assert!(glob_matches("*__search", "github__search"));
+        assert!(glob_matches("a*c*e", "abcde"));
+        assert!(glob_matches("read_file", "read_file"));
+        assert!(!glob_matches("github__*", "linear__search"));
+        assert!(!glob_matches("read_file", "read_files"));
+        assert!(!glob_matches("a*b", "a"));
+    }
+
+    fn five_groups() -> Vec<Arc<Groups>> {
+        let names = ["tool1", "tool2", "tool3", "tool4", "tool5"];
+        let defs: Vec<Group> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| group(&format!("g{}", i + 1), &[name]))
+            .collect();
+        vec![Arc::new(
+            Groups::bind(&origin(), defs, &given(&names)).unwrap(),
+        )]
+    }
+
+    fn detached() -> ToolCtx {
+        ToolCtx::detached("find_tools", "c1", Arc::new(adam_runtime::NoopSink))
+    }
+
+    /// One call loads at most three groups, however many match, and says which.
+    #[tokio::test]
+    async fn one_find_loads_at_most_three_groups() {
+        let find = FindTools::new(five_groups()).unwrap();
+        let out = find
+            .call(&detached(), json!({"query": "tool"}))
+            .await
+            .unwrap();
+        let text = out.content.clone();
+        assert_eq!(text.matches("\n`g").count(), MAX_FIND_GROUPS, "{text}");
+        let one = find
+            .call(&detached(), json!({"query": "tool", "limit": 1}))
+            .await
+            .unwrap();
+        assert_eq!(one.content.matches("\n`g").count(), 1, "{}", one.content);
+    }
+
+    /// A tool the session leaves out or denies is neither loaded nor named.
+    #[tokio::test]
+    async fn a_find_neither_names_nor_loads_what_the_session_denies() {
+        let find = FindTools::new(five_groups()).unwrap();
+        let mut context = serde_json::Map::new();
+        context.insert(
+            adam_llm_agent::SESSION_TOOLS_CONTEXT_KEY.to_owned(),
+            json!({"denyTools": ["tool1", "tool2", "tool3", "tool4"]}),
+        );
+        let ctx = detached().with_context(context);
+        let out = find.call(&ctx, json!({"query": "tool"})).await.unwrap();
+        assert!(
+            out.content.contains("`g5`") && !out.content.contains("tool1"),
+            "{}",
+            out.content
+        );
+        assert_eq!(out.content.matches("\n`g").count(), 1, "{}", out.content);
     }
 }
