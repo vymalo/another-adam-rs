@@ -1901,6 +1901,29 @@ async fn a_host_starts_lists_and_closes_a_child_session() {
         first.conversation, parent.conversation,
         "a conversation of its own"
     );
+    // A session's level is its helper's and its config's: no message to it asks for one.
+    let high = || Say::new("think harder").with_reasoning_effort(ReasoningEffort::High);
+    for refused in [
+        engine
+            .start_session(
+                &parent.conversation,
+                StartSession::new("planner", "Plan hard"),
+                high(),
+            )
+            .await
+            .map(drop),
+        engine
+            .send(Some(&first.conversation), high())
+            .await
+            .map(drop),
+        engine.steer(first.run, high()).await.map(drop),
+    ] {
+        let refused = refused.expect_err("a session takes no level");
+        assert!(
+            matches!(&refused, EngineError::Invalid(why) if why.contains("reasoning effort")),
+            "{refused:?}"
+        );
+    }
     assert_eq!(
         wait(first.run, RunState::Done).await.output.as_deref(),
         Some("Plan one.")
@@ -2753,6 +2776,219 @@ async fn a_model_picked_after_the_switch_is_refused_and_the_next_run_starts_on_t
         models,
         ["m", "lite", "lite", "m"],
         "the pick does not carry over"
+    );
+    timeout(WAIT, engine.shutdown()).await.unwrap().unwrap();
+}
+
+// ------------------------------- ADR 0063: a reasoning level per Say
+
+/// Send `say` to `conversation` (`None`: a new one) and follow its run to its end.
+async fn send_to_the_end(
+    engine: &Engine,
+    conversation: Option<&ConversationId>,
+    say: Say,
+) -> RunInfo {
+    let turn = engine
+        .send(conversation, say)
+        .await
+        .expect("the message is taken");
+    let mut events = engine.events(turn.run).await.unwrap();
+    let mut last = None;
+    while let Some(event) = timeout(WAIT, events.next()).await.expect("an event") {
+        last = Some(event.unwrap());
+    }
+    match last {
+        Some(EngineEvent::Ended(info)) => info,
+        other => panic!("the stream ended on {other:?}"),
+    }
+}
+
+/// A `Say`'s level that the model lists reaches the model's request, and holds for the
+/// conversation's next run; a `Say` with none sends the model's own (here none at all).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_says_level_reaches_the_model_and_no_level_keeps_the_default() {
+    let mock = Arc::new(MockModel::new());
+    mock.push_text("one").push_text("two").push_text("three");
+    let model: DynModel = mock.clone();
+    let engine = Engine::builder(Arc::new(MemoryStore::new()), chat(), model, "m")
+        .models(two_models())
+        .start()
+        .await
+        .expect("starts");
+
+    let first = send_to_the_end(&engine, None, Say::new("hi")).await;
+    let second = send_to_the_end(
+        &engine,
+        Some(&first.conversation),
+        Say::new("think").with_reasoning_effort(ReasoningEffort::High),
+    )
+    .await;
+    send_to_the_end(&engine, Some(&second.conversation), Say::new("again")).await;
+    let efforts: Vec<_> = mock.requests().iter().map(|r| r.reasoning_effort).collect();
+    assert_eq!(
+        efforts,
+        [
+            None,
+            Some(ReasoningEffort::High),
+            Some(ReasoningEffort::High)
+        ],
+        "no level sends the model's own; a level holds for the next run"
+    );
+    timeout(WAIT, engine.shutdown()).await.unwrap().unwrap();
+}
+
+/// A level the run's model does not list is refused with `Invalid` before anything is written:
+/// the model the message names (`lite` lists only `low`), else the one the conversation is on,
+/// else the agent's own (`m` lists `low` and `high`); a model with no profile lists none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_level_the_runs_model_does_not_list_is_refused() {
+    let mock = Arc::new(MockModel::new());
+    mock.push_text("on lite").push_text("low it is");
+    let model: DynModel = mock.clone();
+    let engine = Engine::builder(Arc::new(MemoryStore::new()), chat(), model, "m")
+        .models(two_models())
+        .start()
+        .await
+        .expect("starts");
+
+    let refuse = |result: Result<_, EngineError>, alias: &str| {
+        let refused = result.expect_err("the level is refused");
+        let EngineError::Invalid(why) = &refused else {
+            panic!("expected Invalid, got {refused:?}");
+        };
+        assert!(why.contains(&format!("`{alias}`")), "{why}");
+        assert_eq!(refused.class(), ErrorClass::Invalid);
+    };
+    // The agent's own model lists no `max`.
+    refuse(
+        engine
+            .send(
+                None,
+                Say::new("hi").with_reasoning_effort(ReasoningEffort::Max),
+            )
+            .await,
+        "m",
+    );
+    // The named model lists only `low`, though the agent's own lists `high`.
+    refuse(
+        engine
+            .send(
+                None,
+                Say::new("hi")
+                    .with_model("lite")
+                    .with_reasoning_effort(ReasoningEffort::High),
+            )
+            .await,
+        "lite",
+    );
+    assert!(mock.requests().is_empty(), "nothing reached the model");
+    let listed = engine.list(ListQuery::new()).await.unwrap();
+    assert!(listed.items.is_empty(), "nothing was written: {listed:?}");
+
+    // A conversation on `lite`: a message that names no model is checked against `lite`.
+    let on_lite = send_to_the_end(&engine, None, Say::new("hi").with_model("lite")).await;
+    refuse(
+        engine
+            .send(
+                Some(&on_lite.conversation),
+                Say::new("think").with_reasoning_effort(ReasoningEffort::High),
+            )
+            .await,
+        "lite",
+    );
+    send_to_the_end(
+        &engine,
+        Some(&on_lite.conversation),
+        Say::new("think").with_reasoning_effort(ReasoningEffort::Low),
+    )
+    .await;
+    assert_eq!(
+        mock.requests()
+            .last()
+            .map(|r| (r.model.clone(), r.reasoning_effort)),
+        Some(("lite".to_owned(), Some(ReasoningEffort::Low)))
+    );
+    timeout(WAIT, engine.shutdown()).await.unwrap().unwrap();
+
+    // No profiles: no model lists a level.
+    let engine = Engine::builder(
+        Arc::new(MemoryStore::new()),
+        chat(),
+        MockModel::new().into_dyn(),
+        "m",
+    )
+    .start()
+    .await
+    .expect("starts");
+    refuse(
+        engine
+            .send(
+                None,
+                Say::new("hi").with_reasoning_effort(ReasoningEffort::Low),
+            )
+            .await,
+        "m",
+    );
+    timeout(WAIT, engine.shutdown()).await.unwrap().unwrap();
+}
+
+/// A message that names a model and no level clears the level an earlier one asked for: once
+/// the person agrees to the switch (ADR 0097), the model starts at its own (`lite`'s is `low`), and
+/// `high`, which it does not list, never reaches it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_model_picked_with_no_level_starts_at_its_own() {
+    let mock = Arc::new(MockModel::new());
+    mock.push_text("high").push_text("lite");
+    let model: DynModel = mock.clone();
+    let engine = Engine::builder(Arc::new(MemoryStore::new()), chat(), model, "m")
+        .models(two_models())
+        .start()
+        .await
+        .expect("starts");
+    let first = send_to_the_end(
+        &engine,
+        None,
+        Say::new("think").with_reasoning_effort(ReasoningEffort::High),
+    )
+    .await;
+    let turn = engine
+        .send(
+            Some(&first.conversation),
+            Say::new("now lite").with_model("lite"),
+        )
+        .await
+        .expect("the pick is taken");
+    let state_of = |wanted: RunState| {
+        let engine = engine.clone();
+        async move {
+            timeout(WAIT, async {
+                loop {
+                    let info = engine.get(turn.run).await.unwrap().expect("the run");
+                    if info.state == wanted {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("the run reaches {wanted:?}"));
+        }
+    };
+    // The switch of model is the person's to agree to.
+    state_of(RunState::Waiting).await;
+    engine.answer(turn.run, Say::new("yes")).await.unwrap();
+    state_of(RunState::Done).await;
+    let sent: Vec<_> = mock
+        .requests()
+        .iter()
+        .map(|r| (r.model.clone(), r.reasoning_effort))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            ("m".to_owned(), Some(ReasoningEffort::High)),
+            ("lite".to_owned(), Some(ReasoningEffort::Low)),
+        ]
     );
     timeout(WAIT, engine.shutdown()).await.unwrap().unwrap();
 }

@@ -125,6 +125,10 @@ pub struct Say {
     /// ([`with_tier`](Self::with_tier), `access-tier/v1`, ADR 0036); `None`: the agent's own tier,
     /// or the one an earlier message of the run named.
     pub tier: Option<adam_a2a::AccessTier>,
+    /// The reasoning level this message asks its run's model calls for
+    /// ([`with_reasoning_effort`](Self::with_reasoning_effort), ADR 0063); `None`: the level an
+    /// earlier message of the run asked for, or the model's own when this message names a model.
+    pub reasoning_effort: Option<adam_model::ReasoningEffort>,
 }
 
 impl Say {
@@ -142,6 +146,7 @@ impl Say {
             model: None,
             prompt_statement: None,
             tier: None,
+            reasoning_effort: None,
         }
     }
 
@@ -177,6 +182,20 @@ impl Say {
     #[must_use]
     pub fn with_tier(mut self, tier: adam_a2a::AccessTier) -> Self {
         self.tier = Some(tier);
+        self
+    }
+
+    /// Ask for `effort` on every model call of this message's run (ADR 0063): one of the levels
+    /// the profile of the run's model lists ([`EngineBuilder::models`](crate::EngineBuilder::models)).
+    /// The run's model is the one this message names ([`with_model`](Self::with_model)), else the
+    /// one the conversation's latest run is on, else the agent's own. The engine refuses any other
+    /// level with [`EngineError::Invalid`], and writes nothing. The level holds for the run, and for
+    /// the conversation's next runs, until a later message asks for another. A message that names a
+    /// model and no level starts that model at its own default level: a level the earlier model
+    /// took is not carried to a model that may not take it.
+    #[must_use]
+    pub fn with_reasoning_effort(mut self, effort: adam_model::ReasoningEffort) -> Self {
+        self.reasoning_effort = Some(effort);
         self
     }
 

@@ -125,6 +125,11 @@ let engine = Engine::builder(store, agent, model, "m").max_access_tier(AccessTie
 * **Proof:** `tests/access_tier.rs` (a `plan` message refuses the tools above it, `edits` keeps the edit tool, the cap
   holds).
 
+## Reasoning level
+
+`Say::with_reasoning_effort` (ADR 0063): a level the run's model does not list is `Invalid`.
+[Embedding](../../docs/how-to/embed-in-an-app.md) says which model, and how a picked model clears it.
+
 ## `uploads/v1`
 
 The engine has no HTTP surface, so it lists no agent card and applies no `uploads/v1` itself: the extension (a presigned `PUT` the
