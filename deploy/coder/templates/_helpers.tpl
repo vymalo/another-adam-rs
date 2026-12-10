@@ -622,6 +622,19 @@ Renders the mode, or nothing when it is empty, so a chart that does not set it r
 {{- if and $s.name (eq (include "coder.memoryPromotionMode" .) "a2a") -}}true{{- end -}}
 {{- end -}}
 
+{{/*
+The deployment's hook programs (values config.hooks; ADR 0050, slice P3): an existing ConfigMap with the hooks file and the
+programs it names, mounted read-only at /etc/adam/hooks. Workers only. Renders "true" or nothing.
+*/}}
+{{- define "coder.hooks" -}}
+{{- $h := default dict .Values.config.hooks -}}
+{{- if and $h.configMap (include "coder.runsWorkers" .) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "coder.hooksDir" -}}/etc/adam/hooks{{- end -}}
+
+{{- define "coder.hooksFile" -}}{{ include "coder.hooksDir" . }}/{{ .Values.config.hooks.file }}{{- end -}}
+
 {{- define "coder.referencesConfigMapName" -}}{{ include "coder.fullname" . }}-references{{- end -}}
 
 {{- define "coder.referencesFile" -}}/etc/adam/references.json{{- end -}}

@@ -226,6 +226,20 @@ config:
   # no file, no variable. A name the agent already declares, or an address its workspace policy
   # refuses, stops the coder at startup (exit 78). Roles that run workers only.
   references: []
+  # The deployment's hook programs (ADR 0050, slice P3): programs that decide what the coder may do, such as one that
+  # refuses `git push` (docs/reference/hooks-protocol.md). Both empty by default: nothing is rendered and the coder runs
+  # no program. Roles that run workers only.
+  hooks:
+    # An existing ConfigMap you made that holds the hooks file (`file` below) and the programs it names. The chart mounts
+    # it read-only at /etc/adam/hooks with mode 0555 and sets ADAM_HOOKS_FILE to the file, so a relative `command` in
+    # the file is resolved there. The directory is the deployment's, never the agent's folder or the workspace.
+    # Hold no secret in it: a program's `env` is never a secret. Empty: no volume, no variable.
+    configMap: ""
+    # The key of the ConfigMap that holds the hooks file (a JSON file of `programs`).
+    file: hooks.json
+    # HOOKS_ALLOW_PROGRAMS: the deployment's switch. A file that names a program is refused (exit 78) unless it is
+    # true, so naming a ConfigMap with this false is refused at render time. Never set it from a repository's files.
+    allowPrograms: false
   # The coder's memory (ADR 0081). All of it empty by default: nothing is rendered, and the binary's own
   # defaults apply (SI_MEMORY on; with no folder the self-improvement memory still runs, in the binary's default
   # state directory: the container's own filesystem, kept as long as the container is. If that is read-only: one

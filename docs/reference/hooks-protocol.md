@@ -151,7 +151,8 @@ deployment: they read the file `ADAM_HOOKS_FILE` names (with `HOOKS_ALLOW_PROGRA
 the programs whose `agents` names the root they serve — the set is then installed on every agent of
 that assembly, the root and each subagent — when they start, so the agent and its subagents run them
 before the plugins their files name (ADR 0050, slice P2). Nothing is read from an agent's folder
-or a repository.
+or a repository. The Helm chart mounts the file and its programs from a ConfigMap you name
+(`config.hooks.configMap`, [the chart](../../deploy/coder/README.md#hook-programs), slice P3).
 
 The invariants to check, the test behind each claim and what is not built yet:
 [hook programs, for agents](../../.agents/docs/reference/hooks-protocol.md).

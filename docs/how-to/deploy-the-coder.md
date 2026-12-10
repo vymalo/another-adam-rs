@@ -130,6 +130,7 @@ The values you will actually set:
 | `mcp.websearch.url`, `mcp.context7.enabled` | optional extra MCP servers, off by default |
 | `a2a.push.allowedUrls`, `a2a.cardSigning.secretName` | optional A2A push notifications (the webhooks they may reach) and a signed agent card (a Secret with the key), both off by default ([the chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#push-notifications-and-the-cards-signature-a2a)) |
 | `externalSecrets.properties.turnSigningKey`, `turnSigning.*`, `image.signedRepository` | **removed** (the owner's decision of 2026-12-03): the chart refuses to render with any of them, and with a `TURN_*` or `RUN_CERT_*` variable in `config.extraEnv`. adam signs no model call; the person's signature rides on every call ([the model calls](../reference/environment/04-a2a-features-signing-traces-and-notifications.md#the-persons-signature)) |
+| `config.hooks.*` | hook programs from a ConfigMap you name, off by default ([the chart](../../deploy/coder/README.md#hook-programs)) |
 | `config.modelExtraBody`, `config.modelEchoReasoning` | to make a model emit its reasoning |
 | `config.maxParallelToolCalls` | how many tool calls of one model turn run at the same time, 1 to 32 (`MAX_PARALLEL_TOOL_CALLS`; unset: 10) |
 | `config.maxProcesses`, `config.maxGitProcesses` | the processes of a worker at once, 1 to 256 (`MAX_PROCESSES`: commands, background commands and language servers; unset: 4), and its git processes, 1 to 64 (`MAX_GIT_PROCESSES`; unset: 2) |

@@ -2360,6 +2360,25 @@ check "a language_servers value that is not on or off is refused" fails helm tem
 check "a setting beside its extraEnv variable is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.languageServers=on --set config.extraEnv.LANGUAGE_SERVERS=on
 check "a reference with no description is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set 'config.references[0].name=x' --set 'config.references[0].url=u'
 
+# The deployment's hook programs (adam ADR 0050, slice P3): empty by default, so nothing is rendered; a ConfigMap you
+# made is mounted read-only with the execute bit, and both variables are set. A half-set or conflicting value is refused.
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
+check "by default no hook program is rendered" lacks 'ADAM_HOOKS_FILE|HOOKS_ALLOW_PROGRAMS|name: hooks$'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set config.hooks.configMap=my-hooks --set config.hooks.allowPrograms=true > "$out"
+check "hooks: ADAM_HOOKS_FILE names the file under /etc/adam/hooks" dhas StatefulSet '/etc/adam/hooks/hooks.json'
+check "hooks: HOOKS_ALLOW_PROGRAMS is true" dhas StatefulSet 'HOOKS_ALLOW_PROGRAMS'
+check "hooks: the ConfigMap is mounted read-only at /etc/adam/hooks" dhas StatefulSet 'mountPath: /etc/adam/hooks'
+check "hooks: the volume is the named ConfigMap, mode 0555" dhas StatefulSet 'name: my-hooks'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set config.hooks.configMap=my-hooks --set config.hooks.allowPrograms=true --set config.hooks.file=policy.json > "$out"
+check "hooks: the file key is a value" dhas StatefulSet '/etc/adam/hooks/policy.json'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set topology=split --set config.hooks.configMap=my-hooks --set config.hooks.allowPrograms=true > "$out"
+check "hooks: a split render gives the control plane none" dcount Deployment 'ADAM_HOOKS_FILE' 0
+check "hooks: the workers get it" dcount StatefulSet 'my-hooks' 1
+check "hooks: a ConfigMap without the switch is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.hooks.configMap=my-hooks
+check "hooks: the switch without a ConfigMap is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.hooks.allowPrograms=true
+check "hooks: a file key with a slash is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.hooks.configMap=my-hooks --set config.hooks.allowPrograms=true --set config.hooks.file=a/b.json
+check "hooks: the same variable in extraEnv is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.hooks.configMap=my-hooks --set config.hooks.allowPrograms=true --set config.extraEnv.ADAM_HOOKS_FILE=/x
+
 # The coder's memory (adam ADR 0081): empty by default, so nothing is rendered; the folder is mounted where it is
 # named, the L2 URL comes from a Secret and is never a literal, and a bad value is refused.
 helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"

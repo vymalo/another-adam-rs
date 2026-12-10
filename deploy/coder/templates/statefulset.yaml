@@ -247,6 +247,11 @@ spec:
               mountPath: {{ include "coder.leafTokenDir" . }}
               readOnly: true
             {{- end }}
+            {{- if include "coder.hooks" . }}
+            - name: hooks
+              mountPath: {{ include "coder.hooksDir" . }}
+              readOnly: true
+            {{- end }}
             {{- if include "coder.references" . }}
             - name: references
               mountPath: {{ include "coder.referencesFile" . }}
@@ -339,6 +344,13 @@ spec:
           # No claim: the memory lives as long as the pod does. Name a claim (config.siMemoryClaim) to keep it.
           emptyDir: {}
           {{- end }}
+        {{- end }}
+        {{- if include "coder.hooks" . }}
+        - name: hooks
+          configMap:
+            name: {{ .Values.config.hooks.configMap }}
+            # 0555: the programs it holds must run. Read-only for everyone, and the deployment's, not the agent's.
+            defaultMode: 0555
         {{- end }}
         {{- if include "coder.references" . }}
         - name: references
