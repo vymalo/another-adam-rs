@@ -437,11 +437,13 @@ fn random_hex() -> String {
 
 /// A new private directory `<root>/<prefix>-<pid>-<random>`: never one that exists.
 fn make_private_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(root)?;
+    // Whatever it was before, nobody else may list or enter what commands keep in it.
+    std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
     for _ in 0..8 {
         let dir = root.join(format!("{prefix}-{}-{}", std::process::id(), random_hex()));
         match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
