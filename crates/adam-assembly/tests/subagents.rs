@@ -150,6 +150,13 @@ fn with_sessions(own: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// [`with_sessions`], then the built-in `current_time`: what a request of such an agent lists.
+fn with_clock(own: &[&str]) -> Vec<String> {
+    let mut tools = with_sessions(own);
+    tools.push("current_time".to_owned());
+    tools
+}
+
 /// The report a `subagent_start` that waited answered with, for the call `id` in the last message
 /// of the request: the session's header line, `report: done` and the child's text. Panics on an
 /// error result or another status.
@@ -243,7 +250,7 @@ async fn a_parent_calls_its_subagent_which_calls_its_own_and_the_parent_goes_on(
             SessionTools::guide_for(["researcher"])
         );
         assert_eq!(plain(&r0.system).as_deref(), Some(root_system.as_str()));
-        assert_eq!(offered(r0), with_sessions(&["parent_only"]));
+        assert_eq!(offered(r0), with_clock(&["parent_only"]));
         assert!(
             r0.tools[1]
                 .description
@@ -264,7 +271,7 @@ async fn a_parent_calls_its_subagent_which_calls_its_own_and_the_parent_goes_on(
                 SessionTools::guide_for(["summarizer"])
             );
             assert_eq!(plain(&r.system).as_deref(), Some(child_system.as_str()));
-            assert_eq!(offered(r), with_sessions(&["fetch"]));
+            assert_eq!(offered(r), with_clock(&["fetch"]));
             assert_eq!(
                 r.tools[1].parameters["properties"]["agent"]["enum"],
                 json!(["summarizer"])
@@ -274,9 +281,9 @@ async fn a_parent_calls_its_subagent_which_calls_its_own_and_the_parent_goes_on(
         }
         assert_eq!(r1.messages.len(), 1);
         assert_eq!(last_tool_result(r2, "f1"), ("fetch-out".into(), false));
-        // The grandchild: no tools at all, and nothing but its message.
+        // The grandchild: no tool but the built-in clock, and nothing but its message.
         assert_eq!(plain(&r3.system).as_deref(), Some("You summarise."));
-        assert!(r3.tools.is_empty());
+        assert_eq!(offered(r3), ["current_time"]);
         assert_eq!(r3.messages.len(), 1);
         assert_eq!(user_texts(r3), ["the page text"]);
         // Each answer comes back as the result of the call that started it.
@@ -349,7 +356,10 @@ async fn the_embedded_fixture_runs_a_subagent_end_to_end() {
         plain(&requests[1].system).as_deref(),
         Some("You review diffs. Report findings as a numbered list.")
     );
-    assert_eq!(offered(&requests[1]), ["read_diff", "list_files"]);
+    assert_eq!(
+        offered(&requests[1]),
+        ["read_diff", "list_files", "current_time"]
+    );
     assert_eq!(requests[1].max_output_tokens, Some(128_000));
     assert_eq!(user_texts(&requests[1]), ["Review this diff"]);
     worker.stop().await;
@@ -398,12 +408,15 @@ async fn a_child_cannot_call_a_tool_only_its_parent_has() {
 
     let requests = model.requests();
     // What the model was offered.
-    assert_eq!(offered(&requests[0]), with_sessions(&["parent_only"]));
-    assert_eq!(offered(&requests[1]), ["fetch"]);
+    assert_eq!(offered(&requests[0]), with_clock(&["parent_only"]));
+    assert_eq!(offered(&requests[1]), ["fetch", "current_time"]);
     // The refusal the child's model got, and that the tool did not run.
     let (text, is_error) = last_tool_result(&requests[2], "x1");
     assert!(is_error);
-    assert_eq!(text, "unknown tool `parent_only`; available tools: fetch");
+    assert_eq!(
+        text,
+        "unknown tool `parent_only`; available tools: fetch, current_time"
+    );
     assert_eq!(parent_calls.load(SeqCst), 0);
     assert_eq!(fetch_calls.load(SeqCst), 0);
     // The parent got the child's answer all the same.
@@ -1379,13 +1392,14 @@ async fn a_mode_that_names_the_session_tools_keeps_them() {
     // The mode restricts: the array holds the agent's own tools whole (ADR 0097), and the choice
     // names the ones the mode lists.
     let first = &model.requests()[0];
-    assert_eq!(offered(first), with_sessions(&["fetch", "other"]));
+    assert_eq!(offered(first), with_clock(&["fetch", "other"]));
     assert_eq!(
         first.tool_choice,
         adam_model::ToolChoice::Allowed(vec![
             "fetch".into(),
             "subagent_start".into(),
-            "subagent_read".into()
+            "subagent_read".into(),
+            "current_time".into()
         ])
     );
 }

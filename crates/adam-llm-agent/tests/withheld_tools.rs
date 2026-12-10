@@ -211,12 +211,12 @@ async fn a_held_back_tool_is_not_allowed_and_a_call_to_it_is_refused_whoever_off
     // may be called, and the model is told nothing.
     assert_eq!(
         names_of(first),
-        ["write", "read", "extra"],
+        ["write", "read", "current_time", "extra"],
         "what is held back stays in the array"
     );
     assert_eq!(
         first.tool_choice,
-        ToolChoice::Allowed(vec!["read".into()]),
+        ToolChoice::Allowed(vec!["read".into(), "current_time".into()]),
         "only what is not held back may be called"
     );
     assert_eq!(
@@ -272,11 +272,14 @@ async fn a_limit_that_changes_holds_from_the_next_turn_and_the_next_call() {
 
     let requests = h.mock.requests();
     // The array is the same bytes on both turns; the limit moves only what may be called.
-    assert_eq!(names_of(&requests[0]), ["write", "ask", "extra"]);
+    assert_eq!(
+        names_of(&requests[0]),
+        ["write", "ask", "current_time", "extra"]
+    );
     assert_eq!(requests[0].tools, requests[1].tools);
     assert_eq!(
         requests[0].tool_choice,
-        ToolChoice::Allowed(vec!["ask".into(), "extra".into()])
+        ToolChoice::Allowed(vec!["ask".into(), "current_time".into(), "extra".into()])
     );
     assert_eq!(requests[1].tool_choice, ToolChoice::Auto);
     assert_eq!(writes.load(SeqCst), 1);
@@ -303,7 +306,10 @@ async fn a_source_that_holds_nothing_back_changes_nothing() {
     wait_for(&rt, run, |v| v.status == RunStatus::Done).await;
     let _ = stop.send(());
     handle.await.expect("worker task").expect("worker result");
-    assert_eq!(names_of(&h.mock.requests()[0]), ["write", "extra"]);
+    assert_eq!(
+        names_of(&h.mock.requests()[0]),
+        ["write", "current_time", "extra"]
+    );
     assert_eq!(writes.load(SeqCst), 1);
 }
 

@@ -484,7 +484,11 @@ async fn a_remote_subagent_is_called_polled_and_its_answer_comes_back() {
         let requests = model.requests();
         assert_eq!(requests.len(), 2, "{backend}");
         // In the roster of the session tools, with its file's description, like a local subagent.
-        assert_eq!(requests[0].tools.len(), 6, "the six of a session");
+        assert_eq!(
+            requests[0].tools.len(),
+            7,
+            "the six of a session, and the built-in `current_time`"
+        );
         assert!(
             requests[0].tools[0]
                 .description

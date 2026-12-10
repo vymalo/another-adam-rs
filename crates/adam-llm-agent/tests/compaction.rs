@@ -1910,10 +1910,11 @@ async fn a_replay_applies_the_cut_the_journal_recorded() {
     // the window shrinks to a budget of 800, where one turn stays, and the commit is lost: the
     // replay takes the summary from the journal and the cut it was made for.
     let rig = Rig::with(
-        MockModel::new().with_context_window("test-model", 25_696),
+        MockModel::new().with_context_window("test-model", 25_738),
         0,
         // The window is measured to the token: no `after_previous` in the request. The 4,096 output
-        // cap is what leaves the 1,600 and 800 budgets above.
+        // cap and the 42 tokens of the built-in `current_time` spec are what leave the 1,600 and
+        // 800 budgets above.
         |b| {
             b.max_parallel(1).limits(Limits {
                 max_output_tokens: 4096,
@@ -1929,7 +1930,7 @@ async fn a_replay_applies_the_cut_the_journal_recorded() {
         .push_text("S")
         .push_tool_calls(vec![big("c11", 100)])
         .push_text("done");
-    rig.change_the_window_after_call(11, 24_896);
+    rig.change_the_window_after_call(11, 24_938);
     rig.lose_the_commit_after_call(11, false);
     let run = rig.start().await;
     let (requests, state) = rig.finish(run).await;

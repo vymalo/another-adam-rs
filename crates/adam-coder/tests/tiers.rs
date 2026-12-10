@@ -39,7 +39,7 @@ use serde_json::{Value, json};
 
 /// The tools of the coder in the order they are offered, with the six session tools, as the model is
 /// shown them at the highest tier.
-const ALL: [&str; 43] = [
+const ALL: [&str; 44] = [
     "prepare_workspace",
     "start_scratch",
     "publish_scratch",
@@ -83,6 +83,8 @@ const ALL: [&str; 43] = [
     "subagent_edit",
     "subagent_close",
     "subagent_list",
+    // The built-in clock every agent has, last.
+    "current_time",
 ];
 
 fn tier_message(text: &str, tier: Option<AccessTier>) -> Inbound {
@@ -217,6 +219,7 @@ async fn the_model_may_call_only_the_tools_the_tier_of_the_message_allows() {
         "subagent_edit",
         "subagent_close",
         "subagent_list",
+        "current_time",
     ];
     let edits_drop = [
         "create_repository",
@@ -2484,7 +2487,7 @@ async fn a_subagent_keeps_a_servers_tools_to_the_tier_of_the_root_run() {
     // The child is shown the server's read and not its write, and the write is refused.
     assert_eq!(
         names(&requests[0]),
-        ["github__get_issue"],
+        ["current_time", "github__get_issue"],
         "the child's context holds the tier of the root"
     );
     assert_eq!(result_of(&requests[1], "k1"), "answered");

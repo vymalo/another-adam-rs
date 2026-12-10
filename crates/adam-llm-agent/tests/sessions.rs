@@ -3360,9 +3360,12 @@ mod cases {
                 "subagent_read",
                 "subagent_edit",
                 "subagent_close",
-                "subagent_list"
+                "subagent_list",
+                "current_time"
             ]
         );
+        // The session tools are the roster's: the built-in clock is not one of them.
+        tools.retain(|t| t.name != "current_time");
         assert_eq!(
             tools[0].parameters["properties"]["agent"]["enum"],
             json!(["far", "helper"])
@@ -4866,11 +4869,16 @@ mod cases {
         };
         assert_eq!(
             names(0),
-            ["read_file", "read_output"],
-            "the allow-list leaves `write_file` out of the request, and `read_output` stays"
+            ["current_time", "read_file", "read_output"],
+            "the allow-list leaves `write_file` out of the request, and `read_output` and \
+             `current_time` stay"
         );
-        assert_eq!(names(1), ["read_file", "read_output"], "and on every turn");
-        let all = ["read_file", "read_output", "write_file"];
+        assert_eq!(
+            names(1),
+            ["current_time", "read_file", "read_output"],
+            "and on every turn"
+        );
+        let all = ["current_time", "read_file", "read_output", "write_file"];
         assert_eq!(names(2), all, "a session with no config sees every tool");
         let results = tool_results(&state_of(&rt, narrowed).await);
         let (_, refusal, is_error) = result_of(&results, "w");
@@ -4961,7 +4969,11 @@ mod cases {
         worker.stop().await;
         let mut names = offered(&rig.child_mock.requests()[0]);
         names.sort();
-        assert_eq!(names, ["read_file", "read_output"], "the deny-list won");
+        assert_eq!(
+            names,
+            ["current_time", "read_file", "read_output"],
+            "the deny-list won"
+        );
         let results = tool_results(&state_of(&rt, session).await);
         assert!(result_of(&results, "w").2);
         assert!(ran.read(|state| state.is_empty()), "nothing ran");
@@ -5011,7 +5023,7 @@ mod cases {
         for request in &requests {
             let mut names = offered(request);
             names.sort();
-            assert_eq!(names, ["read_file", "read_output"]);
+            assert_eq!(names, ["current_time", "read_file", "read_output"]);
         }
     }
 

@@ -123,6 +123,31 @@ async fn run_task(
     (mock.requests(), view)
 }
 
+/// `current_time` is the agent's own tool, never behind a loader: a lazy or a searchable agent
+/// lists it in its first request, beside the loaders.
+#[tokio::test]
+async fn a_lean_agent_lists_current_time_beside_the_loaders() {
+    for loading in ["lazy", "searchable"] {
+        let mock = Arc::new(MockModel::new());
+        mock.push_text("done");
+        let assembly = assembly_loading(&mock, MCP, loading);
+        let (requests, _) = run_task(&mock, &assembly, "fix a typo").await;
+        let listed = names(&requests[0]);
+        assert!(
+            listed.contains(&"current_time".to_owned()),
+            "{loading}: {listed:?}"
+        );
+        assert!(
+            has(&requests[0], "load__group__docs"),
+            "{loading}: {listed:?}"
+        );
+        assert!(
+            !listed.iter().any(|name| name.starts_with("docs__")),
+            "{loading}: the group's own tools stay behind the loader: {listed:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_keyword_that_matches_loads_the_server_and_one_that_does_not_is_withheld() {
     let mock = Arc::new(MockModel::new());
@@ -154,7 +179,8 @@ async fn a_keyword_that_matches_loads_the_server_and_one_that_does_not_is_withhe
             "linear__list_issues",
             "load__group__docs",
             "load__group__linear",
-            "read_output"
+            "read_output",
+            "current_time"
         ],
         "a tool the task's keyword loaded stands where the agent's own list puts it, not at the end"
     );
@@ -162,6 +188,7 @@ async fn a_keyword_that_matches_loads_the_server_and_one_that_does_not_is_withhe
         assert_eq!(
             names(request),
             [
+                "current_time",
                 "github__search",
                 "linear__list_issues",
                 "load__group__docs",
@@ -192,6 +219,7 @@ async fn a_server_with_no_when_is_eager() {
     assert_eq!(
         names(&requests[0]),
         [
+            "current_time",
             "github__search",
             "load__group__docs",
             "load__group__linear",
@@ -225,6 +253,7 @@ async fn an_eager_folder_keeps_a_when_servers_tools_in_every_request() {
     assert_eq!(
         names(&requests[0]),
         [
+            "current_time",
             "docs__search",
             "github__search",
             "linear__list_issues",
@@ -249,6 +278,7 @@ async fn an_empty_task_loads_only_the_eager_servers() {
     assert_eq!(
         names(&requests[0]),
         [
+            "current_time",
             "github__search",
             "load__group__docs",
             "load__group__linear",
@@ -266,6 +296,7 @@ async fn the_keyword_match_ignores_case() {
     assert_eq!(
         names(&requests[0]),
         [
+            "current_time",
             "github__search",
             "linear__list_issues",
             "load__group__docs",
@@ -284,6 +315,7 @@ async fn a_call_to_a_group_that_was_not_loaded_is_refused_and_names_the_loader()
     assert_eq!(
         names(&requests[0]),
         [
+            "current_time",
             "github__search",
             "load__group__docs",
             "load__group__linear",
@@ -395,12 +427,17 @@ async fn a_subagent_selects_on_its_own_task_not_the_parents() {
     }
     assert_eq!(
         child_tools("read the docs", "fix a typo").await,
-        ["load__group__docs", "read_output"],
+        ["current_time", "load__group__docs", "read_output"],
         "the parent's task does not select the child's server"
     );
     assert_eq!(
         child_tools("fix a typo", "read the docs").await,
-        ["docs__search", "load__group__docs", "read_output"],
+        [
+            "current_time",
+            "docs__search",
+            "load__group__docs",
+            "read_output"
+        ],
         "the child's own task selects it"
     );
 }
@@ -481,12 +518,16 @@ async fn a_folder_with_no_when_keeps_the_head_it_had() {
     let mock = Arc::new(MockModel::new());
     mock.push_text("done");
     let (requests, _) = run_task(&mock, &assembly(&mock, MCP_NO_WHEN), "fix a typo").await;
-    assert_eq!(names(&requests[0]).len(), 4, "every server is loaded");
+    assert_eq!(
+        names(&requests[0]).len(),
+        5,
+        "every server is loaded, and the built-in `current_time`"
+    );
     // Captured at `8f6fd2f` (main before `when` existed): a folder with no `when` sends the same
     // head it sent before the key existed.
     assert_eq!(
         head(&requests[0]),
-        "[\"You are root.\\n\\nThe tool calls of one reply may run at the same time; give a call `\\\"after_previous\\\": true` when it must start only after every call before it in the reply has finished.\",[{\"name\":\"github__search\",\"description\":\"the github__search tool\",\"parameters\":{\"type\":\"object\",\"properties\":{\"after_previous\":{\"type\":\"boolean\",\"description\":\"Set true to run this call only after every earlier call of this reply has finished.\"}}}},{\"name\":\"linear__list_issues\",\"description\":\"the linear__list_issues tool\",\"parameters\":{\"type\":\"object\",\"properties\":{\"after_previous\":{\"type\":\"boolean\",\"description\":\"Set true to run this call only after every earlier call of this reply has finished.\"}}}},{\"name\":\"docs__search\",\"description\":\"the docs__search tool\",\"parameters\":{\"type\":\"object\",\"properties\":{\"after_previous\":{\"type\":\"boolean\",\"description\":\"Set true to run this call only after every earlier call of this reply has finished.\"}}}},{\"name\":\"read_output\",\"description\":\"Read a kept output page by page: the output of a command, or a long tool result, whose result named its id (o- and 16 hex characters). You get its lines, then a last line that says where the next page starts. The same id and offset give the same page: a third call in a row with the same arguments, after two identical results, is not run. Example: {\\\"id\\\":\\\"o-3f9c2a17b0d4e8a1\\\",\\\"offset\\\":2001}\",\"parameters\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"description\":\"The output id from the result that kept it\"},\"offset\":{\"type\":\"integer\",\"description\":\"First line, from 1; -50 = the last 50 lines\"},\"limit\":{\"type\":\"integer\",\"description\":\"Most lines (at most 2000)\"},\"after_previous\":{\"type\":\"boolean\",\"description\":\"Set true to run this call only after every earlier call of this reply has finished.\"}},\"required\":[\"id\"],\"additionalProperties\":false}}]]"
+        "[\"You are root.\\n\\nThe tool calls of one reply may run at the same time; give a call `\\\"after_previous\\\": true` when it must start only after every call before it in the reply has finished.\",[{\"name\":\"github__search\",\"description\":\"the github__search tool\",\"parameters\":{\"type\":\"object\",\"properties\":{\"after_previous\":{\"type\":\"boolean\",\"description\":\"Set true to run this call only after every earlier call of this reply has finished.\"}}}},{\"name\":\"linear__list_issues\",\"description\":\"the linear__list_issues tool\",\"parameters\":{\"type\":\"object\",\"properties\":{\"after_previous\":{\"type\":\"boolean\",\"description\":\"Set true to run this call only after every earlier call of this reply has finished.\"}}}},{\"name\":\"docs__search\",\"description\":\"the docs__search tool\",\"parameters\":{\"type\":\"object\",\"properties\":{\"after_previous\":{\"type\":\"boolean\",\"description\":\"Set true to run this call only after every earlier call of this reply has finished.\"}}}},{\"name\":\"read_output\",\"description\":\"Read a kept output page by page: the output of a command, or a long tool result, whose result named its id (o- and 16 hex characters). You get its lines, then a last line that says where the next page starts. The same id and offset give the same page: a third call in a row with the same arguments, after two identical results, is not run. Example: {\\\"id\\\":\\\"o-3f9c2a17b0d4e8a1\\\",\\\"offset\\\":2001}\",\"parameters\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"description\":\"The output id from the result that kept it\"},\"offset\":{\"type\":\"integer\",\"description\":\"First line, from 1; -50 = the last 50 lines\"},\"limit\":{\"type\":\"integer\",\"description\":\"Most lines (at most 2000)\"},\"after_previous\":{\"type\":\"boolean\",\"description\":\"Set true to run this call only after every earlier call of this reply has finished.\"}},\"required\":[\"id\"],\"additionalProperties\":false}},{\"name\":\"current_time\",\"description\":\"The current time, as epoch_ms and utc (RFC 3339).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"after_previous\":{\"type\":\"boolean\",\"description\":\"Set true to run this call only after every earlier call of this reply has finished.\"}},\"additionalProperties\":false}}]]"
     );
 }
 
@@ -518,7 +559,8 @@ async fn a_group_load_appends_its_tools_and_records_the_turn() {
             "github__search",
             "load__group__docs",
             "load__group__linear",
-            "read_output"
+            "read_output",
+            "current_time"
         ],
         "the group's tools are not shown before the run loads it"
     );
@@ -529,6 +571,7 @@ async fn a_group_load_appends_its_tools_and_records_the_turn() {
             "load__group__docs",
             "load__group__linear",
             "read_output",
+            "current_time",
             "docs__search"
         ],
         "the next request is the one before it plus the group's tools, at the end"
@@ -655,6 +698,7 @@ async fn a_session_narrowed_to_a_servers_tools_keeps_its_group_loader() {
         [
             "load__group__docs",
             "read_output",
+            "current_time",
             "docs__search",
             "docs__read"
         ],
@@ -795,7 +839,10 @@ async fn a_group_with_no_allowed_member_has_no_loader() {
     .unwrap();
     mock.push_text("done");
     let (requests, _) = run_task(&mock, &assembly, "fix a typo").await;
-    assert_eq!(names(&requests[0]), ["github__search", "read_output"]);
+    assert_eq!(
+        names(&requests[0]),
+        ["current_time", "github__search", "read_output"]
+    );
     assert!(
         !has(&requests[0], "load__group__docs"),
         "a group with no member the agent has gets no loader: {:?}",
@@ -965,6 +1012,7 @@ async fn two_loads_in_one_turn_append_both_in_order_and_record_the_turn_once() {
             "load__group__docs",
             "load__group__linear",
             "read_output",
+            "current_time",
             "docs__search",
             "linear__list_issues"
         ],
@@ -1061,7 +1109,12 @@ async fn a_group_holds_only_the_tools_the_agent_selects() {
     let (requests, view) = run_task(&mock, &assembly, "fix a typo").await;
     assert_eq!(
         tool_names(&requests[1]),
-        ["load__group__docs", "read_output", "docs__search"],
+        [
+            "load__group__docs",
+            "read_output",
+            "current_time",
+            "docs__search"
+        ],
         "the selected tool is appended; the one `tools:` left out is not"
     );
     let text = last_result(&requests[1]).text();

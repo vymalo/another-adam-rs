@@ -5,11 +5,10 @@
 
 ## Where it sits
 
-An `adam_runtime::Agent` implementation, written against the two ports it
-needs: [`adam-model`](../adam-model/README.md) (`DynModel`) and
+An `adam_runtime::Agent` over the two ports it needs: [`adam-model`](../adam-model/README.md) (`DynModel`) and
 [`adam-runtime`](../adam-runtime/README.md). Every model call and every tool
-call is a journaled `Ctx::step`, so a restarted worker replays what already
-happened instead of repeating a side effect. An adam-rs agent is then
+call is a journaled `Ctx::step`, so a restarted worker replays what
+happened and never repeats a side effect. An adam-rs agent is then
 instructions + a model + a toolset. It is served over A2A by
 [`adam-a2a-runtime`](../adam-a2a-runtime/README.md); the coder agent
 ([`adam-coder`](../../crates/adam-coder/README.md)) is built on it.
@@ -18,24 +17,24 @@ instructions + a model + a toolset. It is served over A2A by
 
 **`adam.tool.duration`**, a histogram of one tool call's latency in seconds, whose only label is `tool` — the
 name the model called, measured **only when a tool or a source actually answered it**, so a name no tool resolves
-creates no series. The name must also pass
-[`adam_otel::labels::Name`](../adam-otel/README.md)'s alphabet; one that does not is not measured either.
+creates no series. A name outside
+[`adam_otel::labels::Name`](../adam-otel/README.md)'s alphabet is not measured either.
 
 **`adam.llm.tokens`** and **`adam.llm.duration`** (ANR-1462): the tokens a model call was charged for, by `direction`
 (`input` or `output`, the closed [`Direction`](../adam-otel/src/labels.rs) set) and by `model`; and the call's
 latency in seconds by `model` — for a streamed turn, the time until the last piece was emitted. `model` is the **alias the call was made to** — one the deployment configured
-(`MODEL_ALIASES_FILE` or `MODEL`), so the set is closed by construction. ADR 0075 decision 3 names
+(`MODEL_ALIASES_FILE` or `MODEL`), so the set is closed. ADR 0075 decision 3 names
 `adam.model.alias_class`; nothing in the tree defines a class, so the alias is
-what is recorded, and the ADR's 2026-11-28 amendment says so.
+recorded, as the ADR's 2026-11-28 amendment says.
 
 `model` is checked against [`labels::Name`](../adam-otel/src/labels.rs) (`[a-z0-9._-]`, at most 64 bytes). An alias
-outside that alphabet — an upper-case one, one with a `/` — records **nothing**: neither instrument, and no
+outside that alphabet — an upper-case one, one with a `/` — records **nothing**: neither instrument, no
 substitute label. ANR-1512 adds a
-startup warning that names such an alias, rather than refusing the boot.
+startup warning naming such an alias, not a refused boot.
 
-Off with the rest: the instruments come from `opentelemetry::global::meter`, a no-op meter in a process where
-`adam_otel::init` found no endpoint (ADR 0075). The tests assert each exported data point carries exactly its declared
-labels, and that a name the alphabet refuses produces no point.
+Off with the rest: the instruments use `opentelemetry::global::meter`, a no-op meter when
+`adam_otel::init` found no endpoint (ADR 0075). The tests assert each exported point carries exactly its declared
+labels, and that a refused name produces no point.
 
 ## Steps
 
@@ -149,6 +148,12 @@ hours. With a client that serves both a tier and off-peak hours, `UrgencyPolicy:
 
 ## Parallel tool calls
 
+## The built-in `current_time` tool
+
+Every agent has `current_time` (`src/clock.rs`): no arguments, answers
+`{"epoch_ms": 1796878800123, "utc": "2026-12-10T05:00:00.123Z"}`. Always on, never behind a loader; an agent's own tool of
+that name wins.
+
 ## Files by id
 
 An inbound payload's `files` (`FILES_KEY`, at most `MAX_INBOUND_FILES`, each `{fileId, mediaType, name?}`) become `ContentPart::File` parts of the user message that carries them (start, continuing run, delivered message). Nothing is kept and no byte is here (`src/files.rs`).
@@ -191,7 +196,7 @@ the candidate), an answer that is not that object is `Malformed`, and nothing in
 
 ## More
 
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md):
+Read these sections, moved out on 2026-12-03, in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md):
 
 - [API at a glance](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#api-at-a-glance)
 - [Continuing a conversation](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#continuing-a-conversation)

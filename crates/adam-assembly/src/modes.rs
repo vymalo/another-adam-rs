@@ -187,6 +187,8 @@ impl ToolSource for ModeSource {
         };
         tools
             .iter()
+            // The built-in clock is in every mode: a mode's list is of the agent's own work.
+            .filter(|tool| **tool != adam_llm_agent::CURRENT_TIME_TOOL)
             .filter(|tool| !allowed.iter().any(|name| name == *tool))
             .map(|tool| Withheld::new(*tool, refusal(tool, mode)))
             .collect()
@@ -302,6 +304,9 @@ mod tests {
         // allowlist, and only what the agent offers can be shown.
         let ctx = SourceCtx::detached(context(Some(json!({"mode": "plan"}))));
         let held = source.withhold(&ctx, &["read_file"]).await;
+        assert!(held.is_empty());
+        // The built-in clock is never held back, whatever the mode lists.
+        let held = source.withhold(&ctx, &["current_time"]).await;
         assert!(held.is_empty());
     }
 

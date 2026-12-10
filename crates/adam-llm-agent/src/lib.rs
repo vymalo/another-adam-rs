@@ -140,6 +140,7 @@ pub mod __private;
 mod access;
 mod agent;
 mod catalog;
+mod clock;
 mod compaction;
 mod conversation;
 mod early;
@@ -209,6 +210,7 @@ pub use agent::{
 ///
 /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub use catalog::{DynSkillCatalog, SkillCatalog, system_prompt};
+pub use clock::CURRENT_TIME_TOOL;
 pub use compaction::{
     COMPACTION_TURN, Compaction, CompactionReason, MAX_COMPACTIONS, PromptSize,
     WINDOW_MARGIN_TOKENS, summary_output_tokens,

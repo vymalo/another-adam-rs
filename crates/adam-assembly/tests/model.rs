@@ -459,7 +459,7 @@ async fn a_tool_source_is_given_to_every_agent_and_the_model_is_offered_its_tool
     let offered: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
         offered,
-        ["own", "ping"],
+        ["own", "current_time", "ping"],
         "its own tools first, then the source's"
     );
     assert_eq!(view.output.unwrap()["text"], "done");

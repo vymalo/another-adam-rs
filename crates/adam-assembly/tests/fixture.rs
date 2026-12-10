@@ -264,7 +264,8 @@ async fn the_fixture_agent_runs_end_to_end_on_a_mock_model() {
             "subagent_read",
             "subagent_edit",
             "subagent_close",
-            "subagent_list"
+            "subagent_list",
+            "current_time"
         ]
     );
     // The tool ran and its output went back to the model.
@@ -286,7 +287,7 @@ async fn the_fixture_agent_runs_end_to_end_on_a_mock_model() {
         Some("You review diffs. Report findings as a numbered list.")
     );
     let offered: Vec<&str> = reviewer.tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(offered, ["read_diff", "list_files"]);
+    assert_eq!(offered, ["read_diff", "list_files", "current_time"]);
     assert_eq!(reviewer.model, "coder-large");
     assert_eq!(reviewer.max_output_tokens, Some(128_000));
 

@@ -256,7 +256,7 @@ async fn the_agent_asks_three_questions_as_one_form_the_person_answers_and_it_go
     );
     let requests = rig.model.requests();
     assert_eq!(requests.len(), 2);
-    // What the model was offered: the three tools and nothing else. The endpoint lists
+    // What the model was offered: the screen's tools, the plan's and the built-in clock, nothing else. The endpoint lists
     // `get_ui_catalog` too, but the model has `ui_catalog` for that: two tools for one thing.
     assert_eq!(
         names(&requests[0]),
@@ -266,7 +266,8 @@ async fn the_agent_asks_three_questions_as_one_form_the_person_answers_and_it_go
             "ui_catalog",
             "plan_work",
             "plan_check",
-            "plan_add"
+            "plan_add",
+            "current_time"
         ]
     );
     // What it read as the person's answer.
@@ -330,6 +331,7 @@ async fn a_tool_the_endpoint_lists_is_offered_under_its_name_and_called_through_
             "plan_work",
             "plan_check",
             "plan_add",
+            "current_time",
             "relay__search"
         ]
     );
@@ -380,7 +382,8 @@ async fn a_question_set_needs_no_catalog_and_no_grant() {
             "ui_catalog",
             "plan_work",
             "plan_check",
-            "plan_add"
+            "plan_add",
+            "current_time"
         ]
     );
     let status = asked.status.message.as_ref().unwrap();

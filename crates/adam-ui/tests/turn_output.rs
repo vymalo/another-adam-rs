@@ -162,6 +162,7 @@ async fn an_announced_answer_is_the_answer_and_the_end_of_the_turn() {
             "plan_work",
             "plan_check",
             "plan_add",
+            "current_time",
             "turn_output"
         ]
     );
@@ -259,7 +260,8 @@ async fn an_endpoint_without_the_tool_changes_nothing() {
             "ui_catalog",
             "plan_work",
             "plan_check",
-            "plan_add"
+            "plan_add",
+            "current_time"
         ]
     );
     assert!(server.calls().is_empty());

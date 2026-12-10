@@ -233,7 +233,7 @@ fn try_build_rejects_duplicate_names_but_build_keeps_the_last() {
     assert_eq!(err, BuildError::DuplicateTool { name: "a".into() });
     assert_eq!(err.to_string(), "two tools are called `a`");
     let agent = builder(&mock).tool(Plain("a")).tool(Plain("a")).build();
-    assert!(format!("{agent:?}").contains(r#"["a"]"#));
+    assert!(format!("{agent:?}").contains(r#"["a", "current_time"]"#));
 }
 
 #[test]

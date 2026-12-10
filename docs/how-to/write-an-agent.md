@@ -99,6 +99,8 @@ Rules worth knowing:
   * `load_skill` and `read_skill_file` when it has skills. A folder with no `skills:` has every skill it holds, and
     `skills: []` turns them off. The name is a plain string, and a long skill is read page by page.
   * With subagents, the six session tools (`subagent_start` and the others).
+  * `current_time`: the time now, as `epoch_ms` (Unix milliseconds) and `utc` (RFC 3339). It is never behind a loader,
+    and a person on the `plan` access tier can call it.
 * **MCP** settings in `mcp.json`:
   * Credentials go in `headers` as `${VAR}`. `tools` is an allow-list. `"optional": true` lets a server be down.
   * `"files": true` hands the images and documents its tools return (a browser's screenshot and PDF) to the

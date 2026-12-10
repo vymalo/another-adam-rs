@@ -108,7 +108,12 @@ async fn a_lean_agent_starts_with_the_eager_tools_and_the_loader_and_loads_what_
     assert_eq!(requests.len(), 3, "the load, the call and the answer");
     assert_eq!(
         names(&requests[0]),
-        [ATTACHED_LOADER, "turn_output", "websearch__search"],
+        [
+            "current_time",
+            ATTACHED_LOADER,
+            "turn_output",
+            "websearch__search"
+        ],
         "no tool of a person's server before the run loads it"
     );
     let all: Vec<String> = names(&requests[1]);
@@ -160,6 +165,7 @@ async fn an_eager_agent_has_every_attached_tool_and_no_loader() {
     assert_eq!(
         names(&requests[0]),
         [
+            "current_time",
             "linear__create_issue",
             "linear__list_issues",
             "turn_output",
@@ -179,7 +185,12 @@ async fn a_searchable_agent_is_lean_like_a_lazy_one() {
     .await;
     assert_eq!(
         names(&requests[0]),
-        [ATTACHED_LOADER, "turn_output", "websearch__search"]
+        [
+            "current_time",
+            ATTACHED_LOADER,
+            "turn_output",
+            "websearch__search"
+        ]
     );
 }
 

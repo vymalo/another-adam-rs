@@ -465,7 +465,8 @@ async fn a_chat_folder_answers_in_role_through_a2a() {
             "ui_catalog",
             "plan_work",
             "plan_check",
-            "plan_add"
+            "plan_add",
+            "current_time"
         ]
     );
     worker.stop().await;
@@ -502,7 +503,8 @@ async fn a_folder_agent_without_tools_offers_the_plan_tools() {
             "ui_catalog",
             "plan_work",
             "plan_check",
-            "plan_add"
+            "plan_add",
+            "current_time"
         ]
     );
     match requests[1].messages.last().unwrap() {
@@ -543,7 +545,10 @@ async fn a_folder_agent_without_tools_offers_the_plan_tools() {
         .iter()
         .map(|t| t.name.clone())
         .collect();
-    assert_eq!(offered, ["questions", "plan_work", "plan_check"]);
+    assert_eq!(
+        offered,
+        ["questions", "plan_work", "plan_check", "current_time"]
+    );
     worker.stop().await;
 }
 
@@ -555,7 +560,7 @@ async fn share_text_is_offered_only_when_a_folder_names_it() {
     for (tools, expected) in [
         (
             "tools: [questions, share_text]\nlimits:",
-            vec!["questions", "share_text"],
+            vec!["questions", "share_text", "current_time"],
         ),
         // `*` is every default tool, which does not include it.
         (
@@ -567,6 +572,7 @@ async fn share_text_is_offered_only_when_a_folder_names_it() {
                 "plan_work",
                 "plan_check",
                 "plan_add",
+                "current_time",
             ],
         ),
     ] {
@@ -856,7 +862,8 @@ async fn the_servers_of_mcp_json_give_the_agent_their_tools() {
             "plan_check",
             "plan_add",
             "test__echo",
-            "read_output"
+            "read_output",
+            "current_time"
         ]
     );
     match requests[1].messages.last().unwrap() {
@@ -1286,7 +1293,8 @@ async fn a_researcher_searches_a_stateless_mcp_server_and_answers_with_its_sourc
             "plan_check",
             "plan_add",
             "search__web_search",
-            "read_output"
+            "read_output",
+            "current_time"
         ]
     );
     let spec = &requests[0].tools[6];
@@ -1656,15 +1664,16 @@ async fn a_local_subagent_of_the_folder_runs_as_a_child_run() {
             "subagent_read",
             "subagent_edit",
             "subagent_close",
-            "subagent_list"
+            "subagent_list",
+            "current_time"
         ]
     );
-    // The child: its own prompt, and no tool (a subagent gets none it does not list).
+    // The child: its own prompt, and no tool but the built-in clock (a subagent gets none it does not list).
     assert_eq!(
         plain(&requests[1].system).as_deref(),
         Some("You review texts.")
     );
-    assert!(offered(1).is_empty(), "{:?}", offered(1));
+    assert_eq!(offered(1), ["current_time"], "only the built-in clock");
     match requests[2].messages.last().unwrap() {
         adam_model::Message::Tool {
             call_id, content, ..
