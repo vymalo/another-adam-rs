@@ -96,6 +96,9 @@ pub enum EngineEvent {
 /// * It says the question set the run waits on as [`EngineEvent::QuestionsAsked`], read from the store.
 /// * It says a hook's approval as [`EngineEvent::ApprovalAsked`], and its answer as
 ///   [`EngineEvent::ApprovalAnswered`], both read from the store.
+/// * A stream opened on a run that already waits for the person, with no question set and no approval
+///   to say, starts with an [`EngineEvent::Snapshot`] of it: the run parked before the host
+///   subscribed, so no event of it would ever come.
 /// * It is bounded in memory whatever the reader does: the engine's ring holds
 ///   [`Limits::event_capacity`](crate::Limits::event_capacity) events, shared by every reader,
 ///   and a reader that does not keep up loses the oldest instead of holding more. A stream holds
@@ -140,15 +143,21 @@ impl RunEvents {
         };
         if info.state.is_terminal() {
             follow.end(EngineEvent::Ended(info));
-        } else if let Some(set) = info.questions {
+        } else if let Some(set) = info.questions.clone() {
             follow.set = Some(set.ask_id.clone());
             follow.queue.push_back(Ok(EngineEvent::QuestionsAsked(set)));
-        } else if let Some(approval) = info.approval {
+        } else if let Some(approval) = info.approval.clone() {
             follow.asked = Some(approval.call_id.clone());
             follow.owed = Some(approval.call_id.clone());
             follow
                 .queue
                 .push_back(Ok(EngineEvent::ApprovalAsked(approval)));
+        } else if info.state.waits_for_the_person() {
+            // A wait with no question set and no approval to say (a question of a tool, the person's
+            // yes to a switch of model): no event of the run is coming, since it parked before this
+            // stream subscribed, and "from now on" would leave a host that follows the run silent for
+            // ever. The store is the truth, so the stream starts with it.
+            follow.queue.push_back(Ok(EngineEvent::Snapshot(info)));
         }
         let inner = futures::stream::unfold(follow, |mut follow| async move {
             let item = follow.next().await?;

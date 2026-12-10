@@ -90,7 +90,7 @@ When the input ends (`printf 'hi\n' | ...`), the example follows the run to its 
 
 * `Live(RunEvent)`: a step, a piece of text, a status.
 * `Behind { skipped }`: the reader lost events.
-* `Snapshot(RunInfo)`: the run read from the store, after `Behind`.
+* `Snapshot(RunInfo)`: the run read from the store, after `Behind`, and first on a stream opened on a run that already waits for the person with no question set or approval to say (a switch of model).
 * `Ended(RunInfo)`: the last item.
 
 A live event is a prompt and the store is the truth. On a `Status`, the example calls `get(run)` to learn
