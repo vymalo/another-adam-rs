@@ -407,6 +407,33 @@ jobs:
           systemd-run --user --scope --quiet -p MemoryMax=4G -p TasksMax=4096 \
             cargo test -p adam-confine --locked -- --test-threads 1
 
+  # ADR 0116: the command sandbox of the local agent, attacked. Each escape is run without the
+  # sandbox first (it must work: the test can go red) and then in it. ADAM_TEST_REQUIRE_SANDBOX=1
+  # turns "this runner cannot make the sandbox" from a skip into a failure, so the namespaces, Landlock
+  # and seccomp layers must all be there: the runner's AppArmor refuses unprivileged user namespaces
+  # unless it is told not to, and `bwrap` must be installed.
+  sandbox:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Namespaces, bubblewrap and python
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap python3 util-linux
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          cat /sys/kernel/security/lsm; echo
+          /usr/bin/bwrap --unshare-all --ro-bind / / true && echo "bwrap works"
+      - run: cargo test -p adam-confine --locked --no-run
+      - name: The sandbox holds (all three layers required)
+        env:
+          ADAM_TEST_REQUIRE_SANDBOX: "1"
+        run: cargo test -p adam-confine --locked --test sandbox -- --test-threads 2 --nocapture
+
   # The compile tests of `#[tool]` (crates/adam/tests/ui), on the toolchain their
   # rustc-produced snapshots were written with. The errors the macro produces
   # itself run everywhere (nextest, stable); the ones rustc words itself change

@@ -39,6 +39,7 @@ use async_trait::async_trait;
 
 use crate::commands::{CommandGuard, CommandLimits, CommandWorkspace, Guarding, Settled};
 use crate::git::GitAt;
+use crate::governor::Governor;
 use crate::output::OutputDefaults;
 use crate::sandbox::Meter;
 use crate::{CodeWorkspace, Intent, Outcome, Place, Redactor};
@@ -83,6 +84,7 @@ pub struct PersonDir {
     limits: CommandLimits,
     kept: MemoryKept,
     seen: SeenByPlace,
+    governor: Option<Governor>,
 }
 
 impl fmt::Debug for PersonDir {
@@ -133,7 +135,19 @@ impl PersonDir {
             limits: DEFAULT_LIMITS,
             kept,
             seen: Arc::new(Cell::new(BTreeMap::new())),
+            governor: None,
         })
+    }
+
+    /// The same workspace, whose commands take a seat of `governor`'s pool and run confined by its
+    /// [`Confine`](adam_workspace::Confine): with a sandbox (`adam_confine::sandbox_best_effort`) a
+    /// command runs in it, and **is refused** when the sandbox cannot be made. Without a governor
+    /// (the default) a command runs as the person, unconfined: the host's explicit choice, which
+    /// keeps asking before each command.
+    #[must_use]
+    pub fn with_governor(mut self, governor: Governor) -> Self {
+        self.governor = Some(governor);
+        self
     }
 
     /// The same workspace, whose commands run within `limits`.
@@ -210,6 +224,10 @@ impl CommandWorkspace for PersonDir {
 
     fn limits(&self) -> CommandLimits {
         self.limits
+    }
+
+    fn governor(&self) -> Option<&Governor> {
+        self.governor.as_ref()
     }
 
     fn kept(&self) -> &dyn KeptOutputs {

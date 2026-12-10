@@ -172,6 +172,9 @@ pub struct EngineBuilder {
     /// The directory the local agent works in ([`local_agent`](Self::local_agent)); opened at
     /// [`start`](Self::start).
     person_dir: Option<std::path::PathBuf>,
+    /// The pool and the sandbox of the local agent's commands
+    /// ([`local_agent_governor`](Self::local_agent_governor)).
+    person_governor: Option<adam_code_tools::governor::Governor>,
     /// What the host allows of MCP servers ([`mcp_policy`](Self::mcp_policy)); `None` allows none.
     #[cfg(feature = "mcp")]
     mcp: Option<adam_mcp::McpPolicy>,
@@ -338,6 +341,16 @@ impl EngineBuilder {
         self
     }
 
+    /// Run the local agent's commands under `governor`: a seat of its pool, and its
+    /// [`Confine`](adam_workspace::Confine), which for a sandbox (`adam_confine::sandbox_best_effort`)
+    /// confines files, network and sockets (ADR 0116) and **refuses** a command when the sandbox
+    /// cannot be made. Read `governor.confine().isolation()` before offering a mode that never asks.
+    /// Without it, commands run as the person and are asked for each time.
+    pub fn local_agent_governor(mut self, governor: adam_code_tools::governor::Governor) -> Self {
+        self.person_governor = Some(governor);
+        self
+    }
+
     /// The limits the engine runs within. Default [`Limits::default`].
     pub fn limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
@@ -447,6 +460,7 @@ impl EngineBuilder {
             hooks,
             step_io,
             person_dir,
+            person_governor,
             #[cfg(feature = "mcp")]
             mcp,
         } = self;
@@ -524,7 +538,11 @@ impl EngineBuilder {
                     ))
                 })
             })
-            .transpose()?;
+            .transpose()?
+            .map(|person| match person_governor {
+                Some(governor) => person.with_governor(governor),
+                None => person,
+            });
         let mut tools = tools;
         let mut hooks = hooks;
         let bound = if let Some(person) = person {
@@ -1093,6 +1111,7 @@ impl Engine {
             hooks: HookSet::new(),
             step_io: None,
             person_dir: None,
+            person_governor: None,
             #[cfg(feature = "mcp")]
             mcp: None,
         }

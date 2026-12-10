@@ -23,5 +23,9 @@ adam-confine-testkit = { workspace = true }
 tempfile.workspace = true
 tokio = { workspace = true }
 
+[[bin]]
+name = "adam-sandbox-exec"
+path = "src/bin/adam-sandbox-exec.rs"
+
 [lints]
 workspace = true
