@@ -205,7 +205,7 @@ tools (an MCP server is the root's connection, not a new one), prompt, skills, m
 copy has no copy, and no self-improvement memory. The manifest and its digest are untouched. A root that declares a subagent
 has exactly those, and a subagent that declares none has none. A tool named like a session tool refuses the bind
 ([`Error::SubagentToolClash`]) in either case. Rounds of the copy work on the model the person picked for the parent's message
-(`SessionTools::following_the_model_pick`).
+(`SessionTools::as_copies`).
 
 ## Errors
 

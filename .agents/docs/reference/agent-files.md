@@ -53,14 +53,15 @@ The owner's decision of 2026-12-10 is ADR 0115. Evidence, as of the change that 
   session roster and rounds, the outcome observer, and the tools and source of the self-improvement memory
   (ADR 0081 decision 6). Everything a deployment gives every agent (hooks, sources, state, `AccessTierSource`) is
   given when the assembly builds the node.
-* **The model pick.** `SessionTools::following_the_model_pick` (`crates/adam-llm-agent/src/sessions.rs`): a round of the
+* **The model pick.** `SessionTools::as_copies` (`crates/adam-llm-agent/src/sessions.rs`): a round of the
   copy carries the parent's `vymalo.model` unless the session's `config` names one.
 * **What a child never inherits.** `PROTECTED_CONTEXT_KEYS` (`crates/adam-llm-agent/src/conversation/mod.rs`) is the
   list a child run starts with: the tier, the mode, the caller, the reasoning effort, the language and the unattended flag.
   The thread-tools grant and the uploads are not in it (a test in `crates/adam-ui/src/thread_tools.rs` holds that), so
   a copy has no `turn_output`, `ask_agent`, relayed server or upload request.
-* **Asking.** `Conversation::may_ask_person`: a round of a session an agent started never asks (`header.root` is set), whatever its
-  mode; the call is refused at once with `NOT_ASKABLE` or `NOT_APPROVABLE`. A session the person started still asks. The proofs are
+* **Asking.** `Conversation::may_ask_person`: a round of the copy carries `CANNOT_ASK_CONTEXT_KEY` (protected, written by
+  `round_message` for `SessionTools::as_copies`) and never asks, whatever its mode; the call is refused at once with `NOT_ASKABLE` or
+  `NOT_APPROVABLE`. A declared helper in an `open`, shown session asks as before. The proofs are
   `crates/adam-engine/tests/general.rs` (one-shot, sealed and open copies, and `questions`: each ends, none parks). The round of a
   copy is bound by `limits.max_minutes` (30 minutes by default; `start_round(.., within)`), so a child cannot hold its parent beyond it.
 * **A name clash.** A tool, skill, server group or agent called `general` loads (`crates/adam-assembly/tests/general.rs`).
