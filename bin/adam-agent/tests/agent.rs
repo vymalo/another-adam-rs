@@ -2635,6 +2635,122 @@ async fn a_served_agent_lists_its_models_reasoning_levels_and_takes_one() {
     started.stop().await;
 }
 
+/// An agent whose own model lists no level but which offers a second model that does: the card
+/// lists `reasoning/v1` (a client activates only what the live card lists), a level the picked
+/// model lists reaches its request, one it does not list is refused, and the own model, which takes
+/// none, refuses any level rather than dropping it.
+#[tokio::test]
+async fn an_agent_whose_own_model_takes_no_level_serves_the_levels_of_a_picked_one() {
+    use adam_a2a::{MODEL_PICK_EXTENSION, REASONING_EFFORT_MEMBER, REASONING_EXTENSION};
+    use adam_model::ModelProfiles;
+    use std::collections::HashMap;
+
+    let folder = chat();
+    let mock = Arc::new(MockModel::new());
+    mock.push_text("Hi.");
+    let model: DynModel = mock.clone();
+    let mut parts = worker(model, McpPolicy::default());
+    parts.profiles = ModelProfiles::parse_json(
+        r#"{"profiles": {"test-model": {}, "alias-a": {"reasoningEfforts": ["none", "low", "high"], "reasoningWire": "reasoning_effort"}}}"#,
+    )
+    .expect("valid profiles");
+    let base = card_of(&def_of(&folder), &url()).unwrap();
+    let agents = build(def_of(&folder), Some(base), Some(parts))
+        .await
+        .unwrap();
+    // (a) The card lists the extension: no own level (`efforts: []`, no `default`), and the levels
+    // of the offered model are on its `model-pick/v1` entry.
+    let entry = agents
+        .card
+        .as_ref()
+        .expect("a card")
+        .extensions
+        .iter()
+        .find(|e| e.uri == REASONING_EXTENSION)
+        .expect("the card lists reasoning/v1");
+    assert_eq!(
+        serde_json::Value::Object(entry.params.clone()),
+        json!({"efforts": []})
+    );
+
+    let service = service_over(agents, &store());
+    let started = Worker::start(&service);
+    let both =
+        || Caller::new("token-0").with_extensions([MODEL_PICK_EXTENSION, REASONING_EXTENSION]);
+    let naming = |model: Option<&str>, effort: &str| {
+        let mut message = user("hi");
+        let mut metadata = HashMap::from([(
+            REASONING_EXTENSION.to_owned(),
+            json!({ REASONING_EFFORT_MEMBER: effort }),
+        )]);
+        if let Some(model) = model {
+            metadata.insert(MODEL_PICK_EXTENSION.to_owned(), json!({"model": model}));
+        }
+        message.metadata = Some(metadata);
+        message
+    };
+    // (c) A level the picked model does not list, and (d) any level on the own model, are refused.
+    for (model, effort) in [(Some("alias-a"), "max"), (None, "low")] {
+        let error = service
+            .backend
+            .submit(both(), naming(model, effort), None, None)
+            .await
+            .expect_err("no model of the run takes it");
+        assert!(
+            matches!(&error, adam_a2a::BackendError::InvalidParams(m)
+                if m.contains("does not take")),
+            "{model:?} {effort}: {error:?}"
+        );
+    }
+    // (b) A level the picked model lists is the run's and its request asks for it.
+    let task = service
+        .backend
+        .submit(both(), naming(Some("alias-a"), "none"), None, None)
+        .await
+        .expect("a level of the picked model");
+    wait_for(&service, &task.id, TaskState::Completed).await;
+    assert_eq!(mock.requests()[0].model, "alias-a");
+    assert_eq!(
+        mock.requests()[0].reasoning_effort,
+        Some(ReasoningEffort::None)
+    );
+    started.stop().await;
+}
+
+/// (e) No model lists a level: the card does not list `reasoning/v1`.
+#[tokio::test]
+async fn an_agent_where_no_model_lists_a_level_does_not_list_reasoning() {
+    use adam_a2a::REASONING_EXTENSION;
+    use adam_model::ModelProfiles;
+
+    let folder = chat();
+    let model: DynModel = Arc::new(MockModel::new());
+    let mut parts = worker(model, McpPolicy::default());
+    parts.profiles = ModelProfiles::parse_json(
+        r#"{"profiles": {"test-model": {}, "alias-a": {"maxOutputTokens": 2048}}}"#,
+    )
+    .expect("valid profiles");
+    let base = card_of(&def_of(&folder), &url()).unwrap();
+    let agents = build(def_of(&folder), Some(base), Some(parts))
+        .await
+        .unwrap();
+    assert!(
+        agents
+            .model_choices
+            .as_ref()
+            .is_some_and(|choices| !choices.aliases().is_empty())
+    );
+    assert!(
+        !agents
+            .card
+            .as_ref()
+            .expect("a card")
+            .extensions
+            .iter()
+            .any(|e| e.uri == REASONING_EXTENSION)
+    );
+}
+
 // ------------------------------------------------------------------ S0: the lean first request
 
 /// The first request's bytes: the system prompt plus each tool schema as the OpenAI wire wraps it.

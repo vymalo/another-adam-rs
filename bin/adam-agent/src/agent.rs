@@ -400,7 +400,9 @@ pub async fn agents(
                 .map(|card| adam_service::card_with_commands(card, &listed))
                 // The card says the levels the backend reads; a card that already lists
                 // `reasoning/v1` keeps its own entry.
-                .map(|card| adam_service::card_with_reasoning(card, &efforts, &name));
+                .map(|card| {
+                    adam_service::card_with_reasoning_among(card, &efforts, &name, choices.as_ref())
+                });
             // What a person's `start.config` is held to: the bounds the session tools use, so the
             // two cannot disagree (ADR 0054 decision 2).
             let session_bounds = assembly.session_bounds().to_vec();

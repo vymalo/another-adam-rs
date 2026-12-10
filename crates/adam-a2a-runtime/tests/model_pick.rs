@@ -343,3 +343,63 @@ async fn an_effort_with_a_pick_is_read_against_the_picked_models_levels() {
         .await
         .expect("no levels listed for the pick");
 }
+
+/// The agent's own model takes no level and the backend holds no `reasoning/v1` set at all: a
+/// picked model that lists levels still takes its own, and a level no model of the run takes is
+/// refused, never dropped.
+#[tokio::test]
+async fn a_picked_models_level_is_read_when_the_agent_takes_none() {
+    use adam_a2a::REASONING_EXTENSION;
+    use adam_a2a_runtime::CONTEXT_REASONING_EFFORT;
+    use adam_model::ModelProfiles;
+
+    let profiles = ModelProfiles::parse_json(
+        r#"{"profiles": {"alias-a": {"reasoningEfforts": ["none", "low"],
+                                      "reasoningWire": "reasoning_effort"}}}"#,
+    )
+    .expect("valid profiles");
+    let rig = Rig::new(Some(ModelChoices::from_profiles([A, B], &profiles)));
+    assert!(rig.backend.reasoning_efforts().is_none());
+    let who = uniq("fay");
+    let both = || {
+        Caller::new(format!("token-{who}"))
+            .with_extensions([MODEL_PICK_EXTENSION, REASONING_EXTENSION])
+    };
+    let message = |id: &str, model: Option<&str>, effort: &str| {
+        let mut m = bare("go", id);
+        let mut metadata =
+            HashMap::from([(REASONING_EXTENSION.to_owned(), json!({ "effort": effort }))]);
+        if let Some(model) = model {
+            metadata.insert(MODEL_PICK_EXTENSION.to_owned(), json!({ "model": model }));
+        }
+        m.metadata = Some(metadata);
+        m
+    };
+
+    let task = rig
+        .backend
+        .submit(both(), message("m-ok", Some(A), "none"), None, None)
+        .await
+        .expect("a level of the picked model");
+    assert_eq!(
+        rig.state_of(&task).await["context"][CONTEXT_REASONING_EFFORT],
+        json!({"effort": "none"})
+    );
+    for (id, model, effort) in [
+        ("m-not-listed", Some(A), "high"),
+        ("m-no-levels", Some(B), "low"),
+        ("m-own", None, "low"),
+    ] {
+        let error = rig
+            .backend
+            .submit(both(), message(id, model, effort), None, None)
+            .await
+            .expect_err("no model of the run takes it");
+        assert!(
+            matches!(&error, BackendError::InvalidParams(m) if m.contains("does not take")),
+            "{id}: {error:?}"
+        );
+        let run = task_id_for(&rig.name, &format!("token-{who}"), None, id);
+        assert!(rig.runtime.view(run).await.unwrap().is_none(), "{id}");
+    }
+}
