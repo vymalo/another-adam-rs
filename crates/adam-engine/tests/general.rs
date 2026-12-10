@@ -176,8 +176,8 @@ async fn a_folder_with_no_subagent_starts_a_copy_of_itself_that_cannot_start_one
     assert_eq!(requests.len(), 4, "parent, child, child, parent");
     let (parent, child) = (&requests[0], &requests[1]);
     for tool in SESSION_TOOLS {
-        assert!(names(parent).contains(tool), "{:?}", names(parent));
-        assert!(!names(child).contains(tool), "{:?}", names(child));
+        assert!(names(parent).contains(&tool), "{:?}", names(parent));
+        assert!(!names(child).contains(&tool), "{:?}", names(child));
     }
     for tool in TOOLS {
         assert!(names(child).contains(&tool), "{:?}", names(child));
