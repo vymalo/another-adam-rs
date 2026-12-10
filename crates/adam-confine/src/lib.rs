@@ -6,6 +6,7 @@
 //! |---|---|---|
 //! | [`Rlimits`] | file size, open files, CPU time, address space (Linux), `nice` 10, idle I/O priority (Linux), a process group of its own | any Unix; no rights |
 //! | [`SystemdScope`] | `Rlimits` minus the address space, plus one transient scope per command with `MemoryMax`, `CPUQuota` and `TasksMax` | a systemd user manager that delegates the `memory`, `cpu` and `pids` controllers |
+//! | [`Sandbox`] (Linux) | what a command may read, write, reach and signal: namespaces (the host's `bwrap`), Landlock and a seccomp filter, with the resource limits of `Rlimits` | `bwrap` at `/usr/bin/bwrap`, and the `adam-sandbox-exec` helper that the **host builds and ships** next to the app (`cargo build -p adam-confine --bin adam-sandbox-exec`); see [`sandbox`] |
 //!
 //! [`best_effort`] picks: the scope where it works, else `Rlimits`, and `describe()` of what it
 //! returns says what is not enforced. **Never `RLIMIT_NPROC`**: on Linux it counts every process of
@@ -13,18 +14,34 @@
 //!
 //! # `unsafe`
 //!
-//! Setting a limit in the child, before its program runs, takes `Command::pre_exec`, which is
-//! `unsafe`. That call is the only `unsafe` here, in `child::install`; the closure it installs makes
-//! nothing but system calls (`getrlimit`, `setrlimit`, `setpriority`, `ioprio_set`), with no
-//! allocation and no lock, as `pre_exec` requires. No other crate of adam contains `unsafe`.
+//! Two places, both small and both here, as no other crate of adam contains `unsafe`:
+//!
+//! * `child::install`: setting a limit in the child takes `Command::pre_exec`, which is `unsafe`.
+//!   The closure it installs makes nothing but system calls (`getrlimit`, `setrlimit`,
+//!   `setpriority`, `ioprio_set`), with no allocation and no lock, as `pre_exec` requires.
+//! * `helper` (Linux): the raw system calls of Landlock, seccomp, `prctl` and `close_range` in the
+//!   `adam-sandbox-exec` program, which runs after `exec` in a process of its own, so it may allocate
+//!   and lock freely. The seccomp program itself is built by safe code (`seccomp`).
 
 #![cfg(unix)]
 #![warn(missing_docs)]
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
 mod child;
+#[cfg(target_os = "linux")]
+mod gitguard;
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub mod helper;
 mod rlimits;
+#[cfg(target_os = "linux")]
+pub mod sandbox;
 mod scope;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub mod seccomp;
 
 use std::sync::Arc;
 
@@ -32,6 +49,12 @@ use adam_workspace::DynConfine;
 
 pub use rlimits::Rlimits;
 pub use scope::SystemdScope;
+
+#[cfg(target_os = "linux")]
+pub use sandbox::{
+    ENV_ALLOW, GIT_REFUSAL_NOTE, Network, NetworkSwitch, Sandbox, SandboxPolicy, git_refusal_note,
+    sandbox_best_effort,
+};
 
 /// The best backend this system has: [`SystemdScope`] when a user manager delegates the memory
 /// controller, else [`Rlimits`]. Probes the system once (a command of a second or so), so call it

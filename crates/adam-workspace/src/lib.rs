@@ -85,8 +85,8 @@ pub use code_host::{
     MergedPullRequest, NewPullRequest, NewRepository, OwnerKind, PullRequest, PullRequestStatus,
 };
 pub use confine::{
-    Confine, ConfineError, Confined, Confinement, DynConfine, Ended, Enforcement, NoConfine,
-    ProcessLimits, Stopped, human_bytes,
+    Confine, ConfineError, Confined, Confinement, DynConfine, Ended, Enforcement, Isolation,
+    NoConfine, ProcessLimits, Stopped, human_bytes,
 };
 pub use credentials::{DynGitCredentials, GitCredentials, HostScoped, ScopedToken, StaticToken};
 pub use disk::{DiskBudget, DiskSpace, FreeSpace, HostDisk, Sweep};
