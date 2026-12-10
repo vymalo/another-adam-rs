@@ -29,6 +29,8 @@ use std::path::{Path, PathBuf};
 /// The git directories of the work folder, decided at policy time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitPlan {
+    /// The folder, canonical: nothing is ever written back outside it.
+    work: PathBuf,
     kind: Kind,
     /// `core.hooksPath` of the repository's own `config`, when it names a directory **inside** the
     /// folder (`.husky`, `.githooks`): git runs what is in it just as it runs `.git/hooks`.
@@ -64,7 +66,11 @@ impl GitPlan {
             Kind::Worktree { common, .. } => hooks_path_of(common, &work),
             _ => None,
         };
-        Self { kind, hooks_path }
+        Self {
+            work,
+            kind,
+            hooks_path,
+        }
     }
 
     fn decide_kind(work: &Path) -> Kind {
@@ -139,6 +145,7 @@ impl GitPlan {
             return Self::none();
         };
         Self {
+            work,
             kind: Kind::Worktree {
                 file,
                 common: gitdir.clone(),
@@ -152,6 +159,7 @@ impl GitPlan {
     #[allow(dead_code)]
     fn none() -> Self {
         Self {
+            work: PathBuf::new(),
             kind: Kind::None,
             hooks_path: None,
         }
@@ -276,7 +284,11 @@ impl GitPlan {
         if let Some(h) = &self.hooks_path {
             dirs.insert(h.clone(), read_tree(h));
         }
-        Snapshot { files, dirs }
+        Snapshot {
+            work: self.work.clone(),
+            files,
+            dirs,
+        }
     }
 }
 
@@ -359,11 +371,28 @@ fn read_tree(dir: &Path) -> Option<BTreeMap<PathBuf, Vec<u8>>> {
 /// What the protected files were before a command.
 #[derive(Debug)]
 pub(crate) struct Snapshot {
+    work: PathBuf,
     files: BTreeMap<PathBuf, Option<Vec<u8>>>,
     dirs: BTreeMap<PathBuf, Option<BTreeMap<PathBuf, Vec<u8>>>>,
 }
 
 impl Snapshot {
+    /// Whether writing `p` stays inside the folder: its parent, with every link resolved, is below
+    /// the folder. A command that swapped a directory of `.git` for a link cannot make the restore
+    /// write through it.
+    fn inside(&self, p: &Path) -> bool {
+        p.parent()
+            .and_then(|d| std::fs::canonicalize(d).ok())
+            .is_some_and(|d| d.starts_with(&self.work))
+    }
+
+    fn put(&self, p: &Path, bytes: &[u8]) {
+        if self.inside(p) {
+            let _ = std::fs::remove_file(p);
+            let _ = std::fs::write(p, bytes);
+        }
+    }
+
     /// Put back what a command changed. Returns what it found changed, for the log.
     pub(crate) fn restore(&self) -> Vec<PathBuf> {
         let mut changed = Vec::new();
@@ -374,13 +403,11 @@ impl Snapshot {
             }
             changed.push(p.clone());
             match before {
-                Some(bytes) => {
-                    let _ = std::fs::remove_file(p);
-                    let _ = std::fs::write(p, bytes);
-                }
-                None => {
+                Some(bytes) => self.put(p, bytes),
+                None if self.inside(p) => {
                     let _ = std::fs::remove_file(p);
                 }
+                None => {}
             }
         }
         for (dir, before) in &self.dirs {
@@ -389,21 +416,32 @@ impl Snapshot {
                 continue;
             }
             changed.push(dir.clone());
-            match (before, &now) {
+            // A link or a file where a directory was (or was not): the link itself goes, never what
+            // it points to.
+            if std::fs::symlink_metadata(dir).is_ok_and(|m| !m.is_dir()) && self.inside(dir) {
+                let _ = std::fs::remove_file(dir);
+            }
+            match (before, read_tree(dir)) {
                 // The directory was not there: it is not now.
                 (None, _) => {
-                    let _ = std::fs::remove_dir_all(dir);
+                    if self.inside(dir) && std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+                    {
+                        let _ = std::fs::remove_dir_all(dir);
+                    }
                 }
                 (Some(before), now) => {
-                    if let Some(now) = now {
+                    if let Some(now) = &now {
                         for p in now.keys().filter(|p| !before.contains_key(*p)) {
-                            let _ = std::fs::remove_file(p);
+                            if self.inside(p) {
+                                let _ = std::fs::remove_file(p);
+                            }
                         }
+                    } else if self.inside(dir) {
+                        let _ = std::fs::create_dir_all(dir);
                     }
                     for (p, bytes) in before {
                         if now.as_ref().and_then(|n| n.get(p)) != Some(bytes) {
-                            let _ = std::fs::remove_file(p);
-                            let _ = std::fs::write(p, bytes);
+                            self.put(p, bytes);
                         }
                     }
                 }
@@ -531,6 +569,36 @@ mod tests {
         std::fs::write(d.path().join(".git/worktrees/x/config.worktree"), "x").unwrap();
         snap.restore();
         assert!(!d.path().join(".git/worktrees").exists());
+    }
+
+    #[test]
+    fn a_link_in_place_of_a_directory_is_removed_and_never_written_through() {
+        let d = repo();
+        let victim = tempfile::tempdir().unwrap();
+        std::fs::write(victim.path().join("keep"), "untouched").unwrap();
+        std::fs::write(d.path().join(".git/hooks/pre-commit.sample"), "sample").unwrap();
+        let snap = GitPlan::decide(d.path()).snapshot();
+        // The command swaps `hooks` for a link to a directory outside the folder.
+        std::fs::remove_dir_all(d.path().join(".git/hooks")).unwrap();
+        std::os::unix::fs::symlink(victim.path(), d.path().join(".git/hooks")).unwrap();
+        snap.restore();
+        assert!(d.path().join(".git/hooks").is_dir());
+        assert!(
+            !std::fs::symlink_metadata(d.path().join(".git/hooks"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.path().join(".git/hooks/pre-commit.sample")).unwrap(),
+            "sample"
+        );
+        // Nothing was written into, or removed from, what the link pointed to.
+        assert_eq!(std::fs::read_dir(victim.path()).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read_to_string(victim.path().join("keep")).unwrap(),
+            "untouched"
+        );
     }
 
     #[test]
