@@ -49,6 +49,21 @@ pub fn summary_output_tokens(cap: u32) -> u32 {
 /// estimate's error.
 pub const WINDOW_MARGIN_TOKENS: u64 = 20_000;
 
+/// The fewest tokens an answer may be left: a window that cannot leave this much to the answer
+/// is too small for an agent, and `bind` says so instead of serving one-token answers.
+pub const MIN_ANSWER_TOKENS: u64 = 1_024;
+
+/// The margin a window of `window` tokens keeps free of the history: [`WINDOW_MARGIN_TOKENS`], and
+/// at most a quarter of the window. With the history at most half the window, the answer is left at
+/// least a quarter of it, so a window of 4,096 tokens or more always leaves [`MIN_ANSWER_TOKENS`]
+/// (a 32,768-token window leaves 8,192, not the nothing that a fixed 20,000 and half the window
+/// leave). A window of 80,000 tokens or more keeps the whole margin: nothing changes for the large
+/// windows. Compaction's budget and the output cap are both made with it.
+#[must_use]
+pub fn window_margin(window: u64) -> u64 {
+    WINDOW_MARGIN_TOKENS.min(window / 4)
+}
+
 /// The most bytes of a summary that is kept.
 const SUMMARY_MAX_BYTES: usize = 16 * 1024;
 
@@ -240,7 +255,7 @@ pub(crate) fn effective_window(
 }
 
 /// The budget of the history in tokens: what a request may hold before the run is compacted. From
-/// the model's context window: the window less [`WINDOW_MARGIN_TOKENS`] and the output the request
+/// the model's context window: the window less [`window_margin`] and the output the request
 /// asks for; from [`Limits::max_history_tokens`](crate::Limits): that. The smaller when both are
 /// set; `None` when neither is. A known window with no room left is a budget of 1 token, so
 /// compaction fires and the request fails honestly instead of running with no limit.
@@ -250,7 +265,7 @@ pub(crate) fn budget(
     max_history_tokens: u32,
 ) -> Option<usize> {
     let from_window = window
-        .map(|w| w.saturating_sub(WINDOW_MARGIN_TOKENS + u64::from(max_output_tokens)))
+        .map(|w| w.saturating_sub(window_margin(w) + u64::from(max_output_tokens)))
         .map(|left| left.max(1))
         .and_then(|left| usize::try_from(left).ok());
     let from_limit = (max_history_tokens > 0).then_some(max_history_tokens as usize);
@@ -1211,11 +1226,12 @@ mod tests {
     #[test]
     fn a_sessions_window_never_leaves_less_than_a_budget() {
         // 20,000 for the prompt, the cap, 8,000 of room: a smaller ask is held to it, so the budget
-        // is 8,000 and not the one token that would compact every turn.
+        // is at least 8,000 (19,976: the margin of a 32,096-token window is a quarter of it) and not
+        // the one token that would compact every turn.
         let floor: u32 = 20_000 + 4_096 + 8_000;
         let window = effective_window(None, Some(1_000), 4_096);
         assert_eq!(window, Some(u64::from(floor)));
-        assert_eq!(budget(window, 4_096, 0), Some(8_000));
+        assert_eq!(budget(window, 4_096, 0), Some(19_976));
         // The floor follows the cap of the request.
         assert_eq!(effective_window(None, Some(1), 512), Some(28_512));
         // A model whose own window is below the floor keeps its own.
@@ -1229,8 +1245,10 @@ mod tests {
         assert_eq!(budget(Some(128_000), 4096, 0), Some(128_000 - 24_096));
         assert_eq!(budget(Some(128_000), 4096, 50_000), Some(50_000));
         assert_eq!(budget(Some(128_000), 4096, 200_000), Some(103_904));
+        // A window of 10,000 keeps a quarter as its margin: 10,000 - 2,500 - 4,096.
+        assert_eq!(budget(Some(10_000), 4096, 0), Some(3_404));
         // A known window with no room left is a minimal budget, never "no limit".
-        assert_eq!(budget(Some(10_000), 4096, 0), Some(1));
+        assert_eq!(budget(Some(4_096), 4096, 0), Some(1));
     }
 
     #[test]
@@ -1251,10 +1269,34 @@ mod tests {
         );
     }
 
+    /// The budget of the history is the history the output cap was made to leave (half the window
+    /// at most), at every window from 8k up: compaction never starts for a history the window
+    /// holds, and never runs for ever on a budget of one token.
+    #[test]
+    fn the_budget_is_the_history_share_at_every_window() {
+        for window in [8_192_u64, 16_384, 32_768, 57_000, 131_072] {
+            let history = window / 2;
+            let cap = window - window_margin(window) - history;
+            assert!(cap >= MIN_ANSWER_TOKENS, "{window}");
+            assert_eq!(
+                budget(Some(window), u32::try_from(cap).unwrap(), 200_000),
+                Some(usize::try_from(history).unwrap()),
+                "{window}"
+            );
+        }
+        // The margin is a quarter of a small window and the whole 20,000 of a large one.
+        assert_eq!(window_margin(8_192), 2_048);
+        assert_eq!(window_margin(80_000), 20_000);
+        assert_eq!(window_margin(131_072), 20_000);
+    }
+
     #[test]
     fn a_known_window_with_no_room_does_not_fall_back_to_the_history_limit() {
-        // DEFAULT_MODEL_CONTEXT_WINDOW=16384 with the output cap clamped to 1.
-        assert_eq!(budget(Some(16_384), 1, 100_000), Some(1));
+        // A window the output and the margin fill entirely is a budget of one token, so compaction
+        // fires and the request fails honestly instead of running with no limit.
+        assert_eq!(budget(Some(8_192), 8_192, 100_000), Some(1));
+        // A 16,384-token window with an answer of 1: the margin is a quarter of it, not 20,000.
+        assert_eq!(budget(Some(16_384), 1, 100_000), Some(12_287));
     }
 
     #[test]

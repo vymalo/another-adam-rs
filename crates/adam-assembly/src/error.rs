@@ -485,6 +485,31 @@ pub enum Error {
         /// The model alias whose profile bounds it.
         model: String,
     },
+    /// The model's context window leaves no room for an answer: after the margin kept free and the
+    /// history the agent keeps, fewer than `needed` tokens are left. Refused at start, with the
+    /// numbers, instead of serving answers of one token.
+    #[error(
+        "{origin}: model `{model}` has a context window of {window} tokens, which leaves {room} \
+         for an answer after the {margin} kept free and {history} of history; an answer needs at \
+         least {needed}. Use a model with a window of {} tokens or more",
+        .needed * 4
+    )]
+    WindowTooSmall {
+        /// The agent whose calls would send it.
+        origin: Origin,
+        /// The model alias whose window is too small.
+        model: String,
+        /// The window, in tokens.
+        window: u64,
+        /// The margin kept free of the history.
+        margin: u64,
+        /// The history the agent keeps.
+        history: u64,
+        /// What is left for an answer.
+        room: u64,
+        /// The fewest an answer needs.
+        needed: u64,
+    },
     /// [`LlmAgent`](adam_llm_agent::LlmAgent) refused to be built: a tool needs state the
     /// composition root did not give ([`BoundDef::state`](crate::BoundDef::state)).
     #[error("{origin}: {source}")]
@@ -999,6 +1024,15 @@ mod tests {
                 cap: 200_000,
                 limit: 131_072,
                 model: "large".into(),
+            },
+            Error::WindowTooSmall {
+                origin: o.clone(),
+                model: "tiny".into(),
+                window: 2_048,
+                margin: 512,
+                history: 1_024,
+                room: 512,
+                needed: 1_024,
             },
             Error::UnknownSkill {
                 origin: o.clone(),

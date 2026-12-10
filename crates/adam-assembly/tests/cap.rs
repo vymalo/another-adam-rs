@@ -170,17 +170,65 @@ fn a_known_window_clamps_the_cap_to_what_the_history_leaves() {
     );
 }
 
+/// A small window keeps a margin of at most a quarter of itself, and the history at most half, so
+/// the answer is left a quarter of the window at the least: 8k, 16k, 32k and 57k tokens each leave
+/// a usable answer, where a fixed 20,000 left a 32,768-token window nothing (one token, and an
+/// agent that looked dead). A large window is as it was.
 #[test]
-fn a_window_with_no_room_asks_for_one_token() {
-    // 30,000 - 20,000 - the 15,000 of history the window holds is nothing.
-    let assembly = assembly_with(
-        MockModel::new().with_context_window("large", 30_000),
-        "name: coder\nmodel: large\nlimits:\n  max_history_tokens: 200000",
-        "large",
-        with_profile(),
-    )
-    .unwrap();
-    assert_eq!(assembly.info()[0].limits.max_output_tokens, 1);
+fn a_small_window_leaves_the_answer_a_quarter_of_itself() {
+    let cap = |window: u64| {
+        assembly_with(
+            MockModel::new().with_context_window("plain", window),
+            "name: coder\nmodel: plain",
+            "plain",
+            with_profile(),
+        )
+        .unwrap()
+        .info()[0]
+            .limits
+            .max_output_tokens
+    };
+    assert_eq!(cap(8_192), 2_048);
+    assert_eq!(cap(16_384), 4_096);
+    assert_eq!(cap(32_768), 8_192);
+    assert_eq!(cap(57_000), 14_250);
+    // Unchanged: 131,072 - 20,000 - 65,536.
+    assert_eq!(cap(131_072), 45_536);
+}
+
+/// A window that cannot leave a usable answer (1,024 tokens) is refused at start, with the numbers,
+/// and the first window that can (4,093 tokens: 1,023 of margin, 2,046 of history, 1,024 left) is
+/// served.
+#[test]
+fn a_window_that_leaves_no_answer_is_refused_at_start_with_a_plain_error() {
+    let open = |window: u64| {
+        assembly_with(
+            MockModel::new().with_context_window("large", window),
+            "name: coder\nmodel: large",
+            "large",
+            with_profile(),
+        )
+    };
+    let error = open(2_000).expect_err("refused");
+    let Error::WindowTooSmall {
+        window,
+        room,
+        needed,
+        ..
+    } = &error
+    else {
+        panic!("wrong error: {error}");
+    };
+    assert_eq!((*window, *needed), (2_000, 1_024));
+    assert!(*room < *needed, "{error}");
+    let said = error.to_string();
+    assert!(
+        said.contains("context window of 2000 tokens") && said.contains("4096 tokens or more"),
+        "{said}"
+    );
+    assert!(open(4_092).is_err(), "one token short of the first window");
+    let served = open(4_093).expect("the first window that leaves an answer");
+    assert_eq!(served.info()[0].limits.max_output_tokens, 1_024);
 }
 
 #[test]
