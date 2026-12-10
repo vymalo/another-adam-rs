@@ -402,12 +402,13 @@ fn root_owned(path: &Path) -> bool {
     ok(&real) && real.ancestors().skip(1).all(ok)
 }
 
-/// Whether the helper may be trusted: ours or root's, and nobody else can write it.
+/// Whether the helper may be trusted: ours or root's, and not writable by everyone (a group-writable
+/// build output is the user's own group on a desktop; an installed one is root's, `0755`).
 fn helper_trusted(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let me = rustix::process::geteuid().as_raw();
     std::fs::metadata(path)
-        .is_ok_and(|m| m.is_file() && (m.uid() == 0 || m.uid() == me) && m.mode() & 0o022 == 0)
+        .is_ok_and(|m| m.is_file() && (m.uid() == 0 || m.uid() == me) && m.mode() & 0o002 == 0)
 }
 
 /// Pick the sandbox this machine supports for `policy`: probes once (a few commands), so call it at

@@ -1,11 +1,9 @@
-//! The command sandbox, attacked ([ADR 0116]).
+//! The command sandbox, attacked (ADR 0116).
 //!
 //! Every escape below is run **twice**: first with no sandbox (or without the one guard that stops
 //! it), where it must work, which proves the setup is real and the test can go red; then in the
 //! sandbox, where it must fail. Run with `ADAM_TEST_REQUIRE_SANDBOX=full` (CI does) so that a machine
 //! that cannot make the sandbox fails the tests instead of skipping them.
-//!
-//! [ADR 0116]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0116-a-local-agents-commands-run-in-a-sandbox-chosen-at-start-and-reported-honestly.md
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -1420,8 +1418,16 @@ async fn the_helper_refuses_what_it_cannot_apply() {
 async fn a_helper_deleted_after_start_stops_the_command() {
     let fx = Fx::new();
     let copy = fx.p("run/helper-copy");
-    std::fs::copy(HELPER, &copy).unwrap();
-    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A hard link where the file system allows it, else a copy that is given time to be closed: a
+    // file that is open for writing makes `exec` fail with ETXTBSY in whoever forks meanwhile.
+    let place = |copy: &Path| {
+        if std::fs::hard_link(HELPER, copy).is_err() {
+            std::fs::copy(HELPER, copy).unwrap();
+            std::fs::set_permissions(copy, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    };
+    place(&copy);
     let marker = fx.p("run/ran");
     for level in LEVELS {
         let policy = fx.policy(level).with_helper(&copy);
@@ -1445,8 +1451,7 @@ async fn a_helper_deleted_after_start_stops_the_command() {
             );
         }
         assert!(!marker.exists(), "{level:?}: the command ran bare");
-        std::fs::copy(HELPER, &copy).unwrap();
-        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        place(&copy);
     }
 }
 
