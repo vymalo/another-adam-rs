@@ -525,6 +525,7 @@ dependencies = [
 name = "adam-confine"
 version = "0.28.0"
 dependencies = [
+ "adam-confine",
  "adam-confine-testkit",
  "adam-workspace",
  "async-trait",

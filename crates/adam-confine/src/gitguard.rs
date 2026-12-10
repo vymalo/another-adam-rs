@@ -100,7 +100,7 @@ impl GitPlan {
     /// What the first version did, for the mutation run that shows the proof is what stops a forged
     /// `.git` file: follow any `gitdir:` line, read at the time of the command.
     #[cfg(feature = "test-util")]
-    #[doc(hidden)]
+    #[allow(dead_code)]
     pub(crate) fn loose(work: &Path) -> Self {
         let Ok(work) = std::fs::canonicalize(work) else {
             return Self::None;

@@ -1459,10 +1459,8 @@ async fn a_commands_directory_is_removed_with_it_and_sandboxes_do_not_collide() 
     // A second sandbox on the same temporary root, as two engines of one app would have.
     let b = adam_confine::sandbox_best_effort(fx.policy(Level::Full));
     let script = "sleep 0.3; echo \"$TMPDIR\"; ls /tmp | wc -l";
-    let (x, y) = tokio::join!(
-        boxed_keep(&a, &fx.work(), script),
-        boxed_keep(&b, &fx.work(), script)
-    );
+    let work = fx.work();
+    let (x, y) = tokio::join!(boxed_keep(&a, &work, script), boxed_keep(&b, &work, script));
     assert!(x.0.ok() && y.0.ok(), "{x:?} {y:?}");
     let runs = |root: &Path| {
         std::fs::read_dir(root)
