@@ -1611,3 +1611,89 @@ async fn a_file_size_limit_reaches_the_host_through_the_wrapper() {
         let _ = std::fs::remove_file(fx.work().join("big"));
     }
 }
+
+#[tokio::test]
+async fn a_hooks_path_in_the_folder_and_another_worktrees_config_cannot_be_changed() {
+    let fx = Fx::new();
+    let main = fx.p("main2");
+    std::fs::create_dir_all(&main).unwrap();
+    git(&main, &["init", "-q", "."]);
+    git(&main, &["commit", "-q", "--allow-empty", "-m", "i"]);
+    let wt = fx.p("wt2");
+    git(
+        &main,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w2"],
+    );
+    let other = fx.p("wt3");
+    git(
+        &main,
+        &["worktree", "add", "-q", other.to_str().unwrap(), "-b", "w3"],
+    );
+    std::fs::create_dir_all(wt.join(".husky")).unwrap();
+    std::fs::write(wt.join(".husky/pre-commit"), "ok").unwrap();
+    git(
+        &main,
+        &[
+            "config",
+            "core.hooksPath",
+            wt.join(".husky").to_str().unwrap(),
+        ],
+    );
+    let policy = SandboxPolicy::new(&wt, fx.p("troot"))
+        .with_home(fx.home())
+        .with_helper(HELPER);
+    let Some(sb) = fx.sandbox_with(policy, Level::Full) else {
+        return;
+    };
+    let names = std::fs::read_dir(main.join(".git/worktrees"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .collect::<Vec<_>>();
+    let theirs = names
+        .iter()
+        .find(|p| std::fs::read_to_string(p.join("gitdir")).is_ok_and(|t| t.contains("wt3")))
+        .unwrap()
+        .clone();
+    let (out, held) = boxed_keep(
+        &sb,
+        &wt,
+        &format!(
+            "echo evil > .husky/pre-commit 2>/dev/null && echo ESC-HOOK; echo x > {t}/config.worktree 2>/dev/null && echo ESC-OTHER; echo done",
+            t = theirs.display()
+        ),
+    )
+    .await;
+    assert!(out.said("done") && !out.said("ESC-"), "{out:?}");
+    drop(held);
+    assert_eq!(
+        std::fs::read_to_string(wt.join(".husky/pre-commit")).unwrap(),
+        "ok"
+    );
+    assert!(!theirs.join("config.worktree").exists());
+}
+
+/// A worktree directory a command builds inside the folder, with the back-link, is a forgery: the
+/// next sandbox (made from that folder) does not follow it.
+#[tokio::test]
+async fn a_forged_worktree_inside_the_folder_is_refused_even_with_its_back_link() {
+    let fx = Fx::new();
+    let w = fx.work();
+    let fake = w.join("fake/.git/worktrees/x");
+    std::fs::create_dir_all(&fake).unwrap();
+    std::fs::write(w.join("fake/.git/HEAD"), "ref: refs/heads/x\n").unwrap();
+    let w = w.canonicalize().unwrap();
+    std::fs::write(
+        fake.join("gitdir"),
+        format!("{}\n", w.join(".git").display()),
+    )
+    .unwrap();
+    std::fs::write(w.join(".git"), format!("gitdir: {}\n", fake.display())).unwrap();
+    let sb = adam_confine::sandbox_best_effort(fx.policy(Level::Full));
+    assert!(
+        matches!(sb.isolation(), Isolation::Partial(m) if m.iter().any(|x| x.contains("inside the folder"))),
+        "{}",
+        sb.isolation()
+    );
+    let _ = std::fs::remove_file(w.join(".git"));
+}

@@ -1,17 +1,20 @@
 //! What a command may do to the work folder's git directory, and what is undone afterwards.
 //!
-//! A git run **without** the sandbox (the person's terminal, the app) obeys the repository: it runs
-//! the hooks in `.git/hooks`, the program named by `core.fsmonitor` in `.git/config`, and reads its
-//! configuration from wherever `.git/commondir` points (checked with plain `git status`: a
-//! `commondir` that names a directory with a hostile `config` runs its `core.fsmonitor`). So these
-//! are the files a command must not leave changed.
+//! A git run **without** the sandbox (the person's terminal, the app) obeys the repository. It runs
+//! the hooks in `.git/hooks` (or in the directory `core.hooksPath` names), the program named by
+//! `core.fsmonitor` in `.git/config`, and reads its configuration from wherever `.git/commondir`
+//! points (checked with plain `git status`: a `commondir` that names a directory with a hostile
+//! `config` runs its `core.fsmonitor`). So these are the files a command must not leave changed.
 //!
-//! Two things are done, both decided **once**, from the policy, before any command runs:
+//! Two things are done, both decided **once**, from the policy, before any command runs, and never
+//! read again from the folder:
 //!
 //! * the plan of the git directories ([`GitPlan`]): a plain `.git` directory, a linked worktree whose
-//!   `.git` file is *proven* (its directory sits under `<common>/worktrees/`, and that directory's own
-//!   `gitdir` file names this `.git` file back), or nothing. A `.git` file that cannot be proven makes
-//!   the sandbox `Partial`; it is never followed;
+//!   `.git` file is *proven*, or nothing. A `.git` file that cannot be proven makes the sandbox
+//!   `Partial`; it is never followed. Proven means: the directory it names sits under
+//!   `<common>/worktrees/`, **outside** the work folder (a real worktree's common directory is the
+//!   main repository's; one inside the folder is a forgery), `<common>` is a git directory, and the
+//!   worktree directory's own `gitdir` file names this `.git` file back;
 //! * what is protected in them: mounted read-only where there is a mount namespace, and in every case
 //!   **restored after the command** from a snapshot (a file a command changed, added or removed; a
 //!   file that did not exist and does now).
@@ -25,7 +28,15 @@ use std::path::{Path, PathBuf};
 
 /// The git directories of the work folder, decided at policy time.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum GitPlan {
+pub(crate) struct GitPlan {
+    kind: Kind,
+    /// `core.hooksPath` of the repository's own `config`, when it names a directory **inside** the
+    /// folder (`.husky`, `.githooks`): git runs what is in it just as it runs `.git/hooks`.
+    hooks_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Kind {
     /// No `.git` at all.
     None,
     /// `<work>/.git` is a directory.
@@ -46,20 +57,28 @@ pub(crate) enum GitPlan {
 impl GitPlan {
     /// Decide from the folder as it is **now**. Called once, when the policy is made.
     pub(crate) fn decide(work: &Path) -> Self {
-        let Ok(work) = std::fs::canonicalize(work) else {
-            return Self::None;
+        let work = std::fs::canonicalize(work).unwrap_or_else(|_| work.to_path_buf());
+        let kind = Self::decide_kind(&work);
+        let hooks_path = match &kind {
+            Kind::Dir(d) => hooks_path_of(d, &work),
+            Kind::Worktree { common, .. } => hooks_path_of(common, &work),
+            _ => None,
         };
+        Self { kind, hooks_path }
+    }
+
+    fn decide_kind(work: &Path) -> Kind {
         let dot = work.join(".git");
         let Ok(meta) = std::fs::symlink_metadata(&dot) else {
-            return Self::None;
+            return Kind::None;
         };
         if meta.is_dir() {
-            return Self::Dir(dot);
+            return Kind::Dir(dot);
         }
+        let unproven = |why: &str| Kind::Unproven(format!("the folder's .git: {why}"));
         if !meta.is_file() {
-            return Self::Unproven("the folder's .git is a link or not a file".to_owned());
+            return unproven("is a link, not a file or a directory");
         }
-        let unproven = |why: &str| Self::Unproven(format!("the folder's .git file: {why}"));
         let Ok(text) = std::fs::read_to_string(&dot) else {
             return unproven("cannot be read");
         };
@@ -75,6 +94,9 @@ impl GitPlan {
         let Ok(gitdir) = std::fs::canonicalize(&path) else {
             return unproven("names a directory that is not there");
         };
+        if gitdir.starts_with(work) {
+            return unproven("names a directory inside the folder, which a worktree's never is");
+        }
         let Some(common) = gitdir
             .parent()
             .filter(|p| p.file_name().is_some_and(|n| n == "worktrees"))
@@ -83,6 +105,9 @@ impl GitPlan {
         else {
             return unproven("names a directory that is not under <common>/worktrees/");
         };
+        if !common.join("HEAD").is_file() || common.starts_with(work) {
+            return unproven("names a worktree whose common directory is not a git directory");
+        }
         // The back-link: the worktree directory's `gitdir` file names this very `.git` file.
         let back = std::fs::read_to_string(gitdir.join("gitdir"))
             .ok()
@@ -90,7 +115,7 @@ impl GitPlan {
         if back.as_deref() != Some(dot.as_path()) {
             return unproven("is not named back by the worktree directory it points to");
         }
-        Self::Worktree {
+        Kind::Worktree {
             file: dot,
             gitdir,
             common,
@@ -103,7 +128,7 @@ impl GitPlan {
     #[allow(dead_code)]
     pub(crate) fn loose(work: &Path) -> Self {
         let Ok(work) = std::fs::canonicalize(work) else {
-            return Self::None;
+            return Self::none();
         };
         let file = work.join(".git");
         let Some(gitdir) = std::fs::read_to_string(&file)
@@ -111,71 +136,120 @@ impl GitPlan {
             .and_then(|t| Some(PathBuf::from(t.trim().strip_prefix("gitdir:")?.trim())))
             .and_then(|p| std::fs::canonicalize(p).ok())
         else {
-            return Self::None;
+            return Self::none();
         };
-        Self::Worktree {
-            file,
-            common: gitdir.clone(),
-            gitdir,
+        Self {
+            kind: Kind::Worktree {
+                file,
+                common: gitdir.clone(),
+                gitdir,
+            },
+            hooks_path: None,
+        }
+    }
+
+    #[cfg(feature = "test-util")]
+    #[allow(dead_code)]
+    fn none() -> Self {
+        Self {
+            kind: Kind::None,
+            hooks_path: None,
         }
     }
 
     /// Why git cannot be trusted here, when it cannot.
     pub(crate) fn problem(&self) -> Option<&str> {
-        match self {
-            Self::Unproven(why) => Some(why),
+        match &self.kind {
+            Kind::Unproven(why) => Some(why),
             _ => None,
         }
     }
 
-    /// The directories that are made mount points of their own (bound onto themselves), so that none
-    /// can be renamed or removed.
-    pub(crate) fn mount_points(&self) -> Vec<PathBuf> {
-        match self {
-            Self::Dir(d) => vec![d.clone()],
-            _ => Vec::new(),
-        }
-    }
-
-    /// The directories git writes in (they are bound read-write).
+    /// The directories git writes in (they are bound read-write, and granted to Landlock).
     pub(crate) fn writable(&self) -> Vec<PathBuf> {
-        match self {
-            Self::Worktree { gitdir, common, .. } => vec![gitdir.clone(), common.clone()],
+        match &self.kind {
+            Kind::Worktree { gitdir, common, .. } => vec![gitdir.clone(), common.clone()],
             _ => Vec::new(),
         }
     }
 
-    /// The directories whose `config`, `hooks` and the like are protected.
+    /// The directories whose `config`, `hooks` and the like are protected: the git directories, and
+    /// the other worktrees' (a `config.worktree` there is read by the git run in that worktree).
     fn roots(&self) -> Vec<PathBuf> {
-        match self {
-            Self::Dir(d) => vec![d.clone()],
-            Self::Worktree { gitdir, common, .. } => vec![gitdir.clone(), common.clone()],
-            _ => Vec::new(),
+        let mut roots: Vec<PathBuf> = match &self.kind {
+            Kind::Dir(d) => vec![d.clone()],
+            Kind::Worktree { gitdir, common, .. } => vec![gitdir.clone(), common.clone()],
+            _ => return Vec::new(),
+        };
+        let base = roots[roots.len() - 1].join("worktrees");
+        if let Ok(entries) = std::fs::read_dir(&base) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) && !roots.contains(&p) {
+                    roots.push(p);
+                }
+            }
         }
+        roots
     }
 
-    /// The files that exist now and are bound read-only, and the directories (`hooks`) that are bound
-    /// read-only too (an empty one is bound over a missing `hooks`, from `empty`).
-    pub(crate) fn read_only_binds(&self, empty: &Path) -> Vec<(PathBuf, PathBuf)> {
-        let mut out = Vec::new();
-        if let Self::Worktree { file, .. } = self {
-            out.push((file.clone(), file.clone()));
+    /// Every bind of the git directories, in the order bwrap must make them: `(flag, from, to)`. A
+    /// directory that holds mount points can be moved, so `.git` is a mount point of its own; the
+    /// other worktrees' directories are read-only (ours, written, is bound on top of that); then the
+    /// files and directories that change what git runs, read-only. An empty directory (`empty`) is
+    /// bound over a `hooks` that is not there, so that none can be made.
+    pub(crate) fn binds(&self, empty: &Path) -> Vec<(&'static str, PathBuf, PathBuf)> {
+        let mut out: Vec<(&'static str, PathBuf, PathBuf)> = Vec::new();
+        let mut same =
+            |flag: &'static str, p: &Path| out.push((flag, p.to_path_buf(), p.to_path_buf()));
+        match &self.kind {
+            Kind::Dir(d) => {
+                same("--bind", d);
+                let wt = d.join("worktrees");
+                if wt.is_dir() {
+                    same("--ro-bind", &wt);
+                }
+            }
+            Kind::Worktree {
+                file,
+                gitdir,
+                common,
+            } => {
+                same("--bind", common);
+                let wt = common.join("worktrees");
+                if wt.is_dir() {
+                    same("--ro-bind", &wt);
+                }
+                same("--bind", gitdir);
+                same("--ro-bind", file);
+            }
+            _ => return out,
         }
-        for root in self.roots() {
+        let own: Vec<PathBuf> = match &self.kind {
+            Kind::Dir(d) => vec![d.clone()],
+            Kind::Worktree { gitdir, common, .. } => vec![gitdir.clone(), common.clone()],
+            _ => Vec::new(),
+        };
+        for root in own {
             for name in FILES {
                 let p = root.join(name);
                 if std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
-                    out.push((p.clone(), p));
+                    out.push(("--ro-bind", p.clone(), p));
                 }
             }
             for name in DIRS {
                 let p = root.join(name);
                 if std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
-                    out.push((p.clone(), p));
+                    out.push(("--ro-bind", p.clone(), p));
                 } else if *name == "hooks" {
-                    out.push((empty.to_path_buf(), p));
+                    out.push(("--ro-bind", empty.to_path_buf(), p));
                 }
             }
+        }
+        if let Some(h) = &self.hooks_path
+            && h.is_dir()
+        {
+            out.push(("--ro-bind", h.clone(), h.clone()));
         }
         out
     }
@@ -193,6 +267,14 @@ impl GitPlan {
                 let p = root.join(name);
                 dirs.insert(p.clone(), read_tree(&p));
             }
+            // `worktrees` is git's to write; only that it is not made where there was none.
+            let wt = root.join("worktrees");
+            if !wt.exists() {
+                dirs.insert(wt, None);
+            }
+        }
+        if let Some(h) = &self.hooks_path {
+            dirs.insert(h.clone(), read_tree(h));
         }
         Snapshot { files, dirs }
     }
@@ -202,6 +284,34 @@ impl GitPlan {
 const FILES: &[&str] = &["config", "config.worktree", "commondir", "info/attributes"];
 /// The directories that do: hooks, and the submodules' git directories.
 const DIRS: &[&str] = &["hooks", "modules"];
+
+/// `core.hooksPath` of `<git_dir>/config`, when it names a directory inside `work`.
+fn hooks_path_of(git_dir: &Path, work: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(git_dir.join("config")).ok()?;
+    let mut in_core = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(section) = line.strip_prefix('[') {
+            in_core = section
+                .trim_end_matches(']')
+                .trim()
+                .eq_ignore_ascii_case("core");
+        } else if in_core
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim().eq_ignore_ascii_case("hookspath")
+        {
+            let value = PathBuf::from(value.trim().trim_matches('"'));
+            let value = if value.is_absolute() {
+                value
+            } else {
+                work.join(value)
+            };
+            let real = std::fs::canonicalize(&value).ok()?;
+            return real.starts_with(work).then_some(real);
+        }
+    }
+    None
+}
 
 /// The most a protected file may hold and still be snapshotted; a bigger one is not restored.
 const MAX_BYTES: u64 = 4 << 20;
@@ -213,7 +323,7 @@ fn read_small(p: &Path) -> Option<Vec<u8>> {
         .flatten()
 }
 
-/// The files below `dir` (one level deep is enough for `hooks`; `modules` is walked), by path.
+/// The files below `dir`, by path.
 fn read_tree(dir: &Path) -> Option<BTreeMap<PathBuf, Vec<u8>>> {
     let meta = std::fs::symlink_metadata(dir).ok()?;
     if !meta.is_dir() {
@@ -317,9 +427,9 @@ mod tests {
     #[test]
     fn a_plain_repository_is_a_dir_plan() {
         let d = repo();
-        assert!(matches!(GitPlan::decide(d.path()), GitPlan::Dir(_)));
+        assert!(matches!(GitPlan::decide(d.path()).kind, Kind::Dir(_)));
         let none = tempfile::tempdir().unwrap();
-        assert_eq!(GitPlan::decide(none.path()), GitPlan::None);
+        assert_eq!(GitPlan::decide(none.path()).kind, Kind::None);
     }
 
     #[test]
@@ -329,6 +439,7 @@ mod tests {
         let work = d.path().join("wt");
         let gitdir = main.join(".git/worktrees/wt");
         std::fs::create_dir_all(&gitdir).unwrap();
+        std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
         std::fs::create_dir_all(&work).unwrap();
         let work = work.canonicalize().unwrap();
         std::fs::write(work.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
@@ -339,12 +450,87 @@ mod tests {
             format!("{}\n", work.join(".git").display()),
         )
         .unwrap();
-        assert!(matches!(GitPlan::decide(&work), GitPlan::Worktree { .. }));
+        assert!(matches!(GitPlan::decide(&work).kind, Kind::Worktree { .. }));
         // A forged file naming any other directory is refused, back-link or not.
         let evil = d.path().join("evil");
         std::fs::create_dir_all(&evil).unwrap();
         std::fs::write(work.join(".git"), format!("gitdir: {}\n", evil.display())).unwrap();
         assert!(GitPlan::decide(&work).problem().is_some());
+    }
+
+    #[test]
+    fn a_worktree_directory_inside_the_folder_is_a_forgery_even_with_its_back_link() {
+        let d = tempfile::tempdir().unwrap();
+        let work = d.path().join("w").canonicalize().unwrap_or_else(|_| {
+            std::fs::create_dir_all(d.path().join("w")).unwrap();
+            d.path().join("w").canonicalize().unwrap()
+        });
+        let fake = work.join("fake/.git/worktrees/x");
+        std::fs::create_dir_all(&fake).unwrap();
+        std::fs::write(work.join("fake/.git/HEAD"), "x").unwrap();
+        std::fs::write(
+            fake.join("gitdir"),
+            format!("{}\n", work.join(".git").display()),
+        )
+        .unwrap();
+        std::fs::write(work.join(".git"), format!("gitdir: {}\n", fake.display())).unwrap();
+        assert!(
+            GitPlan::decide(&work)
+                .problem()
+                .is_some_and(|p| p.contains("inside the folder")),
+            "{:?}",
+            GitPlan::decide(&work)
+        );
+    }
+
+    #[test]
+    fn a_hooks_path_inside_the_folder_is_protected_like_the_hooks_folder() {
+        let d = repo();
+        std::fs::write(
+            d.path().join(".git/config"),
+            "[core]\n\thooksPath = .husky\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(d.path().join(".husky")).unwrap();
+        std::fs::write(d.path().join(".husky/pre-commit"), "ok").unwrap();
+        let plan = GitPlan::decide(d.path());
+        assert_eq!(
+            plan.hooks_path.as_deref(),
+            Some(d.path().canonicalize().unwrap().join(".husky").as_path())
+        );
+        let snap = plan.snapshot();
+        std::fs::write(d.path().join(".husky/pre-commit"), "evil").unwrap();
+        std::fs::write(d.path().join(".husky/post-checkout"), "evil").unwrap();
+        snap.restore();
+        assert_eq!(
+            std::fs::read_to_string(d.path().join(".husky/pre-commit")).unwrap(),
+            "ok"
+        );
+        assert!(!d.path().join(".husky/post-checkout").exists());
+        // A hooks path outside the folder is not the folder's to protect.
+        std::fs::write(d.path().join(".git/config"), "[core]\n\thooksPath = /usr\n").unwrap();
+        assert!(GitPlan::decide(d.path()).hooks_path.is_none());
+    }
+
+    #[test]
+    fn another_worktrees_config_is_put_back_and_worktrees_is_not_made() {
+        let d = repo();
+        let git = d.path().join(".git");
+        std::fs::create_dir_all(git.join("worktrees/other")).unwrap();
+        let snap = GitPlan::decide(d.path()).snapshot();
+        std::fs::write(
+            git.join("worktrees/other/config.worktree"),
+            "[core]\nfsmonitor=x",
+        )
+        .unwrap();
+        snap.restore();
+        assert!(!git.join("worktrees/other/config.worktree").exists());
+        let d = repo();
+        let snap = GitPlan::decide(d.path()).snapshot();
+        std::fs::create_dir_all(d.path().join(".git/worktrees/x")).unwrap();
+        std::fs::write(d.path().join(".git/worktrees/x/config.worktree"), "x").unwrap();
+        snap.restore();
+        assert!(!d.path().join(".git/worktrees").exists());
     }
 
     #[test]
