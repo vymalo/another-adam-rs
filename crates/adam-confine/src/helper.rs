@@ -125,6 +125,7 @@ struct Args {
     no_regroup: bool,
     no_ipc: bool,
     no_landlock: bool,
+    pretend_no_landlock: bool,
     no_seccomp: bool,
     ro: Vec<PathBuf>,
     rw: Vec<PathBuf>,
@@ -141,6 +142,7 @@ fn parse(mut it: impl Iterator<Item = OsString>) -> Args {
             Some("--no-regroup") => a.no_regroup = true,
             Some("--no-ipc") => a.no_ipc = true,
             Some("--no-landlock") => a.no_landlock = true,
+            Some("--pretend-no-landlock") => a.pretend_no_landlock = true,
             Some("--no-seccomp") => a.no_seccomp = true,
             Some(flag @ ("--ro" | "--rw" | "--dev")) => {
                 let Some(path) = it.next() else {
@@ -289,7 +291,12 @@ fn install_filter(args: &Args) {
 }
 
 fn landlock(args: &Args) {
-    let abi = landlock_abi();
+    // A test of a kernel without Landlock: the helper behaves as if there were none.
+    let abi = if args.pretend_no_landlock {
+        0
+    } else {
+        landlock_abi()
+    };
     if abi == 0 {
         refuse("Landlock is not available in this kernel");
     }

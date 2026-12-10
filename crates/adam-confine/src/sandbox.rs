@@ -805,6 +805,10 @@ impl Sandbox {
         if !self.found.seccomp {
             flag("--no-seccomp");
         }
+        // A test of a kernel without Landlock: the helper must be told not to apply it, or it refuses.
+        if self.policy.without_guard(Guard::Landlock) {
+            flag("--pretend-no-landlock");
+        }
         let work = self.canonical_work();
         let mut rule = |kind: &str, p: &Path| {
             a.push(kind.into());
