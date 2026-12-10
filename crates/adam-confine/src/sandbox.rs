@@ -1,6 +1,6 @@
 //! The command sandbox of a local agent (ADR 0116): what a command may read, write, reach and
 //! signal, chosen at start by what the machine supports and reported by
-//! [`Confine::isolation`](adam_workspace::Confine::isolation).
+//! [`Confine::isolation`].
 //!
 //! Three layers, each closing what the others cannot:
 //!
