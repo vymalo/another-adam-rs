@@ -1572,12 +1572,7 @@ impl Walk<'_> {
     ///
     /// Everything else a deployment gives every agent (the host's hooks, sources and state, the
     /// access tier and the modes) is given to this node as to any other, when the assembly builds it.
-    fn copy_of_root(
-        &mut self,
-        root: usize,
-        si_tools: &[String],
-        si_source: Option<&DynToolSource>,
-    ) {
+    fn copy_of_root(&mut self, root: usize, left_out: &[String], left_sources: &[DynToolSource]) {
         let mut copy = self.nodes[root].clone();
         copy.name = format!("{}/{GENERAL_SUBAGENT}", copy.name);
         copy.parent = Some(root);
