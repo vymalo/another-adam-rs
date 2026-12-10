@@ -68,7 +68,7 @@ systemd-run --user --scope -p MemoryMax=4G -p TasksMax=4096 cargo test -p adam-c
 `Sandbox` (Linux) is a `Confine` that also restricts what a command can read, write, reach and signal. It wraps the
 command in the host's `/usr/bin/bwrap` (root-owned, probed at start by running the real wrapper on a canary) for
 mount, pid, ipc and network namespaces, and in the `adam-sandbox-exec` helper (ship it next to the app) for Landlock
-and a seccomp filter.
+and a seccomp filter. **The host builds and ships the helper**: `cargo build --release -p adam-confine --bin adam-sandbox-exec`, installed beside the app's executable (a Tauri sidecar), root's or the user's own and not writable by everyone. Without it the sandbox is `Partial` at best.
 
 * `isolation()` says `Full` (all three layers, shown working, **the network off**, a Landlock of ABI 6, which is Linux
   6.12, and a folder that is not the home folder, a system folder or a hidden folder of the home), `Partial(missing)` or
@@ -78,8 +78,17 @@ and a seccomp filter.
 * The network is off unless the host's `NetworkSwitch` is on. The environment is cleared and given back a short list;
   the host's own `PATH`, `HOME`, `TMPDIR` and `LD_*` never reach the command.
 * The folder's git directory is decided once, at `SandboxPolicy::new` (a linked worktree's `.git` file is followed only
-  when the worktree names it back), and what a later unsandboxed `git` would run (`config`, `hooks`, `commondir`,
-  `info/attributes`, `modules`) is read-only in the namespace and **put back after every command** in any case.
+  when its directory is outside the folder and names the file back), and what a later unsandboxed `git` would run
+  (`config`, `hooks`, `commondir`, `config.worktree`, `info/attributes`, `modules`, a `core.hooksPath` inside the folder,
+  the files the configuration includes) is read-only in the namespace and **put back after the command**, in the folder
+  and in a worktree's git directories. The overlapping commands of one sandbox share one snapshot. A protected file
+  that is a link or over 4 MiB, or a directory over 4096 entries, makes the sandbox `Partial` and is never touched.
+* **A `.git` that appears** where the policy found none (a command ran `git init`, or a person did) makes the sandbox
+  `Partial` until the host makes a new policy, with the person's say; nothing is deleted. A repository a command
+  creates in a subfolder is not covered: the app's own git must not trust a repository it did not see at start. Whether
+  the app may then run unattended is the owner's decision. `adam-code-tools` runs its own git (`ls-files`, `rev-parse`) in
+  the app's process, from an empty environment with `core.hooksPath=/dev/null` and `core.fsmonitor=false`, and not in
+  this sandbox (unless the deployment has a git sandbox).
 * `tests/sandbox.rs` runs every escape without the sandbox first (it must work) and then in it. CI sets
   `ADAM_TEST_REQUIRE_SANDBOX=1` (job `sandbox`, part of the required `lint`), so a runner that cannot make the sandbox
   fails instead of skipping; a skip anywhere else is printed as a CI annotation.

@@ -33,7 +33,7 @@ use async_trait::async_trait;
 use tokio::process::Command;
 
 use crate::child;
-use crate::gitguard::{GitPlan, Snapshot};
+use crate::gitguard::{GitPlan, Shared};
 use crate::rlimits;
 
 /// Whether a command may use the network.
@@ -376,6 +376,8 @@ struct Found {
     helper: Option<PathBuf>,
     landlock: u32,
     seccomp: bool,
+    /// `bwrap` takes `--size` for a `tmpfs` (0.8 and later): else the private mounts are unlimited.
+    size: bool,
     /// Why a layer is missing, in words a person reads.
     notes: Vec<String>,
 }
@@ -386,6 +388,8 @@ struct Found {
 pub struct Sandbox {
     policy: SandboxPolicy,
     found: Found,
+    /// The git snapshot the overlapping commands share.
+    shared: Shared,
 }
 
 /// Where a trusted `bwrap` may be: fixed paths, never `PATH`.
@@ -437,12 +441,24 @@ fn random_hex() -> String {
 
 /// A new private directory `<root>/<prefix>-<pid>-<random>`: never one that exists.
 fn make_private_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(root)?;
-    // Whatever it was before, nobody else may list or enter what commands keep in it.
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    // A folder that is there must be ours and a real directory: the sandbox gives it `0700`, and
+    // that is not done to someone else's folder, or to what a link points to.
+    match std::fs::symlink_metadata(root) {
+        Ok(m) => {
+            if !m.is_dir() || m.uid() != rustix::process::geteuid().as_raw() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("{} is not a directory of ours", root.display()),
+                ));
+            }
+        }
+        Err(_) => std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(root)?,
+    }
+    // Nobody else may list or enter what commands keep in it.
     std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
     for _ in 0..8 {
         let dir = root.join(format!("{prefix}-{}-{}", std::process::id(), random_hex()));
@@ -494,9 +510,10 @@ impl Sandbox {
     #[must_use]
     pub fn detect(policy: SandboxPolicy) -> Self {
         let mut notes = Vec::new();
-        if let Ok(()) = std::fs::DirBuilder::new()
-            .recursive(true)
-            .create(&policy.temp_root)
+        // What a process that is gone left in the temporary root goes, if the root is ours.
+        if make_private_dir(&policy.temp_root, "probe-check")
+            .map(|d| std::fs::remove_dir_all(d))
+            .is_ok()
         {
             sweep(&policy.temp_root);
         }
@@ -529,11 +546,13 @@ impl Sandbox {
             helper,
             landlock,
             seccomp,
+            size: true,
             notes,
         };
         let mut sandbox = Self {
             policy,
             found: found.clone(),
+            shared: Shared::default(),
         };
         // The namespaces, with the real wrapper (bwrap and the helper), on a canary.
         if !sandbox.policy.without_guard(Guard::Namespaces) {
@@ -549,7 +568,23 @@ impl Sandbox {
                     continue;
                 }
                 sandbox.found.bwrap = Some(candidate.clone());
-                match sandbox.probe() {
+                let mut tried = sandbox.probe();
+                // An old `bwrap` has no `--size`: say so, and go without (the mounts are then
+                // unlimited, which is a missing guard, so `Partial`).
+                if let Err(why) = &tried
+                    && (why.contains("--size") || why.contains("Unknown option"))
+                {
+                    sandbox.found.size = false;
+                    tried = sandbox.probe();
+                    if tried.is_ok() {
+                        found.size = false;
+                        found.notes.push(
+                            "bwrap does not take --size: the private /tmp, home and /dev/shm have no size limit"
+                                .to_owned(),
+                        );
+                    }
+                }
+                match tried {
                     Ok(()) => {
                         found.bwrap = Some(candidate);
                         break;
@@ -740,9 +775,12 @@ impl Sandbox {
                 Err(_) => {}
             }
         }
+        let sized = self.found.size;
         let tmpfs = |a: &mut Vec<OsString>, size: u64, at: &Path| {
-            a.push("--size".into());
-            a.push(size.to_string().into());
+            if sized {
+                a.push("--size".into());
+                a.push(size.to_string().into());
+            }
             a.push("--tmpfs".into());
             a.push(at.into());
         };
@@ -976,6 +1014,24 @@ impl Confine for Sandbox {
             Isolation::Full | Isolation::Partial(_) => {}
             _ => return Err(ConfineError::Unavailable("unknown isolation".into())),
         }
+        // What was trusted at start is looked at again when it is used: a helper or a `bwrap` that was
+        // replaced, or deleted, since then stops the command (it is never run bare).
+        if let Some(helper) = &self.found.helper
+            && !helper_trusted(helper)
+        {
+            return Err(ConfineError::Unavailable(format!(
+                "the command was not run: {} is gone, or is no longer ours",
+                helper.display()
+            )));
+        }
+        if let Some(bwrap) = &self.found.bwrap
+            && !root_owned(bwrap)
+        {
+            return Err(ConfineError::Unavailable(format!(
+                "the command was not run: {} is gone, or is no longer root's alone",
+                bwrap.display()
+            )));
+        }
         let work = self.canonical_work();
         let std_cmd = cmd.as_std();
         let program = std_cmd.get_program().to_owned();
@@ -1054,10 +1110,17 @@ impl Confine for Sandbox {
         );
         let mut wrapped = self.wrap(Target::Program(&program, &args), &cwd, network, &run, &env)?;
         child::install(&mut wrapped, rlimits::plan(limits, true));
+        // The first of the commands that overlap takes the git snapshot, the last puts it back.
+        self.shared
+            .acquire(&self.policy.git)
+            .map_err(|why| ConfineError::Unavailable(format!("the command was not run: {why}")))?;
         let held = Held {
             run,
             via_shell,
-            git: self.policy.git.snapshot(),
+            lease: Arc::new(Lease {
+                shared: self.shared.clone(),
+                done: AtomicBool::new(false),
+            }),
         };
         *cmd = wrapped;
         Ok(Confined::held(*limits, Arc::new(held)))
@@ -1088,8 +1151,7 @@ impl Confine for Sandbox {
         if f.bwrap.is_none() {
             missing.push(
                 "mount namespace: the home folder's other files exist and their metadata (mode, owner, \
-                 times) can be read and changed; no private /tmp, /dev/shm, /proc; .git is restored \
-                 after a command, not protected during it"
+                 times) can be read and changed; no private /tmp, /dev/shm, /proc; .git hooks and configuration are put back after a command, not protected during it"
                     .to_owned(),
             );
             missing
@@ -1118,6 +1180,9 @@ impl Confine for Sandbox {
         }
         if let Some(problem) = self.policy.git.problem() {
             missing.push(problem.to_owned());
+        }
+        if let Some(drift) = self.policy.git.drift() {
+            missing.push(drift);
         }
         if self.policy.network.get() == Network::On {
             missing.push(
@@ -1170,40 +1235,63 @@ impl Drop for RunDir {
     }
 }
 
-/// What the sandbox keeps for one command: its private directory, and what the command may not leave
-/// changed in the folder's git directory. Both are settled when the command's handle is dropped (a
-/// command a timeout or a cancel ended included).
+/// One command's hold on the shared git snapshot: given back once.
+struct Lease {
+    shared: Shared,
+    done: AtomicBool,
+}
+
+impl Lease {
+    /// Give the hold back: the last of the overlapping commands puts the git files back. Blocking.
+    fn release(&self) {
+        if !self.done.swap(true, Ordering::SeqCst) {
+            let changed = self.shared.release();
+            if !changed.is_empty() {
+                tracing::warn!(
+                    ?changed,
+                    "a command changed what a later git would run in the folder's git directory: put back"
+                );
+            }
+        }
+    }
+}
+
+/// What the sandbox keeps for one command: its private directory, and its hold on the git snapshot.
+/// Both are settled when the command ends or is stopped (the restore on a blocking thread), and
+/// again, if that did not happen, when the handle is dropped.
 struct Held {
     run: RunDir,
     via_shell: bool,
-    git: Snapshot,
+    lease: Arc<Lease>,
 }
 
 impl Held {
-    fn settle(&self) {
-        let changed = self.git.restore();
-        if !changed.is_empty() {
-            tracing::warn!(
-                ?changed,
-                "a command changed what a later git would run in the folder's git directory: put back"
-            );
+    async fn settle(&self) {
+        let lease = Arc::clone(&self.lease);
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let _ = tokio::task::spawn_blocking(move || lease.release()).await;
+        } else {
+            lease.release();
         }
     }
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        self.settle();
+        // Idempotent: a command that was settled has nothing left to do.
+        self.lease.release();
         let _ = &self.run;
     }
 }
 
 #[async_trait]
 impl Confinement for Held {
-    async fn stop(&self) {}
+    async fn stop(&self) {
+        self.settle().await;
+    }
 
     async fn finish(&self, limits: &ProcessLimits, ended: Ended) -> Option<Stopped> {
-        self.settle();
+        self.settle().await;
         rlimits::stopped_by_rlimit(limits, ended, self.via_shell)
     }
 }
@@ -1256,6 +1344,20 @@ mod tests {
         std::fs::write(a.join("keep"), "x").unwrap();
         let c = make_private_dir(root.path(), "run").unwrap();
         assert!(a.join("keep").exists() && c != a);
+    }
+
+    #[test]
+    fn a_temporary_root_that_is_not_ours_is_refused_and_not_changed() {
+        // `/usr` belongs to root: it is not given `0700`, and nothing is made in it.
+        let err = make_private_dir(Path::new("/usr"), "run").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        let t = tempfile::tempdir().unwrap();
+        let link = t.path().join("link");
+        std::os::unix::fs::symlink("/usr", &link).unwrap();
+        assert!(
+            make_private_dir(&link, "run").is_err(),
+            "a link is not followed"
+        );
     }
 
     #[test]

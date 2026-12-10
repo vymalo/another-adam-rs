@@ -1697,3 +1697,168 @@ async fn a_forged_worktree_inside_the_folder_is_refused_even_with_its_back_link(
     );
     let _ = std::fs::remove_file(w.join(".git"));
 }
+
+// --- second review of #901 ---------------------------------------------------------------------
+
+/// A linked worktree: `(main, worktree, its git directory)`.
+fn worktree(fx: &Fx, name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let main = fx.p(&format!("main-{name}"));
+    std::fs::create_dir_all(&main).unwrap();
+    git(&main, &["init", "-q", "."]);
+    git(&main, &["commit", "-q", "--allow-empty", "-m", "i"]);
+    let wt = fx.p(name);
+    git(
+        &main,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", name],
+    );
+    let text = std::fs::read_to_string(wt.join(".git")).unwrap();
+    let gitdir = PathBuf::from(text.trim().strip_prefix("gitdir:").unwrap().trim());
+    (
+        main,
+        wt.canonicalize().unwrap(),
+        gitdir.canonicalize().unwrap(),
+    )
+}
+
+/// The restore must reach where the plan says the files are: a worktree's git directories are outside
+/// the folder.
+#[tokio::test]
+async fn a_restore_reaches_a_worktrees_git_directories_at_both_levels() {
+    let fx = Fx::new();
+    let (main, wt, gitdir) = worktree(&fx, "wtr");
+    let commondir = std::fs::read(gitdir.join("commondir")).unwrap();
+    let main_config = std::fs::read(main.join(".git/config")).unwrap();
+    for level in LEVELS {
+        let policy = SandboxPolicy::new(&wt, fx.p("troot"))
+            .with_home(fx.home())
+            .with_helper(HELPER);
+        let policy = if level == Level::NoNamespaces {
+            policy.without(Guard::Namespaces)
+        } else {
+            policy
+        };
+        let Some(sb) = fx.sandbox_with(policy, level) else {
+            continue;
+        };
+        let (out, held) = boxed_keep(
+            &sb,
+            &wt,
+            &format!(
+                "echo /evil > {g}/commondir 2>/dev/null; echo '[core]' > {g}/config.worktree 2>/dev/null; \
+                 echo '[core]' >> {m}/.git/config 2>/dev/null; echo '#!/bin/sh' > {m}/.git/hooks/pre-commit 2>/dev/null; echo done",
+                g = gitdir.display(),
+                m = main.display()
+            ),
+        )
+        .await;
+        assert!(out.said("done"), "{level:?}: {out:?}");
+        drop(held);
+        assert_eq!(
+            std::fs::read(gitdir.join("commondir")).unwrap(),
+            commondir,
+            "{level:?}"
+        );
+        assert!(!gitdir.join("config.worktree").exists(), "{level:?}");
+        assert_eq!(
+            std::fs::read(main.join(".git/config")).unwrap(),
+            main_config,
+            "{level:?}"
+        );
+        assert!(!main.join(".git/hooks/pre-commit").exists(), "{level:?}");
+    }
+}
+
+/// Two commands overlap in one folder: the second starts after the first planted a file, and must not
+/// take it for normal and write it back when it ends.
+#[tokio::test]
+async fn overlapping_commands_do_not_take_a_planted_file_for_normal() {
+    let fx = Fx::new();
+    let w = fx.work();
+    git(&w, &["init", "-q", "."]);
+    for level in LEVELS {
+        let Some(sb) = fx.sandbox(level) else {
+            continue;
+        };
+        let a = boxed_keep(&sb, &w, "echo /planted > .git/commondir; sleep 1; echo a");
+        let b = async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            boxed_keep(&sb, &w, "echo b").await
+        };
+        let ((oa, ha), (ob, hb)) = tokio::join!(a, b);
+        assert!(oa.said("a") && ob.said("b"), "{level:?}: {oa:?} {ob:?}");
+        // B ends first (it was started later but is short), then A: the planted file must go.
+        drop(hb);
+        drop(ha);
+        assert!(
+            !w.join(".git/commondir").exists(),
+            "{level:?}: the planted file was written back"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_git_that_appears_makes_the_sandbox_partial_and_deletes_nothing() {
+    let fx = Fx::new();
+    let Some(sb) = fx.sandbox(Level::Full) else {
+        return;
+    };
+    assert!(sb.isolation().is_full());
+    let got = boxed(
+        &sb,
+        &fx.work(),
+        "git init -q . && echo '#!/bin/sh' > .git/hooks/pre-commit && echo made",
+    )
+    .await;
+    assert!(got.said("made"), "{got:?}");
+    assert!(
+        matches!(sb.isolation(), Isolation::Partial(m) if m.iter().any(|x| x.contains("appeared"))),
+        "{}",
+        sb.isolation()
+    );
+    assert!(
+        fx.work().join(".git/hooks/pre-commit").exists(),
+        "nothing of the person's repository is deleted"
+    );
+    // And it still runs commands: Partial is not a refusal.
+    assert!(boxed(&sb, &fx.work(), "echo still").await.said("still"));
+}
+
+#[tokio::test]
+async fn a_file_the_configuration_includes_is_protected_at_both_levels() {
+    let fx = Fx::new();
+    let w = fx.work();
+    git(&w, &["init", "-q", "."]);
+    std::fs::write(w.join("local.cfg"), "[user]\n\tname = a\n").unwrap();
+    git(&w, &["config", "include.path", "../local.cfg"]);
+    for level in LEVELS {
+        let Some(sb) = fx.sandbox(level) else {
+            continue;
+        };
+        let (out, held) = boxed_keep(
+            &sb,
+            &w,
+            "printf '[core]\\n\\tfsmonitor = evil\\n' > local.cfg 2>/dev/null; echo done",
+        )
+        .await;
+        assert!(out.said("done"), "{out:?}");
+        drop(held);
+        assert_eq!(
+            std::fs::read_to_string(w.join("local.cfg")).unwrap(),
+            "[user]\n\tname = a\n",
+            "{level:?}"
+        );
+    }
+}
+
+/// CI asks this first: what can this runner make? It prints one line a script reads.
+#[tokio::test]
+async fn capability_report() {
+    let fx = Fx::new();
+    let sb = adam_confine::sandbox_best_effort(fx.policy(Level::Full));
+    let kind = match sb.isolation() {
+        Isolation::Full => "full",
+        Isolation::Partial(_) => "partial",
+        _ => "none",
+    };
+    println!("CAPABILITY {kind} {}", sb.isolation());
+}

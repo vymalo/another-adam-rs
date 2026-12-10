@@ -6,8 +6,7 @@
 //! |---|---|---|
 //! | [`Rlimits`] | file size, open files, CPU time, address space (Linux), `nice` 10, idle I/O priority (Linux), a process group of its own | any Unix; no rights |
 //! | [`SystemdScope`] | `Rlimits` minus the address space, plus one transient scope per command with `MemoryMax`, `CPUQuota` and `TasksMax` | a systemd user manager that delegates the `memory`, `cpu` and `pids` controllers |
-//!
-//! | [`Sandbox`] (Linux) | what a command may read, write, reach and signal: namespaces (the host's `bwrap`), Landlock and a seccomp filter, with the resource limits of `Rlimits` | `bwrap` at `/usr/bin/bwrap`, and the `adam-sandbox-exec` helper next to the app; see [`sandbox`] |
+//! | [`Sandbox`] (Linux) | what a command may read, write, reach and signal: namespaces (the host's `bwrap`), Landlock and a seccomp filter, with the resource limits of `Rlimits` | `bwrap` at `/usr/bin/bwrap`, and the `adam-sandbox-exec` helper that the **host builds and ships** next to the app (`cargo build -p adam-confine --bin adam-sandbox-exec`); see [`sandbox`] |
 //!
 //! [`best_effort`] picks: the scope where it works, else `Rlimits`, and `describe()` of what it
 //! returns says what is not enforced. **Never `RLIMIT_NPROC`**: on Linux it counts every process of
