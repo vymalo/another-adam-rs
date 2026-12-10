@@ -765,6 +765,11 @@ impl Sandbox {
         for p in self.policy.git.writable() {
             bind(&mut a, "--bind", &p, &p);
         }
+        // `.git` itself is a mount point, so that it cannot be renamed or removed: a directory that
+        // holds mount points can be moved, and its protected files would go with it.
+        for p in self.policy.git.mount_points() {
+            bind(&mut a, "--bind", &p, &p);
+        }
         for (from, to) in self.policy.git.read_only_binds(&run.empty()) {
             bind(&mut a, "--ro-bind", &from, &to);
         }

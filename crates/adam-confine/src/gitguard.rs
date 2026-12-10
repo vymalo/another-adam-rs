@@ -128,6 +128,15 @@ impl GitPlan {
         }
     }
 
+    /// The directories that are made mount points of their own (bound onto themselves), so that none
+    /// can be renamed or removed.
+    pub(crate) fn mount_points(&self) -> Vec<PathBuf> {
+        match self {
+            Self::Dir(d) => vec![d.clone()],
+            _ => Vec::new(),
+        }
+    }
+
     /// The directories git writes in (they are bound read-write).
     pub(crate) fn writable(&self) -> Vec<PathBuf> {
         match self {

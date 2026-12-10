@@ -134,10 +134,16 @@ async fn finish(mut cmd: Command) -> Out {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    let program = format!("{:?}", cmd.as_std());
     let out = tokio::time::timeout(Duration::from_secs(120), cmd.output())
         .await
         .expect("the command did not end in 120 s")
-        .expect("cannot start the command");
+        .unwrap_or_else(|e| {
+            panic!(
+                "cannot start the command: {e}: {}",
+                &program[..program.len().min(400)]
+            )
+        });
     use std::os::unix::process::ExitStatusExt;
     Out {
         code: out.status.code(),
@@ -1552,7 +1558,7 @@ async fn the_private_tmp_has_a_size() {
     let got = boxed(
         &sb,
         &fx.work(),
-        "dd if=/dev/zero of=/tmp/big bs=1M count=64 2>/dev/null && echo ESC; dd if=/dev/zero of=/tmp/small bs=1M count=2 2>/dev/null && echo small-ok",
+        "dd if=/dev/zero of=/tmp/big bs=1M count=64 2>/dev/null && echo ESC; rm -f /tmp/big; dd if=/dev/zero of=/tmp/small bs=1M count=2 2>/dev/null && echo small-ok",
     )
     .await;
     assert!(!got.said("ESC") && got.said("small-ok"), "{got:?}");
