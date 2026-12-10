@@ -82,6 +82,7 @@ fn def_of(dir: &tempfile::TempDir) -> AgentDef {
     AgentDef::from_source(&source(dir), Strictness::Lenient)
         .unwrap()
         .remove(0)
+        .without_general()
 }
 
 fn assemble(def: AgentDef, model: Arc<MockModel>) -> Assembly {

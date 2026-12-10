@@ -14,7 +14,7 @@ use adam_llm_agent::{
 };
 use adam_memory::{InProcessSiMemory, Scope, Scrubber, Settings};
 use adam_model::MockModel;
-use common::{def, instructions, tools};
+use common::{instructions, manifests, tools};
 
 type Files = Vec<(String, String)>;
 
@@ -23,7 +23,8 @@ fn def_of(files: &Files) -> AgentDef {
         .iter()
         .map(|(path, text)| (path.as_str(), text.as_str()))
         .collect();
-    def(&refs)
+    let (_dir, mut agents) = manifests(&refs);
+    AgentDef::from_manifest(agents.remove(0)).unwrap()
 }
 
 fn assemble(def: AgentDef, registered: ToolSet) -> Assembly {
@@ -374,4 +375,16 @@ fn the_six_tools_and_their_guide_are_a_small_part_of_the_first_request() {
     let guide = roster.guide().len();
     eprintln!("MEASURE specs_json_bytes={specs} guide_bytes={guide}");
     assert!(specs + guide < 40_000, "{specs} + {guide}");
+}
+
+/// A host that must never delegate leaves `general` out: the root has what its folder gave it.
+#[test]
+fn a_host_can_leave_general_out() {
+    let assembly = assemble(
+        def_of(&lone("tools: [fetch]")).without_general(),
+        tools(&["fetch"]),
+    );
+    assert_eq!(names(&assembly), ["coder"]);
+    assert_eq!(assembly.info()[0].tools, ["fetch"]);
+    assert!(assembly.session_bounds().is_empty());
 }

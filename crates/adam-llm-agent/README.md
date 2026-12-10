@@ -164,9 +164,6 @@ An inbound payload's `files` (`FILES_KEY`, at most `MAX_INBOUND_FILES`, each `{f
 a folder's `tools:` names it and off with `sessionSend: false`. It answers `delivered`,
 `not_delivered` or `unreachable` with the id, never the reason. Tests: `tests/session_send.rs`.
 
-`SessionTools::as_copies(agents)`: the rounds of those registered agents (the assembly's copy of a root, `general`,
-ADR 0115) carry the parent's `vymalo.model` unless the session's `config` names a model, and carry `CANNOT_ASK_CONTEXT_KEY`: the copy never asks the person (a call that needs a yes, or `questions`, is refused at once). Any other helper keeps its own model and asks as before.
-
 ## Tool sources: eager and loaded tools (ADR 0066, S2)
 
 `Listing::eager` (`with_eager`, `is_eager`; a literal needs the field) names the tools a lean agent always gets.

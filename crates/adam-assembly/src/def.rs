@@ -196,6 +196,8 @@ impl SiMemorySetting {
 #[derive(Debug, Clone)]
 pub struct AgentDef {
     manifest: AgentManifest,
+    /// Whether a root that declares no subagent has `general` ([`without_general`](Self::without_general)).
+    general: bool,
     /// Values supplied by the code, by agent (its registration name) and var.
     values: BTreeMap<String, BTreeMap<String, String>>,
     /// The bytes of the files the skills bundle.
@@ -272,6 +274,7 @@ impl AgentDef {
             plugins: BTreeMap::new(),
             si_memory_ceiling: SiMemoryCeiling::default(),
             si_memory_handle: None,
+            general: true,
         })
     }
 
@@ -310,6 +313,16 @@ impl AgentDef {
             .into_iter()
             .map(|agent| Self::from_manifest(agent)?.resources_from(source))
             .collect()
+    }
+
+    /// Leave `general` out: a root that declares no subagent then has no subagent and no session tool, as
+    /// before ADR 0115. For a host that must never delegate, and for a test that pins an agent's
+    /// own tools. A root that declares subagents is unchanged. Calling it makes the definition
+    /// differ from what a deployment of the folder runs, so a host that serves a folder does not.
+    #[must_use]
+    pub fn without_general(mut self) -> Self {
+        self.general = false;
+        self
     }
 
     /// The root agent's name.
@@ -609,22 +622,27 @@ impl AgentDef {
     /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn session_bounds(&self) -> Vec<(String, adam_runtime::SessionBounds)> {
         let max_rounds = self.effective_session_limits().max_rounds();
-        session_targets(&self.manifest, &self.manifest.name, &self.remote, true)
-            .into_iter()
-            .map(|target| {
-                let bounds = crate::bounds::bounds_of(
-                    &self.manifest,
-                    &target,
-                    self.max_parallel,
-                    max_rounds,
-                    self.aliases.clone(),
-                    Vec::new(),
-                    false,
-                    target.skills.clone(),
-                );
-                (target.name, bounds)
-            })
-            .collect()
+        session_targets(
+            &self.manifest,
+            &self.manifest.name,
+            &self.remote,
+            self.general,
+        )
+        .into_iter()
+        .map(|target| {
+            let bounds = crate::bounds::bounds_of(
+                &self.manifest,
+                &target,
+                self.max_parallel,
+                max_rounds,
+                self.aliases.clone(),
+                Vec::new(),
+                false,
+                target.skills.clone(),
+            );
+            (target.name, bounds)
+        })
+        .collect()
     }
 
     /// What each subagent's file says of its sessions (`session:`, [ADR 0089] decision 4), by the
@@ -635,10 +653,15 @@ impl AgentDef {
     ///
     /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     pub fn session_defaults(&self) -> Vec<(String, SessionDefaults)> {
-        session_targets(&self.manifest, &self.manifest.name, &self.remote, true)
-            .into_iter()
-            .map(|target| (target.name, target.session))
-            .collect()
+        session_targets(
+            &self.manifest,
+            &self.manifest.name,
+            &self.remote,
+            self.general,
+        )
+        .into_iter()
+        .map(|target| (target.name, target.session))
+        .collect()
     }
 
     /// What the root's A2A front serves `child-sessions/v1` for: each subagent of the root, local
@@ -653,17 +676,22 @@ impl AgentDef {
     pub fn child_sessions(&self) -> Option<adam_a2a_runtime::ChildSessions> {
         use adam_a2a_runtime::{ChildSessionAgent, ChildSessions};
         let limits = self.effective_session_limits();
-        let helpers = session_targets(&self.manifest, &self.manifest.name, &self.remote, true)
-            .into_iter()
-            .map(|helper| {
-                let agent = ChildSessionAgent::new(helper.name, helper.agent, helper.description);
-                let agent = if helper.remote { agent.remote() } else { agent };
-                match helper.within {
-                    Some(within) => agent.within(within),
-                    None => agent,
-                }
-            })
-            .collect::<Vec<_>>();
+        let helpers = session_targets(
+            &self.manifest,
+            &self.manifest.name,
+            &self.remote,
+            self.general,
+        )
+        .into_iter()
+        .map(|helper| {
+            let agent = ChildSessionAgent::new(helper.name, helper.agent, helper.description);
+            let agent = if helper.remote { agent.remote() } else { agent };
+            match helper.within {
+                Some(within) => agent.within(within),
+                None => agent,
+            }
+        })
+        .collect::<Vec<_>>();
         if helpers.is_empty() {
             return None;
         }
@@ -694,7 +722,11 @@ impl AgentDef {
         let root = &self.manifest.name;
         if self.manifest.subagents.is_empty() {
             // The copy of the root every root with no subagent has (ADR 0115).
-            return builder.starter(LlmStarter::new(format!("{root}/{GENERAL_SUBAGENT}")));
+            return if self.general {
+                builder.starter(LlmStarter::new(format!("{root}/{GENERAL_SUBAGENT}")))
+            } else {
+                builder
+            };
         }
         self.manifest
             .subagents
@@ -917,6 +949,7 @@ impl AgentDef {
             _ => None,
         };
         let mut walk = Walk {
+            general: self.general,
             catalog: &catalog,
             values: &self.values,
             files: &self.files,
@@ -1131,6 +1164,8 @@ impl Catalog {
 
 /// The walk over the agent tree, root first, each agent before its subagents.
 struct Walk<'a> {
+    /// Whether a root that declares no subagent has `general` ([`AgentDef::without_general`]).
+    general: bool,
     catalog: &'a Catalog,
     values: &'a BTreeMap<String, BTreeMap<String, String>>,
     files: &'a SkillFiles,
@@ -1369,7 +1404,7 @@ impl Walk<'_> {
             rounds: round_agents,
         } = session_roster(
             &origin,
-            parent.is_none(),
+            parent.is_none() && self.general,
             manifest,
             &Taken {
                 skill_tools: &skill_tools,
@@ -1399,7 +1434,7 @@ impl Walk<'_> {
             self.root_modes = resolve_modes(&origin, manifest, &offered)?;
         }
         let index = self.nodes.len();
-        let root_declares_none = parent.is_none() && manifest.subagents.is_empty();
+        let root_declares_none = parent.is_none() && self.general && manifest.subagents.is_empty();
         self.nodes.push(Node {
             name: name.clone(),
             parent,
@@ -1458,7 +1493,7 @@ impl Walk<'_> {
             modes: self.root_modes.clone(),
         });
         if root_declares_none {
-            self.general(index, &si_tools, si_source.as_ref());
+            self.copy_of_root(index, &si_tools, si_source.as_ref());
         }
         for sub in &manifest.subagents {
             match sub {
@@ -1486,7 +1521,12 @@ impl Walk<'_> {
     ///
     /// Everything else a deployment gives every agent (the host's hooks, sources and state, the
     /// access tier and the modes) is given to this node as to any other, when the assembly builds it.
-    fn general(&mut self, root: usize, si_tools: &[String], si_source: Option<&DynToolSource>) {
+    fn copy_of_root(
+        &mut self,
+        root: usize,
+        si_tools: &[String],
+        si_source: Option<&DynToolSource>,
+    ) {
         let mut copy = self.nodes[root].clone();
         copy.name = format!("{}/{GENERAL_SUBAGENT}", copy.name);
         copy.parent = Some(root);

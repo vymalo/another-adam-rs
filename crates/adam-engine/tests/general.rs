@@ -181,8 +181,12 @@ async fn a_folder_with_no_subagent_starts_a_copy_of_itself_that_cannot_start_one
     for tool in TOOLS {
         assert!(names(child).contains(&tool), "{:?}", names(child));
     }
-    // The engine's own tools of the screen are the root's, so the copy's.
-    assert!(names(child).contains(&"questions") && names(parent).contains(&"questions"));
+    // The copy has the root's own tools, and nothing the root was not given.
+    let own: Vec<&str> = names(parent)
+        .into_iter()
+        .filter(|name| !SESSION_TOOLS.contains(name))
+        .collect();
+    assert_eq!(names(child), own);
     // The thread tools' `turn_output` ends the turn of the addressed agent and is a grant of that
     // message: neither the root of an embedded engine nor its child has it.
     assert!(!names(child).contains(&"turn_output"));

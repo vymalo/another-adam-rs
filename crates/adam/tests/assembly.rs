@@ -99,6 +99,7 @@ async fn a_bound_agent_runs_a_macro_tool_through_the_runtime() {
 
     let assembly = AgentDef::from_manifest(manifest(&["get_weather"]))
         .unwrap()
+        .without_general()
         .var("city", "Paris")
         .bind(tools![GetWeather, Greet])
         .unwrap()

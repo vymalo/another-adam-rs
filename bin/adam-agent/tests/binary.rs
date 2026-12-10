@@ -671,6 +671,12 @@ async fn a_chat_folder_answers_in_role_over_a2a_and_an_edit_changes_it_after_a_r
                 "plan_work",
                 "plan_check",
                 "plan_add",
+                "subagent_start",
+                "subagent_send",
+                "subagent_read",
+                "subagent_edit",
+                "subagent_close",
+                "subagent_list",
                 "current_time"
             ]
         );
@@ -733,7 +739,7 @@ async fn max_parallel_tool_calls_reaches_the_agent_the_process_serves() {
             }
             let system = request["instructions"].as_str().unwrap();
             assert_eq!(
-                system.ends_with(adam_llm_agent::AFTER_PREVIOUS_INSTRUCTION),
+                system.contains(adam_llm_agent::AFTER_PREVIOUS_INSTRUCTION),
                 told,
                 "{value}: {system}"
             );
@@ -838,10 +844,10 @@ fn child_sessions_entry(card: &Value) -> Option<Value> {
         .map(|e| e["params"].clone())
 }
 
-/// A folder without a subagent has no helper to open a session on: no entry on the card, on either
-/// role that serves A2A.
+/// A folder without a subagent has one helper to open a session on, `general`, a copy of itself
+/// (ADR 0115): the card lists it on either role that serves A2A, and nothing else.
 #[tokio::test]
-async fn a_folder_without_subagents_lists_no_child_sessions() {
+async fn a_folder_without_subagents_lists_general_as_its_one_helper() {
     let Some(db) = TestDb::create().await else {
         return;
     };
@@ -850,11 +856,14 @@ async fn a_folder_without_subagents_lists_no_child_sessions() {
         let mut p = Proc::spawn(&role_env(role, &db.url(), agent.path()));
         let addr = p.ready().await;
         let (_, card) = common::raw(addr, "GET", "/.well-known/agent-card.json", None).await;
-        assert_eq!(
-            child_sessions_entry(&common::json_of(&card)),
-            None,
-            "{role}"
-        );
+        let entry = child_sessions_entry(&common::json_of(&card)).expect(role);
+        let names: Vec<&str> = entry["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["general"], "{role}");
         p.stop_cleanly().await;
     }
     db.finish().await;
@@ -1309,6 +1318,12 @@ async fn a_researcher_answers_with_its_source_through_a_stateless_mcp_server() {
                 // L1 is on by default for an agent that is not a chat (its folder says `off`).
                 "load__group__memory",
                 "read_output",
+                "subagent_start",
+                "subagent_send",
+                "subagent_read",
+                "subagent_edit",
+                "subagent_close",
+                "subagent_list",
                 "current_time"
             ]
         );

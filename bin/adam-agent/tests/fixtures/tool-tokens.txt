@@ -5,4 +5,10 @@ plan_check	964	241
 plan_work	1211	302
 questions	4458	1114
 show	1527	381
+subagent_close	1033	258
+subagent_edit	2379	594
+subagent_list	784	196
+subagent_read	1115	278
+subagent_send	769	192
+subagent_start	3685	921
 ui_catalog	474	118
