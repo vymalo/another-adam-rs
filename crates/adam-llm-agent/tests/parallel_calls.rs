@@ -1822,7 +1822,14 @@ async fn after_previous_is_in_every_schema_above_a_limit_of_one_and_in_none_at_o
         let names: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
-            ["probe", "strict", "plain", "slow_a", "slow_b"],
+            [
+                "probe",
+                "strict",
+                "current_time",
+                "plain",
+                "slow_a",
+                "slow_b"
+            ],
             "own tools first, then the source's by name"
         );
         for tool in &request.tools {
@@ -2007,13 +2014,20 @@ async fn a_source_tool_with_its_own_after_previous_keeps_it_and_the_others_still
     worker.stop().await;
     assert_eq!(view.status, RunStatus::Done);
     let request = &h.mock.requests()[0];
+    let tool = |name: &str| {
+        request
+            .tools
+            .iter()
+            .find(|t| t.name == name)
+            .expect("the tool is listed")
+    };
     assert_eq!(
-        request.tools[0].parameters["properties"]["after_previous"],
+        tool("mine").parameters["properties"]["after_previous"],
         json!({"type": "string"}),
         "the tool's own property is not replaced"
     );
     assert_eq!(
-        request.tools[1].parameters["properties"]["after_previous"]["type"],
+        tool("theirs").parameters["properties"]["after_previous"]["type"],
         "boolean"
     );
     let args = log.args.get();

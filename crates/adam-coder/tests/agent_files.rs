@@ -676,8 +676,11 @@ async fn a_run_sends_the_old_request_and_journals_the_old_step_names() {
     // `bypass` stay in the array (it is the run's, never edited, ADR 0097) and are left out of what
     // the model may call. Every other tool is allowed, in the same order.
     let names: Vec<&str> = first.tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, TOOLS.to_vec());
-    let expected: Vec<String> = TOOLS
+    // The coder's tools, then the built-in `current_time` every agent has.
+    let mut shown = TOOLS.to_vec();
+    shown.push("current_time");
+    assert_eq!(names, shown);
+    let expected: Vec<String> = shown
         .into_iter()
         .filter(|name| !matches!(*name, "rename_repository" | "delete_repository"))
         .map(str::to_owned)
@@ -1147,7 +1150,7 @@ async fn a_subagent_of_the_folder_is_registered_and_runs_as_a_child() {
         plain(&requests[1].system).as_deref(),
         Some("You summarise diffs.")
     );
-    assert_eq!(offered(&requests[1]), ["run_command"]);
+    assert_eq!(offered(&requests[1]), ["run_command", "current_time"]);
     // The coder goes on with what the child said.
     match requests[2].messages.last().unwrap() {
         Message::Tool {

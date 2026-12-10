@@ -67,10 +67,9 @@ pub fn needs(tool: &str) -> AccessTier {
         "questions" | "show" | "ui_catalog" | "plan_work" | "plan_check" | "plan_add"
         | "ask_agent" | "subagent_start" | "subagent_send" | "subagent_read" | "subagent_edit"
         | "subagent_close" | "subagent_list" | "load_skill" | "read_skill_file" | "read_output"
-        | "turn_output" | "read_file" | "read_files" | "list_files" | "find_files"
-        | "search_files" | "file_diagnostics" | "find_definition" | "find_references" => {
-            AccessTier::Plan
-        }
+        | "current_time" | "turn_output" | "read_file" | "read_files" | "list_files"
+        | "find_files" | "search_files" | "file_diagnostics" | "find_definition"
+        | "find_references" => AccessTier::Plan,
         // Change files.
         "write_file" | "edit_file" | "apply_patch" => AccessTier::Edits,
         _ => match tool.split_once("__") {
@@ -193,6 +192,7 @@ mod tests {
         assert_eq!(needs("questions"), AccessTier::Plan);
         assert_eq!(needs("read_file"), AccessTier::Plan);
         assert_eq!(needs("write_file"), AccessTier::Edits);
+        assert_eq!(needs("current_time"), AccessTier::Plan);
         assert_eq!(needs("gh__list_issues"), AccessTier::Plan);
         assert_eq!(needs("gh__issue_read"), AccessTier::Plan);
         assert_eq!(needs("gh__create_issue"), AccessTier::Auto);

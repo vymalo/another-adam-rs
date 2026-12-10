@@ -131,6 +131,7 @@ pub fn known(tool: &str) -> Option<AccessTier> {
         | "subagent_list"
         | "load_skill"
         | "read_skill_file"
+        | "current_time"
         | "turn_output" => AccessTier::Plan,
         // Change files, commit, push a branch, open a pull request: the work itself.
         "start_scratch" | "publish_scratch" | "run" | "start_command" | "write_file" | "edit_file"
@@ -341,6 +342,7 @@ mod tests {
             ("find_files", Plan),
             ("search_files", Plan),
             ("read_output", Plan),
+            ("current_time", Plan),
             ("run_command", Plan),
             ("prepare_workspace", Plan),
             ("request_repository", Plan),

@@ -495,7 +495,8 @@ async fn the_model_loads_a_skill_then_reads_one_of_its_files() {
             "subagent_read",
             "subagent_edit",
             "subagent_close",
-            "subagent_list"
+            "subagent_list",
+            "current_time"
         ]
     );
 
@@ -711,7 +712,8 @@ async fn preloading_everything_leaves_no_loader_and_no_catalog() {
             "subagent_read",
             "subagent_edit",
             "subagent_close",
-            "subagent_list"
+            "subagent_list",
+            "current_time"
         ]
     );
 
@@ -1188,7 +1190,7 @@ async fn with_run_skills_the_root_has_both_tools_without_folder_skills() {
     run(&assembly, "coder").await;
     assert_eq!(
         tool_names(&model.requests()[0]),
-        [LOAD_SKILL, READ_SKILL_FILE]
+        [LOAD_SKILL, READ_SKILL_FILE, "current_time"]
     );
 
     // With skills of its own the sentence follows the catalog, and the tools are the same two.

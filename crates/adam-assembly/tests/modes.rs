@@ -127,7 +127,7 @@ async fn shown(context: Value) -> Vec<String> {
     let whole: Vec<String> = request.tools.iter().map(|tool| tool.name.clone()).collect();
     assert_eq!(
         whole,
-        ["read_file", "list_files", "write_file"],
+        ["read_file", "list_files", "write_file", "current_time"],
         "the array is the same whatever the mode and the tier"
     );
     match &request.tool_choice {
@@ -146,18 +146,22 @@ fn naming(mode: &str) -> Value {
 async fn the_default_mode_narrows_nothing() {
     assert_eq!(
         shown(json!({})).await,
-        ["read_file", "list_files", "write_file"]
+        ["read_file", "list_files", "write_file", "current_time"]
     );
     // `build` is the default and says nothing: naming it changes nothing either.
     assert_eq!(
         shown(naming("build")).await,
-        ["read_file", "list_files", "write_file"]
+        ["read_file", "list_files", "write_file", "current_time"]
     );
 }
 
 #[tokio::test]
 async fn a_mode_narrows_the_tools_the_model_may_call() {
-    assert_eq!(shown(naming("plan")).await, ["read_file"]);
+    assert_eq!(
+        shown(naming("plan")).await,
+        ["read_file", "current_time"],
+        "the mode lists `read_file`; the built-in clock is in every mode"
+    );
 }
 
 #[tokio::test]
@@ -170,7 +174,7 @@ async fn the_tier_still_caps_what_a_mode_allows() {
             ACCESS_TIER_CONTEXT_KEY: { "tier": "plan" },
         }))
         .await,
-        ["read_file", "list_files"],
+        ["read_file", "list_files", "current_time"],
         "the tier alone, with the inert default mode"
     );
     // Both at once: the intersection. `list_files` is the tier's to allow and the mode's to refuse.
@@ -180,7 +184,7 @@ async fn the_tier_still_caps_what_a_mode_allows() {
             ACCESS_TIER_CONTEXT_KEY: { "tier": "plan" },
         }))
         .await,
-        ["read_file"]
+        ["read_file", "current_time"]
     );
     // A wide tier does not widen a mode: the mode's list is the most it may show.
     assert_eq!(
@@ -189,7 +193,7 @@ async fn the_tier_still_caps_what_a_mode_allows() {
             ACCESS_TIER_CONTEXT_KEY: { "tier": "bypass" },
         }))
         .await,
-        ["read_file"]
+        ["read_file", "current_time"]
     );
 }
 

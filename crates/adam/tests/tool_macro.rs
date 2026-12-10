@@ -474,7 +474,10 @@ async fn the_model_calls_generated_tools_and_reads_their_output() {
     // The model was shown exactly the generated specs.
     let request = mock.requests().into_iter().next().unwrap();
     let shown: Vec<String> = request.tools.iter().map(|t| t.name.clone()).collect();
-    assert_eq!(shown, ["get_weather", "whoami", "web_search"]);
+    assert_eq!(
+        shown,
+        ["get_weather", "whoami", "web_search", "current_time"]
+    );
     // ... plus the optional `after_previous` the loop adds to every schema (ADR 0049).
     let mut generated = request.tools[0].clone();
     let added = generated.parameters["properties"]

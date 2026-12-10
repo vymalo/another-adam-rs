@@ -542,7 +542,16 @@ impl LlmAgentBuilder {
     }
 
     /// Build the agent.
-    pub fn build(self) -> LlmAgent {
+    pub fn build(mut self) -> LlmAgent {
+        // Every agent has `current_time`, after its own tools; a tool the agent registered under
+        // that name stays, and is not a duplicate.
+        if !self
+            .tools
+            .iter()
+            .any(|tool| tool.spec().name == crate::clock::CURRENT_TIME_TOOL)
+        {
+            self.tools.push(Arc::new(crate::clock::CurrentTime));
+        }
         let mut specs: Vec<ToolSpec> = Vec::new();
         let mut tools: Vec<DynTool> = Vec::new();
         let mut index: HashMap<String, usize> = HashMap::new();

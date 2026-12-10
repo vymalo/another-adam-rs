@@ -875,7 +875,8 @@ mod compaction_gate_tests {
             !over.compaction_due(&state),
             "the tail alone is over the budget"
         );
-        let room = agent(1100);
+        // The built-in `current_time` tool is part of every request, so the room is 1,200.
+        let room = agent(1200);
         assert!(room.compaction_due(&state), "the tail fits");
     }
 }

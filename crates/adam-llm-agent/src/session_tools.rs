@@ -36,6 +36,7 @@ use adam_runtime::{SessionConfig, glob};
 use serde_json::{Map, Value};
 
 use crate::GROUP_LOADER_PREFIX;
+use crate::clock::CURRENT_TIME_TOOL;
 use crate::conversation::{Conversation, SESSION_TOOLS_CONTEXT_KEY};
 use crate::kept::READ_OUTPUT;
 use crate::source::Withheld;
@@ -158,10 +159,11 @@ impl SessionNarrowing {
         self.allows.is_empty() && self.denies.is_empty()
     }
 
-    /// Whether `tool` is held back. `read_output` never is, and a group's loader is not when the
-    /// allow-lists keep it ([`kept_loaders`]); a deny-list still wins over that.
+    /// Whether `tool` is held back. `read_output` and `current_time` never are, and a group's
+    /// loader is not when the allow-lists keep it ([`kept_loaders`]); a deny-list still wins over
+    /// that.
     fn holds_back(&self, tool: &str) -> bool {
-        if tool == READ_OUTPUT {
+        if tool == READ_OUTPUT || tool == CURRENT_TIME_TOOL {
             return false;
         }
         let matched = |entries: &[String]| entries.iter().any(|entry| glob(entry, tool));
@@ -439,6 +441,12 @@ mod tests {
         assert!(held.reason.contains("Say in plain words"));
         assert!(n.hold("read_file").is_none());
         assert!(n.hold(READ_OUTPUT).is_none());
+        assert!(n.hold(CURRENT_TIME_TOOL).is_none());
+        let n = SessionNarrowing::of(Some(&config(None, Some(&["*"]))), None, &OWN);
+        assert!(
+            n.hold(CURRENT_TIME_TOOL).is_none(),
+            "not even a deny-list holds it"
+        );
     }
 
     #[test]

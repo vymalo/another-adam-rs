@@ -371,7 +371,9 @@ async fn model_calls_tool_a_then_b_then_answers() {
     for r in &requests {
         assert_eq!(r.model, "test-model");
         assert_eq!(r.system.as_deref(), Some("be brief"));
-        assert_eq!(r.tools, vec![spec("a"), spec("b")]);
+        assert_eq!(r.tools[..2], [spec("a"), spec("b")]);
+        assert_eq!(r.tools.len(), 3, "the built-in `current_time` follows");
+        assert_eq!(r.tools[2].name, "current_time");
         assert_eq!(r.max_output_tokens, Some(321));
     }
     assert_eq!(requests[0].messages.as_slice(), &expected[..1]);
@@ -3274,7 +3276,8 @@ async fn registering_a_tool_twice_keeps_the_last_and_one_spec() {
     let worker = spawn_worker(&rt);
     let view = wait_done(&rt, run).await;
     worker.stop().await;
-    assert_eq!(h.mock.requests()[0].tools.len(), 1);
+    // The one `t`, and the built-in `current_time`.
+    assert_eq!(h.mock.requests()[0].tools.len(), 2);
     assert_eq!(
         conversation(&rt, &view).await.messages[2],
         Message::tool_result("c1", "second")

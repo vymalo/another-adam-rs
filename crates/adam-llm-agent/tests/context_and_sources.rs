@@ -919,12 +919,18 @@ async fn a_source_is_read_at_every_model_turn_and_its_tools_are_called() {
     assert_eq!(requests.len(), 3);
     assert_eq!(
         names_of(&requests[0]),
-        ["own", "ask", "relay__search"],
+        ["own", "ask", "current_time", "relay__search"],
         "the agent's own tools first, then the source's"
     );
     assert_eq!(
         names_of(&requests[1]),
-        ["own", "ask", "relay__search", "relay__fetch"],
+        [
+            "own",
+            "ask",
+            "current_time",
+            "relay__search",
+            "relay__fetch"
+        ],
         "read again at the next turn: a tool offered since is there, after the ones the run had \
          (it used to be inserted by name; the array of a run is fixed since ADR 0097)"
     );
@@ -963,7 +969,7 @@ async fn an_own_tool_wins_a_name_clash_and_a_name_nobody_has_is_an_error_result(
     let requests = h.mock.requests();
     assert_eq!(
         names_of(&requests[0]),
-        ["clash"],
+        ["clash", "current_time"],
         "the source's `clash` is left out"
     );
     assert_eq!(
@@ -1002,8 +1008,10 @@ async fn a_source_that_offers_too_many_is_cut_at_the_limit_in_order() {
     wait_done(&rt, run).await;
     worker.stop().await;
     let names = names_of(&h.mock.requests()[0]);
-    assert_eq!(names.len(), MAX_SOURCE_TOOLS);
-    assert_eq!(names.first().map(String::as_str), Some("t0"));
+    // The built-in `current_time` is the agent's own and comes first; the cap is on the source's.
+    assert_eq!(names.len(), MAX_SOURCE_TOOLS + 1);
+    assert_eq!(names.first().map(String::as_str), Some("current_time"));
+    assert_eq!(names.get(1).map(String::as_str), Some("t0"));
 }
 
 #[tokio::test]
@@ -1021,7 +1029,7 @@ async fn an_agent_with_a_source_that_offers_nothing_asks_the_model_exactly_as_be
     let worker = spawn_worker(&rt);
     wait_done(&rt, run).await;
     worker.stop().await;
-    assert_eq!(names_of(&h.mock.requests()[0]), ["own"]);
+    assert_eq!(names_of(&h.mock.requests()[0]), ["own", "current_time"]);
     assert_eq!(listed.load(SeqCst), 1);
 }
 
@@ -1076,7 +1084,7 @@ async fn a_source_refines_the_descriptions_of_the_tools_the_model_is_shown() {
     wait_done(&rt, run).await;
     worker.stop().await;
     let request = &h.mock.requests()[0];
-    assert_eq!(names_of(request), ["own", "extra"]);
+    assert_eq!(names_of(request), ["own", "current_time", "extra"]);
     let described: Vec<&str> = request
         .tools
         .iter()
@@ -1086,7 +1094,7 @@ async fn a_source_refines_the_descriptions_of_the_tools_the_model_is_shown() {
         described.iter().all(|d| d.ends_with("(the word is green)")),
         "{described:?}"
     );
-    assert_eq!(request.tools[1].parameters, spec("extra").parameters);
+    assert_eq!(request.tools[2].parameters, spec("extra").parameters);
 }
 
 /// A source with no state: it offers `ping` and answers `pong`, to check the call is journaled.

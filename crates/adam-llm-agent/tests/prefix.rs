@@ -1085,7 +1085,15 @@ async fn the_tools_of_a_source_are_offered_in_name_order() {
     let (requests, state) = rig.finish(run).await;
     assert_eq!(
         names_of(&requests[0]),
-        ["big", "handle", "alpha", "bravo", "charlie", "delta"]
+        [
+            "big",
+            "handle",
+            "current_time",
+            "alpha",
+            "bravo",
+            "charlie",
+            "delta"
+        ]
     );
     assert_eq!(
         breaks(&requests, &state.tools_appended),
@@ -1108,7 +1116,11 @@ async fn the_tools_that_survive_the_cap_do_not_depend_on_the_listing_order() {
         .push_text("done");
     let run = rig.start().await;
     let (requests, _) = rig.finish(run).await;
-    let mut want = vec!["big".to_owned(), "handle".to_owned()];
+    let mut want = vec![
+        "big".to_owned(),
+        "handle".to_owned(),
+        "current_time".to_owned(),
+    ];
     want.extend(names.iter().take(MAX_SOURCE_TOOLS).cloned());
     for request in &requests {
         assert_eq!(names_of(request), want);
@@ -1189,7 +1201,7 @@ async fn a_narrowed_sessions_prefix_holds_and_its_group_loader_stays() {
     assert_eq!(requests.len(), 3, "two calls and the answer");
     assert_eq!(
         names_of(&requests[0]),
-        ["docs__search", "load__group__docs"],
+        ["docs__search", "load__group__docs", "current_time"],
         "the list leaves `big` and `handle` out, and keeps the loader of the server it names"
     );
     assert_eq!(
@@ -1293,7 +1305,7 @@ async fn the_summary_request_has_the_tools_of_the_sources_too() {
     let (before, summary) = (&requests[at - 1], &requests[at]);
     assert_eq!(
         names_of(summary),
-        ["big", "handle", "alpha", "charlie", "delta"],
+        ["big", "handle", "current_time", "alpha", "charlie", "delta"],
         "the tools of the source, in name order"
     );
     assert_eq!(summary.tools, before.tools);
@@ -2464,7 +2476,7 @@ async fn a_tool_a_source_holds_back_from_the_start_keeps_the_head_of_every_reque
             .iter()
             .map(|t| t.name.as_str())
             .collect::<Vec<_>>(),
-        ["handle"],
+        ["handle", "current_time"],
         "the held-back tool is not shown, and the head does not move"
     );
 }
@@ -2800,7 +2812,7 @@ async fn a_group_load_appends_its_tools_and_records_the_turn() {
     assert_eq!(requests.len(), 3);
     assert_eq!(
         tool_names(&requests[0]),
-        ["big", "handle", "load__group__docs"],
+        ["big", "handle", "load__group__docs", "current_time"],
         "the group's tools are not shown before the run loads it"
     );
     assert_eq!(
@@ -2809,6 +2821,7 @@ async fn a_group_load_appends_its_tools_and_records_the_turn() {
             "big",
             "handle",
             "load__group__docs",
+            "current_time",
             "docs__search",
             "docs__read"
         ],
@@ -2978,6 +2991,7 @@ async fn two_loads_in_one_reply_apply_in_order() {
             "handle",
             "load__group__docs",
             "load__group__linear",
+            "current_time",
             "docs__search",
             "linear__list"
         ],
@@ -3038,6 +3052,7 @@ async fn two_loads_in_parallel_apply_in_order() {
             "handle",
             "load__group__docs",
             "load__group__linear",
+            "current_time",
             "docs__search",
             "linear__list"
         ],
@@ -3130,6 +3145,7 @@ async fn a_seeded_resume_records_no_growth() {
             "big",
             "handle",
             "load__group__docs",
+            "current_time",
             "docs__search",
             "docs__read"
         ],
@@ -3326,7 +3342,7 @@ async fn on_responses_no_byte_of_tools_moves_in_a_run_that_loads_attaches_and_lo
     }
     assert_eq!(
         tool_names(&requests[0]),
-        ["big", "handle", "load__group__docs"]
+        ["big", "handle", "load__group__docs", "current_time"]
     );
     assert!(
         state.tools_appended.is_empty(),
@@ -3399,6 +3415,7 @@ async fn on_chat_only_the_recorded_append_turns_differ_in_a_run_that_loads_attac
                 "big",
                 "handle",
                 "load__group__docs",
+                "current_time",
                 "late__ping",
                 "docs__search",
                 "docs__read"
