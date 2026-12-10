@@ -98,7 +98,7 @@ Rules worth knowing:
     group's tools load when the task holds one of its keywords or the model calls the loader.
   * `load_skill` and `read_skill_file` when it has skills. A folder with no `skills:` has every skill it holds, and
     `skills: []` turns them off. The name is a plain string, and a long skill is read page by page.
-  * With subagents, the six session tools (`subagent_start` and the others).
+  * The six session tools (`subagent_start` and the others): with subagents, and with none too, then with one target, `general`, a copy of the agent that you do not write ([agent files](../reference/agent-files.md#the-general-subagent)).
   * `current_time`: the time now, as `epoch_ms` (Unix milliseconds) and `utc` (RFC 3339). It is never behind a loader,
     and a person on the `plan` access tier can call it.
 * **MCP** settings in `mcp.json`:

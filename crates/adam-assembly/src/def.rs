@@ -609,7 +609,7 @@ impl AgentDef {
     /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn session_bounds(&self) -> Vec<(String, adam_runtime::SessionBounds)> {
         let max_rounds = self.effective_session_limits().max_rounds();
-        session_targets(&self.manifest, &self.manifest.name, &self.remote)
+        session_targets(&self.manifest, &self.manifest.name, &self.remote, true)
             .into_iter()
             .map(|target| {
                 let bounds = crate::bounds::bounds_of(
@@ -635,7 +635,7 @@ impl AgentDef {
     ///
     /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     pub fn session_defaults(&self) -> Vec<(String, SessionDefaults)> {
-        session_targets(&self.manifest, &self.manifest.name, &self.remote)
+        session_targets(&self.manifest, &self.manifest.name, &self.remote, true)
             .into_iter()
             .map(|target| (target.name, target.session))
             .collect()
@@ -653,7 +653,7 @@ impl AgentDef {
     pub fn child_sessions(&self) -> Option<adam_a2a_runtime::ChildSessions> {
         use adam_a2a_runtime::{ChildSessionAgent, ChildSessions};
         let limits = self.effective_session_limits();
-        let helpers = session_targets(&self.manifest, &self.manifest.name, &self.remote)
+        let helpers = session_targets(&self.manifest, &self.manifest.name, &self.remote, true)
             .into_iter()
             .map(|helper| {
                 let agent = ChildSessionAgent::new(helper.name, helper.agent, helper.description);
@@ -692,6 +692,10 @@ impl AgentDef {
     #[must_use]
     pub fn session_starters(&self, builder: RuntimeBuilder) -> RuntimeBuilder {
         let root = &self.manifest.name;
+        if self.manifest.subagents.is_empty() {
+            // The copy of the root every root with no subagent has (ADR 0115).
+            return builder.starter(LlmStarter::new(format!("{root}/{GENERAL_SUBAGENT}")));
+        }
         self.manifest
             .subagents
             .iter()
@@ -1077,6 +1081,9 @@ pub(crate) struct SessionTarget {
     pub(crate) skills: Vec<String>,
     /// The file's `session:`: the defaults and the ceiling of a start (ADR 0089 decision 4).
     pub(crate) session: SessionDefaults,
+    /// A copy of the root (`general`, ADR 0115): its rounds work on the model the person picked
+    /// for the parent's message.
+    pub(crate) copy: bool,
 }
 
 /// A remote (A2A) subagent, found on the way: what [`Assembly::remotes`](crate::Assembly::remotes) lists.
@@ -1293,6 +1300,10 @@ impl Walk<'_> {
         // The self-improvement memory's two tools load as one group, and only when this run has a
         // memory (ADR 0081 decision 6): `off`, or no handle from the deployment, leaves the tool
         // list exactly as it was, so the golden of a folder that does not use it does not move.
+        // What the self-improvement memory added: the root's own, never its copy's (ADR 0081
+        // decision 6, ADR 0115).
+        let mut si_tools: Vec<String> = Vec::new();
+        let mut si_source: Option<DynToolSource> = None;
         if parent.is_none()
             && let Some(handle) = &self.si_memory
         {
@@ -1309,8 +1320,16 @@ impl Walk<'_> {
                 members,
             )];
             let groups = crate::groups::Groups::bind(&origin, defs, &tools)?;
-            tools.extend(groups.loader_tools());
-            sources.push(Arc::new(groups));
+            let loaders = groups.loader_tools();
+            si_tools = members
+                .iter()
+                .cloned()
+                .chain(loaders.iter().map(|(name, _)| name.clone()))
+                .collect();
+            tools.extend(loaders);
+            let source: DynToolSource = Arc::new(groups);
+            si_source = Some(Arc::clone(&source));
+            sources.push(source);
         }
         // An agent that has an MCP tool can get a long result that is kept and paged: it reads the
         // rest with `read_output` (a folder agent keeps it in the run's state, up to 4 MiB).
@@ -1350,6 +1369,7 @@ impl Walk<'_> {
             rounds: round_agents,
         } = session_roster(
             &origin,
+            parent.is_none(),
             manifest,
             &Taken {
                 skill_tools: &skill_tools,
@@ -1379,6 +1399,7 @@ impl Walk<'_> {
             self.root_modes = resolve_modes(&origin, manifest, &offered)?;
         }
         let index = self.nodes.len();
+        let root_declares_none = parent.is_none() && manifest.subagents.is_empty();
         self.nodes.push(Node {
             name: name.clone(),
             parent,
@@ -1436,6 +1457,9 @@ impl Walk<'_> {
             sources,
             modes: self.root_modes.clone(),
         });
+        if root_declares_none {
+            self.general(index, &si_tools, si_source.as_ref());
+        }
         for sub in &manifest.subagents {
             match sub {
                 Subagent::Local(child) => {
@@ -1452,6 +1476,33 @@ impl Walk<'_> {
 }
 
 impl Walk<'_> {
+    /// The copy of the root that a root declaring no subagent has, `root/general` (ADR 0115): the
+    /// root's node as it was made, so what the copy has is what the root has and nothing is made
+    /// twice (its MCP servers are the root's connections, not new ones). What it does not have:
+    ///
+    /// * the session tools and their guide: it has no subagent, so a copy never has a copy;
+    /// * the self-improvement memory (`si_tools`, `si_source`), which is the root's alone (ADR 0081
+    ///   decision 6), and the observer of its outcomes.
+    ///
+    /// Everything else a deployment gives every agent (the host's hooks, sources and state, the
+    /// access tier and the modes) is given to this node as to any other, when the assembly builds it.
+    fn general(&mut self, root: usize, si_tools: &[String], si_source: Option<&DynToolSource>) {
+        let mut copy = self.nodes[root].clone();
+        copy.name = format!("{}/{GENERAL_SUBAGENT}", copy.name);
+        copy.parent = Some(root);
+        copy.description = Some(GENERAL_DESCRIPTION.to_owned());
+        copy.tail = None;
+        copy.session_agents = Vec::new();
+        copy.session_targets = Vec::new();
+        copy.round_agents = Rounds::default();
+        copy.outcome_observer = None;
+        copy.tools.retain(|(tool, _)| !si_tools.contains(tool));
+        if let Some(memory) = si_source {
+            copy.sources.retain(|source| !Arc::ptr_eq(source, memory));
+        }
+        self.nodes.push(copy);
+    }
+
     /// The MCP tools of one agent: what was connected or supplied for it, checked against its own
     /// `mcp.json` and the registered tools. Empty when it has no servers.
     fn mcp_tools(&self, manifest: &AgentManifest, name: &str) -> Result<McpTools, Error> {
@@ -1606,6 +1657,7 @@ struct Roster {
 /// against the deployment's rules here, before any model is needed.
 fn session_roster(
     origin: &Origin,
+    is_root: bool,
     manifest: &AgentManifest,
     taken: &Taken<'_>,
     remote: &RemoteSettings,
@@ -1687,7 +1739,9 @@ fn session_roster(
         }
         subagents.push((name, file));
     }
-    if manifest.subagents.is_empty() {
+    // A helper that declares no subagent has no session tool; the root that declares none has the
+    // six, with the one target `general` (ADR 0115).
+    if manifest.subagents.is_empty() && !is_root {
         return Ok(Roster {
             agents: Vec::new(),
             targets: Vec::new(),
@@ -1719,7 +1773,7 @@ fn session_roster(
     // `MAX_PARALLEL_TOOL_CALLS` and the model are known: each subagent's bounds need both (ADR
     // 0054 slice 1 part 2). Their names and order are fixed here, so a clash is still found
     // before a model is needed, and `AgentInfo::tools` names them.
-    let targets = session_targets(manifest, &origin.agent, remote);
+    let targets = session_targets(manifest, &origin.agent, remote, is_root);
     let mut agents: Vec<String> = targets.iter().map(|t| t.agent.clone()).collect();
     agents.sort();
     Ok(Roster {
@@ -1737,7 +1791,17 @@ fn session_targets(
     manifest: &AgentManifest,
     root: &str,
     remote: &RemoteSettings,
+    is_root: bool,
 ) -> Vec<SessionTarget> {
+    if manifest.subagents.is_empty() {
+        // A root that declares no subagent has one, `general`: a copy of itself (ADR 0115). A
+        // helper that declares none has none, so a copy never has a copy.
+        return if is_root {
+            vec![general_target(manifest, root)]
+        } else {
+            Vec::new()
+        };
+    }
     manifest
         .subagents
         .iter()
@@ -1750,6 +1814,7 @@ fn session_targets(
                 remote: false,
                 skills: skills::selected_names(child),
                 session: session_defaults(child.frontmatter.session),
+                copy: false,
             },
             Subagent::Remote(agent) => SessionTarget {
                 name: agent.name.clone(),
@@ -1759,9 +1824,35 @@ fn session_targets(
                 remote: true,
                 skills: Vec::new(),
                 session: session_defaults(agent.session),
+                copy: false,
             },
         })
         .collect()
+}
+
+/// The name of the subagent every root that declares none has: a copy of the root, with its own
+/// context (ADR 0115). A folder that declares a subagent has exactly those, and no `general`
+/// unless it declares one of that name itself.
+pub const GENERAL_SUBAGENT: &str = "general";
+
+/// What the model reads of `general` in `subagent_start`.
+const GENERAL_DESCRIPTION: &str = "A copy of you, with an empty context of its own: your instructions, model, skills and tools. \
+     Give it a piece of work that can be done apart from this conversation, and say everything it needs to know.";
+
+/// The one target of a root with no declared subagent: a copy of the root, from its own file. Its
+/// time limit, skills and `session:` are what a declared subagent's would be, read from the
+/// root's file, so the bounds, the card and the tools agree on them.
+fn general_target(manifest: &AgentManifest, root: &str) -> SessionTarget {
+    SessionTarget {
+        name: GENERAL_SUBAGENT.to_owned(),
+        agent: format!("{root}/{GENERAL_SUBAGENT}"),
+        description: GENERAL_DESCRIPTION.to_owned(),
+        within: run_limit(manifest.frontmatter.limits.as_ref()),
+        remote: false,
+        skills: skills::selected_names(manifest),
+        session: SessionDefaults::default(),
+        copy: true,
+    }
 }
 
 /// The deployment's session limits lowered by the root's file: each value of the file that is

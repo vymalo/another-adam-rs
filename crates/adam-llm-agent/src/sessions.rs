@@ -246,9 +246,17 @@ struct Roster {
     /// Sorted by name.
     agents: Vec<SessionAgent>,
     limits: SessionLimits,
+    /// The registration names of the agents whose rounds work on the model the person picked for
+    /// the parent's message ([`SessionTools::following_the_model_pick`]).
+    follows_pick: Vec<String>,
 }
 
 impl Roster {
+    /// Whether a round of `agent` takes the model the parent's run was asked of.
+    fn follows_pick(&self, agent: &str) -> bool {
+        self.follows_pick.iter().any(|name| name == agent)
+    }
+
     fn names(&self) -> Vec<&str> {
         self.agents.iter().map(|a| a.name.as_str()).collect()
     }
@@ -277,6 +285,23 @@ impl SessionTools {
             roster: Arc::new(Roster {
                 agents,
                 limits: SessionLimits::default(),
+                follows_pick: Vec::new(),
+            }),
+        }
+    }
+
+    /// Rounds of the agents registered as `agents` work on the model the person picked for the
+    /// parent's message (the context's [`MODEL_CONTEXT_KEY`]), unless the session's own `config`
+    /// names one. A helper with a file of its own keeps its own model and never reads the pick;
+    /// this is for a copy of the parent, which must not be on a stronger model than the run that
+    /// started it (ADR 0115).
+    #[must_use]
+    pub fn following_the_model_pick(self, agents: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            roster: Arc::new(Roster {
+                agents: self.roster.agents.clone(),
+                limits: self.roster.limits,
+                follows_pick: agents.into_iter().collect(),
             }),
         }
     }
@@ -289,6 +314,7 @@ impl SessionTools {
             roster: Arc::new(Roster {
                 agents: self.roster.agents.clone(),
                 limits,
+                follows_pick: self.roster.follows_pick.clone(),
             }),
         }
     }
@@ -969,7 +995,7 @@ fn model_context(config: Option<&SessionConfig>) -> Option<Value> {
 /// header in it, and in its context the tools the header's config narrows (ADR 0054 slice 3).
 /// Both `subagent_start` and `subagent_send` make a round's message here, from the config they
 /// carry in the header (a send's is the clamped copy), so every round writes the key.
-fn round_message(ctx: &ToolCtx, text: &str, header: &SessionHeader) -> Inbound {
+fn round_message(ctx: &ToolCtx, text: &str, header: &SessionHeader, follows_pick: bool) -> Inbound {
     let mut message = ctx.child_message(text);
     if let Some(payload) = message.payload.as_object_mut() {
         payload.insert(
@@ -997,6 +1023,10 @@ fn round_message(ctx: &ToolCtx, text: &str, header: &SessionHeader) -> Inbound {
             // modalities with it (ADR 0054 slice 11).
             if let Some(model) = model_context(header.config.as_ref()) {
                 context.insert(MODEL_CONTEXT_KEY.to_owned(), model);
+            } else if follows_pick && let Some(pick) = ctx.context(MODEL_CONTEXT_KEY) {
+                // A copy of the parent works on the model the person picked for the parent's
+                // message, not on a stronger one (ADR 0115).
+                context.insert(MODEL_CONTEXT_KEY.to_owned(), pick.clone());
             }
         }
     }
@@ -1168,7 +1198,7 @@ pub(crate) async fn start_one_shot(
     let session = ctx.child_run_id();
     let mut header = first_header(ctx, session, agent, one_shot_description(message));
     header.closed = true;
-    let input = round_message(ctx, message, &header);
+    let input = round_message(ctx, message, &header, false);
     match starter
         .start_round(session, session, agent, input, None, within)
         .await
@@ -1475,7 +1505,7 @@ impl Tool for Start {
         let mut header = first_header(ctx, session, &agent.agent, description);
         header.mode = mode;
         header.config = config;
-        let input = round_message(ctx, prompt, &header);
+        let input = round_message(ctx, prompt, &header, self.roster.follows_pick(&agent.agent));
         let within = round_within(agent, header.config.as_ref());
         starter
             .start_round(session, session, &agent.agent, input, None, within)
@@ -1684,7 +1714,7 @@ impl Tool for Send {
             header.visible = header.visible
                 || ctx.context(crate::CHILD_SESSIONS_CONTEXT_KEY) == Some(&Value::Bool(true));
             let within = agent.and_then(|a| round_within(a, header.config.as_ref()));
-            let input = round_message(ctx, message, &header);
+            let input = round_message(ctx, message, &header, self.roster.follows_pick(&view.agent));
             match starter
                 .start_round(
                     session,

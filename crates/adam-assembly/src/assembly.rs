@@ -911,7 +911,16 @@ impl BoundDef {
                 session: target.session,
             })
             .collect();
-        Some(SessionTools::new(agents).with_limits(self.session_limits))
+        let copies = node
+            .session_targets
+            .iter()
+            .filter(|target| target.copy)
+            .map(|target| target.agent.clone());
+        Some(
+            SessionTools::new(agents)
+                .with_limits(self.session_limits)
+                .following_the_model_pick(copies),
+        )
     }
 
     /// The bounds of one subagent of `manifest` a session may be started on (ADR 0054 decision 2):

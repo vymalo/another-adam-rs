@@ -19,6 +19,7 @@ Claude or Copilot keys are accepted with a warning.
 | D4 | Unknown frontmatter keys and Agent Skills violations warn (`.strict()` opts in to errors); a missing `description` always fails | fail the build on any |
 | D5 | One tool per subagent, named after it. *Amended 2026-11-28* ([ADR 0089](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md) slice C4): no tool is named after a subagent; every agent with subagents gets the six session tools, and the one-shot call is `subagent_start` with `mode: one_shot`, `wait: true`; a `tools:` that names a subagent is refused at load (`names_a_subagent`, `crates/adam-agent-fs/src/source.rs`) | a single `delegate { agent, message }` tool |
 | D6 | The `dev` feature ships in the facade and is off by default | on by default |
+| D7 | *2026-12-10, [ADR 0115](https://github.com/vymalo/another-adam-rs/blob/main/docs/reference/agent-files.md#the-general-subagent):* the root of a folder that declares no subagent has one, `general`, a copy of itself, made by the assembly (`session_targets` and `Walk::general`, `crates/adam-assembly/src/def.rs`) and never read from a file or written into the manifest, so the digest is unchanged. A folder that declares subagents has exactly those | a `general.md` the loader writes, or a manifest the digest covers |
 
 Also confirmed: adam-rs domain types are **closed enums** (no `#[non_exhaustive]` unless an existing
 type already sets the pattern).
@@ -38,3 +39,31 @@ name? None of `bin/` does today (*verified 2026-11-27*: no `Plugin`, `HookSet` o
 in-tree plugin type, `adam-plugin`'s `Audit`, is registered by a host. When a binary starts registering
 one, this page, `docs/reference/agent-files.md`, `docs/how-to/write-an-agent.md`, the
 `adam-agent-folder` skill and [`docs/reference/parity.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) row 28 all change together.
+
+## `general`: what to check
+
+The owner's decision of 2026-12-10 is ADR 0115. Evidence, as of the change that made it:
+
+* **One place makes the target.** `session_targets` (`crates/adam-assembly/src/def.rs`) returns `general` for a root whose
+  manifest has no subagent (`general_target`); `AgentDef::session_bounds`, `session_defaults`, `child_sessions` and
+  `session_starters`, the session tools of `Assembly::model` and the card read it, so they cannot disagree. A helper
+  (`is_root` false) gets none. `bounds::local_child` reads the root's own file for its limits and `models:`.
+* **One place makes the node.** `Walk::general` clones the root's node: the same `DynTool`s (so an MCP server is the root's
+  connection, never a second one), prompt, skills catalog, plugins, retry policies and sources; it drops the tail, the
+  session roster and rounds, the outcome observer, and the tools and source of the self-improvement memory
+  (ADR 0081 decision 6). Everything a deployment gives every agent (hooks, sources, state, `AccessTierSource`) is
+  given when the assembly builds the node.
+* **The model pick.** `SessionTools::following_the_model_pick` (`crates/adam-llm-agent/src/sessions.rs`): a round of the
+  copy carries the parent's `vymalo.model` unless the session's `config` names one.
+* **What a child never inherits.** `PROTECTED_CONTEXT_KEYS` (`crates/adam-llm-agent/src/conversation/mod.rs`) is the
+  list a child run starts with: the tier, the mode, the caller, the reasoning effort, the language and the unattended flag.
+  The thread-tools grant and the uploads are not in it (a test in `crates/adam-ui/src/thread_tools.rs` holds that), so
+  a copy has no `turn_output`, `ask_agent`, relayed server or upload request.
+* **Asking.** `Conversation::may_ask_person`: a round asks only when its session is `open` and shown. The proofs are
+  `crates/adam-engine/tests/general.rs` (a one-shot, a sealed and an open copy; yes and no).
+* **A name clash.** A tool, skill, server group or agent called `general` loads (`crates/adam-assembly/tests/general.rs`).
+  A tool called like a session tool is refused (`Error::SubagentToolClash`) in a folder with no subagent too: that is the
+  one folder that loaded before and does not now.
+* **A parked run.** The run keeps the tool array it fixed at its first model call (`state.fixed_tools`,
+  `crates/adam-llm-agent/src/agent/model_turn.rs`), so a run parked before the upgrade resumes with the tools it had, and
+  the next run has the session tools.

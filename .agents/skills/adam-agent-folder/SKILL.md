@@ -90,6 +90,7 @@ before you rely on a detail here.
    wider is an error result naming both). Another key or word is exit 78; on the root it is a warning and ignored
    (ADR 0089 slice C3; `docs/reference/agent-files.md`).
    A root with subagents also gets the six session tools (`subagent_start` .. `subagent_list`) and a fixed *Child sessions* section at the end of its prompt, after the skills catalog (the tools, the helpers sorted, what `config` takes): do not write a paragraph about them in the instructions.
+   **A root that declares no subagent has one, `general`** (ADR 0115): a copy of the agent with a context of its own (its instructions, model, skills, limits, tools, plugins and the host's hooks; the access tier and the person's yes are the parent's), made when the agent binds, so there is no file to write and nothing to add to `subagents/`. It has no session tools, so it cannot start another copy. A root that declares a subagent has exactly those and no `general` (one named `general` is the declared one). Do not write a `general.md` to get it, and do not tell the model about it: the *Child sessions* section does.
    A subagent file with `a2a: <agent-card URL>` is a **remote subagent** (another A2A agent): render the URL into
    the file, and give its token through `auth: bearer:VAR` (a variable of the process, from a Secret; unset is exit
    78). Plain `http` to a service of the same cluster needs `A2A_ALLOW_INSECURE_REMOTES=true` on `adam-agent`, and

@@ -179,7 +179,10 @@ pub use assembly::{AgentInfo, Assembly, BoundDef, RemoteInfo};
 pub use attached::{
     ATTACHED_GROUP, ATTACHED_LOADER, ATTACHED_MAX_PAGE, ATTACHED_PAGE, AttachedGroup,
 };
-pub use def::{AgentDef, DEFAULT_SUBAGENT_MINUTES, IntoManifest, SiMemoryCeiling, SiMemorySetting};
+pub use def::{
+    AgentDef, DEFAULT_SUBAGENT_MINUTES, GENERAL_SUBAGENT, IntoManifest, SiMemoryCeiling,
+    SiMemorySetting,
+};
 #[cfg(feature = "dev")]
 pub use dev::{
     DEFAULT_DEBOUNCE, LiveAssembly, LiveBuilder, ReloadError, Reloaded, ToolChange, Watch,
