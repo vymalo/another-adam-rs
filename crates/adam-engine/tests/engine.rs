@@ -1468,6 +1468,20 @@ async fn the_hosts_retry_policy_governs_a_transient_failure() {
     let mut events = engine.events(turn.run).await.unwrap();
     let mut last = None;
     while let Some(event) = timeout(WAIT, events.next()).await.expect("an event") {
+        if !matches!(event, Ok(EngineEvent::Resources(_))) {
+            let st = engine.get(turn.run).await.unwrap().unwrap().state;
+            eprintln!(
+                "EVT state-now={st:?} {}",
+                format!("{event:?}").chars().take(90).collect::<String>()
+            );
+        }
+        if matches!(event, Ok(EngineEvent::Resources(_))) {
+            let st = engine.get(turn.run).await.unwrap().unwrap().state;
+            eprintln!("RES state-now={st:?}");
+            if st == RunState::Waiting {
+                break;
+            }
+        }
         last = Some(event.unwrap());
     }
     let Some(EngineEvent::Ended(info)) = last else {
@@ -2991,6 +3005,70 @@ async fn a_model_picked_with_no_level_starts_at_its_own() {
             ("lite".to_owned(), Some(ReasoningEffort::Low)),
         ]
     );
+    timeout(WAIT, engine.shutdown()).await.unwrap().unwrap();
+}
+
+/// A stream opened on a run that already waits for the person's yes (here to a switch of model, which
+/// has no question set and no approval to say) starts with a `Snapshot` of the run. A fast run parks
+/// before its host has subscribed (the agent's default `general` is enough to change the timing),
+/// and a stream that said nothing would leave a host that stops at the first sign of a wait
+/// without one for ever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_model_switch_parks_for_the_person_when_the_agent_has_general() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: DynStore =
+        Arc::new(adam_store_sqlite::SqliteStore::open(dir.path().join("a.sqlite")).unwrap());
+    let mock = Arc::new(MockModel::new());
+    mock.push_text("first").push_text("second");
+    let model: DynModel = mock.clone();
+    let profiles = ModelProfiles::parse_json(
+        r#"{ "profiles": {
+            "m": { "reasoningEfforts": ["low", "high"], "reasoningWire": "reasoning_effort",
+                   "reasoningEffort": "low" },
+            "fast": { "reasoningEfforts": ["low"], "reasoningWire": "reasoning_effort" }
+        } }"#,
+    )
+    .expect("the profiles parse");
+    let engine = Engine::builder(store, chat(), model, "m")
+        .models(profiles)
+        .turn_keys(<dyn TurnKeys>::ephemeral().unwrap())
+        .start()
+        .await
+        .expect("starts");
+    let helpers: Vec<_> = engine.helpers().iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(helpers, ["general"], "the agent keeps its default helper");
+    let first = send_to_the_end(
+        &engine,
+        None,
+        Say::new("think").with_reasoning_effort(ReasoningEffort::High),
+    )
+    .await;
+    let turn = engine
+        .send(
+            Some(&first.conversation),
+            Say::new("now fast").with_model("fast"),
+        )
+        .await
+        .expect("the pick is taken");
+    // Opened after the park: the run is already waiting when the stream starts.
+    timeout(Duration::from_secs(10), async {
+        while engine.get(turn.run).await.unwrap().expect("the run").state != RunState::Waiting {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the run parks for the person's yes to the switch");
+    let mut events = engine.events(turn.run).await.unwrap();
+    let event = timeout(Duration::from_secs(5), events.next())
+        .await
+        .expect("a stream opened on a waiting run says so, it does not stay silent")
+        .expect("the stream goes on")
+        .unwrap();
+    let EngineEvent::Snapshot(info) = event else {
+        panic!("expected a Snapshot of the waiting run, got {event:?}");
+    };
+    assert_eq!(info.state, RunState::Waiting, "{info:?}");
+    assert_eq!(mock.requests().len(), 1, "no call on `fast` before the yes");
     timeout(WAIT, engine.shutdown()).await.unwrap().unwrap();
 }
 
