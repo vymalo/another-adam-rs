@@ -1092,7 +1092,10 @@ async fn a_cargo_build_of_a_checked_out_project_works() {
         cmd.arg("-lc")
             .arg("cargo build -q --offline && ./target/debug/p")
             .current_dir(&w)
-            .env("RUSTUP_TOOLCHAIN", &toolchain);
+            .env("RUSTUP_TOOLCHAIN", &toolchain)
+            // The person's own `~/.cargo/config.toml` may point `build.target-dir` outside the
+            // folder, which the sandbox (rightly) does not let a command write.
+            .env("CARGO_TARGET_DIR", w.join("target"));
         let _held = sb.confine(&mut cmd, &ProcessLimits::new()).unwrap();
         let got = finish(cmd).await;
         assert!(got.said("BUILT"), "{level:?}: {got:?}");
