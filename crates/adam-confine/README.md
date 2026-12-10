@@ -61,3 +61,23 @@ cargo test -p adam-confine
 # a machine where the limits are the point: inside a scope of its own
 systemd-run --user --scope -p MemoryMax=4G -p TasksMax=4096 cargo test -p adam-confine -- --test-threads 1
 ```
+
+## The command sandbox (ADR 0116)
+
+`Sandbox` (Linux) is a `Confine` that also restricts what a command can read, write, reach and signal. It
+wraps the command in the host's `/usr/bin/bwrap` (root-owned, probed at start) for mount, pid, ipc and
+network namespaces, and in the `adam-sandbox-exec` helper (ship it next to the app) for Landlock and a
+seccomp filter. `isolation()` says `Full` (all three), `Partial(missing)` or `None(reason)`; a host offers a
+mode that never asks only on `Full`, and a sandbox that is `None` refuses the command instead of running it
+bare. The network is off unless the host's `NetworkSwitch` is on. `tests/sandbox.rs` runs every escape without
+the sandbox first (it must work) and then in it; CI sets `ADAM_TEST_REQUIRE_SANDBOX=1` so a runner that cannot
+make the sandbox fails instead of skipping.
+
+```rust
+use adam_confine::{Network, NetworkSwitch, SandboxPolicy, sandbox_best_effort};
+use adam_workspace::Confine;
+
+let net = NetworkSwitch::new(Network::Off);
+let sandbox = sandbox_best_effort(SandboxPolicy::new("/work", "/app-temp").with_network(net.clone()));
+if sandbox.isolation().is_full() { /* offer the never-ask mode */ }
+```
