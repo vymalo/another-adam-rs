@@ -1675,7 +1675,12 @@ async fn a_local_subagent_of_the_folder_runs_as_a_child_run() {
             "plan_work",
             "plan_check",
             "plan_add",
-            "load__group__helpers",
+            "subagent_start",
+            "subagent_send",
+            "subagent_read",
+            "subagent_edit",
+            "subagent_close",
+            "subagent_list",
             "current_time"
         ]
     );
@@ -2719,10 +2724,11 @@ fn check_tool_golden(generated: &str) {
 /// not counted: it is the same "hi" in every measurement.
 #[tokio::test]
 async fn a_folder_agents_first_request_stays_under_the_lean_budget() {
-    // Re-recorded 2026-12-10 for `general` (ADR 0115): the one loader of the session tools adds
-    // 448 B; the tools and their guide arrive when the model loads the group. Was 16806 on
-    // 2026-11-25 (after the assistant folder trim, ANR-596) and 17437 on 2026-11-21.
-    const BASELINE_BYTES: usize = 17254;
+    // Re-recorded 2026-12-10, measured: 12,174 B (system 1,998 + tools 10,176), about 3,043 tokens at
+    // chars/4. It holds the loader of the session tools (`general`, ADR 0115: 583 B; the tools and
+    // their guide arrive when the model loads the group). The 16,806 B of 2026-11-25 was not what the
+    // request measured.
+    const BASELINE_BYTES: usize = 12174;
     const GROWTH_ALLOWED: usize = 1024;
     const LEAN_BUDGET_TOKENS: usize = 5000;
 
