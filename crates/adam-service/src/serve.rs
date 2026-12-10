@@ -452,9 +452,22 @@ impl std::fmt::Debug for Agents {
 /// composition of its own) is kept as it is. An agent whose model takes no level gets no entry.
 #[must_use]
 pub fn card_with_reasoning(
+    card: AgentCardConfig,
+    efforts: &adam_a2a::ReasoningEfforts,
+    agent: &str,
+) -> AgentCardConfig {
+    card_with_reasoning_among(card, efforts, agent, None)
+}
+
+/// As [`card_with_reasoning`], and the entry is listed too when the agent's own model takes no level
+/// but a model of `choices` (`model-pick/v1`) does: a message that picks it names a level among its
+/// own, and a client activates the extension only when the live card lists it.
+#[must_use]
+pub fn card_with_reasoning_among(
     mut card: AgentCardConfig,
     efforts: &adam_a2a::ReasoningEfforts,
     agent: &str,
+    choices: Option<&adam_a2a::ModelChoices>,
 ) -> AgentCardConfig {
     if card
         .extensions
@@ -463,7 +476,7 @@ pub fn card_with_reasoning(
     {
         return card;
     }
-    if let Some(extension) = adam_a2a::ExtensionConfig::reasoning(efforts, agent) {
+    if let Some(extension) = adam_a2a::ExtensionConfig::reasoning_among(efforts, agent, choices) {
         card.extensions.push(extension);
     }
     card
@@ -1130,13 +1143,20 @@ async fn run(
     }
     // The levels of `reasoning/v1`, the root agent's model's: `None` when it takes none, and the
     // card keeps whatever it already says (a composition of its own listed the entry).
-    if let Some(efforts) = service.reasoning_efforts()
+    // A model the card offers may list levels when the root's own does not, so the entry is listed
+    // for those too.
+    if (service.reasoning_efforts().is_some()
+        || service
+            .model_choices()
+            .is_some_and(adam_a2a::ModelChoices::lists_efforts))
         && let Some(listed) = card.take()
     {
-        card = Some(card_with_reasoning(
+        let own = service.reasoning_efforts().cloned().unwrap_or_default();
+        card = Some(card_with_reasoning_among(
             listed,
-            efforts,
+            &own,
             service.backend.agent(),
+            service.model_choices(),
         ));
     }
     if role.runs_control_plane()
