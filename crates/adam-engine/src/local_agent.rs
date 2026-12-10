@@ -255,8 +255,7 @@ pub async fn read_files(
 /// List one directory of the person's directory (not recursive), sorted; a directory ends in /, a
 /// link in @. Names are shown escaped (\n, \t, \\ and \xNN for other control or non-UTF-8 bytes).
 /// A link is listed and never followed out of the directory. Example: {"path":"notes"}
-///
-/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
+// The coder's `repo` argument is dropped: a `PersonDir` has one place.
 #[tool(
     label = "List a directory",
     icon = "search",
@@ -283,8 +282,7 @@ pub async fn list_files(
 /// directory, ** crosses directories; a pattern with no / matches file names anywhere. Paths are
 /// shown escaped (\n, \t, \\ and \xNN for other control or non-UTF-8 bytes). Example:
 /// {"pattern":"**/*.md"}
-///
-/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
+// The coder's `repo` argument is dropped: a `PersonDir` has one place.
 #[tool(
     label = "Find files",
     icon = "search",
@@ -313,8 +311,7 @@ pub async fn find_files(
 /// are left out. A binary file, a file over 4 MiB and a link are not searched. Paths are shown
 /// escaped (\n, \t, \\ and \xNN for other control or non-UTF-8 bytes), and control characters of
 /// a line as \xNN. Example: {"pattern":"TODO","include":"*.md"}
-///
-/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
+// The coder's `repo` argument is dropped: a `PersonDir` has one place.
 #[tool(
     label = "Search files",
     icon = "search",
