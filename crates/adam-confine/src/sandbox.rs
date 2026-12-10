@@ -1348,16 +1348,24 @@ mod tests {
 
     #[test]
     fn a_temporary_root_that_is_not_ours_is_refused_and_not_changed() {
+        use std::os::unix::fs::PermissionsExt;
         // `/usr` belongs to root: it is not given `0700`, and nothing is made in it.
         let err = make_private_dir(Path::new("/usr"), "run").unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        // A link to a folder of ours is not followed either: the folder keeps its mode and stays empty.
         let t = tempfile::tempdir().unwrap();
+        let target = t.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
         let link = t.path().join("link");
-        std::os::unix::fs::symlink("/usr", &link).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(
             make_private_dir(&link, "run").is_err(),
             "a link is not followed"
         );
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755, "a folder behind a link is not changed");
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
     }
 
     #[test]
