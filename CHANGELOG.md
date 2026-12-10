@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.29.0](https://github.com/vymalo/another-adam-rs/compare/v0.28.0...v0.29.0) (2026-12-10)
+
+
+### Features
+
+* **assembly:** an agent that declares no subagent has one, general, a copy of itself ([#900](https://github.com/vymalo/another-adam-rs/issues/900)) ([1568a0d](https://github.com/vymalo/another-adam-rs/commit/1568a0db08098ef7e87a2cbf1ab05ad09b97adb6))
+
+
+### Bug Fixes
+
+* **assembly:** main compiles again: the copy's left-out arguments ([#905](https://github.com/vymalo/another-adam-rs/issues/905)) ([8b1c3e3](https://github.com/vymalo/another-adam-rs/commit/8b1c3e3688d8629bf8a40affc46eeb77486715d9))
+* **assembly:** the duplicate tests and the stale root-guide assertion from [#900](https://github.com/vymalo/another-adam-rs/issues/900)'s merge ([#906](https://github.com/vymalo/another-adam-rs/issues/906)) ([dc5064d](https://github.com/vymalo/another-adam-rs/commit/dc5064d497cc87fe15d8e8d59fcde25afcec1427))
+* **engine:** the local agent's tool descriptions name only tools it is offered ([#903](https://github.com/vymalo/another-adam-rs/issues/903)) ([38f7ab9](https://github.com/vymalo/another-adam-rs/commit/38f7ab9d9eb9adb1a681f4dce8ced2f9fba64000))
+* **llm-agent:** a call never carries a reasoning level its model does not declare ([#902](https://github.com/vymalo/another-adam-rs/issues/902)) ([f89fda5](https://github.com/vymalo/another-adam-rs/commit/f89fda51d3f58380db465bf24e3eb29a60bbe71f))
+
+
+### Documentation
+
+* **roadmap:** [#119](https://github.com/vymalo/another-adam-rs/issues/119) and [#123](https://github.com/vymalo/another-adam-rs/issues/123) are done; the next step is [#121](https://github.com/vymalo/another-adam-rs/issues/121) ([#909](https://github.com/vymalo/another-adam-rs/issues/909)) ([70141e9](https://github.com/vymalo/another-adam-rs/commit/70141e983651ecdff73babd56e9044fe202f5e5b))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-880fad7 ([7bccfb7](https://github.com/vymalo/another-adam-rs/commit/7bccfb7b8c0129953cc8a21b2b4c23c2035c326b))
+* **deploy:** bump coder to sha-8b1c3e3 ([fe7ea8f](https://github.com/vymalo/another-adam-rs/commit/fe7ea8f0cba8fa86cbc87378022746048862b622))
+* **deploy:** bump coder to sha-dc5064d ([23099ae](https://github.com/vymalo/another-adam-rs/commit/23099aefc1bab23614d7a365c236e5be75e53995))
+
 ## [0.28.0](https://github.com/vymalo/another-adam-rs/compare/v0.27.0...v0.28.0) (2026-12-10)
 
 
