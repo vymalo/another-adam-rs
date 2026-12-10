@@ -662,6 +662,50 @@ async fn a_turn_asks_for_the_agents_effort_and_the_runs_context_wins() {
     );
 }
 
+/// A level the model of the call does not declare never reaches it, whatever the context holds: the
+/// call runs at the model's own default. A model with no profile is not judged.
+#[tokio::test]
+async fn a_level_the_model_does_not_declare_is_dropped_to_its_default() {
+    let profiles = |levels: Value| {
+        adam_model::ModelProfiles::parse_json(
+            &json!({"profiles": {"test-model": {
+                "reasoningEfforts": levels, "reasoningWire": "reasoning_effort"
+            }}})
+            .to_string(),
+        )
+        .expect("profiles")
+    };
+    for (declared, expected) in [
+        (json!(["low"]), Some(ReasoningEffort::Low)),
+        (json!(["low", "high"]), Some(ReasoningEffort::High)),
+    ] {
+        let h = Harness {
+            store: Arc::new(MemoryStore::new()),
+            mock: Arc::new(MockModel::new().with_profiles(profiles(declared.clone()))),
+        };
+        // the agent's default is `low` (declared in both); the message asked for `high`
+        let agent = h
+            .agent()
+            .reasoning_effort(Some(ReasoningEffort::Low))
+            .build();
+        h.mock.push_text("done");
+        let rt = h.runtime(&agent);
+        let context = json!({REASONING_EFFORT_CONTEXT_KEY: {"effort": "high"}});
+        let run = rt
+            .start("llm", message_with("hi", context), None)
+            .await
+            .expect("start");
+        let worker = spawn_worker(&rt);
+        wait_done(&rt, run).await;
+        worker.stop().await;
+        assert_eq!(
+            h.mock.requests()[0].reasoning_effort,
+            expected,
+            "declared {declared}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_large_message_keeps_the_effort_it_activated() {
     let h = Harness::new();
