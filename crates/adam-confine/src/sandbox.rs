@@ -481,10 +481,10 @@ impl Sandbox {
             }
         }
         let profile = run_dir.join("profile");
-        if profile.exists() {
-            if let Some(home) = &self.policy.home {
-                bind(&mut a2, "--ro-bind", &profile, &home.join(".profile"));
-            }
+        if profile.exists()
+            && let Some(home) = &self.policy.home
+        {
+            bind(&mut a2, "--ro-bind", &profile, &home.join(".profile"));
         }
         if let Some(helper) = &self.found.helper {
             bind(&mut a2, "--ro-bind", helper, Path::new("/.adam/exec"));
