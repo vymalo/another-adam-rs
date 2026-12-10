@@ -414,8 +414,7 @@ impl Sandbox {
 
     /// `bwrap`'s arguments up to the program: the namespaces and what the command sees.
     fn namespace_args(&self, cwd: &Path, network: Network, run_dir: &Path) -> Vec<OsString> {
-        let mut a: Vec<OsString> = Vec::new();
-        let mut push = |s: &str| a.push(OsString::from(s));
+        let mut a2: Vec<OsString> = Vec::new();
         for f in [
             "--die-with-parent",
             "--new-session",
@@ -425,17 +424,11 @@ impl Sandbox {
             "--unshare-uts",
             "--unshare-cgroup-try",
         ] {
-            push(f);
+            a2.push(f.into());
         }
         if network == Network::Off {
-            push("--unshare-net");
+            a2.push("--unshare-net".into());
         }
-        let mut a2 = a;
-        let mut bind = |flag: &str, from: &Path, to: &Path| {
-            a2.push(flag.into());
-            a2.push(from.into());
-            a2.push(to.into());
-        };
         // The system: a link (`/bin` -> `usr/bin`) is made again, a directory is bound read-only.
         for dir in SYSTEM {
             let p = Path::new(dir);
@@ -445,7 +438,7 @@ impl Sandbox {
                     a2.push(target.into());
                     a2.push(p.into());
                 }
-                Err(_) if p.is_dir() => bind("--ro-bind", p, p),
+                Err(_) if p.is_dir() => bind(&mut a2, "--ro-bind", p, p),
                 Err(_) => {}
             }
         }
@@ -462,37 +455,37 @@ impl Sandbox {
             // Name resolution on a systemd host: `/etc/resolv.conf` points into `/run/systemd`.
             let resolve = Path::new("/run/systemd/resolve");
             if resolve.is_dir() {
-                bind("--ro-bind", resolve, resolve);
+                bind(&mut a2, "--ro-bind", resolve, resolve);
             }
         }
         for p in self.read_paths() {
             if SYSTEM.iter().any(|s| Path::new(s) == p) {
                 continue;
             }
-            bind("--ro-bind", &p, &p);
+            bind(&mut a2, "--ro-bind", &p, &p);
         }
         let work =
             std::fs::canonicalize(&self.policy.work).unwrap_or_else(|_| self.policy.work.clone());
-        bind("--bind", &work, &work);
+        bind(&mut a2, "--bind", &work, &work);
         for p in git_readonly(&work) {
-            bind("--ro-bind", &p, &p);
+            bind(&mut a2, "--ro-bind", &p, &p);
         }
         if let Some(extra) = git_dirs(&work) {
             for p in extra.rw {
-                bind("--bind", &p, &p);
+                bind(&mut a2, "--bind", &p, &p);
             }
             for p in extra.ro {
-                bind("--ro-bind", &p, &p);
+                bind(&mut a2, "--ro-bind", &p, &p);
             }
         }
         let profile = run_dir.join("profile");
         if profile.exists() {
             if let Some(home) = &self.policy.home {
-                bind("--ro-bind", &profile, &home.join(".profile"));
+                bind(&mut a2, "--ro-bind", &profile, &home.join(".profile"));
             }
         }
         if let Some(helper) = &self.found.helper {
-            bind("--ro-bind", helper, Path::new("/.adam/exec"));
+            bind(&mut a2, "--ro-bind", helper, Path::new("/.adam/exec"));
         }
         a2.push("--chdir".into());
         a2.push(cwd.into());
@@ -550,6 +543,12 @@ impl Sandbox {
         a.push("--".into());
         a
     }
+}
+
+fn bind(a: &mut Vec<OsString>, flag: &str, from: &Path, to: &Path) {
+    a.push(flag.into());
+    a.push(from.into());
+    a.push(to.into());
 }
 
 fn probe_helper(helper: &Path) -> (u32, bool) {
