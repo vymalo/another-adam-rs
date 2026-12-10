@@ -671,12 +671,7 @@ async fn a_chat_folder_answers_in_role_over_a2a_and_an_edit_changes_it_after_a_r
                 "plan_work",
                 "plan_check",
                 "plan_add",
-                "subagent_start",
-                "subagent_send",
-                "subagent_read",
-                "subagent_edit",
-                "subagent_close",
-                "subagent_list",
+                "load__group__helpers",
                 "current_time"
             ]
         );
@@ -1318,12 +1313,7 @@ async fn a_researcher_answers_with_its_source_through_a_stateless_mcp_server() {
                 // L1 is on by default for an agent that is not a chat (its folder says `off`).
                 "load__group__memory",
                 "read_output",
-                "subagent_start",
-                "subagent_send",
-                "subagent_read",
-                "subagent_edit",
-                "subagent_close",
-                "subagent_list",
+                "load__group__helpers",
                 "current_time"
             ]
         );

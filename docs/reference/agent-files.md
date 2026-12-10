@@ -102,6 +102,8 @@ none has none, and the copy has none.
 | Not the agent's | the six session tools (a copy never starts a copy), the self-improvement memory, and what only the addressed agent is given for a message: the thread-tools grant, so no `turn_output`, no `ask_agent` and none of the servers a person attached |
 | A call that waits for the person's yes, or `questions` | refused at once, in any mode: nothing shows a helper's question to the person yet, so it would hold the parent for ever. The model reads "a helper can't ask the person" and leaves the step to the main agent |
 
+The six session tools and their guide sit behind one loader, `load__group__helpers` ("start a helper, a copy of yourself, to look into something on the side"), so the first request grows by about 450 bytes and the model still knows it can. A folder that declares a helper, or sets `tools_loading: eager`, has them in every request.
+
 A tool of the folder that has the name of a session tool (`subagent_start`...) stops the load, as in a folder that declares
 a subagent.
 

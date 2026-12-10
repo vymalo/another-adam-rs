@@ -54,6 +54,12 @@ fn call(id: &str, name: &str, arguments: Value) -> ToolCall {
     }
 }
 
+/// The parent loads the group that holds the session tools: a root with only `general` has them
+/// behind one loader, so its first request stays lean.
+fn load_helpers() -> ToolCall {
+    call("load", "load__group__helpers", json!({}))
+}
+
 /// The parent starts `general` and waits for its first report.
 fn start_general(mode: &str) -> ToolCall {
     call(
@@ -128,7 +134,8 @@ async fn run_to_the_end(engine: &Engine, say: Say) {
 /// The host tools and the script of the tier cases: the child calls all three, whatever the tier.
 async fn tier_engine(runs: &Runs, mode: &str) -> (Engine, Arc<MockModel>) {
     let mock = Arc::new(MockModel::new());
-    mock.push_tool_calls(vec![start_general(mode)])
+    mock.push_tool_calls(vec![load_helpers()])
+        .push_tool_calls(vec![start_general(mode)])
         .push_tool_calls(
             TOOLS
                 .iter()
@@ -172,8 +179,30 @@ async fn a_folder_with_no_subagent_starts_a_copy_of_itself_that_cannot_start_one
     let (engine, mock) = tier_engine(&runs, "one_shot").await;
     run_to_the_end(&engine, Say::new("go")).await;
     let requests = mock.requests();
-    assert_eq!(requests.len(), 4, "parent, child, child, parent");
-    let (parent, child) = (&requests[0], &requests[1]);
+    assert_eq!(requests.len(), 5, "parent, parent, child, child, parent");
+    // The first request has the loader and none of the six; the next, after the load, has them.
+    assert!(names(&requests[0]).contains(&"load__group__helpers"));
+    // The loader says in a line what it is for, so the model knows it can start a helper.
+    let loader = requests[0]
+        .tools
+        .iter()
+        .find(|tool| tool.name == "load__group__helpers")
+        .unwrap();
+    assert!(
+        loader
+            .description
+            .contains("start a helper, a copy of yourself"),
+        "{}",
+        loader.description
+    );
+    for tool in SESSION_TOOLS {
+        assert!(
+            !names(&requests[0]).contains(&tool),
+            "{:?}",
+            names(&requests[0])
+        );
+    }
+    let (parent, child) = (&requests[1], &requests[2]);
     for tool in SESSION_TOOLS {
         assert!(names(parent).contains(&tool), "{:?}", names(parent));
         assert!(!names(child).contains(&tool), "{:?}", names(child));
@@ -184,7 +213,7 @@ async fn a_folder_with_no_subagent_starts_a_copy_of_itself_that_cannot_start_one
     // The copy has the root's own tools, and nothing the root was not given.
     let own: Vec<&str> = names(parent)
         .into_iter()
-        .filter(|name| !SESSION_TOOLS.contains(name))
+        .filter(|name| !SESSION_TOOLS.contains(name) && *name != "load__group__helpers")
         .collect();
     assert_eq!(names(child), own);
     // The thread tools' `turn_output` ends the turn of the addressed agent and is a grant of that
@@ -196,9 +225,15 @@ async fn a_folder_with_no_subagent_starts_a_copy_of_itself_that_cannot_start_one
     );
     assert!(instructions.contains("You work."), "{instructions}");
     assert!(guide.contains("You work."), "{guide}");
-    assert!(guide.contains("`general`") && !instructions.contains("## Child sessions"));
+    // The guide to the session tools is what the load says, not part of every request.
+    assert!(!guide.contains("## Child sessions") && !instructions.contains("## Child sessions"));
+    let (loaded, error) = result_of(parent, "load");
+    assert!(
+        !error && loaded.contains("`general`") && loaded.contains("subagent_start"),
+        "{loaded}"
+    );
     // The parent read the child's report.
-    let (report, error) = result_of(&requests[3], "start");
+    let (report, error) = result_of(&requests[4], "start");
     assert!(!error && report.contains("child done"), "{report}");
     // The helper list a host shows is the one target.
     let helpers: Vec<&str> = engine.helpers().iter().map(|h| h.name.as_str()).collect();
@@ -213,7 +248,7 @@ async fn the_copy_of_a_plan_run_is_refused_what_the_run_is_refused() {
     let (engine, mock) = tier_engine(&runs, "one_shot").await;
     run_to_the_end(&engine, Say::new("go").with_tier(AccessTier::Plan)).await;
     assert_eq!(ran(&runs), (1, 0, 0), "only the read ran");
-    let child_answers = format!("{:?}", mock.requests()[2].messages);
+    let child_answers = format!("{:?}", mock.requests()[3].messages);
     assert!(
         child_answers.contains("`write_file` needs the edits access tier")
             && child_answers.contains("`ship_it` needs the auto access tier")
@@ -239,7 +274,8 @@ async fn the_copy_of_an_auto_run_may_use_what_the_run_may() {
 async fn the_copy_keeps_to_the_hosts_cap() {
     let runs = Runs::default();
     let mock = Arc::new(MockModel::new());
-    mock.push_tool_calls(vec![start_general("one_shot")])
+    mock.push_tool_calls(vec![load_helpers()])
+        .push_tool_calls(vec![start_general("one_shot")])
         .push_tool_calls(
             TOOLS
                 .iter()
@@ -308,7 +344,8 @@ async fn approvals(mode: &str) -> Approvals {
     let asked = Arc::new(AtomicUsize::new(0));
     let runs = Arc::new(AtomicUsize::new(0));
     let mock = Arc::new(MockModel::new());
-    mock.push_tool_calls(vec![start_general(mode)])
+    mock.push_tool_calls(vec![load_helpers()])
+        .push_tool_calls(vec![start_general(mode)])
         .push_tool_calls(vec![call("c1", "effect", json!({"path": "notes.txt"}))])
         .push_text("child done")
         .push_text("parent done");
@@ -352,7 +389,7 @@ async fn refused_in_a_copy(mode: &str) {
     run_to_the_end(&rig.engine, Say::new("write it")).await;
     assert_eq!(rig.runs.load(SeqCst), 0, "the call never ran ({mode})");
     assert_eq!(rig.asked.load(SeqCst), 1, "the hook was consulted ({mode})");
-    let (answer, error) = result_of(&rig.mock.requests()[2], "c1");
+    let (answer, error) = result_of(&rig.mock.requests()[3], "c1");
     assert!(error && answer.contains(REFUSED), "{mode}: {answer}");
     assert!(!answer.contains("written"), "{mode}: {answer}");
     timeout(WAIT, rig.engine.shutdown()).await.unwrap().unwrap();
@@ -378,7 +415,8 @@ async fn a_call_that_waits_for_a_yes_is_refused_at_once_in_an_open_copy_too() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_questions_tool_is_refused_in_a_copy() {
     let mock = Arc::new(MockModel::new());
-    mock.push_tool_calls(vec![start_general("open")])
+    mock.push_tool_calls(vec![load_helpers()])
+        .push_tool_calls(vec![start_general("open")])
         .push_tool_calls(vec![call(
             "q1",
             "questions",
@@ -392,7 +430,7 @@ async fn the_questions_tool_is_refused_in_a_copy() {
         .await
         .unwrap();
     run_to_the_end(&engine, Say::new("ask")).await;
-    let (answer, error) = result_of(&mock.requests()[2], "q1");
+    let (answer, error) = result_of(&mock.requests()[3], "q1");
     assert!(error && answer.contains(REFUSED), "{answer}");
     timeout(WAIT, engine.shutdown()).await.unwrap().unwrap();
 }

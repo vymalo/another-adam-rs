@@ -2136,9 +2136,7 @@ fn first_request_bytes(req: &ModelRequest) -> (usize, usize) {
 /// the same "Hi" in every measurement.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_engines_first_request_stays_under_the_lean_budget() {
-    // The owner's budget is 5,000 tokens (ADR 0066). The six session tools `general` brings (ADR
-    // 0115) take the engine over it until the tool search loads them on demand: 8,000 meanwhile.
-    const BUDGET_TOKENS: usize = 8000;
+    const BUDGET_TOKENS: usize = 5000;
 
     let rig = Rig::new(None).await;
     rig.mock

@@ -1417,7 +1417,51 @@ impl Walk<'_> {
         // An agent that has the session tools reads what they are, after the skills catalog: the
         // same bytes for the same helpers, whatever the deployment's limits (ADR 0054 decision 9).
         // It follows the catalog in every request, so it is the prompt's tail.
-        let tail = (!session_targets.is_empty()).then(|| {
+        // A root whose only helper is the default `general` keeps the six tools and their guide
+        // behind one loader, a group (ADR 0066, ADR 0115): the first request grows by the loader
+        // and the model still knows it can start a helper. A root that declares helpers, and an
+        // `eager` folder, keep them in every request.
+        let helpers_group = parent.is_none()
+            && self.general
+            && manifest.subagents.is_empty()
+            && !eager
+            && !session_targets.is_empty();
+        let mut helpers_loader: Option<(String, DynToolSource)> = None;
+        if helpers_group {
+            let roster: Vec<adam_llm_agent::SessionAgent> = session_targets
+                .iter()
+                .map(|target| adam_llm_agent::SessionAgent {
+                    name: target.name.clone(),
+                    agent: target.agent.clone(),
+                    description: target.description.clone(),
+                    within: target.within,
+                    remote: target.remote,
+                    bounds: adam_runtime::SessionBounds::default(),
+                    session: target.session,
+                })
+                .collect();
+            // Only to name and describe the tools: the ones the agent calls are made at `model`,
+            // with their real bounds, and have the same names and specs.
+            let provisional: Vec<(String, DynTool)> = SessionTools::new(roster)
+                .tools()
+                .into_iter()
+                .map(|tool| (tool.spec().name, tool))
+                .collect();
+            let mut group = crate::groups::Group::new(
+                HELPERS_GROUP,
+                SessionTools::guide_for(session_targets.iter().map(|target| target.name.as_str())),
+                provisional.iter().map(|(name, _)| name.clone()).collect(),
+            );
+            group.short_note = HELPERS_NOTE.to_owned();
+            let groups = crate::groups::Groups::bind(&origin, vec![group], &provisional)?;
+            let loaders = groups.loader_tools();
+            let loader_name = loaders.first().map(|(name, _)| name.clone());
+            tools.extend(loaders);
+            let source: DynToolSource = Arc::new(groups);
+            sources.push(Arc::clone(&source));
+            helpers_loader = loader_name.map(|name| (name, source));
+        }
+        let tail = (!session_targets.is_empty() && !helpers_group).then(|| {
             SessionTools::guide_for(session_targets.iter().map(|target| target.name.as_str()))
         });
         let retry = retry_policies(&origin, manifest, &tools)?;
@@ -1493,7 +1537,14 @@ impl Walk<'_> {
             modes: self.root_modes.clone(),
         });
         if root_declares_none {
-            self.copy_of_root(index, &si_tools, si_source.as_ref());
+            // What the copy does not have: the root's memory, and the loader of the helper tools.
+            let mut left_out = si_tools.clone();
+            let mut left_sources: Vec<DynToolSource> = si_source.iter().cloned().collect();
+            if let Some((loader, source)) = &helpers_loader {
+                left_out.push(loader.clone());
+                left_sources.push(Arc::clone(source));
+            }
+            self.copy_of_root(index, &left_out, &left_sources);
         }
         for sub in &manifest.subagents {
             match sub {
@@ -1536,10 +1587,9 @@ impl Walk<'_> {
         copy.session_targets = Vec::new();
         copy.round_agents = Rounds::default();
         copy.outcome_observer = None;
-        copy.tools.retain(|(tool, _)| !si_tools.contains(tool));
-        if let Some(memory) = si_source {
-            copy.sources.retain(|source| !Arc::ptr_eq(source, memory));
-        }
+        copy.tools.retain(|(tool, _)| !left_out.contains(tool));
+        copy.sources
+            .retain(|source| !left_sources.iter().any(|gone| Arc::ptr_eq(source, gone)));
         self.nodes.push(copy);
     }
 
@@ -1874,6 +1924,12 @@ fn session_targets(
 /// context (ADR 0115). A folder that declares a subagent has exactly those, and no `general`
 /// unless it declares one of that name itself.
 pub const GENERAL_SUBAGENT: &str = "general";
+
+/// The group whose loader holds the session tools of a root that has only `general`.
+const HELPERS_GROUP: &str = "helpers";
+
+/// What the loader of that group says it is for.
+const HELPERS_NOTE: &str = "start a helper, a copy of yourself, to look into something on the side";
 
 /// What the model reads of `general` in `subagent_start`.
 const GENERAL_DESCRIPTION: &str = "A copy of you, with an empty context of its own: your instructions, model, skills and tools. \

@@ -42,6 +42,12 @@ one, this page, `docs/reference/agent-files.md`, `docs/how-to/write-an-agent.md`
 
 ## `general`: what to check
 
+* **Lean first request.** For a root whose only helper is `general` (and not `tools_loading: eager`) `Walk::agent` makes the six tools a
+  lazy group, `helpers` (`HELPERS_GROUP`, `crates/adam-assembly/src/def.rs`): a provisional `SessionTools` names and describes them for
+  `Groups::bind`, the real ones are made at `Assembly::model`, the guide is the group's note (said by the load), and the copy has
+  neither the loader nor the source. Cost in the first request: 448 B (about 112 tokens) for `load__group__helpers`, in
+  `bin/adam-agent/tests/fixtures/tool-tokens.txt`; loaded, the six tools are about 9.8 KB (2,450 tokens) and the guide about 3 KB.
+
 The owner's decision of 2026-12-10 is ADR 0115. Evidence, as of the change that made it:
 
 * **One place makes the target.** `session_targets` (`crates/adam-assembly/src/def.rs`) returns `general` for a root whose
