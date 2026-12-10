@@ -213,7 +213,9 @@ pub const MAX_REFERENCES: usize = 8;
 /// [`CONTEXT_REASONING_EFFORT`](crate::CONTEXT_REASONING_EFFORT), which the agent loop reads on every
 /// model turn and sends through the model's wire; a message that does not activate the extension
 /// carries no level, whatever its metadata says. The extension can only set: no member clears an
-/// effort, and a backend given no levels (a card that lists none) never reads one.
+/// effort. A message that picked (`model-pick/v1`) a model whose levels the card lists is read
+/// against those, whatever the agent's own model takes; one for which no level applies is refused,
+/// never dropped.
 ///
 /// # Commands (`commands/v1`)
 ///
@@ -405,7 +407,8 @@ impl RuntimeTaskBackend {
     /// ([`ExtensionConfig::reasoning`](adam_a2a::ExtensionConfig::reasoning)): see "The reasoning
     /// effort" in the type's documentation. A message that activated the extension is refused
     /// unless it names a level the agent's model takes, and an accepted one rides the run's
-    /// context. Without it the extension is never read, whatever a request names.
+    /// context. A model the message picks that lists levels is read against its own, and a message
+    /// that activated the extension while no level applies is refused, never dropped.
     #[must_use]
     pub fn with_reasoning_efforts(mut self, efforts: ReasoningEfforts) -> Self {
         self.reasoning_efforts = Some(efforts).filter(|efforts| !efforts.is_empty());
@@ -975,13 +978,16 @@ impl RuntimeTaskBackend {
         // A message that activated `reasoning/v1` names an effort the model of this run takes, or
         // nothing is written; the level rides the context to the loop, which asks for it from its
         // next model call. One that did not is read as it always was.
-        if let Some(efforts) = &self.reasoning_efforts
-            && caller.has_extension(REASONING_EXTENSION)
-        {
-            let level = if picked_levels.is_empty() {
+        // The levels are those of the picked model when the card lists some for it, whatever the
+        // agent's own model takes; otherwise the agent's own, and none at all is a refusal, never a
+        // silent drop.
+        if caller.has_extension(REASONING_EXTENSION) {
+            let level = if !picked_levels.is_empty() {
+                ReasoningEfforts::requested_among(&self.agent, picked_levels, &message)
+            } else if let Some(efforts) = &self.reasoning_efforts {
                 efforts.requested(&self.agent, &message)
             } else {
-                ReasoningEfforts::requested_among(&self.agent, picked_levels, &message)
+                ReasoningEfforts::requested_among(&self.agent, &[], &message)
             }
             .map_err(BackendError::InvalidParams)?;
             reasoning::put(&mut inbound, level).map_err(BackendError::InvalidParams)?;

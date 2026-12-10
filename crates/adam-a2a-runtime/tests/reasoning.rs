@@ -205,13 +205,13 @@ async fn a_level_the_agent_does_not_take_is_refused_and_writes_nothing() {
 }
 
 #[tokio::test]
-async fn a_card_without_the_extension_leaves_the_effort_unread() {
-    // A backend that lists no level never reads one, whatever the request says.
+async fn a_level_is_refused_not_dropped_when_no_model_of_the_run_takes_one() {
+    // A backend that lists no level, asked for one on an activated request, refuses it: a level is
+    // never silently dropped.
     let rig = Rig::new(None);
-    rig.mock.push_text("done");
+    assert!(rig.backend.reasoning_efforts().is_none());
     let who = uniq("carol");
-    let (stop, handle) = rig.worker();
-    let task = rig
+    let err = rig
         .backend
         .submit(
             asking(&who),
@@ -220,28 +220,18 @@ async fn a_card_without_the_extension_leaves_the_effort_unread() {
             None,
         )
         .await
-        .unwrap();
+        .unwrap_err();
     assert!(
-        rig.state_of(&task).await["context"]
-            .get(CONTEXT_REASONING_EFFORT)
-            .is_none()
+        matches!(&err, BackendError::InvalidParams(m)
+            if m.contains("does not take") && m.contains("takes no reasoning level")),
+        "{err:?}"
     );
-    wait_state(&rig, &asking(&who), &task.id, TaskState::Completed).await;
-    assert_eq!(
-        rig.mock
-            .last_request()
-            .expect("a model request")
-            .reasoning_effort,
-        None,
-        "nothing is asked for when nothing was read"
-    );
-    stop.send(()).ok();
-    handle.await.ok();
+    let run = task_id_for(&rig.name, &format!("token-{who}"), None, "m-0");
+    assert!(rig.runtime.view(run).await.unwrap().is_none());
 }
 
 #[tokio::test]
-async fn an_empty_set_leaves_the_effort_unread() {
-    // A card that lists no level takes none: a backend handed the empty set reads nothing.
+async fn an_empty_set_is_no_levels_and_refuses_a_level() {
     let name = uniq("reason");
     let store: DynStore = Arc::new(MemoryStore::new());
     let mock = Arc::new(MockModel::new());
@@ -257,23 +247,16 @@ async fn an_empty_set_leaves_the_effort_unread() {
         .with_poll_interval(Duration::from_millis(10))
         .with_reasoning_efforts(ReasoningEfforts::new());
     assert!(backend.reasoning_efforts().is_none());
-    mock.push_text("done");
-    let who = uniq("erin");
-    let task = backend
+    let err = backend
         .submit(
-            asking(&who),
+            asking(&uniq("erin")),
             naming("go", "m-0", json!({"effort": "high"})),
             None,
             None,
         )
         .await
-        .unwrap();
-    let run = RunId(task.id.parse().unwrap());
-    assert!(
-        runtime.view(run).await.unwrap().unwrap().state["context"]
-            .get(CONTEXT_REASONING_EFFORT)
-            .is_none()
-    );
+        .unwrap_err();
+    assert!(matches!(err, BackendError::InvalidParams(_)), "{err:?}");
 }
 
 #[tokio::test]
