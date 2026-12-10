@@ -50,7 +50,7 @@ const sidebar = [
           "export-runs-for-training.md",
         ]),
       },
-      { text: "Extend", items: pages("how-to", [], ["embed-adam.md", "embed-in-an-app.md", "embed-a-local-agent.md"]) },
+      { text: "Extend", items: pages("how-to", [], ["embed-adam.md", "embed-in-an-app.md", "embed-a-local-agent.md", "embed-with-mcp-servers.md"]) },
     ],
   },
   {
