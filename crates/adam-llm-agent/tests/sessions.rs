@@ -6748,17 +6748,16 @@ mod cases {
         let said = tool_results(&state);
         let (_, refusal, is_error) = result_of(&said, "q1");
         assert!(is_error, "{refusal}");
-        assert!(
-            refusal.contains("a helper can't ask the person"),
-            "{refusal}"
-        );
+        assert!(refusal.contains("nobody can answer this run"), "{refusal}");
         assert!(refusal.contains("which branch?"), "{refusal}");
         worker.stop().await;
     }
 
     /// ADR 0045 decision 9, row 8, test 3 for a session the model starts: its round may ask only
     /// when the client that started the run shows child sessions (`vymalo.childSessions`).
-    pub async fn a_model_started_session_never_parks_on_a_question(store: DynStore) {
+    pub async fn a_model_started_session_asks_only_when_the_client_shows_child_sessions(
+        store: DynStore,
+    ) {
         for (shown, mode) in [(false, "open"), (true, "open"), (true, "sealed")] {
             let rig = Rig::new().asking();
             rig.child_mock
@@ -6784,9 +6783,13 @@ mod cases {
                 v.waiting || v.state == SessionState::Idle
             })
             .await;
-            // A helper's question reaches nobody (ADR 0115): whatever the mode and whether or not
-            // the client shows child sessions, the call is refused at once and nothing waits.
-            assert!(!view.waiting, "shown = {shown}, mode = {mode}");
+            // A sealed round has nobody to answer it, shown or not (ADR 0089): the person cannot
+            // write to it.
+            assert_eq!(
+                view.waiting,
+                shown && mode == "open",
+                "shown = {shown}, mode = {mode}"
+            );
             worker.stop().await;
         }
     }
@@ -7623,7 +7626,7 @@ macro_rules! session_suite {
                 a_cleanup_round_is_not_counted_and_the_next_send_is_an_ordinary_round,
                 a_persons_round_that_asks_the_person_is_blocked_and_the_answer_resumes_it,
                 a_child_run_that_is_no_shown_session_cannot_ask,
-                a_model_started_session_never_parks_on_a_question,
+                a_model_started_session_asks_only_when_the_client_shows_child_sessions,
                 each_mode_is_kept_in_the_header_and_decides_what_follows_the_round,
                 a_start_that_waits_answers_its_first_report_once,
                 keep_open_maps_onto_mode_and_a_disagreement_is_refused,

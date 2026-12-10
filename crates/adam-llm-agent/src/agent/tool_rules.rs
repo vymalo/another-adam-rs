@@ -26,19 +26,19 @@ pub(super) const NOT_ALONGSIDE: &str = "this tool cannot run alongside others: c
 pub const UNATTENDED: &str = "nobody answers this run: a schedule started it, not a person, so nothing \
 can be asked. Do what you can without asking, and say in your final answer what is still needed";
 
-/// The result a tool that asks the person gets in a child run (ADR 0045 decision 9, ADR 0115):
-/// a helper's question reaches nobody, so the call is refused at once, whatever the session's mode,
-/// and the model is told to leave the step to the main agent and say what it needs in its report.
-pub const NOT_ASKABLE: &str = "a helper can't ask the person: nothing shows a helper's question, so \
-the call is not run. Do what you can without asking, and say in your final answer what is still \
-needed, so the main agent can do this step itself";
+/// The result a tool that asks the person gets in a child run that may not ask (ADR 0045 decision
+/// 9): only a round of an `open` session (ADR 0089) that a client shows (`child-sessions/v1`) has
+/// somebody to answer it, so the model is told to go on and say what it needs in its report.
+pub const NOT_ASKABLE: &str = "nobody can answer this run: only an open subagent session whose \
+client shows child sessions may ask the person. Do what you can without asking, and say in your \
+final answer what is still needed. If you are a helper, the main agent does this step: say so";
 
 /// The result of a call a `before_tool` hook asked a person to approve, in a run nobody can approve
 /// it in: a child run that may not ask the person (ADR 0045 decision 9) or a firing of a schedule.
 /// Such a run reads `Ask` as `Deny` (ADR 0050, decision 12, slice H8), and the step records a `deny`.
-pub const NOT_APPROVABLE: &str = "a hook asks a person to approve this call, and a helper can't ask \
-the person (and nobody answers a schedule's run): the call is not run. Do what you can without it, \
-and say in your final answer what is still needed, so the main agent can do this step itself";
+pub const NOT_APPROVABLE: &str = "a hook asks a person to approve this call, and nobody can approve \
+it in this run: the call is not run. Do what you can without it, and say in your final answer what \
+is still needed. If you are a helper, the main agent does this step: say so";
 
 /// The result of a call a hook asked a person to approve while it ran beside other calls of its
 /// turn: the run cannot wait on one of several, so the model is told to call the tool alone.

@@ -293,8 +293,7 @@ fn general_has_the_roots_mcp_tools_without_a_connection_of_its_own() {
 fn a_tool_named_like_a_session_tool_refuses_the_load_of_a_root_that_declares_none() {
     let error = def_of(&lone("tools: [subagent_read]"))
         .bind(tools(&["subagent_read"]))
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     let Error::SubagentToolClash {
         parent,
         tool,

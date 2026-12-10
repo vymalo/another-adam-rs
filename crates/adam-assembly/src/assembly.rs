@@ -919,7 +919,7 @@ impl BoundDef {
         Some(
             SessionTools::new(agents)
                 .with_limits(self.session_limits)
-                .following_the_model_pick(copies),
+                .as_copies(copies),
         )
     }
 

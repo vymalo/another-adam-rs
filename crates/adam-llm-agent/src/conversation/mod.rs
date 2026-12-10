@@ -218,6 +218,13 @@ pub const CALLER_CONTEXT_KEY: &str = "vymalo.caller";
 /// a message that is no longer the newest.
 pub const LOCALE_CONTEXT_KEY: &str = "vymalo.locale";
 
+/// The context key a session tool writes into every round of a **copy** of its parent (`general`,
+/// ADR 0115): `true` means the round never asks the person, in any mode, because nothing shows a
+/// helper's question yet and it would park its parent for ever. A declared helper has no such key
+/// and asks as before ([`Conversation::may_ask_person`]). Protected, so a large context never loses
+/// it and a child run keeps it.
+pub const CANNOT_ASK_CONTEXT_KEY: &str = "vymalo.cannotAsk";
+
 /// The context key under which a message says its client **shows child sessions**
 /// (`child-sessions/v1` activated): `true`, written by the A2A front, and cleared by a message that
 /// did not activate the extension. It is what lets a session the model starts be one the person
@@ -244,6 +251,7 @@ pub const PROTECTED_CONTEXT_KEYS: &[&str] = &[
     REASONING_EFFORT_CONTEXT_KEY,
     LOCALE_CONTEXT_KEY,
     adam_runtime::UNATTENDED_CONTEXT_KEY,
+    CANNOT_ASK_CONTEXT_KEY,
 ];
 
 /// The context key under which a message says what its renderer offers this turn (A2UI v1.0
@@ -1799,13 +1807,11 @@ impl Conversation {
     /// [`ToolError::NeedsInput`]: crate::ToolError::NeedsInput
     #[must_use]
     pub fn may_ask_person(&self, conversation_id: Option<&str>) -> bool {
+        if self.context.get(CANNOT_ASK_CONTEXT_KEY) == Some(&Value::Bool(true)) {
+            return false;
+        }
         match &self.session {
-            // A session an agent started never asks: nothing carries a helper's question to the
-            // person yet (ADR 0115), so a question would park the parent for ever. A session the
-            // person started is theirs: they are in it.
-            Some(header) => {
-                header.root.is_none() && header.mode.takes_person_messages() && header.visible
-            }
+            Some(header) => header.mode.takes_person_messages() && header.visible,
             None => {
                 self.root_run.is_none()
                     && conversation_id

@@ -337,7 +337,7 @@ async fn approvals(mode: &str) -> Approvals {
 }
 
 /// The refusal the parent's model can act on: the helper says what it could not do.
-const REFUSED: &str = "a helper can't ask the person";
+const REFUSED: &str = "the main agent does this step";
 
 /// A call that waits for the person's yes is refused **at once** in a copy, whatever its mode:
 /// nothing shows a helper's question to the person, so a park would hold the parent for ever. The
