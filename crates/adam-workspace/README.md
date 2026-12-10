@@ -82,6 +82,10 @@ stateDiagram-v2
   cannot; `Some([])`: it can, and the deployment allows none). The `devcontainer` module (public) reads the file: the
   specification's lookup, `customizations.adam.image` over `image`, and a refusal in words for a configuration that builds its
   image, uses Compose, names no image, names a path or a `${...}`, or names an image outside the prefixes.
+* `EnvSession::image_digest` has a default that says `None`. A pod session says the digest the node pulled for its image
+  (`sha256:` and 64 lower-case hexadecimal digits, ADR 0052). A run can then name the bytes that ran, not only the tag it asked
+  for. An implementation that wraps a session must forward it (`HookedEnvironment` and `HidingEnvironment` do). It adds no
+  required method (Rule 2).
 * `ensure` may be slow (an image to build): it reports `EnvStep`s through `EnvProgress`, which the caller shows. It is
   single-flight per run, and a caller may drop its future.
 * An implementation that runs processes elsewhere is a crate of its own (ADR 0009 of the orchestration layer: swapped at

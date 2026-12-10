@@ -464,6 +464,16 @@ pub trait EnvSession: Send + Sync {
     fn sandbox_shape(&self) -> Option<SandboxShape> {
         None
     }
+
+    /// The digest of the image this environment's processes run in, as the node that pulled it
+    /// reports it (`sha256:` and 64 hexadecimal digits), so a run can say which bytes ran and not
+    /// only the tag it asked for (ADR 0052). `None`, the default, is an environment that pulled no
+    /// image (the caller's own container) or whose node did not report one. An implementation that
+    /// wraps another one must forward this ([`HookedEnvironment`] does, and [`HidingEnvironment`]
+    /// through it).
+    fn image_digest(&self) -> Option<String> {
+        None
+    }
 }
 
 /// What can go wrong with an environment. No variant carries a secret.
@@ -883,6 +893,10 @@ impl EnvSession for HookedSession {
 
     fn sandbox_shape(&self) -> Option<SandboxShape> {
         self.inner.sandbox_shape()
+    }
+
+    fn image_digest(&self) -> Option<String> {
+        self.inner.image_digest()
     }
 }
 
@@ -1629,6 +1643,10 @@ mod tests {
         fn sandbox_shape(&self) -> Option<SandboxShape> {
             Some(SandboxShape::new(Some(250), Some(512 * 1024 * 1024)))
         }
+
+        fn image_digest(&self) -> Option<String> {
+            Some(format!("sha256:{}", "ab".repeat(32)))
+        }
     }
 
     #[async_trait]
@@ -1677,5 +1695,11 @@ mod tests {
             Some(SandboxShape::new(Some(250), Some(512 * 1024 * 1024))),
             "the wrapper forwards the shape: the default would hide it"
         );
+        assert_eq!(
+            session.image_digest(),
+            Some(format!("sha256:{}", "ab".repeat(32))),
+            "the wrapper forwards the digest too"
+        );
+        assert_eq!(LocalSession.image_digest(), None);
     }
 }
