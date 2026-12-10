@@ -13,7 +13,7 @@ The feature table by area is in the [README](https://github.com/vymalo/another-a
 Each row names a card (`ANR-NNN`), a GitHub issue, or says "no card yet". Where a row says *proven*, it says what
 proves it. Everything else is built and not yet proven.
 
-## Where it stands (2026-12-08)
+## Where it stands (2026-12-10)
 
 * The library is wide and green on mocks: the durable loop, three stores, A2A 1.0, the coder and the folder agent.
 * Almost nothing here has run against a real model, a real GitHub or a real cluster.
@@ -32,6 +32,7 @@ stands on.
 | Folder agents, `#[tool]`, subagents, MCP servers | CI, on mocks |
 | The coder's tools: paged reads, plan, skills, commands that keep running, language servers ([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)) | CI, on mocks |
 | Run pods, the egress proxy and the git sandbox: the chart's objects on kind | the `run-pods` CI job on kind |
+| Crates by concern; each block in [section 5](docs/architecture/05-building-block-view.md) | CI and the store suite |
 | The release flow: a tag publishes an `X.Y.Z` coder image, an agent image, a chart and the `adam-agent` archives with `SHA256SUMS` | the `v0.25.0` release run (every job passed); anonymous manifest requests for the three packages answered `200` (2026-12-08). Signatures not verified |
 
 ## Missing: not started
@@ -115,5 +116,4 @@ keeps the state and the date it had there; none was checked again.
 
 It is updated in the same pull request as any change that moves a row: a slice built, a proof run, a gap found.
 A row moves down only with its proof named. The README's feature table and this page must agree; when they do not,
-this page is the one to fix first. The evidence behind each row, and how to check it, is on
-[the agent page](.agents/docs/reference/roadmap.md).
+this page is the one to fix first.
