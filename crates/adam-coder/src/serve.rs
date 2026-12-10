@@ -28,9 +28,10 @@ use std::future::Future;
 use std::sync::Arc;
 
 use adam_a2a::AccessTier;
+use adam_code_host_github::GitHub;
 use adam_model::DynModel;
 use adam_service::{Agents, RuntimeOptions, claim_scope_for};
-use adam_workspace::{DynCodeHost, DynEnvironment, GitHub, GitIdentity};
+use adam_workspace::{DynCodeHost, DynEnvironment, GitIdentity};
 use anyhow::Context as _;
 
 use crate::agent::CoderStarter;

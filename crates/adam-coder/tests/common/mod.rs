@@ -11,13 +11,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use a2a::{Message as A2aMessage, Part, Role};
 use adam_a2a_runtime::vymalo_inbound;
+use adam_code_host_github::GitHub;
 use adam_coder::{CoderSettings, Redactor, ToolEnv};
 use adam_model::ToolCall;
 use adam_runtime::Inbound;
 use adam_workspace::{
     CodeHost, CreatedRepository, DynCodeHost, DynEnvironment, DynGitCredentials, EnvDescription,
     EnvError, EnvKind, EnvProgress, EnvSession, EnvStep, Environment, ExecId, ExecSpec,
-    GitCredentials, GitHub, LocalSession, MergePullRequest, MergedPullRequest, NewPullRequest,
+    GitCredentials, LocalSession, MergePullRequest, MergedPullRequest, NewPullRequest,
     NewRepository, OwnerKind, PreparedCommand, PullRequest, RepoRef, RunWorkspace, SandboxShape,
     ScopedToken, WorkspaceError, Workspaces,
 };

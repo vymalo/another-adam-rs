@@ -18,7 +18,7 @@
 # file to the coder's user (10001), read-only. No key is ever committed. It is a throwaway for the
 # mock: mock-github accepts any JWT that looks like one (three base64url parts), so this proves the
 # shape of the request and that the coder holds a key it can parse and sign with, not GitHub's
-# signature check (`cargo test -p adam-workspace --test github_app` verifies the signature).
+# signature check (`cargo test -p adam-code-host-github --test github_app` verifies the signature).
 #
 # Image: alpine 3.22.6, the tag git-server uses, pinned by digest (the multi-arch index; verified
 # 2026-10-01 against mirror.gcr.io/v2/library/alpine/manifests/3.22.6, which mirrors Docker Hub).

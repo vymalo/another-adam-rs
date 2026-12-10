@@ -1,13 +1,11 @@
 //! `GitHub` against a mock server (no network).
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
-#![cfg(feature = "github")]
 
 use std::sync::Arc;
 
+use adam_code_host_github::GitHub;
 use adam_error::{Classify, ErrorClass};
-use adam_workspace::{
-    CodeHost, GitHub, NewPullRequest, PullRequest, RepoRef, StaticToken, WorkspaceError,
-};
+use adam_workspace::{CodeHost, NewPullRequest, PullRequest, RepoRef, StaticToken, WorkspaceError};
 use serde_json::json;
 use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};

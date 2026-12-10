@@ -28,7 +28,8 @@ Each adapter sits behind a port and has a crate of its own, so a binary links on
 
 | Crate | What it is | Used by |
 |---|---|---|
-| [`adam-workspace`](../../crates/adam-workspace/README.md) | Git workspaces, the `CodeHost`, `GitCredentials`, `Environment` and `Confine` ports, and `GitHub`. | `adam-coder`, `adam-code-tools`, `adam-confine`, `adam-env-kubernetes` |
+| [`adam-workspace`](../../crates/adam-workspace/README.md) | Git workspaces, the `CodeHost`, `GitCredentials`, `Environment` and `Confine` ports. The GitHub adapter moved to `adam-code-host-github`, so it compiles no HTTP client. | `adam-coder`, `adam-code-tools`, `adam-confine`, `adam-env-kubernetes`, `adam-code-host-github` |
+| [`adam-code-host-github`](../../crates/adam-code-host-github/README.md) | `GitHub`, the `CodeHost` over the GitHub REST API, and `GitHubApp`, the `GitCredentials` of a GitHub App installation. | `adam-coder` |
 | [`adam-code-tools`](../../crates/adam-code-tools/README.md) | The file and command tools as a library ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md)). It is moving out of the coder in steps. | `adam-coder`, `adam-engine` |
 | [`adam-git-sandbox`](../../crates/adam-git-sandbox/README.md) | The server `adam-git-sandbox` and the relay `adam-git`. The git commands that carry no credential run in a container that holds no secret, because git runs what a repository's configuration names. Off unless `GIT_SANDBOX_SOCKET` is set. See [the chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-git-sandbox). | `adam-workspace` |
 | [`adam-lsp`](../../crates/adam-lsp/README.md) | The coder's language-server client: the table of servers, JSON-RPC, positions and the per-run server registry, over `adam-code-tools`. The three LSP tools stay in `adam-coder`. | `adam-coder` |

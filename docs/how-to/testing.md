@@ -12,7 +12,7 @@ cargo test --workspace
 
 Each database suite is **skipped when its variable is unset**, so `cargo test` works with no databases (only the
 in-memory store runs). The same holds for the two tests that check the real clients against the compose mocks
-(`adam-model-responses/tests/wiremock_compose.rs`, `adam-workspace/tests/wiremock_compose.rs`, `adam-mcp/tests/wiremock_compose.rs`, which also reads `ADAM_TEST_MOCK_GITHUB_MCP_URL` and `ADAM_TEST_MOCK_IMAGE_MCP_URL`). Suites isolate
+(`adam-model-responses/tests/wiremock_compose.rs`, `adam-code-host-github/tests/wiremock_compose.rs`, `adam-mcp/tests/wiremock_compose.rs`, which also reads `ADAM_TEST_MOCK_GITHUB_MCP_URL` and `ADAM_TEST_MOCK_IMAGE_MCP_URL`). Suites isolate
 their cases by agent name, so they run in parallel on one shared database with no cleanup between runs.
 
 **CI must not pass by skipping.** `ADAM_TEST_REQUIRE_DB=1` makes a suite whose variable is unset **fail**; CI sets

@@ -905,7 +905,7 @@ jobs:
           ADAM_TEST_MOCK_GITHUB_URL: http://127.0.0.1:8082
           ADAM_TEST_MOCK_GITHUB_MCP_URL: http://127.0.0.1:8085/mcp
           ADAM_TEST_MOCK_IMAGE_MCP_URL: http://127.0.0.1:8086/mcp
-        run: cargo test -p adam-model-responses -p adam-workspace -p adam-mcp --test wiremock_compose
+        run: cargo test -p adam-model-responses -p adam-code-host-github -p adam-mcp --test wiremock_compose
       - name: Logs
         if: failure()
         run: docker compose logs --no-color

@@ -2,9 +2,8 @@
 
 use std::sync::Arc;
 
-use adam_workspace::{
-    AppOwners, DynGitCredentials, GitHubApp, HostScoped, ScopedToken, WorkspaceError, Workspaces,
-};
+use adam_code_host_github::{AppOwners, GitHubApp};
+use adam_workspace::{DynGitCredentials, HostScoped, ScopedToken, WorkspaceError, Workspaces};
 use secrecy::ExposeSecret as _;
 
 use crate::WorkerConfig;
@@ -236,7 +235,7 @@ mod tests {
     /// GitHub), and what they hand out is registered with the redactor.
     #[tokio::test]
     async fn a_github_app_mints_its_token_at_the_api_root_for_the_allowed_hosts_only() {
-        use adam_workspace::testing::TestAppKey;
+        use adam_code_host_github::testing::TestAppKey;
         use secrecy::ExposeSecret as _;
         use wiremock::matchers::{header_regex, method, path};
 
@@ -308,7 +307,7 @@ mod tests {
     /// (and so is a host that is not allowed), and every token is registered with the redactor.
     #[tokio::test]
     async fn an_app_without_a_pin_mints_per_owner_against_github_api_url() {
-        use adam_workspace::testing::TestAppKey;
+        use adam_code_host_github::testing::TestAppKey;
         use secrecy::ExposeSecret as _;
         use wiremock::matchers::{header_regex, method, path};
 

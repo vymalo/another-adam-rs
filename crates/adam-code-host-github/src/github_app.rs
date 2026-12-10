@@ -58,10 +58,10 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::credentials::GitCredentials;
-use crate::error::{WorkspaceError, WorkspaceResult};
 use crate::github::{api_message, retry_after};
-use crate::repo::RepoRef;
+use adam_workspace::GitCredentials;
+use adam_workspace::RepoRef;
+use adam_workspace::{WorkspaceError, WorkspaceResult};
 
 const API_VERSION: &str = "2022-11-28";
 const DEFAULT_USER_AGENT: &str = concat!("adam-workspace/", env!("CARGO_PKG_VERSION"));
@@ -277,8 +277,8 @@ impl From<WorkspaceError> for Failure {
 ///   on that [`AppOwners`] allows. The owner is checked before anything is signed.
 ///
 /// **It hands the token out for any host.** Wrap it in
-/// [`HostScoped`](crate::HostScoped) so that the host of the repository is checked before a token
-/// is minted, as [`ScopedToken`](crate::ScopedToken) does for a personal access token.
+/// [`HostScoped`](adam_workspace::HostScoped) so that the host of the repository is checked before a token
+/// is minted, as [`ScopedToken`](adam_workspace::ScopedToken) does for a personal access token.
 ///
 /// # The token cycle
 ///

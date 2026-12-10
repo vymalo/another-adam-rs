@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_github_apps_key_is_redacted_as_its_pem_and_as_its_body() {
-        use adam_workspace::testing::TestAppKey;
+        use adam_code_host_github::testing::TestAppKey;
         let key = TestAppKey::generate();
         let vars: std::collections::HashMap<&str, String> = std::collections::HashMap::from([
             ("DATABASE_URL", "postgres://u:p@db/adam".to_owned()),
@@ -253,7 +253,7 @@ mod tests {
     /// credentials can still hand it out, and the one after that makes the oldest go.
     #[test]
     fn the_redactor_remembers_two_tokens_per_cached_installation() {
-        let installations = adam_workspace::MAX_CACHED_INSTALLATIONS;
+        let installations = adam_code_host_github::MAX_CACHED_INSTALLATIONS;
         assert_eq!(MAX_ADDED, 2 * installations);
         let r = Redactor::new(["startup-secret"]);
         let token = |installation: usize, generation: usize| {

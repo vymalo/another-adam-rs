@@ -1,7 +1,6 @@
 //! `GitHubApp` against a mock server (no network): the JWT it signs, the installation token it
 //! trades it for, how long it keeps it, and what it says when GitHub refuses.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
-#![cfg(all(feature = "github", feature = "test-util"))]
 
 use adam_cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -9,11 +8,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use adam_code_host_github::testing::TestAppKey;
+use adam_code_host_github::{
+    AppKey, AppOwners, GitHub, GitHubApp, Installation, MAX_CACHED_INSTALLATIONS,
+};
 use adam_error::{Classify, ErrorClass};
-use adam_workspace::testing::TestAppKey;
 use adam_workspace::{
-    AppKey, AppOwners, CodeHost, GitCredentials, GitHub, GitHubApp, HostScoped, Installation,
-    MAX_CACHED_INSTALLATIONS, NewPullRequest, RepoRef, WorkspaceError,
+    CodeHost, GitCredentials, HostScoped, NewPullRequest, RepoRef, WorkspaceError,
 };
 use jiff::{SignedDuration, Timestamp};
 use secrecy::ExposeSecret;

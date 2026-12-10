@@ -11,13 +11,13 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::code_host::{
+use adam_workspace::DynGitCredentials;
+use adam_workspace::RepoRef;
+use adam_workspace::{
     Checks, CodeHost, CreatedRepository, MergePullRequest, MergedPullRequest, NewPullRequest,
     NewRepository, OwnerKind, PullRequest, PullRequestStatus,
 };
-use crate::credentials::DynGitCredentials;
-use crate::error::{WorkspaceError, WorkspaceResult};
-use crate::repo::RepoRef;
+use adam_workspace::{WorkspaceError, WorkspaceResult};
 
 const DEFAULT_API_BASE: &str = "https://api.github.com";
 const API_VERSION: &str = "2022-11-28";
@@ -28,7 +28,7 @@ const DEFAULT_USER_AGENT: &str = concat!("adam-workspace/", env!("CARGO_PKG_VERS
 
 /// GitHub REST client implementing [`CodeHost`].
 ///
-/// The token for each call comes from the [`GitCredentials`](crate::GitCredentials)
+/// The token for each call comes from the [`GitCredentials`](adam_workspace::GitCredentials)
 /// the client was built with and is sent as `Authorization: Bearer`.
 ///
 /// For GitHub Enterprise Server, or a mock server in tests, point it at a

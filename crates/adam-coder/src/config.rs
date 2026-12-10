@@ -126,13 +126,14 @@ use std::time::Duration;
 use adam::AGENT_DIR_ENV;
 use adam_a2a::AccessTier;
 use adam_cell::Lazy;
+use adam_code_host_github::{AppKey, AppOwners};
 use adam_config::{Key, Kind, Settings};
 use adam_host::Placement;
 pub use adam_service::{ConfigError, McpSettings};
 use adam_service::{
     ModelConfig, ServiceConfig, WorkerSettings, endpoint_for_logs, parse_flag, parse_or,
 };
-use adam_workspace::{AppKey, AppOwners, WorkspaceError};
+use adam_workspace::WorkspaceError;
 use secrecy::{ExposeSecret as _, SecretString};
 use url::Url;
 
@@ -2790,7 +2791,7 @@ mod tests {
 
     // ------------------------------------------------------------------ GitHub credentials
 
-    use adam_workspace::testing::TestAppKey;
+    use adam_code_host_github::testing::TestAppKey;
 
     /// `full()` without the token, as owned strings, plus `extra`. The commands run in this container
     /// and most tests that use this have a key file: they are about the App's settings, so they accept

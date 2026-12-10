@@ -107,7 +107,7 @@ services:
       - ./dev/wiremock/mock-openai/mappings:/home/wiremock/mappings:ro
       - ./dev/wiremock/mock-openai/__files:/home/wiremock/__files:ro
 
-  # The GitHub REST subset adam-workspace uses (list and open pull requests).
+  # The GitHub REST subset adam-code-host-github uses (list and open pull requests).
   # API root for clients: http://127.0.0.1:8082
   mock-github:
     <<: *wiremock
