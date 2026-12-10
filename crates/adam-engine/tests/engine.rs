@@ -2007,9 +2007,10 @@ async fn a_host_starts_lists_and_closes_a_child_session() {
     assert_eq!(refused.class(), ErrorClass::Rejected);
     timeout(WAIT, engine.shutdown()).await.unwrap().unwrap();
 
+    // An agent that must never delegate (`without_general`) has no helper.
     let lone = Engine::builder(
         Arc::new(MemoryStore::new()),
-        chat(),
+        chat().without_general(),
         MockModel::new().into_dyn(),
         "m",
     )

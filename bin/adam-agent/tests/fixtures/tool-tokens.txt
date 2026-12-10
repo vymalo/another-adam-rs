@@ -1,8 +1,9 @@
 # tool	bytes	tokens(chars/4)
 current_time	331	82
+load__group__helpers	583	145
 plan_add	699	174
 plan_check	964	241
 plan_work	1211	302
 questions	4458	1114
-show	1527	381
+show	1456	364
 ui_catalog	474	118

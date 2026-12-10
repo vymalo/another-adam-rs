@@ -480,6 +480,23 @@ from service.yaml, which every render contains, so they always run.
 {{- if and .Values.config.references (hasKey .Values.config.extraEnv "ADAM_REFERENCES_FILE") -}}
 {{- fail "config.references is set and config.extraEnv sets ADAM_REFERENCES_FILE: the chart sets it itself, to the file it mounts" -}}
 {{- end -}}
+{{- /* config.hooks: the deployment's hook programs (ADR 0050, slice P3). */ -}}
+{{- $hooks := default dict .Values.config.hooks -}}
+{{- if not (kindIs "bool" (default false $hooks.allowPrograms)) -}}
+{{- fail (printf "config.hooks.allowPrograms must be true or false, got %q" (toString $hooks.allowPrograms)) -}}
+{{- end -}}
+{{- if and $hooks.configMap (not $hooks.allowPrograms) -}}
+{{- fail "config.hooks.configMap is set and config.hooks.allowPrograms is false: a file that names a program is refused without the switch (exit 78), so set both or neither" -}}
+{{- end -}}
+{{- if and $hooks.allowPrograms (not $hooks.configMap) -}}
+{{- fail "config.hooks.allowPrograms is true and config.hooks.configMap is empty: there is no hooks file to run programs from" -}}
+{{- end -}}
+{{- if and $hooks.configMap (or (not $hooks.file) (contains "/" (toString $hooks.file)) (hasPrefix "." (toString $hooks.file))) -}}
+{{- fail "config.hooks.file must be a key of the ConfigMap: a plain name with no slash that does not start with a dot" -}}
+{{- end -}}
+{{- if and $hooks.configMap (or (hasKey .Values.config.extraEnv "ADAM_HOOKS_FILE") (hasKey .Values.config.extraEnv "HOOKS_ALLOW_PROGRAMS")) -}}
+{{- fail "config.hooks.configMap is set and config.extraEnv sets ADAM_HOOKS_FILE or HOOKS_ALLOW_PROGRAMS: the chart sets both itself" -}}
+{{- end -}}
 {{- /* config.modelBaseUrlFromSecret: MODEL_BASE_URL from the ExternalSecret, not from config.modelBaseUrl. */ -}}
 {{- if not (kindIs "bool" .Values.config.modelBaseUrlFromSecret) -}}
 {{- fail (printf "config.modelBaseUrlFromSecret must be true or false, got %q" (toString .Values.config.modelBaseUrlFromSecret)) -}}

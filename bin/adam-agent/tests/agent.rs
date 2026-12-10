@@ -466,6 +466,7 @@ async fn a_chat_folder_answers_in_role_through_a2a() {
             "plan_work",
             "plan_check",
             "plan_add",
+            "load__group__helpers",
             "current_time"
         ]
     );
@@ -504,6 +505,7 @@ async fn a_folder_agent_without_tools_offers_the_plan_tools() {
             "plan_work",
             "plan_check",
             "plan_add",
+            "load__group__helpers",
             "current_time"
         ]
     );
@@ -547,7 +549,13 @@ async fn a_folder_agent_without_tools_offers_the_plan_tools() {
         .collect();
     assert_eq!(
         offered,
-        ["questions", "plan_work", "plan_check", "current_time"]
+        [
+            "questions",
+            "plan_work",
+            "plan_check",
+            "load__group__helpers",
+            "current_time"
+        ]
     );
     worker.stop().await;
 }
@@ -560,7 +568,12 @@ async fn share_text_is_offered_only_when_a_folder_names_it() {
     for (tools, expected) in [
         (
             "tools: [questions, share_text]\nlimits:",
-            vec!["questions", "share_text", "current_time"],
+            vec![
+                "questions",
+                "share_text",
+                "load__group__helpers",
+                "current_time",
+            ],
         ),
         // `*` is every default tool, which does not include it.
         (
@@ -572,6 +585,7 @@ async fn share_text_is_offered_only_when_a_folder_names_it() {
                 "plan_work",
                 "plan_check",
                 "plan_add",
+                "load__group__helpers",
                 "current_time",
             ],
         ),
@@ -863,6 +877,7 @@ async fn the_servers_of_mcp_json_give_the_agent_their_tools() {
             "plan_add",
             "test__echo",
             "read_output",
+            "load__group__helpers",
             "current_time"
         ]
     );
@@ -1294,6 +1309,7 @@ async fn a_researcher_searches_a_stateless_mcp_server_and_answers_with_its_sourc
             "plan_add",
             "search__web_search",
             "read_output",
+            "load__group__helpers",
             "current_time"
         ]
     );
@@ -2624,6 +2640,128 @@ async fn a_served_agent_lists_its_models_reasoning_levels_and_takes_one() {
     started.stop().await;
 }
 
+/// An agent whose own model lists no level but which offers a second model that does: the card
+/// lists `reasoning/v1` (a client activates only what the live card lists), a level the picked
+/// model lists reaches its request, one it does not list is refused, and the own model, which takes
+/// none, refuses any level rather than dropping it.
+#[tokio::test]
+async fn an_agent_whose_own_model_takes_no_level_serves_the_levels_of_a_picked_one() {
+    use adam_a2a::{MODEL_PICK_EXTENSION, REASONING_EFFORT_MEMBER, REASONING_EXTENSION};
+    use adam_model::ModelProfiles;
+    use std::collections::HashMap;
+
+    let folder = chat();
+    let mock = Arc::new(MockModel::new());
+    mock.push_text("Hi.");
+    let model: DynModel = mock.clone();
+    let mut parts = worker(model, McpPolicy::default());
+    parts.profiles = ModelProfiles::parse_json(
+        r#"{"profiles": {"test-model": {}, "alias-a": {"reasoningEfforts": ["none", "low", "high"], "reasoningWire": "reasoning_effort"}}}"#,
+    )
+    .expect("valid profiles");
+    let base = card_of(&def_of(&folder), &url()).unwrap();
+    let agents = build(def_of(&folder), Some(base), Some(parts))
+        .await
+        .unwrap();
+    // (a) The card lists the extension: no own level (`efforts: []`, no `default`), and the levels
+    // of the offered model are on its `model-pick/v1` entry.
+    let entry = agents
+        .card
+        .as_ref()
+        .expect("a card")
+        .extensions
+        .iter()
+        .find(|e| e.uri == REASONING_EXTENSION)
+        .expect("the card lists reasoning/v1");
+    assert_eq!(
+        serde_json::Value::Object(entry.params.clone()),
+        json!({"efforts": []})
+    );
+
+    let service = service_over(agents, &store());
+    let started = Worker::start(&service);
+    let both =
+        || Caller::new("token-0").with_extensions([MODEL_PICK_EXTENSION, REASONING_EXTENSION]);
+    let naming = |model: Option<&str>, effort: &str| {
+        let mut message = user("hi");
+        let mut metadata = HashMap::from([(
+            REASONING_EXTENSION.to_owned(),
+            json!({ REASONING_EFFORT_MEMBER: effort }),
+        )]);
+        if let Some(model) = model {
+            metadata.insert(MODEL_PICK_EXTENSION.to_owned(), json!({"model": model}));
+        }
+        message.metadata = Some(metadata);
+        message
+    };
+    // (c) A level the picked model does not list, and (d) any level on the own model, are refused.
+    for (model, effort) in [(Some("alias-a"), "max"), (None, "low")] {
+        // a message that names no model does not activate `model-pick/v1`
+        let caller = if model.is_some() {
+            both()
+        } else {
+            Caller::new("token-0").with_extensions([REASONING_EXTENSION])
+        };
+        let error = service
+            .backend
+            .submit(caller, naming(model, effort), None, None)
+            .await
+            .expect_err("no model of the run takes it");
+        assert!(
+            matches!(&error, adam_a2a::BackendError::InvalidParams(m)
+                if m.contains("does not take")),
+            "{model:?} {effort}: {error:?}"
+        );
+    }
+    // (b) A level the picked model lists is the run's and its request asks for it.
+    let task = service
+        .backend
+        .submit(both(), naming(Some("alias-a"), "none"), None, None)
+        .await
+        .expect("a level of the picked model");
+    wait_for(&service, &task.id, TaskState::Completed).await;
+    assert_eq!(mock.requests()[0].model, "alias-a");
+    assert_eq!(
+        mock.requests()[0].reasoning_effort,
+        Some(ReasoningEffort::None)
+    );
+    started.stop().await;
+}
+
+/// (e) No model lists a level: the card does not list `reasoning/v1`.
+#[tokio::test]
+async fn an_agent_where_no_model_lists_a_level_does_not_list_reasoning() {
+    use adam_a2a::REASONING_EXTENSION;
+    use adam_model::ModelProfiles;
+
+    let folder = chat();
+    let model: DynModel = Arc::new(MockModel::new());
+    let mut parts = worker(model, McpPolicy::default());
+    parts.profiles = ModelProfiles::parse_json(
+        r#"{"profiles": {"test-model": {}, "alias-a": {"maxOutputTokens": 2048}}}"#,
+    )
+    .expect("valid profiles");
+    let base = card_of(&def_of(&folder), &url()).unwrap();
+    let agents = build(def_of(&folder), Some(base), Some(parts))
+        .await
+        .unwrap();
+    assert!(
+        agents
+            .model_choices
+            .as_ref()
+            .is_some_and(|choices| !choices.aliases().is_empty())
+    );
+    assert!(
+        !agents
+            .card
+            .as_ref()
+            .expect("a card")
+            .extensions
+            .iter()
+            .any(|e| e.uri == REASONING_EXTENSION)
+    );
+}
+
 // ------------------------------------------------------------------ S0: the lean first request
 
 /// The first request's bytes: the system prompt plus each tool schema as the OpenAI wire wraps it.
@@ -2708,7 +2846,11 @@ fn check_tool_golden(generated: &str) {
 /// not counted: it is the same "hi" in every measurement.
 #[tokio::test]
 async fn a_folder_agents_first_request_stays_under_the_lean_budget() {
-    const BASELINE_BYTES: usize = 16806; // re-recorded 2026-11-25 after the assistant folder trim (ANR-596); was 17437 on 2026-11-21
+    // Re-recorded 2026-12-10, measured: 12,174 B (system 1,998 + tools 10,176), about 3,043 tokens at
+    // chars/4. It holds the loader of the session tools (`general`, ADR 0115: 583 B; the tools and
+    // their guide arrive when the model loads the group). The 16,806 B of 2026-11-25 was not what the
+    // request measured.
+    const BASELINE_BYTES: usize = 12174;
     const GROWTH_ALLOWED: usize = 1024;
     const LEAN_BUDGET_TOKENS: usize = 5000;
 

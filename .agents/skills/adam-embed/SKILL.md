@@ -68,7 +68,8 @@ the adam crates pinned in `orchestrator/Cargo.toml`.
      (`OpenAiCompatible`) needs `.with_profiles(profiles)` for a `reasoning_effort` to reach the provider: without
      it the level is dropped silently (ADR 0063 decision 6; `.models(..)` on the engine does not reach the client).
      **Subagents are started with the session tools** (ADR 0089 slice C4): `bind` gives every agent with subagents
-     `subagent_start` and the four others, and no tool named after a subagent (`adam_assembly::SubagentTool` is gone:
+     `subagent_start` and the four others (a root that declares none gets them too, with one target, `general`: a copy of
+     itself that has no session tool, ADR 0115), and no tool named after a subagent (`adam_assembly::SubagentTool` is gone:
      a breaking change); the one-shot call is `subagent_start` with `mode: one_shot` and `wait: true`. A hand-assembled
      agent gives itself `adam_llm_agent::SessionTools::new(roster).tools()` and `.session_agents(names)`, or its own
      `#[tool]` over `ToolCtx::start_one_shot_session` returning `ToolError::AwaitRun`. Details and the tool rules:
@@ -189,7 +190,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.
   `Engine::approve` as for any other hook; the call's tool and arguments are shown through
   `EngineBuilder::step_io`'s redactor. A host that wants its own composition registers the pieces by hand:
   `adam_engine::local_agent::tool_set()` is the `ToolSet`, `adam_engine::local_agent::plugin()` is the asking
-  hook. The seven tools use the same `adam-code-tools` bodies and schemas the coder uses, with the coder's `repo`
+  hook. The tools use the same `adam-code-tools` bodies and schemas the coder uses, with the coder's `repo`
   (slot/repo) argument dropped — `PersonDir` is one place. The example `crates/adam-engine/examples/chat` takes the
   directory as `--dir <path>`.
 * **Keep the embedded set**: anything else you depend on takes `adam-a2a` without `server`, `adam-a2a-runtime` without

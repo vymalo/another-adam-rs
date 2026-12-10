@@ -17,6 +17,7 @@ fn the_facade_reaches_dev_reload_with_the_feature() {
     )
     .unwrap();
     let live = LiveAssembly::builder(root.path(), Arc::new(MockModel::new()), "alias")
+        .configure(adam::assembly::AgentDef::without_general)
         .load()
         .unwrap();
     std::fs::write(

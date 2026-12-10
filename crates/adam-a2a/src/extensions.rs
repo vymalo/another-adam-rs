@@ -711,8 +711,21 @@ impl ExtensionConfig {
     /// Optional; the description is this repository's until the orchestration layer publishes the
     /// contract.
     pub fn reasoning(efforts: &ReasoningEfforts, root_agent: &str) -> Option<Self> {
+        Self::reasoning_among(efforts, root_agent, None)
+    }
+
+    /// As [`Self::reasoning`], and listed too when the agent's own model takes no level but a model
+    /// of `choices` (`model-pick/v1`) does: a message that picks that model names a level among
+    /// its own, so the client must be able to activate the extension. The entry then carries
+    /// `efforts` as the root's own levels (possibly `[]`) and no `default`. With levels of its own
+    /// the card is exactly [`Self::reasoning`]'s.
+    pub fn reasoning_among(
+        efforts: &ReasoningEfforts,
+        root_agent: &str,
+        choices: Option<&crate::ModelChoices>,
+    ) -> Option<Self> {
         let levels = efforts.levels(root_agent);
-        if levels.is_empty() {
+        if levels.is_empty() && !choices.is_some_and(crate::ModelChoices::lists_efforts) {
             return None;
         }
         let mut extension = Self::new(REASONING_EXTENSION);
@@ -1594,6 +1607,36 @@ mod tests {
         assert!(ExtensionConfig::reasoning(&empty, "coder").is_none());
         let other = ReasoningEfforts::new().with_agent("writer", [ReasoningEffort::Low], None);
         assert!(ExtensionConfig::reasoning(&other, "coder").is_none());
+    }
+
+    #[test]
+    fn a_picked_model_with_levels_lists_reasoning_for_an_agent_that_takes_none() {
+        let profiles = adam_model::ModelProfiles::parse_json(
+            r#"{"profiles": {"own": {}, "big": {"reasoningEfforts": ["none", "high"], "reasoningWire": "reasoning_effort"}, "plain": {}}}"#,
+        )
+        .expect("valid profiles");
+        let none = ReasoningEfforts::from_models([("chat", "own", None)], &profiles);
+        let with = crate::ModelChoices::from_profiles(["big", "plain"], &profiles)
+            .with_default("own", &profiles);
+        let without =
+            crate::ModelChoices::from_profiles(["plain"], &profiles).with_default("own", &profiles);
+        // No own level: listed when a choice lists one, with `efforts: []` and no default.
+        let e = ExtensionConfig::reasoning_among(&none, "chat", Some(&with)).expect("listed");
+        assert_eq!(e.uri, REASONING_EXTENSION);
+        assert_eq!(serde_json::Value::Object(e.params), json!({"efforts": []}));
+        // Nothing lists a level, or there are no choices: not listed.
+        assert!(ExtensionConfig::reasoning_among(&none, "chat", Some(&without)).is_none());
+        assert!(ExtensionConfig::reasoning_among(&none, "chat", None).is_none());
+        // Own levels: the card is exactly what it was, choices or not.
+        let own = reasoning_efforts();
+        assert_eq!(
+            ExtensionConfig::reasoning_among(&own, "coder", Some(&with))
+                .expect("listed")
+                .params,
+            ExtensionConfig::reasoning(&own, "coder")
+                .expect("listed")
+                .params
+        );
     }
 
     /// The extension is activatable only on a card that lists it: the URIs a card offers are the

@@ -106,6 +106,40 @@ impl fmt::Display for Enforcement {
     }
 }
 
+/// How much of a **sandbox** (what a command may read, write, reach and signal) a [`Confine`] gives, as
+/// opposed to the [`Enforcement`] of its resource limits. A host reads it before it offers a mode that
+/// never asks: that mode is only ever offered on [`Full`](Self::Full).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Isolation {
+    /// Every guard of the sandbox holds on this machine.
+    Full,
+    /// The sandbox runs, with these guards missing, in words a person can read. Never enough to stop
+    /// asking.
+    Partial(Vec<String>),
+    /// No sandbox can be made here: a backend that is asked to sandbox then **refuses the command**
+    /// ([`ConfineError::Unavailable`]), it never runs it bare. The reason is in words a person reads.
+    None(String),
+}
+
+impl Isolation {
+    /// Whether a mode that never asks may be offered.
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        matches!(self, Self::Full)
+    }
+}
+
+impl fmt::Display for Isolation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Full => f.write_str("full"),
+            Self::Partial(missing) => write!(f, "partial (missing: {})", missing.join("; ")),
+            Self::None(reason) => write!(f, "none ({reason})"),
+        }
+    }
+}
+
 /// Why a command was stopped by a limit: what the model is told, never an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -303,6 +337,13 @@ pub trait Confine: Send + Sync {
     /// What this backend enforces, so that a deployment and the person can be told, and
     /// [`Enforcement::Partial`] names what is not.
     fn describe(&self) -> Enforcement;
+
+    /// What this backend isolates of the machine (files, network, processes, sockets), apart from
+    /// the limits [`describe`](Self::describe) names. The default is [`Isolation::None`]: a backend
+    /// that does not sandbox says so without being asked.
+    fn isolation(&self) -> Isolation {
+        Isolation::None("this backend limits resources only; it does not sandbox".to_owned())
+    }
 }
 
 /// A shared [`Confine`].

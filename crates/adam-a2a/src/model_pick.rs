@@ -181,6 +181,12 @@ impl ModelChoices {
             .unwrap_or_default()
     }
 
+    /// Whether any offered model, or the agent's own, lists a reasoning level: what makes a card
+    /// list `reasoning/v1` even when the agent's own model lists none.
+    pub fn lists_efforts(&self) -> bool {
+        !self.efforts.is_empty() || !self.default_efforts().is_empty()
+    }
+
     /// The aliases offered, in the order the deployment lists them.
     pub fn aliases(&self) -> &[String] {
         &self.aliases

@@ -709,7 +709,7 @@ async fn list_find_and_search_read_at_once_and_stay_in_the_folder() {
 // 6. Exposed pieces
 // ---------------------------------------------------------------------------
 
-/// `tool_set` lists the ten tools, in order; `plugin` is the asking hook.
+/// `tool_set` lists the eleven tools, in order (`read_output` pages what `run_command` keeps); `plugin` is the asking hook.
 #[test]
 fn tool_set_and_plugin_are_exposed() {
     let tool_set = adam_engine::local_agent::tool_set();
@@ -727,6 +727,7 @@ fn tool_set_and_plugin_are_exposed() {
             "apply_patch".to_owned(),
             "run_command".to_owned(),
             "run".to_owned(),
+            "read_output".to_owned(),
         ]
     );
     let plugin = adam_engine::local_agent::plugin();

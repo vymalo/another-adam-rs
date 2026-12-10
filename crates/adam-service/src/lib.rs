@@ -56,8 +56,8 @@ pub use prompt_commands::{card_with_commands, refuse_prompt_commands, with_promp
 pub use request_sign::{LeafRequestSigner, request_signature};
 pub use reviewer::{parse_reviewer_model, reviewer_model};
 pub use serve::{
-    Agents, Register, ServeError, card_with_reasoning, claim_scope_for, inline_upload_threshold,
-    open_store, open_store_with, serve, serve_on, serve_on_with_activity,
+    Agents, Register, ServeError, card_with_reasoning, card_with_reasoning_among, claim_scope_for,
+    inline_upload_threshold, open_store, open_store_with, serve, serve_on, serve_on_with_activity,
 };
 pub use service::{LiveSignals, RuntimeOptions, Service, router, router_with_options};
 pub use verify::{IdentityConfig, RpcConfig, VerifyConfig, VerifyError};

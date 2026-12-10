@@ -31,7 +31,7 @@ run_checks	2950	737
 run_command	2000	500
 search_files	1380	345
 share_file	1843	460
-show	1529	382
+show	1458	364
 start_command	2224	556
 start_scratch	1245	311
 stop_command	666	166

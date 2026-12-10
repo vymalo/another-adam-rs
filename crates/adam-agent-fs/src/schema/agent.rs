@@ -548,8 +548,9 @@ pub enum ToolsLoading {
     /// The agent starts lean and loads its tools in groups: the default.
     #[default]
     Lazy,
-    /// Lazy, with a group whose loader searches it. Accepted for a deployment that writes it; it
-    /// behaves as [`Lazy`](Self::Lazy) until searchable groups land (S2).
+    /// Lazy, and the agent also has `find_tools`: one tool that searches every group (the screen's,
+    /// the plan's, the session tools', each MCP server's) and loads the best matches. A built-in
+    /// tool its instructions name stays in every request.
     Searchable,
 }
 

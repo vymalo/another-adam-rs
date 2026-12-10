@@ -29,8 +29,8 @@ The hook's question names one of three things:
   to 8, then "and N more";
 * the shell line and, when set, the `cwd`.
 
-The ten tools are the same `adam-code-tools` bodies the coder uses (`read_file`, `read_files`, `list_files`,
-`find_files`, `search_files`, `write_file`, `edit_file`, `apply_patch`, `run_command`, `run`). The three that look around
+The eleven tools are the same `adam-code-tools` bodies the coder uses (`read_file`, `read_files`, `list_files`,
+`find_files`, `search_files`, `write_file`, `edit_file`, `apply_patch`, `run_command`, `run`, `read_output`). The three that look around
 (`list_files`, `find_files`, `search_files`) read at once, with no question, and stay in the directory as `read_file`
 does: `..`, an absolute path, `.git` and a link that leads out are refused, a link is never followed (a search does not
 open it), and a page is bounded (a listing 200 entries, a search 20,000 files and 256 MiB read, 30 seconds). Where the

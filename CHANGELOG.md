@@ -1,5 +1,98 @@
 # Changelog
 
+## [0.29.0](https://github.com/vymalo/another-adam-rs/compare/v0.28.0...v0.29.0) (2026-12-10)
+
+
+### Features
+
+* **assembly:** an agent that declares no subagent has one, general, a copy of itself ([#900](https://github.com/vymalo/another-adam-rs/issues/900)) ([1568a0d](https://github.com/vymalo/another-adam-rs/commit/1568a0db08098ef7e87a2cbf1ab05ad09b97adb6))
+
+
+### Bug Fixes
+
+* **assembly:** main compiles again: the copy's left-out arguments ([#905](https://github.com/vymalo/another-adam-rs/issues/905)) ([8b1c3e3](https://github.com/vymalo/another-adam-rs/commit/8b1c3e3688d8629bf8a40affc46eeb77486715d9))
+* **assembly:** the duplicate tests and the stale root-guide assertion from [#900](https://github.com/vymalo/another-adam-rs/issues/900)'s merge ([#906](https://github.com/vymalo/another-adam-rs/issues/906)) ([dc5064d](https://github.com/vymalo/another-adam-rs/commit/dc5064d497cc87fe15d8e8d59fcde25afcec1427))
+* **engine:** the local agent's tool descriptions name only tools it is offered ([#903](https://github.com/vymalo/another-adam-rs/issues/903)) ([38f7ab9](https://github.com/vymalo/another-adam-rs/commit/38f7ab9d9eb9adb1a681f4dce8ced2f9fba64000))
+* **llm-agent:** a call never carries a reasoning level its model does not declare ([#902](https://github.com/vymalo/another-adam-rs/issues/902)) ([f89fda5](https://github.com/vymalo/another-adam-rs/commit/f89fda51d3f58380db465bf24e3eb29a60bbe71f))
+
+
+### Documentation
+
+* **roadmap:** [#119](https://github.com/vymalo/another-adam-rs/issues/119) and [#123](https://github.com/vymalo/another-adam-rs/issues/123) are done; the next step is [#121](https://github.com/vymalo/another-adam-rs/issues/121) ([#909](https://github.com/vymalo/another-adam-rs/issues/909)) ([70141e9](https://github.com/vymalo/another-adam-rs/commit/70141e983651ecdff73babd56e9044fe202f5e5b))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-880fad7 ([7bccfb7](https://github.com/vymalo/another-adam-rs/commit/7bccfb7b8c0129953cc8a21b2b4c23c2035c326b))
+* **deploy:** bump coder to sha-8b1c3e3 ([fe7ea8f](https://github.com/vymalo/another-adam-rs/commit/fe7ea8f0cba8fa86cbc87378022746048862b622))
+* **deploy:** bump coder to sha-dc5064d ([23099ae](https://github.com/vymalo/another-adam-rs/commit/23099aefc1bab23614d7a365c236e5be75e53995))
+
+## [0.28.0](https://github.com/vymalo/another-adam-rs/compare/v0.27.0...v0.28.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **workspace:** adam_workspace::{GitHub, GitHubApp, AppKey, AppOwners, Installation, MAX_CACHED_INSTALLATIONS, testing} and the `github` feature are gone; use adam-code-host-github.
+
+### Features
+
+* **engine:** a Say carries a reasoning level, checked against its run's model ([#893](https://github.com/vymalo/another-adam-rs/issues/893)) ([c5d973f](https://github.com/vymalo/another-adam-rs/commit/c5d973f7bb67d77a4026d6d0b1362f21e51158c1))
+* **llm-agent:** every agent has a built-in current_time tool ([#897](https://github.com/vymalo/another-adam-rs/issues/897)) ([618a832](https://github.com/vymalo/another-adam-rs/commit/618a832f6b2eae4b65f5dbe4340a6962260a206a))
+
+
+### Bug Fixes
+
+* **coder:** name the install command that works without npm ([#882](https://github.com/vymalo/another-adam-rs/issues/882)) ([e12f04b](https://github.com/vymalo/another-adam-rs/commit/e12f04b65cc204c00c459ff1ce625cd1209b6ff5))
+* **docs:** rustdoc links without features; refresh the roadmap rows ([#885](https://github.com/vymalo/another-adam-rs/issues/885)) ([8b80b5f](https://github.com/vymalo/another-adam-rs/commit/8b80b5f30e86318874fbc58ac8d1afe3ccffb4d9))
+* **git-sandbox:** bind the socket without changing the process umask ([#888](https://github.com/vymalo/another-adam-rs/issues/888)) ([84b9b0f](https://github.com/vymalo/another-adam-rs/commit/84b9b0f4eb9b0f35466117ec5bf41a86e7828e58))
+* **model-responses:** chain only while the gateway echoes previous_response_id ([#896](https://github.com/vymalo/another-adam-rs/issues/896)) ([e61daac](https://github.com/vymalo/another-adam-rs/commit/e61daaccc6fbbcb46562a4cb50e8b93a7622134f))
+
+
+### Refactoring
+
+* adam-service config and the two stores' lib.rs become module trees ([#895](https://github.com/vymalo/another-adam-rs/issues/895)) ([acc7d05](https://github.com/vymalo/another-adam-rs/commit/acc7d056b74cfeca79ed18c2908d89b85b1d0af3))
+* **coder:** move the language-server client into its own crate adam-lsp ([#892](https://github.com/vymalo/another-adam-rs/issues/892)) ([5013c10](https://github.com/vymalo/another-adam-rs/commit/5013c10298ad12f58e797614feb9f8c9f51e8735))
+* **llm-agent:** split agent.rs and conversation.rs into module trees ([#891](https://github.com/vymalo/another-adam-rs/issues/891)) ([d0aa291](https://github.com/vymalo/another-adam-rs/commit/d0aa291d75ecf491dfcf520a5b2e9b20382e82bf))
+* **workspace:** move the GitHub code host into adam-code-host-github ([#894](https://github.com/vymalo/another-adam-rs/issues/894)) ([be08a1b](https://github.com/vymalo/another-adam-rs/commit/be08a1bbfff132b623c8d08db14cfc5b4c192446))
+
+
+### Documentation
+
+* **architecture:** describe every building block and the cross-cutting concepts ([#890](https://github.com/vymalo/another-adam-rs/issues/890)) ([8dc3512](https://github.com/vymalo/another-adam-rs/commit/8dc35128a2adab50aae7c3b3a03bb78fcaef5016))
+* **roadmap:** record the read release failures and the built pruning (ADAM-10) ([#889](https://github.com/vymalo/another-adam-rs/issues/889)) ([84ed1dc](https://github.com/vymalo/another-adam-rs/commit/84ed1dc98f59abbfdbce91574832e2231ed2616e))
+* **roadmap:** the crates by concern, and where it stands on 2026-12-10 ([#899](https://github.com/vymalo/another-adam-rs/issues/899)) ([e5b4dd8](https://github.com/vymalo/another-adam-rs/commit/e5b4dd85a30106c4b84778da4e91e643f0264da3))
+* **roadmap:** the device signature is accepted; adam signs no model request ([#886](https://github.com/vymalo/another-adam-rs/issues/886)) ([6b61790](https://github.com/vymalo/another-adam-rs/commit/6b617905e630e0ad7e0a5852fa3774a9d71ea04d))
+* **roadmap:** the Windows engine ([#783](https://github.com/vymalo/another-adam-rs/issues/783), ADR 0114), the 0.27.0 packages and the waiting 0.28.0 ([#898](https://github.com/vymalo/another-adam-rs/issues/898)) ([f4f6503](https://github.com/vymalo/another-adam-rs/commit/f4f6503a7696417bbd6d6f0e22e259dc8b781798))
+
+
+### Tests
+
+* **coder:** fail the run-pods no-npm step when the exec fails ([#881](https://github.com/vymalo/another-adam-rs/issues/881)) ([9d2e72d](https://github.com/vymalo/another-adam-rs/commit/9d2e72db49968ad1799fb3496c18077f1d832b35))
+
+
+### Continuous Integration
+
+* fail when the pinned workspace image is not signed ([#884](https://github.com/vymalo/another-adam-rs/issues/884)) ([66b0215](https://github.com/vymalo/another-adam-rs/commit/66b021552e6a36bf65c85bcd2b69d269d4983052))
+* **release:** run the adam-agent smoke and tap only after a successful publish ([#887](https://github.com/vymalo/another-adam-rs/issues/887)) ([d662c0e](https://github.com/vymalo/another-adam-rs/commit/d662c0e17c98f0a3b15cb82bd7d6007f43993e45))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-3048fcb ([9183c0c](https://github.com/vymalo/another-adam-rs/commit/9183c0cefee8685c33be6a5fd3fb4ec255c3a3c4))
+* **deploy:** bump coder to sha-5013c10 ([b7d9e3c](https://github.com/vymalo/another-adam-rs/commit/b7d9e3ce585cc88814dc93d30bcad878232a93a3))
+* **deploy:** bump coder to sha-618a832 ([4869554](https://github.com/vymalo/another-adam-rs/commit/4869554ceed5ddc6a14582a26936003d1d738caf))
+* **deploy:** bump coder to sha-66b0215 ([4283418](https://github.com/vymalo/another-adam-rs/commit/4283418d2dfec6326dff8ba772f31d20224157a9))
+* **deploy:** bump coder to sha-84b9b0f ([913c0e7](https://github.com/vymalo/another-adam-rs/commit/913c0e7336b64b56f81761726759f3fd066c1a13))
+* **deploy:** bump coder to sha-8b80b5f ([54ab612](https://github.com/vymalo/another-adam-rs/commit/54ab612b7aa87f4f9ec1acd69f1f6b9625b9a583))
+* **deploy:** bump coder to sha-9d2e72d ([ef785f1](https://github.com/vymalo/another-adam-rs/commit/ef785f17a6beb48541c0837e0d642021039e293c))
+* **deploy:** bump coder to sha-acc7d05 ([119318e](https://github.com/vymalo/another-adam-rs/commit/119318eb4c660684108bf7b8ad12b93df87ceb51))
+* **deploy:** bump coder to sha-be08a1b ([b558c0e](https://github.com/vymalo/another-adam-rs/commit/b558c0e4bdc43bde713e6fbe5311e414cba15ebe))
+* **deploy:** bump coder to sha-c5d973f ([63777e3](https://github.com/vymalo/another-adam-rs/commit/63777e3ab7039ec0337c60cbed71309b5a3b1799))
+* **deploy:** bump coder to sha-d0aa291 ([4cc0596](https://github.com/vymalo/another-adam-rs/commit/4cc05965136c3c52430336686e09e61554d0fa5f))
+* **deploy:** bump coder to sha-d662c0e ([84aecd9](https://github.com/vymalo/another-adam-rs/commit/84aecd90a0833808e9f7fcbdc97b07f682b4c457))
+* **deploy:** bump coder to sha-e12f04b ([b8d6723](https://github.com/vymalo/another-adam-rs/commit/b8d67232e8973eabac2eb633dee0d2d6bf454abc))
+* **deploy:** bump coder to sha-e61daac ([b64dbca](https://github.com/vymalo/another-adam-rs/commit/b64dbcac508fd3777dc51d7903c51da9c89b6811))
+
 ## [0.27.0](https://github.com/vymalo/another-adam-rs/compare/v0.26.0...v0.27.0) (2026-12-08)
 
 

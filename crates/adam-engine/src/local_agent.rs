@@ -206,8 +206,6 @@ fn listed_paths(names: &[String]) -> Option<String> {
 /// A negative offset reads from the end. A binary file is not shown, except an image (PNG, JPEG,
 /// GIF or WebP) when you can see images: it comes after the result. Example:
 /// {"path":"notes.md","offset":2001}
-///
-/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
 #[tool(
     label = "Read a file",
     icon = "read",
@@ -244,8 +242,6 @@ pub async fn read_file(
 /// `[not shown: read it alone with read_file path=<path>]`. A file that is not there, is binary or
 /// is not UTF-8 is one line that says why, and the other files are still shown. Example:
 /// {"paths":["notes.md","todo.md"]}
-///
-/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
 #[tool(label = "Read files", icon = "read", parallel = "read", crate = ::adam_llm_agent)]
 pub async fn read_files(
     person: State<PersonDir>,
@@ -352,12 +348,9 @@ pub async fn search_files(
 
 /// Create a file, or replace one, with exactly `content`. Parent directories are created. The path
 /// is relative to the person's directory; nothing inside `.git` and nothing through a symlink can
-/// be written. The person is asked before the write (`AsksBeforeWritingOrCommand`); `/approve` runs
-/// it once, `/deny [reason]` leaves the file alone and tells you why. For a change to part of a file
+/// be written. The person is asked before the write, and if they refuse, you are told why. For a change to part of a file
 /// use edit_file (exact text replaced) or apply_patch (a diff); for a broad, multi-file change write
 /// the files one by one.
-///
-/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
 #[tool(
     label = "Write a file",
     icon = "edit",
@@ -381,12 +374,9 @@ pub async fn write_file(
 /// Every path is checked first (inside the directory, not `.git`, not a symlink); a patch that
 /// creates a symlink is refused; and it is all or nothing: if a hunk does not match the file,
 /// nothing is changed and you are told why. Read the file first, so the context lines match it
-/// exactly. The person is asked before the patch (`AsksBeforeWritingOrCommand`); `/approve` runs it
-/// once, `/deny [reason]` leaves the files alone. Use it for several changes at once, in one file
+/// exactly. The person is asked before the patch. Use it for several changes at once, in one file
 /// or several; for one exact replacement edit_file is simpler. A broad, multi-file change is several
 /// of these, or several files written one by one.
-///
-/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
 #[tool(label = "Apply a patch", icon = "edit", parallel = "write", crate = ::adam_llm_agent)]
 pub async fn apply_patch(
     person: State<PersonDir>,
@@ -406,11 +396,8 @@ pub async fn apply_patch(
 /// `old` is in the file more than once and `replace_all` is not set (the error lists the lines:
 /// add more of the text around it to make it unique). The path is relative to the person's
 /// directory; nothing inside `.git` and nothing through a symlink can be edited. The file must be
-/// text of at most 1 MiB. The person is asked before the edit
-/// (`AsksBeforeWritingOrCommand`); `/approve` runs it once, `/deny [reason]` leaves the file alone.
+/// text of at most 1 MiB. The person is asked before the edit.
 /// To create a file or replace it whole use write_file, for several files at once apply_patch.
-///
-/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
 #[tool(
     label = "Edit a file",
     icon = "edit",
@@ -434,16 +421,12 @@ pub async fn edit_file(
 }
 
 /// Look around in the person's directory with a shell command: `ls`, `cat README.md`, `grep -rn name
-/// .`. It runs in the workspace's environment (a `LocalSession`), with the directory's time limit
-/// and output cap. You get the exit code and the tail of the output. It costs no check cycle and
-/// reports no checks, and it is for looking: changes it makes to the directory are reported (the
+/// .`. It runs in the workspace's environment with the directory's time limit
+/// and output cap. You get the exit code and the tail of the output. It is for looking: changes it makes to the directory are reported (the
 /// directory is **never restored**, and the run's listing tells you what changed). The person is
-/// asked before it runs (`AsksBeforeWritingOrCommand`); `/approve` runs it once, `/deny [reason]`
-/// leaves the directory alone. Use it to look; for a change use `run`, `write_file`, `edit_file` or
+/// asked before it runs. Use it to look; for a change use `run`, `write_file`, `edit_file` or
 /// `apply_patch`. Long output is kept: you get its head and tail and an id to read the rest with
 /// `read_output`.
-///
-/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
 #[tool(label = "Run a command", icon = "execute", crate = ::adam_llm_agent)]
 pub async fn run_command(
     person: State<PersonDir>,
@@ -462,15 +445,10 @@ pub async fn run_command(
 
 /// Make something with a shell command in the person's directory and keep what it changes:
 /// generate or export a file, install dependencies, run a formatter, build an artifact. It runs in
-/// the workspace's environment (a `LocalSession`), with the directory's time limit and output cap.
+/// the workspace's environment with the directory's time limit and output cap.
 /// You get the exit code, the tail of the output and the files that changed. Unlike `run_command`
-/// (for looking, the directory is reported) the files stay, and unlike `run_checks` it is not a
-/// check: it costs no check cycle and nothing reports it. The person is asked before it runs
-/// (`AsksBeforeWritingOrCommand`); `/approve` runs it once, `/deny [reason]` leaves the directory
-/// alone. After it changes files, the run's listing tells you which ones. Show a file it made with
-/// `share_file`.
-///
-/// The coder's `repo` argument is dropped: a `PersonDir` has one place.
+/// (for looking, the directory is reported) the files stay. The person is asked before it runs.
+/// After it changes files, the run's listing tells you which ones.
 #[tool(label = "Make files with a command", icon = "execute", crate = ::adam_llm_agent)]
 pub async fn run(
     person: State<PersonDir>,
@@ -491,6 +469,8 @@ pub async fn run(
 /// command tool over `PersonDir`, ready to share the same [`State<PersonDir>`](adam_llm_agent::State)
 /// with the hook.
 pub fn tool_set() -> adam_llm_agent::ToolSet {
+    // `read_output` pages the output `run_command` cuts and keeps: the description of the command
+    // tool sends the model to it, so it has it.
     adam_llm_agent::tools![
         ReadFile,
         ReadFiles,
@@ -503,6 +483,7 @@ pub fn tool_set() -> adam_llm_agent::ToolSet {
         RunCommand,
         Run,
     ]
+    .tool(adam_llm_agent::ReadOutput)
 }
 
 /// The hook the local agent installs: asks before every write or command, lets reads through.
