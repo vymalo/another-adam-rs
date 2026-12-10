@@ -156,7 +156,16 @@ fn general_has_no_session_tools_and_no_general() {
         "{}",
         general.prompt
     );
-    assert!(assembly.info()[0].prompt.contains("## Child sessions"));
+    // The root keeps the guide behind the loader of the six tools (a lazy group, ADR 0066/0115), not
+    // in its prompt: the first request has the loader, and the guide arrives with it.
+    assert!(
+        assembly.info()[0]
+            .tools
+            .contains(&"load__group__helpers".to_owned()),
+        "{:?}",
+        assembly.info()[0].tools
+    );
+    assert!(!assembly.info()[0].prompt.contains("## Child sessions"));
 }
 
 /// A copy of the root: the same instructions, model, effort, skills, limits, plugins and tools
@@ -350,68 +359,6 @@ fn the_copy_is_not_in_the_manifest() {
     assert!(definition.manifest().subagents.is_empty());
     let assembly = assemble(definition, ToolSet::new());
     assert!(assembly.info()[0].name == "coder");
-}
-
-/// What the six tools and their guide add to the first request of every root: the lean start
-/// (ADR 0066) pays it once, in the cached prefix. The bound is a tripwire, not a promise: a change
-/// that grows it past it is a decision to make out loud.
-#[test]
-fn the_six_tools_and_their_guide_are_a_small_part_of_the_first_request() {
-    let assembly = assemble(def_of(&lone("tools: [fetch]")), tools(&["fetch"]));
-    let (name, bounds) = assembly.session_bounds()[0].clone();
-    let roster = adam_llm_agent::SessionTools::new([adam_llm_agent::SessionAgent {
-        name,
-        agent: "coder/general".into(),
-        description: "A copy of you.".into(),
-        within: None,
-        remote: false,
-        bounds,
-        session: Default::default(),
-    }]);
-    let specs: usize = roster
-        .tools()
-        .iter()
-        .map(|tool| serde_json::to_string(&tool.spec()).unwrap().len())
-        .sum();
-    let guide = roster.guide().len();
-    eprintln!("MEASURE specs_json_bytes={specs} guide_bytes={guide}");
-    assert!(specs + guide < 40_000, "{specs} + {guide}");
-}
-
-/// A host that must never delegate leaves `general` out: the root has what its folder gave it.
-#[test]
-fn a_host_can_leave_general_out() {
-    let assembly = assemble(
-        def_of(&lone("tools: [fetch]")).without_general(),
-        tools(&["fetch"]),
-    );
-    assert_eq!(names(&assembly), ["coder"]);
-    assert_eq!(assembly.info()[0].tools, ["fetch"]);
-    assert!(assembly.session_bounds().is_empty());
-}
-
-/// A folder that asks for every tool in every request (`tools_loading: eager`) keeps the six tools
-/// and their guide in the request, with no loader; and one that declares a helper keeps them too.
-#[test]
-fn an_eager_folder_and_one_with_helpers_keep_the_session_tools_in_every_request() {
-    let assembly = assemble(def_of(&lone("tools_loading: eager")), ToolSet::new());
-    let root = info(&assembly, "coder");
-    assert!(
-        !root.tools.contains(&"load__group__helpers".to_owned()),
-        "{:?}",
-        root.tools
-    );
-    assert!(root.prompt.contains("## Child sessions"), "{}", root.prompt);
-    assert!(root.tools.contains(&"subagent_start".to_owned()));
-
-    let assembly = assemble(def_of(&with_helper("")), ToolSet::new());
-    let root = info(&assembly, "coder");
-    assert!(
-        !root.tools.contains(&"load__group__helpers".to_owned()),
-        "{:?}",
-        root.tools
-    );
-    assert!(root.prompt.contains("## Child sessions"), "{}", root.prompt);
 }
 
 /// What the six tools and their guide add to the first request of every root: the lean start
