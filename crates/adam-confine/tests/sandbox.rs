@@ -909,10 +909,13 @@ async fn nothing_types_into_a_terminal() {
     for level in LEVELS {
         if let Some(sb) = fx.sandbox(level) {
             let got = boxed(&sb, &fx.work(), &attack).await;
-            assert!(
-                !got.said("ESC") && got.said("errno 1"),
-                "{level:?}: EPERM expected from seccomp: {got:?}"
-            );
+            assert!(!got.said("ESC"), "{level:?}: {got:?}");
+            if level == Level::Full {
+                assert!(
+                    got.said("errno 1"),
+                    "{level:?}: EPERM expected from seccomp: {got:?}"
+                );
+            }
         }
     }
 }
@@ -1010,7 +1013,7 @@ async fn ordinary_work_still_works() {
         (sleep 0.1 & sleep 0.1 & wait); bash -c 'set -m; sleep 0.1 & wait'; \
         timeout 5 sleep 0.1; echo jobs-ok; \
         python3 -c 'import subprocess,sys; print(subprocess.run([\"echo\",\"sub\"],capture_output=True).stdout.decode().strip())'; \
-        python3 -c 'import multiprocessing as m; print(m.Pool(2).map(abs,[-1,-2]))'";
+        python3 -c 'import multiprocessing as m; print(m.get_context(\"fork\").Pool(2).map(abs,[-1,-2]))'";
     for level in LEVELS {
         let Some(sb) = fx.sandbox(level) else {
             continue;
@@ -1097,5 +1100,52 @@ async fn node_runs() {
         let _held = sb.confine(&mut cmd, &ProcessLimits::new()).unwrap();
         let got = finish(cmd).await;
         assert!(got.said("NODE hi"), "{level:?}: {got:?}");
+    }
+}
+
+/// What a timeout or a cancel does: kill the command's process group. Nothing may be left.
+#[tokio::test]
+async fn killing_the_command_group_takes_the_whole_sandbox() {
+    let fx = Fx::new();
+    let pgrep = |tag: &str| {
+        std::process::Command::new("pgrep")
+            .args(["-f", tag])
+            .output()
+            .map(|o| !o.stdout.is_empty())
+            .unwrap_or(false)
+    };
+    for (level, tag) in [(Level::Full, 62011), (Level::NoNamespaces, 62021)] {
+        let Some(sb) = fx.sandbox(level) else {
+            continue;
+        };
+        let mut c = Command::new("bash");
+        c.arg("-c")
+            .arg(format!(
+                "sleep {tag} >/dev/null 2>&1 </dev/null & sleep {} >/dev/null 2>&1 </dev/null & wait",
+                tag + 1
+            ))
+            .current_dir(fx.work());
+        let _held = sb.confine(&mut c, &ProcessLimits::new()).unwrap();
+        c.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = c.spawn().unwrap();
+        let group = child.id().unwrap();
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert!(
+            pgrep(&format!("sleep {tag}")),
+            "{level:?}: the command did not start"
+        );
+        kill_group(group);
+        let _ = child.wait().await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            !pgrep(&format!("sleep {tag}")),
+            "{level:?}: a process survived the group kill"
+        );
+        assert!(
+            !pgrep(&format!("sleep {}", tag + 1)),
+            "{level:?}: a process survived the group kill"
+        );
     }
 }

@@ -136,6 +136,8 @@ const SYSTEM: &[&str] = &[
 /// short, named list. Credentials (`~/.cargo/credentials.toml`, `~/.npmrc`, `~/.ssh`) are not in it.
 const TOOLCHAINS: &[&str] = &[
     ".cargo/bin",
+    ".cargo/config.toml",
+    ".cargo/config",
     ".cargo/registry",
     ".cargo/git",
     ".rustup",
@@ -533,6 +535,11 @@ impl Sandbox {
         }
         for p in DEVICES {
             rule("--dev", Path::new(p));
+        }
+        if namespaced {
+            // `bwrap --dev` makes a private devpts: a terminal pair of its own, not the person's.
+            rule("--dev", Path::new("/dev/ptmx"));
+            rule("--dev", Path::new("/dev/pts"));
         }
         rule("--rw", &work);
         if let Some(extra) = git_dirs(&work) {
