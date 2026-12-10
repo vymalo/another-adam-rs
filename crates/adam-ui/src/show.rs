@@ -164,9 +164,8 @@ fn base_description() -> String {
         "Show the person something on their screen, beside your text answer: a list of blocks, \
          each a component of the screen with its properties, drawn one under the other (at most \
          {MAX_BLOCKS}). Use it when an arrangement says it better than text: a table or cards, a \
-         diagram, a diff, a picture of a file you shared (an `Image` block names its sha256, which \
-         `share_file` returns). A file to keep goes with `share_file`, and a short answer stays in \
-         your text. Never use it to ask the person something: a `{CHOICES}` form drawn here has \
+         diagram, a diff, a picture of a file you shared (an `Image` block names its sha256). A short answer \
+         stays in your text. Never use it to ask the person something: a `{CHOICES}` form drawn here has \
          nobody to answer it, so `show` refuses it. Ask with `questions`. \
          Call `ui_catalog` first; a block that breaks a component's schema is refused with the \
          reason, and you can correct it. The result is \"Shown to the person.\", and you still \
