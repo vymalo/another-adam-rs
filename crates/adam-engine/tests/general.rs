@@ -7,7 +7,6 @@
 //! for the person's yes never runs without one, whatever the child's mode.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use adam_cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
@@ -15,7 +14,7 @@ use std::time::Duration;
 use adam_engine::adam_a2a::AccessTier;
 use adam_engine::adam_agent_fs::{Dir, Strictness};
 use adam_engine::adam_assembly::AgentDef;
-use adam_engine::adam_core::{MemoryStore, RunId};
+use adam_engine::adam_core::MemoryStore;
 use adam_engine::adam_llm_agent::{
     Decision as PluginDecision, FnTool, HookResult, HookedCall, Plugin, SESSION_TOOLS, ToolError,
     ToolOutput, ToolSet,
@@ -23,7 +22,7 @@ use adam_engine::adam_llm_agent::{
 use adam_engine::adam_model::{
     DynModel, Message as ModelMessage, MockModel, ModelRequest, ToolCall,
 };
-use adam_engine::{Decision, Engine, EngineEvent, RunInfo, RunState, Say};
+use adam_engine::{Engine, EngineEvent, Say};
 use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -337,114 +336,59 @@ async fn approvals(mode: &str) -> Approvals {
     }
 }
 
-/// A one-shot child cannot be answered, so the call that asks is refused and never runs.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_call_that_waits_for_a_yes_is_refused_in_a_one_shot_copy() {
-    let rig = approvals("one_shot").await;
+/// The refusal the parent's model can act on: the helper says what it could not do.
+const REFUSED: &str = "a helper can't ask the person";
+
+/// A call that waits for the person's yes is refused **at once** in a copy, whatever its mode:
+/// nothing shows a helper's question to the person, so a park would hold the parent for ever. The
+/// run ends (`run_to_the_end` has a time limit, so a park fails the test), the call never ran, and
+/// the child read why.
+async fn refused_in_a_copy(mode: &str) {
+    let rig = approvals(mode).await;
     run_to_the_end(&rig.engine, Say::new("write it")).await;
-    assert_eq!(rig.runs.load(SeqCst), 0, "the call never ran");
-    assert_eq!(rig.asked.load(SeqCst), 1, "the hook was consulted");
+    assert_eq!(rig.runs.load(SeqCst), 0, "the call never ran ({mode})");
+    assert_eq!(rig.asked.load(SeqCst), 1, "the hook was consulted ({mode})");
     let (answer, error) = result_of(&rig.mock.requests()[2], "c1");
-    assert!(error && answer.contains(QUESTION), "{answer}");
-    assert!(!answer.contains("written"), "{answer}");
+    assert!(error && answer.contains(REFUSED), "{mode}: {answer}");
+    assert!(!answer.contains("written"), "{mode}: {answer}");
     timeout(WAIT, rig.engine.shutdown()).await.unwrap().unwrap();
 }
 
-/// The same for a sealed one: the person cannot write to it, so nobody could answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_call_that_waits_for_a_yes_is_refused_in_a_sealed_copy() {
-    let rig = approvals("sealed").await;
-    run_to_the_end(&rig.engine, Say::new("write it")).await;
-    assert_eq!(rig.runs.load(SeqCst), 0, "the call never ran");
-    let (answer, error) = result_of(&rig.mock.requests()[2], "c1");
-    assert!(error && answer.contains(QUESTION), "{answer}");
-    timeout(WAIT, rig.engine.shutdown()).await.unwrap().unwrap();
+async fn a_call_that_waits_for_a_yes_is_refused_at_once_in_a_one_shot_copy() {
+    refused_in_a_copy("one_shot").await;
 }
 
-/// An `open` copy is one the person sees and may write to, so its question reaches them: the
-/// host's `approve` on the child's run is the yes, and the call runs once, after it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_question_of_an_open_copy_reaches_the_person_and_a_yes_runs_the_call_once() {
-    let rig = approvals("open").await;
-    let turn = rig.engine.send(None, Say::new("write it")).await.unwrap();
-    // The child run, once it asks.
-    let child: RunInfo = timeout(WAIT, async {
-        let seen = Cell::new(None);
-        loop {
-            let sessions = rig.engine.sessions(&turn.conversation).await.unwrap();
-            if let Some(run) = sessions.iter().find_map(|s| s.latest) {
-                let info = rig.engine.get(run).await.unwrap().expect("the run");
-                if info.state == RunState::AwaitingApproval {
-                    return info;
-                }
-                seen.set(Some(info));
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the child's call is waiting for the person");
-    assert_eq!(rig.runs.load(SeqCst), 0, "nothing ran before the yes");
-    assert_ne!(child.run, turn.run, "the question is the child's");
-    rig.engine
-        .approve(child.run, "c1", Decision::Approve)
+async fn a_call_that_waits_for_a_yes_is_refused_at_once_in_a_sealed_copy() {
+    refused_in_a_copy("sealed").await;
+}
+
+/// The mode that lets the person write to a session does not make a helper's question visible.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_that_waits_for_a_yes_is_refused_at_once_in_an_open_copy_too() {
+    refused_in_a_copy("open").await;
+}
+
+/// `questions` in a copy is refused the same way, and the parent goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_questions_tool_is_refused_in_a_copy() {
+    let mock = Arc::new(MockModel::new());
+    mock.push_tool_calls(vec![start_general("open")])
+        .push_tool_calls(vec![call(
+            "q1",
+            "questions",
+            json!({"questions": [{"kind": "text", "prompt": "Which colour?"}]}),
+        )])
+        .push_text("child done")
+        .push_text("parent done");
+    let model: DynModel = mock.clone();
+    let engine = Engine::builder(Arc::new(MemoryStore::new()), agent("questions"), model, "m")
+        .start()
         .await
         .unwrap();
-    // The parent finishes when the child has reported.
-    timeout(WAIT, async {
-        loop {
-            let info = rig.engine.get(turn.run).await.unwrap().expect("the run");
-            if info.state == RunState::Done {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the parent is done");
-    assert_eq!(rig.runs.load(SeqCst), 1, "the call ran once, after the yes");
-    let _: RunId = child.run;
-    timeout(WAIT, rig.engine.shutdown()).await.unwrap().unwrap();
-}
-
-/// A refusal of the person is the child's answer too: the call never runs.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_no_to_the_question_of_an_open_copy_leaves_the_call_unrun() {
-    let rig = approvals("open").await;
-    let turn = rig.engine.send(None, Say::new("write it")).await.unwrap();
-    let child = timeout(WAIT, async {
-        loop {
-            let sessions = rig.engine.sessions(&turn.conversation).await.unwrap();
-            if let Some(run) = sessions.iter().find_map(|s| s.latest)
-                && rig
-                    .engine
-                    .get(run)
-                    .await
-                    .unwrap()
-                    .is_some_and(|i| i.state == RunState::AwaitingApproval)
-            {
-                return run;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the child's call is waiting for the person");
-    rig.engine
-        .approve(child, "c1", Decision::refuse_because("not that file"))
-        .await
-        .unwrap();
-    timeout(WAIT, async {
-        loop {
-            let info = rig.engine.get(turn.run).await.unwrap().expect("the run");
-            if info.state == RunState::Done {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the parent is done");
-    assert_eq!(rig.runs.load(SeqCst), 0);
-    timeout(WAIT, rig.engine.shutdown()).await.unwrap().unwrap();
+    run_to_the_end(&engine, Say::new("ask")).await;
+    let (answer, error) = result_of(&mock.requests()[2], "q1");
+    assert!(error && answer.contains(REFUSED), "{answer}");
+    timeout(WAIT, engine.shutdown()).await.unwrap().unwrap();
 }

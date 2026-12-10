@@ -100,7 +100,7 @@ none has none, and the copy has none.
 | Same as the agent | instructions, model and effort, skills, limits, tools (an MCP server's too, over the agent's own connection), plugins, the host's hooks, and the access tier, the person's identity and the mode of the message |
 | The model | the one the person picked for the message, else the agent's own |
 | Not the agent's | the six session tools (a copy never starts a copy), the self-improvement memory, and what only the addressed agent is given for a message: the thread-tools grant, so no `turn_output`, no `ask_agent` and none of the servers a person attached |
-| A call that waits for the person's yes | waits in a copy the person sees and may write to (`mode: open`), and is refused, never run, in one they cannot answer (`one_shot`, `sealed`) |
+| A call that waits for the person's yes, or `questions` | refused at once, in any mode: nothing shows a helper's question to the person yet, so it would hold the parent for ever. The model reads "a helper can't ask the person" and leaves the step to the main agent |
 
 A tool of the folder that has the name of a session tool (`subagent_start`...) stops the load, as in a folder that declares
 a subagent.

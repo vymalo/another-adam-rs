@@ -1800,7 +1800,12 @@ impl Conversation {
     #[must_use]
     pub fn may_ask_person(&self, conversation_id: Option<&str>) -> bool {
         match &self.session {
-            Some(header) => header.mode.takes_person_messages() && header.visible,
+            // A session an agent started never asks: nothing carries a helper's question to the
+            // person yet (ADR 0115), so a question would park the parent for ever. A session the
+            // person started is theirs: they are in it.
+            Some(header) => {
+                header.root.is_none() && header.mode.takes_person_messages() && header.visible
+            }
             None => {
                 self.root_run.is_none()
                     && conversation_id

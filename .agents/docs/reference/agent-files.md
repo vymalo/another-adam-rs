@@ -59,8 +59,10 @@ The owner's decision of 2026-12-10 is ADR 0115. Evidence, as of the change that 
   list a child run starts with: the tier, the mode, the caller, the reasoning effort, the language and the unattended flag.
   The thread-tools grant and the uploads are not in it (a test in `crates/adam-ui/src/thread_tools.rs` holds that), so
   a copy has no `turn_output`, `ask_agent`, relayed server or upload request.
-* **Asking.** `Conversation::may_ask_person`: a round asks only when its session is `open` and shown. The proofs are
-  `crates/adam-engine/tests/general.rs` (a one-shot, a sealed and an open copy; yes and no).
+* **Asking.** `Conversation::may_ask_person`: a round of a session an agent started never asks (`header.root` is set), whatever its
+  mode; the call is refused at once with `NOT_ASKABLE` or `NOT_APPROVABLE`. A session the person started still asks. The proofs are
+  `crates/adam-engine/tests/general.rs` (one-shot, sealed and open copies, and `questions`: each ends, none parks). The round of a
+  copy is bound by `limits.max_minutes` (30 minutes by default; `start_round(.., within)`), so a child cannot hold its parent beyond it.
 * **A name clash.** A tool, skill, server group or agent called `general` loads (`crates/adam-assembly/tests/general.rs`).
   A tool called like a session tool is refused (`Error::SubagentToolClash`) in a folder with no subagent too: that is the
   one folder that loaded before and does not now.

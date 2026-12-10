@@ -189,7 +189,7 @@ withheld file says), `thiserror`, `uuid` and `tracing` (a firing whose state can
 
 ## MCP servers (feature `mcp`)
 
-An agent whose folder declares no subagent has one helper, `general`, a copy of itself ([`Engine::helpers`], ADR 0115); the approvals, the tier and the cap of the host hold in it as in the agent, and a question reaches the person only from an `open` session.
+An agent whose folder declares no subagent has one helper, `general`, a copy of itself ([`Engine::helpers`], ADR 0115); the tier and the cap of the host hold in it as in the agent, and a call that needs the person's yes, or a question, is refused at once (a helper's question reaches nobody yet), so a copy reads and thinks and the main agent writes and runs.
 
 An agent whose files name MCP servers (`mcp.json`, a local subagent's too) runs only when the host allows them:
 
