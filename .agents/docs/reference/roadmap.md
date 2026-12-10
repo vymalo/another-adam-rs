@@ -5,7 +5,7 @@ The page for people decides; this page never contradicts it.
 
 ## Checked against
 
-`origin/main` at `4283418d` (`chore(deploy): bump coder to sha-66b0215`), 2026-12-08, with the GitHub REST API for issues, releases,
+`origin/main` at `618a832f` (`feat(llm-agent): every agent has a built-in current_time tool (#897)`), 2026-12-10, with the GitHub REST API for issues, releases,
 tags and workflow runs. GraphQL is not available from a session.
 
 ## Evidence by row
@@ -16,6 +16,9 @@ tags and workflow runs. GraphQL is not available from a session.
 | The release run of `v0.25.0` | `gh run view 47779316109 -R vymalo/another-adam-rs --json jobs` | every job `success`, the four Homebrew install jobs and the tap proposal among them; the release holds four archives, `SHA256SUMS` and its `.sigstore.json` |
 | The gate fails on `v0.26.0` and `v0.27.0` | `gh run view 47996441408 -R vymalo/another-adam-rs --json jobs` (and `48034842739`) | "the tag, its versions and coder.yml on its commit" `failure`; the other jobs `skipped` (`v0.26.0`); the GitHub release of `v0.27.0` has no assets. Read 2026-12-08: `v0.26.0`, coder.yml run 47996351181 failed at "Scan the image with Trivy" (HIGH tar CVEs in the workspace base image; #876 moved the pin); `v0.27.0`, job `adam-agent darwin amd64` failed with "The hosted runner lost communication with the server", so publish was skipped, 0 assets, Homebrew smoke failed on "no assets"; #887 gates the smoke on publish. Re-publishing is the owner's decision |
 | Packages answer anonymously | `t=$(curl -s "https://ghcr.io/token?scope=repository:vymalo/another-adam-rs/<pkg>:pull" | sed 's/.*"token":"\([^"]*\)".*/\1/')`, then `curl -s -o /dev/null -w '%{http_code}' -I -H "Authorization: Bearer $t" -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' https://ghcr.io/v2/vymalo/another-adam-rs/<pkg>/manifests/<tag>` | `<pkg>` of `coder`, `agent` and `charts/coder`: `200` for `0.25.0` and `0.27.0`, `404` for `0.99.0`. A manifest only; no layer was pulled and no signature verified. `0.27.0` answered although its run failed; why was not read |
+| `0.27.0` packages, again | the same anonymous manifest request, plus `sha256-<digest>.sig` | 2026-12-10: `coder`, `agent` and `charts/coder` at `0.27.0` answer `200`, and each `.sig` tag answers `200`. The release run still failed (no archives); re-publishing is the owner's decision |
+| `0.28.0` waits | `gh api repos/vymalo/another-adam-rs/pulls/883` | open, green on `f220c43` (2026-12-10); not merged. The latest release is `v0.27.0` |
+| The engine on Windows (#783) | `cargo +1.100.0 check -p adam-engine --target x86_64-pc-windows-msvc --locked` at `be08a1bb` | 33 errors in `adam-git-sandbox`; gating it to `cfg(unix)` exposes 50 more in `adam-workspace` (`safe_fs/slot_dir.rs` on `openat2`/`*at`, `disk.rs` on `statvfs`, `workspace.rs` on `MetadataExt`). The owner chose a real Windows backend on 2026-12-10; ADR 0114 (proposed, kept privately with the other ADRs) designs it; findings on the issue |
 | `v0.6.0` never published | `docs/how-to/releases.md` "What is not proven yet"; `.agents/docs/how-to/releases.md` | PostgreSQL 17 in the smoke test; a workflow runs from its tag's copy, so the tag cannot be repaired |
 | #495 merged | `gh api repos/vymalo/another-adam-rs/issues/495 --jq .state` | `closed` (the date was not read) |
 | #495 and #530 merged without CI | the owner's brief of 2026-11-28; `gh api repos/vymalo/another-adam-rs/commits/<sha>/check-runs` for `1ad5b49c` and `430718b3` | stated by the owner; check-runs not read |

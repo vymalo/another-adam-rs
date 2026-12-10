@@ -13,12 +13,12 @@ The feature table by area is in the [README](https://github.com/vymalo/another-a
 Each row names a card (`ANR-NNN`), a GitHub issue, or says "no card yet". Where a row says *proven*, it says what
 proves it. Everything else is built and not yet proven.
 
-## Where it stands (2026-12-08)
+## Where it stands (2026-12-10)
 
 * The library is wide and green on mocks: the durable loop, three stores, A2A 1.0, the coder and the folder agent.
-* Almost nothing here has run against a real model, a real GitHub or a real cluster.
+* Almost nothing here has run against a real model, GitHub or cluster.
 * Releases are published: `v0.7.0` (2026-11-28) was the first to pass its release run, and `v0.25.0` (2026-12-07) is the
-  newest that passed. The runs of `v0.26.0` and `v0.27.0` (2026-12-08) failed; the causes are read (release gate row).
+  newest that passed. The runs of `v0.26.0` and `v0.27.0` failed (release gate row); `0.28.0` waits in its release pull request.
 
 ## Built and proven
 
@@ -43,9 +43,9 @@ stands on.
 | A folder agent that sleeps and waits on a named queue ([ADR 0074](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0074-a-folder-agent-can-sleep-and-wait-on-a-named-queue.md), proposed) | long waits without a held run | no card yet |
 | Metrics and traces for the whole runtime ([ADR 0075](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md), proposed; the OTLP layer is composed by the four binaries and two span kinds are built, no metrics listener yet) | an operator sees what the runtime does | ANR-268 |
 | The memory's database adapters and its later slices ([ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md): PostgreSQL, MongoDB and Redis, then the promotion pass and the reviewer) | the memory survives a restart and is shared | ANR-1292, ANR-1293, ANR-1294 |
-| Which L1 problems the promotion pass reads: every caller's, not only the agent's own (the options are in the description of the pull request that added this row; no port change is decided) | a deployed pass finds a candidate | no card yet |
+| Which L1 problems the promotion pass reads: every caller's, not only the agent's own (options in the pull request that added this row; no port change decided) | a deployed pass finds a candidate | no card yet |
 | A coder's snapshot plugin, `ExecHook` and the chart's volume for hook programs ([ADR 0050](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md), H10, H11, P3) | a run that can be reverted; programs that can veto a command | no card yet |
-| The dev TUI, host adapters (axum/tower) and sandboxes as adapters | none is planned yet | no card yet |
+| The dev TUI, host adapters (axum/tower), sandboxes as adapters | not planned | no card yet |
 | A folder's own `compaction` subagent ([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md), slice 9) | compaction is a single summary today | no card yet |
 | Images out, made by the model | deferred by the owner until a provider is named | no card yet |
 | Editing workers and sub-agent worktrees | on hold | no card yet |
@@ -56,7 +56,7 @@ stands on.
 | What | State | What would prove it | Card |
 |---|---|---|---|
 | The Homebrew path for `adam-agent` (#495) | the `v0.25.0` run passed the four builds, the four Homebrew install jobs and the tap proposal. Not checked: the tap pull request. #495 and #530 were merged without CI (the owner, 2026-11-28) | a `brew install` from the tap on a clean machine | ANR-1203 |
-| The release gate on the newest tags | `v0.26.0`: coder.yml failed its Trivy scan (HIGH tar CVEs in the workspace base image); #876 moved the pin. `v0.27.0`: the runner was lost on `adam-agent darwin amd64`; publish was skipped, 0 assets; #887 gates the Homebrew smoke on publish. Re-publishing both is the owner's decision, not done | a passing run on the next tag | no card yet |
+| The release gate on the newest tags | `v0.26.0`: Trivy found HIGH tar CVEs in the base image (#876 moved the pin). `v0.27.0`: a runner was lost, so no archives were published (#887); its images and chart answer `200` with signature tags (2026-12-10). Re-publishing is the owner's decision | a passing run on the next tag | no card yet |
 | The coder, chat to pull request | proven on a scripted model, a mock GitHub and a local git server; never on GitHub.com, never on a real model | a live run to a real pull request, and the bench on a real model ([bench](bench/README.md)) | [#102](https://github.com/vymalo/another-adam-rs/issues/102) |
 | Model client and credentials | proven on mocks; the nightly live test skips without its secrets; the device sign-in and the injector have never met a real provider | the nightly job with secrets, and the human test of usage and reasoning against a real gateway | [#102](https://github.com/vymalo/another-adam-rs/issues/102) |
 | Run pods | the chart's objects run on kind; a run on a real model through a run pod is not proven | the same run on a real cluster | no card yet |
@@ -74,7 +74,7 @@ stands on.
 | A repository's own environment ([ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)) | lifecycle commands, `containerEnv` and the pulled digest are not built | the missing steps and their tests | no card yet |
 | Images in | built, off by default; the provider's wire shape is unverified | a real provider's answer | no card yet |
 | The memory ([ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)) | the ports, the in-folder adapter, the in-process adapter, the PostgreSQL, MongoDB and Redis adapters and the two tools are built, and the coder serves a prepared repository's approved lessons after its `AGENTS.md` ([Project instructions](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#project-instructions), ANR-1461); no promotion, no L1 defaults in the agents | the paired study in the bench | ANR-1461; the rest: no card yet |
-| The engine (`adam-engine`) | a chat agent on SQLite; phones are type-checked only; MCP servers, remote subagents and an access tier are built behind features (#275, #277, #278 closed) | an application on a phone | no card yet |
+| The engine (`adam-engine`) | a chat agent on SQLite; phones are type-checked only; MCP servers, remote subagents and an access tier are built behind features. Not on Windows: the file layer and git sandbox are Unix-only; ADR 0114 (proposed) designs a Windows backend | an application on a phone; a Windows build and test job | [#783](https://github.com/vymalo/another-adam-rs/issues/783) |
 | Parity gaps between surfaces | #274, #282 and #284 are closed and built; the table itself was not re-read | the [parity table](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) with no gap | no card yet |
 | Known gaps in the docs | a pinned run whose worker never returns is stranded; subagent calls of one turn run one after the other; a cancel does not reach a remote A2A task a run started | see [Child runs](docs/reference/child-runs.md) | no card yet |
 
