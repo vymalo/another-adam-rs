@@ -582,6 +582,216 @@ impl Tool for GroupLoader {
     }
 }
 
+/// The name of the one tool that finds the tools behind every group (ADR 0066 amended, ADR 0115).
+pub const FIND_TOOLS: &str = "find_tools";
+
+/// The most groups one `find_tools` call may load: a find loads whole groups, and a loose query
+/// must not load every group at once.
+pub const MAX_FIND_GROUPS: usize = 3;
+
+/// `find_tools`: the one loader that searches every group of the agent. The model says what it
+/// needs; the tool ranks the groups it has not loaded by how much their tools' names and
+/// descriptions share with the words, loads the best few (at most [`MAX_FIND_GROUPS`]) and says
+/// what it added. A query that matches nothing says which groups exist.
+///
+/// Its description names the groups the agent was bound with and the line each is for, and never a
+/// member or a count: it is fixed at bind, so the first request of a run does not move when a
+/// server is attached later. The loads are the ones [`GroupLoader`] makes (`load__group__<name>`):
+/// the same journaled entry, the same append-only growth of the tools array (ADR 0044).
+pub(crate) struct FindTools {
+    groups: Vec<Arc<Groups>>,
+    description: String,
+}
+
+impl FindTools {
+    /// The tool over `groups`, or `None` when they hold no group.
+    pub(crate) fn new(groups: Vec<Arc<Groups>>) -> Option<Self> {
+        let mut named: Vec<(&str, &str)> = groups
+            .iter()
+            .flat_map(|g| g.groups.iter())
+            .map(|group| (group.name.as_str(), group.short_note.as_str()))
+            .collect();
+        if named.is_empty() {
+            return None;
+        }
+        named.sort_unstable();
+        let list: Vec<String> = named
+            .iter()
+            .map(|(name, note)| {
+                if note.is_empty() {
+                    format!("`{name}`")
+                } else {
+                    format!("`{name}` ({note})")
+                }
+            })
+            .collect();
+        let description = format!(
+            "Find tools you do not have yet, and load them. Say what you need to do in a few \
+             words (\"draw a table\", \"write a plan\", \"search the web\"); the best matching \
+             groups of tools are loaded, at most {MAX_FIND_GROUPS} at a time, and the result says \
+             what was added. They are available from your next call. Groups you can find: {}.",
+            list.join(", ")
+        );
+        Some(Self {
+            groups,
+            description,
+        })
+    }
+
+    /// Every group the tool searches, with the `Groups` that holds its members' specs.
+    fn all(&self) -> impl Iterator<Item = (&Groups, &Group)> {
+        self.groups.iter().flat_map(|groups| {
+            groups
+                .groups
+                .iter()
+                .map(move |group| (groups.as_ref(), group))
+        })
+    }
+}
+
+/// The lower-case words of `text` of two characters or more.
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().count() >= 2)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[async_trait]
+impl Tool for FindTools {
+    /// Loads state; it touches no file.
+    fn access(&self, _args: &Value) -> ToolAccess {
+        ToolAccess::Independent
+    }
+
+    fn step_style(&self) -> StepStyle {
+        StepStyle::default().with_label("Find tools")
+    }
+
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: FIND_TOOLS.to_owned(),
+            description: self.description.clone(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "What you need to do, in a few words."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "At most this many groups to load (1 to 3)."
+                    }
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
+        let Some(query) = args
+            .get("query")
+            .and_then(Value::as_str)
+            .filter(|q| !q.trim().is_empty())
+        else {
+            return Ok(ToolOutput::error(
+                "`query` is the words for what you need to do; give a few.",
+            ));
+        };
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_i64)
+            .map_or(MAX_FIND_GROUPS, |n| {
+                usize::try_from(n).unwrap_or(1).clamp(1, MAX_FIND_GROUPS)
+            });
+        let terms = words(query);
+        let loaded_now: Vec<Loaded> = ctx.loaded().to_vec();
+        let is_loaded = |group: &Group| {
+            group.matches(ctx.task()) || loaded_now.iter().any(|one| one.loader == group.loader())
+        };
+        // Score: how many of the query's words the group's name, its line and each member's name
+        // and description hold. A word in a member's name counts double.
+        let mut ranked: Vec<(usize, &Groups, &Group)> = Vec::new();
+        for (groups, group) in self.all() {
+            if is_loaded(group) {
+                continue;
+            }
+            let mut score = 0usize;
+            let own = format!("{} {}", group.name, group.short_note).to_lowercase();
+            for term in &terms {
+                if own.contains(term.as_str()) {
+                    score += 2;
+                }
+                for member in &group.members {
+                    if member.to_lowercase().contains(term.as_str()) {
+                        score += 2;
+                    }
+                    if let Some(spec) = groups.spec(member)
+                        && spec.description.to_lowercase().contains(term.as_str())
+                    {
+                        score += 1;
+                    }
+                }
+            }
+            if score > 0 {
+                ranked.push((score, groups, group));
+            }
+        }
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.name.cmp(&b.2.name)));
+        ranked.truncate(limit);
+        if ranked.is_empty() {
+            let not_loaded: Vec<String> = self
+                .all()
+                .filter(|(_, group)| !is_loaded(group))
+                .map(|(_, group)| {
+                    if group.short_note.is_empty() {
+                        format!("`{}`", group.name)
+                    } else {
+                        format!("`{}` ({})", group.name, group.short_note)
+                    }
+                })
+                .collect();
+            let text = if not_loaded.is_empty() {
+                "Nothing matches, and every group is loaded already: you have all the tools there are."
+                    .to_owned()
+            } else {
+                format!(
+                    "No group of tools matches \"{query}\". The groups you can load are: {}. \
+                     Try other words, or call `{FIND_TOOLS}` with the name of one.",
+                    not_loaded.join(", ")
+                )
+            };
+            return Ok(ToolOutput::text(text));
+        }
+        let mut loaded = loaded_now;
+        let mut text = String::from(
+            "Loaded the groups below. Their tools are available from your next call, added after \
+             the ones you have.\n",
+        );
+        for (_, _, group) in &ranked {
+            loaded.push(Loaded {
+                loader: group.loader(),
+                tools: group.members.clone(),
+                note: group.short_note.clone(),
+                note_is_server: group.server.is_some(),
+            });
+            text.push_str(&format!("\n`{}`: {}", group.name, group.members.join(", ")));
+            if !group.note.is_empty() {
+                text.push('\n');
+                text.push_str(&group.note);
+            }
+        }
+        text.push_str(
+            "\nThat call re-reads the whole prompt, because the tool list grew: it is slower than \
+             the calls before it.",
+        );
+        Ok(ToolOutput::text(text).with_loaded(loaded))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

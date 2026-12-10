@@ -198,8 +198,8 @@ pub use folder::{
     extra_mcp_file_from_env,
 };
 pub use groups::{
-    GROUP_LOADER_PREFIX, Group, Groups, MAX_GROUP_NAME_CHARS, MAX_KEYWORD_CHARS, MAX_KEYWORDS,
-    keywords_fit, name_fits,
+    FIND_TOOLS, GROUP_LOADER_PREFIX, Group, Groups, MAX_GROUP_NAME_CHARS, MAX_KEYWORD_CHARS,
+    MAX_KEYWORDS, keywords_fit, name_fits,
 };
 #[cfg(feature = "sessions")]
 pub use modes::agent_modes_of;

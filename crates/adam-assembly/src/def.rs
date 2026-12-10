@@ -1247,19 +1247,25 @@ impl Walk<'_> {
         // withholds nothing, so its server's section stays in the prompt as it did before lazy
         // loading existed.
         let eager = manifest.frontmatter.tools_loading == ToolsLoading::Eager;
+        // A `searchable` agent (ADR 0066 amended, ADR 0115) has every MCP server as a group, `when`
+        // or not, and finds them with `find_tools`; a server with no keyword loads only by the
+        // loader or the search.
+        let searchable = manifest.frontmatter.tools_loading == ToolsLoading::Searchable;
         let triggers: Vec<(String, Vec<String>)> = if eager {
             Vec::new()
         } else {
             mcp::declared(manifest)
                 .into_iter()
                 .flat_map(|config| config.servers.iter())
-                .filter_map(|(server, entry)| {
-                    entry
-                        .when()
-                        .map(|when| (server.clone(), when.keywords.clone()))
+                .filter_map(|(server, entry)| match entry.when() {
+                    Some(when) => Some((server.clone(), when.keywords.clone())),
+                    None if searchable => Some((server.clone(), Vec::new())),
+                    None => None,
                 })
                 .collect()
         };
+        // What `find_tools` searches: every group bound below, and whether the agent's copy has it.
+        let mut finder_groups: Vec<(Arc<crate::groups::Groups>, bool)> = Vec::new();
         // What the agent's MCP servers said about themselves, once, here: the prompt is the same
         // for every model call of the process, so the cached prefix holds. A triggered server's
         // section is its group's note: `Groups` gives it to the first prompt when the task loads
@@ -1328,9 +1334,34 @@ impl Walk<'_> {
                         .with_keywords(keywords.clone())
                 })
                 .collect();
-            let groups = crate::groups::Groups::bind(&origin, defs, &tools)?;
+            let groups = Arc::new(crate::groups::Groups::bind(&origin, defs, &tools)?);
             tools.extend(groups.loader_tools());
-            sources.push(Arc::new(groups));
+            sources.push(groups.clone());
+            finder_groups.push((groups, true));
+        }
+        // The built-in tools of the screen, the plan and the web are groups of a `searchable`
+        // agent; an agent whose own instructions name one keeps it in every request (a tool the
+        // model forgets it has is worse than a token saved).
+        if searchable && parent.is_none() {
+            let named = |tool: &str| mentions(&prompt, tool);
+            let mut defs: Vec<crate::groups::Group> = Vec::new();
+            for (group, note, members) in BUILTIN_GROUPS {
+                let members: Vec<String> = members
+                    .iter()
+                    .copied()
+                    .filter(|member| !named(member) && tools.iter().any(|(have, _)| have == member))
+                    .map(str::to_owned)
+                    .collect();
+                if !members.is_empty() {
+                    defs.push(crate::groups::Group::new(group, note, members));
+                }
+            }
+            if !defs.is_empty() {
+                let groups = Arc::new(crate::groups::Groups::bind(&origin, defs, &tools)?);
+                tools.extend(groups.loader_tools());
+                sources.push(groups.clone());
+                finder_groups.push((groups, true));
+            }
         }
         // The self-improvement memory's two tools load as one group, and only when this run has a
         // memory (ADR 0081 decision 6): `off`, or no handle from the deployment, leaves the tool
@@ -1355,16 +1386,17 @@ impl Walk<'_> {
                  something that looks familiar; `si_record` writes what you learn.",
                 members,
             )];
-            let groups = crate::groups::Groups::bind(&origin, defs, &tools)?;
+            let groups = Arc::new(crate::groups::Groups::bind(&origin, defs, &tools)?);
             let loaders = groups.loader_tools();
             si_tools = member_names
                 .into_iter()
                 .chain(loaders.iter().map(|(name, _)| name.clone()))
                 .collect();
             tools.extend(loaders);
-            let source: DynToolSource = Arc::new(groups);
+            let source: DynToolSource = groups.clone();
             si_source = Some(Arc::clone(&source));
             sources.push(source);
+            finder_groups.push((groups, false));
         }
         // An agent that has an MCP tool can get a long result that is kept and paged: it reads the
         // rest with `read_output` (a folder agent keeps it in the run's state, up to 4 MiB).
@@ -1422,10 +1454,9 @@ impl Walk<'_> {
         // and the model still knows it can start a helper. A root that declares helpers, and an
         // `eager` folder, keep them in every request.
         let helpers_group = parent.is_none()
-            && self.general
-            && manifest.subagents.is_empty()
             && !eager
-            && !session_targets.is_empty();
+            && !session_targets.is_empty()
+            && (searchable || (self.general && manifest.subagents.is_empty()));
         let mut helpers_loader: Option<(String, DynToolSource)> = None;
         if helpers_group {
             let roster: Vec<adam_llm_agent::SessionAgent> = session_targets
@@ -1453,13 +1484,43 @@ impl Walk<'_> {
                 provisional.iter().map(|(name, _)| name.clone()).collect(),
             );
             group.short_note = HELPERS_NOTE.to_owned();
-            let groups = crate::groups::Groups::bind(&origin, vec![group], &provisional)?;
+            let groups = Arc::new(crate::groups::Groups::bind(
+                &origin,
+                vec![group],
+                &provisional,
+            )?);
             let loaders = groups.loader_tools();
             let loader_name = loaders.first().map(|(name, _)| name.clone());
             tools.extend(loaders);
-            let source: DynToolSource = Arc::new(groups);
+            let source: DynToolSource = groups.clone();
             sources.push(Arc::clone(&source));
+            finder_groups.push((groups, false));
             helpers_loader = loader_name.map(|name| (name, source));
+        }
+        // `find_tools`: the one search over every group above (ADR 0066 amended). The copy of the
+        // root searches the groups it has.
+        let mut copy_finder: Option<DynTool> = None;
+        if searchable && !finder_groups.is_empty() {
+            if tools
+                .iter()
+                .any(|(tool, _)| tool == crate::groups::FIND_TOOLS)
+            {
+                return Err(Error::ReservedLoaderName {
+                    origin: origin.clone(),
+                    tool: crate::groups::FIND_TOOLS.to_owned(),
+                });
+            }
+            let all: Vec<Arc<crate::groups::Groups>> =
+                finder_groups.iter().map(|(g, _)| Arc::clone(g)).collect();
+            if let Some(finder) = crate::groups::FindTools::new(all) {
+                tools.push((crate::groups::FIND_TOOLS.to_owned(), Arc::new(finder)));
+            }
+            let kept: Vec<Arc<crate::groups::Groups>> = finder_groups
+                .iter()
+                .filter(|(_, kept)| *kept)
+                .map(|(g, _)| Arc::clone(g))
+                .collect();
+            copy_finder = crate::groups::FindTools::new(kept).map(|f| Arc::new(f) as DynTool);
         }
         let tail = (!session_targets.is_empty() && !helpers_group).then(|| {
             SessionTools::guide_for(session_targets.iter().map(|target| target.name.as_str()))
@@ -1544,7 +1605,21 @@ impl Walk<'_> {
                 left_out.push(loader.clone());
                 left_sources.push(Arc::clone(source));
             }
-            self.copy_of_root(index, &left_out, &left_sources);
+            // The copy searches only the groups it has: not the helper tools, not the memory.
+            let finder_swap = |tools: &mut Vec<(String, DynTool)>| {
+                if let Some(at) = tools
+                    .iter()
+                    .position(|(tool, _)| tool == crate::groups::FIND_TOOLS)
+                {
+                    match &copy_finder {
+                        Some(finder) => tools[at].1 = Arc::clone(finder),
+                        None => {
+                            tools.remove(at);
+                        }
+                    }
+                }
+            };
+            self.copy_of_root(index, &left_out, &left_sources, finder_swap);
         }
         for sub in &manifest.subagents {
             match sub {
@@ -1572,7 +1647,13 @@ impl Walk<'_> {
     ///
     /// Everything else a deployment gives every agent (the host's hooks, sources and state, the
     /// access tier and the modes) is given to this node as to any other, when the assembly builds it.
-    fn copy_of_root(&mut self, root: usize, left_out: &[String], left_sources: &[DynToolSource]) {
+    fn copy_of_root(
+        &mut self,
+        root: usize,
+        left_out: &[String],
+        left_sources: &[DynToolSource],
+        finder_swap: impl FnOnce(&mut Vec<(String, DynTool)>),
+    ) {
         let mut copy = self.nodes[root].clone();
         copy.name = format!("{}/{GENERAL_SUBAGENT}", copy.name);
         copy.parent = Some(root);
@@ -1583,6 +1664,7 @@ impl Walk<'_> {
         copy.round_agents = Rounds::default();
         copy.outcome_observer = None;
         copy.tools.retain(|(tool, _)| !left_out.contains(tool));
+        finder_swap(&mut copy.tools);
         copy.sources
             .retain(|source| !left_sources.iter().any(|gone| Arc::ptr_eq(source, gone)));
         self.nodes.push(copy);
@@ -1922,6 +2004,41 @@ pub const GENERAL_SUBAGENT: &str = "general";
 
 /// The group whose loader holds the session tools of a root that has only `general`.
 const HELPERS_GROUP: &str = "helpers";
+
+/// The built-in tools a `searchable` agent loads by group: the group, the line its loader and
+/// `find_tools` say it is for, and its members (those the agent has). A tool the agent's own
+/// instructions name stays in every request.
+const BUILTIN_GROUPS: [(&str, &str, &[&str]); 3] = [
+    (
+        "screen",
+        "show a table, cards, a diagram or a diff on the person's screen",
+        &["show", "ui_catalog"],
+    ),
+    (
+        "plan",
+        "write down a plan for the work and tick its steps off",
+        &["plan_work", "plan_check", "plan_add"],
+    ),
+    (
+        "web",
+        "search the web for pages that answer a question",
+        &["web_search"],
+    ),
+];
+
+/// Whether `text` names the tool `name`: the name, not inside a longer word of letters, digits or
+/// underscores.
+fn mentions(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let before = text[..at].chars().next_back().is_none_or(|c| !word(c));
+        let after = text[at + name.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !word(c));
+        before && after
+    })
+}
 
 /// What the loader of that group says it is for.
 const HELPERS_NOTE: &str = "start a helper, a copy of yourself, to look into something on the side";
