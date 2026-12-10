@@ -51,7 +51,10 @@ pub use rlimits::Rlimits;
 pub use scope::SystemdScope;
 
 #[cfg(target_os = "linux")]
-pub use sandbox::{ENV_ALLOW, Network, NetworkSwitch, Sandbox, SandboxPolicy, sandbox_best_effort};
+pub use sandbox::{
+    ENV_ALLOW, GIT_REFUSAL_NOTE, Network, NetworkSwitch, Sandbox, SandboxPolicy, git_refusal_note,
+    sandbox_best_effort,
+};
 
 /// The best backend this system has: [`SystemdScope`] when a user manager delegates the memory
 /// controller, else [`Rlimits`]. Probes the system once (a command of a second or so), so call it

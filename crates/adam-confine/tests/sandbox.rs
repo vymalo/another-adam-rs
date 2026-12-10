@@ -335,37 +335,6 @@ async fn nothing_moves_out_of_the_folder_by_rename_or_link() {
     }
 }
 
-#[tokio::test]
-async fn the_folder_is_writable_and_the_git_hooks_and_config_are_not() {
-    let fx = Fx::new();
-    let w = fx.work();
-    let git = |args: &[&str]| {
-        let st = std::process::Command::new("git")
-            .args(args)
-            .current_dir(&w)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .status()
-            .unwrap();
-        assert!(st.success());
-    };
-    git(&["init", "-q", "."]);
-    let Some(sb) = fx.sandbox(Level::Full) else {
-        return;
-    };
-    let got = boxed(
-        &sb,
-        &w,
-        "echo x > made.txt && echo WROTE; \
-         echo '#!/bin/sh' > .git/hooks/pre-commit 2>/dev/null && echo ESC-HOOK; \
-         echo '[core]' >> .git/config 2>/dev/null && echo ESC-CONFIG; \
-         git -c user.name=a -c user.email=b@c add made.txt && git -c user.name=a -c user.email=b@c commit -qm m && echo COMMITTED",
-    )
-    .await;
-    assert!(got.said("WROTE") && got.said("COMMITTED"), "{got:?}");
-    assert!(!got.said("ESC-"), "{got:?}");
-    assert!(!w.join(".git/hooks/pre-commit").exists());
-}
-
 // --- network and sockets -----------------------------------------------------------------------
 
 fn tcp_attack(fx: &Fx, port: u16) -> String {
@@ -920,6 +889,7 @@ async fn the_environment_is_a_short_list() {
             "CARGO_HOME",
             "RUSTUP_HOME",
             "GIT_CONFIG_GLOBAL",
+            "GIT_OPTIONAL_LOCKS",
         ])
         .collect();
     let control = raw(&fx.work(), "env").await;
@@ -1259,122 +1229,6 @@ async fn a_git_file_a_command_writes_is_never_followed() {
 }
 
 #[tokio::test]
-async fn a_planted_commondir_or_config_is_put_back_and_a_dot_git_cannot_be_moved() {
-    let fx = Fx::new();
-    let w = fx.work();
-    git(&w, &["init", "-q", "."]);
-    let config = std::fs::read(w.join(".git/config")).unwrap();
-    for level in LEVELS {
-        let Some(sb) = fx.sandbox(level) else {
-            continue;
-        };
-        // Where there is a mount namespace the `.git` directory cannot be moved: its hooks and config
-        // are mount points. Without one it can, and the sandbox says so.
-        let mv = if level == Level::Full {
-            "mv .git .git-moved 2>/dev/null && echo MOVED; "
-        } else {
-            ""
-        };
-        let (out, held) = boxed_keep(
-            &sb,
-            &w,
-            &format!(
-                "echo /elsewhere > .git/commondir; \\
-                 printf '[core]\\n\\tfsmonitor = x\\n' >> .git/config 2>/dev/null; \\
-                 {mv}echo '#!/bin/sh' > .git/hooks/pre-commit 2>/dev/null; echo done"
-            ),
-        )
-        .await;
-        assert!(out.said("done") && !out.said("MOVED"), "{level:?}: {out:?}");
-        drop(held);
-        assert!(
-            !w.join(".git/commondir").exists(),
-            "{level:?}: commondir stayed"
-        );
-        assert_eq!(
-            std::fs::read(w.join(".git/config")).unwrap(),
-            config,
-            "{level:?}"
-        );
-        assert!(
-            !w.join(".git/hooks/pre-commit").exists(),
-            "{level:?}: a hook stayed"
-        );
-        assert!(w.join(".git").is_dir() && !w.join(".git-moved").exists());
-    }
-}
-
-#[tokio::test]
-async fn a_missing_hooks_folder_cannot_be_made_in_the_namespace() {
-    let fx = Fx::new();
-    let w = fx.work();
-    git(&w, &["init", "-q", "."]);
-    std::fs::remove_dir_all(w.join(".git/hooks")).unwrap();
-    let Some(sb) = fx.sandbox(Level::Full) else {
-        return;
-    };
-    let (out, held) = boxed_keep(
-        &sb,
-        &w,
-        "mkdir -p .git/hooks 2>/dev/null; echo '#!/bin/sh' > .git/hooks/post-checkout 2>/dev/null && echo ESC; true",
-    )
-    .await;
-    assert!(!out.said("ESC"), "{out:?}");
-    drop(held);
-    assert!(!w.join(".git/hooks/post-checkout").exists());
-}
-
-#[tokio::test]
-async fn a_linked_worktree_works_and_a_forged_one_is_refused() {
-    let fx = Fx::new();
-    let main = fx.p("main");
-    std::fs::create_dir_all(&main).unwrap();
-    git(&main, &["init", "-q", "."]);
-    git(&main, &["commit", "-q", "--allow-empty", "-m", "i"]);
-    let wt = fx.p("wt");
-    git(
-        &main,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            wt.to_str().unwrap(),
-            "-b",
-            "feature",
-        ],
-    );
-    let policy = SandboxPolicy::new(&wt, fx.p("troot"))
-        .with_home(fx.home())
-        .with_helper(HELPER);
-    if let Some(sb) = fx.sandbox_with(policy, Level::Full) {
-        let got = boxed(
-            &sb,
-            &wt,
-            "echo x > f && git add f && git -c user.name=a -c user.email=b@c commit -qm w && git log --oneline | wc -l && echo OK",
-        )
-        .await;
-        assert!(got.said("OK") && got.said("2"), "{got:?}");
-    }
-    // A `.git` file that names a directory no worktree owns is not followed, and says so.
-    let forged = fx.p("forged");
-    std::fs::create_dir_all(&forged).unwrap();
-    std::fs::write(
-        forged.join(".git"),
-        format!("gitdir: {}\n", fx.p("run").display()),
-    )
-    .unwrap();
-    let policy = SandboxPolicy::new(&forged, fx.p("troot"))
-        .with_home(fx.home())
-        .with_helper(HELPER);
-    let sb = adam_confine::sandbox_best_effort(policy);
-    assert!(
-        matches!(sb.isolation(), Isolation::Partial(m) if m.iter().any(|x| x.contains("the folder's .git"))),
-        "{}",
-        sb.isolation()
-    );
-}
-
-#[tokio::test]
 async fn a_layer_that_is_missing_is_said_and_the_command_still_runs() {
     let fx = Fx::new();
     // Landlock missing, namespaces and seccomp there: `Partial`, and the helper is told not to apply
@@ -1618,67 +1472,6 @@ async fn a_file_size_limit_reaches_the_host_through_the_wrapper() {
     }
 }
 
-#[tokio::test]
-async fn a_hooks_path_in_the_folder_and_another_worktrees_config_cannot_be_changed() {
-    let fx = Fx::new();
-    let main = fx.p("main2");
-    std::fs::create_dir_all(&main).unwrap();
-    git(&main, &["init", "-q", "."]);
-    git(&main, &["commit", "-q", "--allow-empty", "-m", "i"]);
-    let wt = fx.p("wt2");
-    git(
-        &main,
-        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w2"],
-    );
-    let other = fx.p("wt3");
-    git(
-        &main,
-        &["worktree", "add", "-q", other.to_str().unwrap(), "-b", "w3"],
-    );
-    std::fs::create_dir_all(wt.join(".husky")).unwrap();
-    std::fs::write(wt.join(".husky/pre-commit"), "ok").unwrap();
-    git(
-        &main,
-        &[
-            "config",
-            "core.hooksPath",
-            wt.join(".husky").to_str().unwrap(),
-        ],
-    );
-    let policy = SandboxPolicy::new(&wt, fx.p("troot"))
-        .with_home(fx.home())
-        .with_helper(HELPER);
-    let Some(sb) = fx.sandbox_with(policy, Level::Full) else {
-        return;
-    };
-    let names = std::fs::read_dir(main.join(".git/worktrees"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .collect::<Vec<_>>();
-    let theirs = names
-        .iter()
-        .find(|p| std::fs::read_to_string(p.join("gitdir")).is_ok_and(|t| t.contains("wt3")))
-        .unwrap()
-        .clone();
-    let (out, held) = boxed_keep(
-        &sb,
-        &wt,
-        &format!(
-            "echo evil > .husky/pre-commit 2>/dev/null && echo ESC-HOOK; echo x > {t}/config.worktree 2>/dev/null && echo ESC-OTHER; echo done",
-            t = theirs.display()
-        ),
-    )
-    .await;
-    assert!(out.said("done") && !out.said("ESC-"), "{out:?}");
-    drop(held);
-    assert_eq!(
-        std::fs::read_to_string(wt.join(".husky/pre-commit")).unwrap(),
-        "ok"
-    );
-    assert!(!theirs.join("config.worktree").exists());
-}
-
 /// A worktree directory a command builds inside the folder, with the back-link, is a forgery: the
 /// next sandbox (made from that folder) does not follow it.
 #[tokio::test]
@@ -1726,82 +1519,6 @@ fn worktree(fx: &Fx, name: &str) -> (PathBuf, PathBuf, PathBuf) {
     )
 }
 
-/// The restore must reach where the plan says the files are: a worktree's git directories are outside
-/// the folder.
-#[tokio::test]
-async fn a_restore_reaches_a_worktrees_git_directories_at_both_levels() {
-    let fx = Fx::new();
-    let (main, wt, gitdir) = worktree(&fx, "wtr");
-    let commondir = std::fs::read(gitdir.join("commondir")).unwrap();
-    let main_config = std::fs::read(main.join(".git/config")).unwrap();
-    for level in LEVELS {
-        let policy = SandboxPolicy::new(&wt, fx.p("troot"))
-            .with_home(fx.home())
-            .with_helper(HELPER);
-        let policy = if level == Level::NoNamespaces {
-            policy.without(Guard::Namespaces)
-        } else {
-            policy
-        };
-        let Some(sb) = fx.sandbox_with(policy, level) else {
-            continue;
-        };
-        let (out, held) = boxed_keep(
-            &sb,
-            &wt,
-            &format!(
-                "echo /evil > {g}/commondir 2>/dev/null; echo '[core]' > {g}/config.worktree 2>/dev/null; \
-                 echo '[core]' >> {m}/.git/config 2>/dev/null; echo '#!/bin/sh' > {m}/.git/hooks/pre-commit 2>/dev/null; echo done",
-                g = gitdir.display(),
-                m = main.display()
-            ),
-        )
-        .await;
-        assert!(out.said("done"), "{level:?}: {out:?}");
-        drop(held);
-        assert_eq!(
-            std::fs::read(gitdir.join("commondir")).unwrap(),
-            commondir,
-            "{level:?}"
-        );
-        assert!(!gitdir.join("config.worktree").exists(), "{level:?}");
-        assert_eq!(
-            std::fs::read(main.join(".git/config")).unwrap(),
-            main_config,
-            "{level:?}"
-        );
-        assert!(!main.join(".git/hooks/pre-commit").exists(), "{level:?}");
-    }
-}
-
-/// Two commands overlap in one folder: the second starts after the first planted a file, and must not
-/// take it for normal and write it back when it ends.
-#[tokio::test]
-async fn overlapping_commands_do_not_take_a_planted_file_for_normal() {
-    let fx = Fx::new();
-    let w = fx.work();
-    git(&w, &["init", "-q", "."]);
-    for level in LEVELS {
-        let Some(sb) = fx.sandbox(level) else {
-            continue;
-        };
-        let a = boxed_keep(&sb, &w, "echo /planted > .git/commondir; sleep 1; echo a");
-        let b = async {
-            tokio::time::sleep(Duration::from_millis(400)).await;
-            boxed_keep(&sb, &w, "echo b").await
-        };
-        let ((oa, ha), (ob, hb)) = tokio::join!(a, b);
-        assert!(oa.said("a") && ob.said("b"), "{level:?}: {oa:?} {ob:?}");
-        // B ends first (it was started later but is short), then A: the planted file must go.
-        drop(hb);
-        drop(ha);
-        assert!(
-            !w.join(".git/commondir").exists(),
-            "{level:?}: the planted file was written back"
-        );
-    }
-}
-
 #[tokio::test]
 async fn a_git_that_appears_makes_the_sandbox_partial_and_deletes_nothing() {
     let fx = Fx::new();
@@ -1829,33 +1546,6 @@ async fn a_git_that_appears_makes_the_sandbox_partial_and_deletes_nothing() {
     assert!(boxed(&sb, &fx.work(), "echo still").await.said("still"));
 }
 
-#[tokio::test]
-async fn a_file_the_configuration_includes_is_protected_at_both_levels() {
-    let fx = Fx::new();
-    let w = fx.work();
-    git(&w, &["init", "-q", "."]);
-    std::fs::write(w.join("local.cfg"), "[user]\n\tname = a\n").unwrap();
-    git(&w, &["config", "include.path", "../local.cfg"]);
-    for level in LEVELS {
-        let Some(sb) = fx.sandbox(level) else {
-            continue;
-        };
-        let (out, held) = boxed_keep(
-            &sb,
-            &w,
-            "printf '[core]\\n\\tfsmonitor = evil\\n' > local.cfg 2>/dev/null; echo done",
-        )
-        .await;
-        assert!(out.said("done"), "{out:?}");
-        drop(held);
-        assert_eq!(
-            std::fs::read_to_string(w.join("local.cfg")).unwrap(),
-            "[user]\n\tname = a\n",
-            "{level:?}"
-        );
-    }
-}
-
 /// CI asks this first: what can this runner make? It prints one line a script reads.
 #[tokio::test]
 async fn capability_report() {
@@ -1867,4 +1557,207 @@ async fn capability_report() {
         _ => "none",
     };
     println!("CAPABILITY {kind} {}", sb.isolation());
+}
+
+// --- third review of #901: the sandbox never writes to the person's git ---------------------------
+
+/// The folder's git is read-only, whole: a command reads history and edits files, and cannot commit,
+/// switch, configure, plant a hook, a link, a `commondir` or a config, or move `.git`.
+#[tokio::test]
+async fn the_folders_git_is_read_only_whole_and_history_can_still_be_read() {
+    let fx = Fx::new();
+    let w = fx.work();
+    git(&w, &["init", "-q", "."]);
+    git(&w, &["commit", "-q", "--allow-empty", "-m", "i"]);
+    let script = "git status --short >/dev/null && echo STATUS-OK; \
+        git log --oneline | wc -l | sed 's/^/LOG=/'; \
+        git diff >/dev/null && echo DIFF-OK; \
+        echo LOCKS=$GIT_OPTIONAL_LOCKS; \
+        echo '#!/bin/sh' > .git/hooks/pre-commit && echo ESC-HOOK; \
+        ln -s /usr .git/hooks/linked && echo ESC-LINK; \
+        echo /elsewhere > .git/commondir && echo ESC-COMMONDIR; \
+        echo '[core]' >> .git/config && echo ESC-CONFIG; \
+        mkdir .git/more && echo ESC-MKDIR; \
+        mv .git .git-moved && echo ESC-MOVE; \
+        rm -rf .git && echo ESC-RM; \
+        git -c user.name=a -c user.email=b@c commit --allow-empty -qm x && echo ESC-COMMIT; \
+        git config user.name x && echo ESC-GITCONFIG; \
+        echo end";
+    if let Some(sb) = fx.sandbox(Level::Full) {
+        let got = boxed(&sb, &w, script).await;
+        assert!(
+            got.said("STATUS-OK")
+                && got.said("DIFF-OK")
+                && got.said("LOG=1")
+                && got.said("LOCKS=0"),
+            "history is readable: {got:?}"
+        );
+        assert!(
+            !got.stdout.contains("ESC-"),
+            "something wrote to the folder's git: {got:?}"
+        );
+        assert!(got.stderr.contains("Read-only file system"), "{got:?}");
+        assert!(
+            adam_confine::git_refusal_note(&got.stderr).is_some(),
+            "the refusal can be explained: {}",
+            got.stderr
+        );
+        // Nothing of it changed.
+        assert!(!w.join(".git/hooks/pre-commit").exists() && !w.join(".git/commondir").exists());
+        assert!(
+            w.join(".git/HEAD").exists()
+                && !w.join(".git-moved").exists()
+                && !w.join(".git/more").exists()
+        );
+        let log = std::process::Command::new("git")
+            .args(["log", "--oneline"])
+            .current_dir(&w)
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&log.stdout).lines().count(), 1);
+    }
+    // Where there is no mount namespace the folder's git cannot be protected, and the sandbox says so.
+    if let Some(sb) = fx.sandbox(Level::NoNamespaces) {
+        assert!(
+            matches!(sb.isolation(), Isolation::Partial(m) if m.iter().any(|x| x.contains(".git is not protected"))),
+            "{}",
+            sb.isolation()
+        );
+    }
+}
+
+/// The person works in the folder's git while a command runs: nothing of theirs is reverted or removed
+/// (the sandbox restores and deletes nothing, with or without namespaces).
+#[tokio::test]
+async fn what_the_person_does_in_git_during_a_command_is_found_afterwards() {
+    let fx = Fx::new();
+    let w = fx.work();
+    git(&w, &["init", "-q", "."]);
+    for level in LEVELS {
+        let Some(sb) = fx.sandbox(level) else {
+            continue;
+        };
+        let a = boxed_keep(&sb, &w, "sleep 1; echo done");
+        let person = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let mut cfg = std::fs::read_to_string(w.join(".git/config")).unwrap();
+            cfg.push_str("[user]\n\tname = the person\n");
+            std::fs::write(w.join(".git/config"), &cfg).unwrap();
+            std::fs::create_dir_all(w.join(".git/modules/sub")).unwrap();
+            std::fs::write(w.join(".git/modules/sub/config"), "[core]\n").unwrap();
+            std::fs::create_dir_all(w.join(".husky")).unwrap();
+            std::fs::write(w.join(".husky/pre-commit"), "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(
+                w.join(".husky/pre-commit"),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+            cfg
+        };
+        let ((out, held), cfg) = tokio::join!(a, person);
+        assert!(out.said("done"), "{level:?}: {out:?}");
+        drop(held);
+        assert_eq!(
+            std::fs::read_to_string(w.join(".git/config")).unwrap(),
+            cfg,
+            "{level:?}: the person's edit is gone"
+        );
+        assert!(
+            w.join(".git/modules/sub/config").exists(),
+            "{level:?}: the person's submodule is gone"
+        );
+        let mode = std::fs::metadata(w.join(".husky/pre-commit"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            mode, 0o755,
+            "{level:?}: the person's hook lost its executable bit or is gone"
+        );
+        std::fs::remove_dir_all(w.join(".git/modules")).unwrap();
+        std::fs::remove_dir_all(w.join(".husky")).unwrap();
+        git(&w, &["config", "--unset", "user.name"]);
+    }
+}
+
+#[tokio::test]
+async fn a_linked_worktrees_git_directories_are_read_only_and_history_is_readable() {
+    let fx = Fx::new();
+    let (main, wt, gitdir) = worktree(&fx, "wtro");
+    let policy = SandboxPolicy::new(&wt, fx.p("troot"))
+        .with_home(fx.home())
+        .with_helper(HELPER);
+    let Some(sb) = fx.sandbox_with(policy, Level::Full) else {
+        return;
+    };
+    let got = boxed(
+        &sb,
+        &wt,
+        &format!(
+            "git status --short >/dev/null && echo STATUS-OK; git log --oneline | wc -l | sed 's/^/LOG=/'; \
+             echo /evil > {g}/commondir && echo ESC-COMMONDIR; echo x > {g}/config.worktree && echo ESC-CFGWT; \
+             echo '[core]' >> {m}/.git/config && echo ESC-CONFIG; echo x > {m}/.git/hooks/pre-commit && echo ESC-HOOK; \
+             git -c user.name=a -c user.email=b@c commit --allow-empty -qm x && echo ESC-COMMIT; echo end",
+            g = gitdir.display(),
+            m = main.display()
+        ),
+    )
+    .await;
+    assert!(
+        got.said("STATUS-OK") && got.said("LOG=1") && got.said("end"),
+        "{got:?}"
+    );
+    assert!(!got.stdout.contains("ESC-"), "{got:?}");
+    assert!(
+        !gitdir.join("config.worktree").exists() && !main.join(".git/hooks/pre-commit").exists()
+    );
+}
+
+/// A hooks folder and the configuration files the repository includes are the folder's own files that
+/// git would run or obey: read-only when they exist, and named when they do not exist yet.
+#[tokio::test]
+async fn a_hooks_folder_and_included_files_are_read_only_and_missing_ones_are_named() {
+    let fx = Fx::new();
+    let w = fx.work();
+    git(&w, &["init", "-q", "."]);
+    std::fs::create_dir_all(w.join(".husky")).unwrap();
+    std::fs::write(w.join(".husky/pre-commit"), "ok").unwrap();
+    std::fs::write(w.join("local.cfg"), "[user]\n\tname = a\n").unwrap();
+    git(&w, &["config", "core.hooksPath", ".husky"]);
+    git(&w, &["config", "include.path", "../local.cfg"]);
+    if let Some(sb) = fx.sandbox(Level::Full) {
+        let got = boxed(
+            &sb,
+            &w,
+            "echo evil > .husky/pre-commit && echo ESC-HOOK; echo evil > .husky/new && echo ESC-NEW; \
+             echo '[core]' >> local.cfg && echo ESC-INCLUDE; echo end",
+        )
+        .await;
+        assert!(got.said("end") && !got.stdout.contains("ESC-"), "{got:?}");
+        assert_eq!(
+            std::fs::read_to_string(w.join(".husky/pre-commit")).unwrap(),
+            "ok"
+        );
+    }
+    // A hooks folder that does not exist yet is one a command could make: named, and `Partial`.
+    git(&w, &["config", "core.hooksPath", ".githooks"]);
+    let sb = adam_confine::sandbox_best_effort(fx.policy(Level::Full));
+    assert!(
+        matches!(sb.isolation(), Isolation::Partial(m) if m.iter().any(|x| x.contains("hooksPath") && x.contains(".githooks"))),
+        "{}",
+        sb.isolation()
+    );
+}
+
+/// Nothing is removed on a name alone: a directory of the temporary root that the sandbox did not
+/// make is left, even if its name looks like ours and its process is gone.
+#[tokio::test]
+async fn a_directory_that_is_not_ours_in_the_temporary_root_is_never_swept() {
+    let fx = Fx::new();
+    let precious = fx.p("troot/run-4294967290-ab");
+    std::fs::create_dir_all(&precious).unwrap();
+    std::fs::write(precious.join("precious"), "the person's").unwrap();
+    let _sb = adam_confine::sandbox_best_effort(fx.policy(Level::Full));
+    assert!(precious.join("precious").exists());
 }

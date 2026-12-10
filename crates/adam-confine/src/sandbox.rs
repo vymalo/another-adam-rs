@@ -17,6 +17,10 @@
 //! the command still runs under Landlock and seccomp and the sandbox says `Partial`; a host never
 //! offers a mode that does not ask on anything but `Full`. A sandbox that cannot be made at all
 //! **refuses** the command ([`ConfineError::Unavailable`]): it never runs it bare.
+//!
+//! The sandbox never writes to, restores or deletes anything of the person's: the folder's git is
+//! mounted read-only, whole (see `gitguard`), and a command that needs to write to git is one the app
+//! asks about. [`git_refusal_note`] explains git's refusal.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -33,7 +37,7 @@ use async_trait::async_trait;
 use tokio::process::Command;
 
 use crate::child;
-use crate::gitguard::{GitPlan, Shared};
+use crate::gitguard::GitPlan;
 use crate::rlimits;
 
 /// Whether a command may use the network.
@@ -388,8 +392,6 @@ struct Found {
 pub struct Sandbox {
     policy: SandboxPolicy,
     found: Found,
-    /// The git snapshot the overlapping commands share.
-    shared: Shared,
 }
 
 /// Where a trusted `bwrap` may be: fixed paths, never `PATH`.
@@ -463,7 +465,11 @@ fn make_private_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
     for _ in 0..8 {
         let dir = root.join(format!("{prefix}-{}-{}", std::process::id(), random_hex()));
         match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => return Ok(dir),
+            Ok(()) => {
+                // What marks a directory as one the sandbox made: the sweep removes nothing else.
+                std::fs::write(dir.join(MARKER), std::process::id().to_string())?;
+                return Ok(dir);
+            }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
@@ -474,7 +480,11 @@ fn make_private_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
     ))
 }
 
-/// Remove what a process that is gone left in `root`.
+/// The file inside a directory the sandbox made.
+const MARKER: &str = ".adam-sandbox";
+
+/// Remove what a process that is gone left in `root`: only directories **we made** (they hold the
+/// marker), never one found by its name alone.
 fn sweep(root: &Path) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
@@ -490,6 +500,7 @@ fn sweep(root: &Path) {
             continue;
         }
         if let Ok(pid) = pid.parse::<u32>()
+            && e.path().join(MARKER).is_file()
             && !Path::new(&format!("/proc/{pid}")).exists()
         {
             let _ = std::fs::remove_dir_all(e.path());
@@ -552,7 +563,6 @@ impl Sandbox {
         let mut sandbox = Self {
             policy,
             found: found.clone(),
-            shared: Shared::default(),
         };
         // The namespaces, with the real wrapper (bwrap and the helper), on a canary.
         if !sandbox.policy.without_guard(Guard::Namespaces) {
@@ -802,8 +812,10 @@ impl Sandbox {
         }
         let work = self.canonical_work();
         bind(&mut a, "--bind", &work, &work);
-        for (flag, from, to) in self.policy.git.binds(&run.empty()) {
-            bind(&mut a, flag, &from, &to);
+        // The folder's git directory is read-only, whole: a command reads history and cannot commit,
+        // switch or configure.
+        for (from, to) in self.policy.git.ro_binds() {
+            bind(&mut a, "--ro-bind", &from, &to);
         }
         let profile = run.path.join("profile");
         if profile.exists()
@@ -878,8 +890,8 @@ impl Sandbox {
             rule("--dev", Path::new("/dev/pts"));
         }
         rule("--rw", &work);
-        for p in self.policy.git.writable() {
-            rule("--rw", &p);
+        for p in self.policy.git.read_dirs() {
+            rule("--ro", &p);
         }
         if let Target::Check(canary) = target {
             a.push("--check".into());
@@ -961,7 +973,15 @@ fn version_key(p: &Path) -> Vec<u64> {
 const SYSTEM_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 /// The variables the sandbox sets itself, which the host's own setting never replaces.
-const OWN: &[&str] = &["PATH", "HOME", "TMPDIR", "BASH_ENV", "ENV", "IFS"];
+const OWN: &[&str] = &[
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "BASH_ENV",
+    "ENV",
+    "IFS",
+    "GIT_OPTIONAL_LOCKS",
+];
 
 /// Whether a variable the host set on the command may reach it: never one that changes how a program
 /// starts (`LD_*`), and never one the sandbox sets itself.
@@ -1064,6 +1084,9 @@ impl Confine for Sandbox {
         path.extend(SYSTEM_PATH.split(':').map(PathBuf::from));
         let path = std::env::join_paths(path).unwrap_or_else(|_| SYSTEM_PATH.into());
         own.insert("PATH".into(), path);
+        // `git status` and the like refresh the index, which writes: the folder's git is read-only, so
+        // they are told not to take the optional lock, and read.
+        own.insert("GIT_OPTIONAL_LOCKS".into(), "0".into());
         // The login shell of a command resets `PATH` in `/etc/profile`, and the person's own
         // `~/.profile` is not here: the sandbox writes the one that puts the toolchains back.
         if !dirs.is_empty() {
@@ -1110,18 +1133,7 @@ impl Confine for Sandbox {
         );
         let mut wrapped = self.wrap(Target::Program(&program, &args), &cwd, network, &run, &env)?;
         child::install(&mut wrapped, rlimits::plan(limits, true));
-        // The first of the commands that overlap takes the git snapshot, the last puts it back.
-        self.shared
-            .acquire(&self.policy.git)
-            .map_err(|why| ConfineError::Unavailable(format!("the command was not run: {why}")))?;
-        let held = Held {
-            run,
-            via_shell,
-            lease: Arc::new(Lease {
-                shared: self.shared.clone(),
-                done: AtomicBool::new(false),
-            }),
-        };
+        let held = Held { run, via_shell };
         *cmd = wrapped;
         Ok(Confined::held(*limits, Arc::new(held)))
     }
@@ -1151,7 +1163,7 @@ impl Confine for Sandbox {
         if f.bwrap.is_none() {
             missing.push(
                 "mount namespace: the home folder's other files exist and their metadata (mode, owner, \
-                 times) can be read and changed; no private /tmp, /dev/shm, /proc; .git hooks and configuration are put back after a command, not protected during it"
+                 times) can be read and changed; no private /tmp, /dev/shm, /proc; .git is not protected: a command can change its hooks and configuration, which a later git outside the sandbox would run"
                     .to_owned(),
             );
             missing
@@ -1178,9 +1190,7 @@ impl Confine for Sandbox {
         if let Some(problem) = self.policy.folder_problem() {
             missing.push(problem);
         }
-        if let Some(problem) = self.policy.git.problem() {
-            missing.push(problem.to_owned());
-        }
+        missing.extend(self.policy.git.problems());
         if let Some(drift) = self.policy.git.drift() {
             missing.push(drift);
         }
@@ -1211,19 +1221,12 @@ struct RunDir {
 impl RunDir {
     fn make(root: &Path) -> io::Result<Self> {
         let path = make_private_dir(root, "run")?;
-        std::fs::create_dir(path.join("empty"))?;
         Ok(Self { path, owned: true })
     }
 
     /// A directory that someone else removes (the probe's).
     fn at(path: PathBuf) -> Self {
-        let _ = std::fs::create_dir(path.join("empty"));
         Self { path, owned: false }
-    }
-
-    /// An empty directory, bound over a `hooks` that is not there.
-    fn empty(&self) -> PathBuf {
-        self.path.join("empty")
     }
 }
 
@@ -1235,66 +1238,39 @@ impl Drop for RunDir {
     }
 }
 
-/// One command's hold on the shared git snapshot: given back once.
-struct Lease {
-    shared: Shared,
-    done: AtomicBool,
-}
-
-impl Lease {
-    /// Give the hold back: the last of the overlapping commands puts the git files back. Blocking.
-    fn release(&self) {
-        if !self.done.swap(true, Ordering::SeqCst) {
-            let changed = self.shared.release();
-            if !changed.is_empty() {
-                tracing::warn!(
-                    ?changed,
-                    "a command changed what a later git would run in the folder's git directory: put back"
-                );
-            }
-        }
-    }
-}
-
-/// What the sandbox keeps for one command: its private directory, and its hold on the git snapshot.
-/// Both are settled when the command ends or is stopped (the restore on a blocking thread), and
-/// again, if that did not happen, when the handle is dropped.
+/// What the sandbox keeps for one command: its private directory, removed when the command's handle
+/// is dropped (a command a timeout or a cancel ended included). It touches nothing of the person's.
 struct Held {
     run: RunDir,
     via_shell: bool,
-    lease: Arc<Lease>,
-}
-
-impl Held {
-    async fn settle(&self) {
-        let lease = Arc::clone(&self.lease);
-        if tokio::runtime::Handle::try_current().is_ok() {
-            let _ = tokio::task::spawn_blocking(move || lease.release()).await;
-        } else {
-            lease.release();
-        }
-    }
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        // Idempotent: a command that was settled has nothing left to do.
-        self.lease.release();
         let _ = &self.run;
     }
 }
 
 #[async_trait]
 impl Confinement for Held {
-    async fn stop(&self) {
-        self.settle().await;
-    }
+    async fn stop(&self) {}
 
     async fn finish(&self, limits: &ProcessLimits, ended: Ended) -> Option<Stopped> {
-        self.settle().await;
         rlimits::stopped_by_rlimit(limits, ended, self.via_shell)
     }
 }
+
+/// What to tell the model when a command's output shows git refused to write: the folder's git is
+/// read-only here on purpose. `None` when the output says nothing of the kind.
+#[must_use]
+pub fn git_refusal_note(output: &str) -> Option<&'static str> {
+    let refused = output.contains("Read-only file system")
+        && (output.contains(".git") || output.contains("index.lock"));
+    refused.then_some(GIT_REFUSAL_NOTE)
+}
+
+/// The text of [`git_refusal_note`].
+pub const GIT_REFUSAL_NOTE: &str = "The folder's git is read-only in this mode: commands can read history (status, diff, log) and edit files, but cannot commit, switch branches or change git's configuration. A command that needs to write to git is one the person is asked about, outside this mode.";
 
 #[cfg(test)]
 mod tests {
@@ -1347,6 +1323,25 @@ mod tests {
     }
 
     #[test]
+    fn git_refusing_to_write_is_explained_and_nothing_else_is() {
+        assert!(
+            git_refusal_note("fatal: Unable to create '/w/.git/index.lock': Read-only file system")
+                .is_some()
+        );
+        assert!(
+            git_refusal_note(
+                "error: could not lock config file .git/config: Read-only file system"
+            )
+            .is_some()
+        );
+        assert!(git_refusal_note("fatal: not a git repository").is_none());
+        assert!(
+            git_refusal_note("cp: cannot create regular file '/usr/x': Read-only file system")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn a_temporary_root_that_is_not_ours_is_refused_and_not_changed() {
         use std::os::unix::fs::PermissionsExt;
         // `/usr` belongs to root: it is not given `0700`, and nothing is made in it.
@@ -1369,13 +1364,27 @@ mod tests {
     }
 
     #[test]
-    fn a_dead_process_leaves_nothing_after_the_sweep() {
+    fn a_dead_process_leaves_nothing_of_ours_after_the_sweep() {
         let root = tempfile::tempdir().unwrap();
         let dead = root.path().join("run-4294967290-ab");
         let alive = root.path().join(format!("run-{}-ab", std::process::id()));
-        std::fs::create_dir_all(&dead).unwrap();
-        std::fs::create_dir_all(&alive).unwrap();
+        let not_ours = root.path().join("run-4294967291-cd");
+        for d in [&dead, &alive, &not_ours] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for d in [&dead, &alive] {
+            std::fs::write(d.join(MARKER), "x").unwrap();
+        }
+        std::fs::write(not_ours.join("precious"), "the person's").unwrap();
         sweep(root.path());
-        assert!(!dead.exists() && alive.exists());
+        assert!(
+            !dead.exists(),
+            "a dead process's directory that we made goes"
+        );
+        assert!(alive.exists(), "a live process's stays");
+        assert!(
+            not_ours.join("precious").exists(),
+            "a directory found by its name alone is not ours"
+        );
     }
 }
