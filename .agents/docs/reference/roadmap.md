@@ -5,7 +5,7 @@ The page for people decides; this page never contradicts it.
 
 ## Checked against
 
-`origin/main` at `4283418d` (`chore(deploy): bump coder to sha-66b0215`), 2026-12-08, with the GitHub REST API for issues, releases,
+`origin/main` at `4283418d` (`chore(deploy): bump coder to sha-66b0215`), 2026-12-08 (the crate rows at `b64dbca`, 2026-12-10), with the GitHub REST API for issues, releases,
 tags and workflow runs. GraphQL is not available from a session.
 
 ## Evidence by row
@@ -32,6 +32,7 @@ tags and workflow runs. GraphQL is not available from a session.
 | Spans | `git log --oneline` for ANR-1345 and ANR-1346 | #522 and #524 built; the rest of ADR 0075 not |
 | Deploy risks | `docs/how-to/deploy-the-coder.md` "Known risks" | no backups; more than one worker never applied; `flock` on network volumes unverified |
 | Nightly live tests skip | `.github/workflows/nightly.yml` header | each job runs only when its secrets exist |
+| The crates by concern | `git log origin/main --oneline` for #891, #892, #894, #895; `ls crates/adam-lsp crates/adam-code-host-github` | merged 2026-12-09 and 10 (`d0aa291d`, `5013c102`, `be08a1bb`, `acc7d056`); `ci` green on `acc7d05` and `e61daac`. #894 removed the `github` feature of `adam-workspace` |
 | Cards | `ANR-268` (ADR 0075), `ANR-1148` (ADR 0082), `ANR-1292` to `ANR-1294` (ADR 0081 adapters), `ANR-1203` (Homebrew), `ANR-1319` (open PR #532) | cited by the ADRs and the decisions; the board itself was not read |
 
 ## To update with a change
