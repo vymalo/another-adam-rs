@@ -861,6 +861,20 @@ mod tests {
 
     use super::*;
 
+    /// A child run starts with the protected keys of its parent and nothing else, so the grant of a
+    /// message (the token that ends the turn with `turn_output`, asks other agents and relays the
+    /// servers a person attached) and its uploads stay with the addressed agent: the copy of an
+    /// agent (`general`, ADR 0115) is never given them.
+    #[test]
+    fn a_child_run_never_inherits_the_grant_or_the_uploads() {
+        for key in [CONTEXT_THREAD_TOOLS, CONTEXT_UPLOADS] {
+            assert!(
+                !adam_llm_agent::PROTECTED_CONTEXT_KEYS.contains(&key),
+                "{key} would reach a child run"
+            );
+        }
+    }
+
     fn context(url: &str, token: &str, expires_at: &str) -> Map<String, Value> {
         json!({CONTEXT_THREAD_TOOLS: {"url": url, "token": token, "expiresAt": expires_at}})
             .as_object()
