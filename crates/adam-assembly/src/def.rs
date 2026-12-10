@@ -1312,6 +1312,7 @@ impl Walk<'_> {
                 members.push(tool.spec().name);
                 tools.push((tool.spec().name, tool));
             }
+            let member_names = members.clone();
             let defs = vec![crate::groups::Group::new(
                 adam_llm_agent::SI_MEMORY_GROUP,
                 "What this agent has already learnt here: the problems it met, the remedies it \
@@ -1321,9 +1322,8 @@ impl Walk<'_> {
             )];
             let groups = crate::groups::Groups::bind(&origin, defs, &tools)?;
             let loaders = groups.loader_tools();
-            si_tools = members
-                .iter()
-                .cloned()
+            si_tools = member_names
+                .into_iter()
                 .chain(loaders.iter().map(|(name, _)| name.clone()))
                 .collect();
             tools.extend(loaders);
