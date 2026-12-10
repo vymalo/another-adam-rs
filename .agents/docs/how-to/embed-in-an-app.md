@@ -81,8 +81,8 @@ Also these tests:
 
 | Claim | Code |
 |---|---|
-| the builder option `EngineBuilder::local_agent(dir)` adds file and command tools on top of the screen's tools | `EngineBuilder::local_agent` (`crates/adam-engine/src/engine.rs:300`); the path is opened at `start` (`:368`) and shared with the tools as `State<PersonDir>` (`:452`); the `ToolSet` of the local agent's seven tools (`crates/adam-engine/src/local_agent.rs:377`) is appended to the host's (`:441`) |
-| reads pass without asking; writes and commands ask | `AsksBeforeWritingOrCommand::before_tool` (`crates/adam-engine/src/local_agent.rs:49`); reads (`read_file`, `read_files`) fall through to `Decision::Continue`, the five mutating tools return `Decision::Ask` always (a missing or empty argument still asks, so the run never bypasses the approval); the question names the path or command, with `cwd` for the command tools, and the patch's paths (`+++ <component>/<path>` or `+++ <path>`, the first component dropped as `git apply -p1` does) up to 8 then "and N more" |
+| the builder option `EngineBuilder::local_agent(dir)` adds file and command tools on top of the screen's tools | `EngineBuilder::local_agent` (`crates/adam-engine/src/engine.rs:300`); the path is opened at `start` (`:368`) and shared with the tools as `State<PersonDir>` (`:452`); the `ToolSet` of the local agent's ten tools (`crates/adam-engine/src/local_agent.rs:377`) is appended to the host's (`:441`) |
+| reads pass without asking; writes and commands ask | `AsksBeforeWritingOrCommand::before_tool` (`crates/adam-engine/src/local_agent.rs:49`); reads (`read_file`, `read_files`, `list_files`, `find_files`, `search_files`) fall through to `Decision::Continue`, the five mutating tools return `Decision::Ask` always (a missing or empty argument still asks, so the run never bypasses the approval); the question names the path or command, with `cwd` for the command tools, and the patch's paths (`+++ <component>/<path>` or `+++ <path>`, the first component dropped as `git apply -p1` does) up to 8 then "and N more" |
 | the directory is never owned, cleaned or restored | `PersonDir`'s `CodeWorkspace::after_write` returns empty (`crates/adam-code-tools/src/person.rs:188`) and its guard settles `FilesChanged` or `Unchanged`, never `Undone` (`crates/adam-code-tools/src/person.rs:287`); the guard is exclusive — a second guard for the same place is refused with the message the tool appends to its error, leaving the first guard's entry untouched |
 | the same `Engine::approve` answers the ask | the hook is appended to the host's `HookSet` (`crates/adam-engine/src/engine.rs:442`); the run parks as `RunState::AwaitingApproval` and is answered as any other hook (the approvals of slice 5) |
 
@@ -106,6 +106,7 @@ The integration tests cover the hook's fail-closed behaviour, the patch's `-p1` 
 * `an_apply_patch_asks_and_a_refusal_does_not_apply`
 * `a_run_asks_and_a_refusal_does_not_run`
 * `a_read_files_does_not_ask`
+* `list_find_and_search_read_at_once_and_stay_in_the_folder`
 * the bogus-directory checks for a file and a symlink (`a_bogus_directory_is_refused_at_start`).
 
 Unit tests for the hook itself build a `HookedCall` with `tool` and `arguments` JSON. They live in the test module of

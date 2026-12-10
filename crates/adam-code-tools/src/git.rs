@@ -23,6 +23,9 @@ pub struct GitAt {
     /// written relative to, and what `git`'s name for it is checked against.
     root: Arc<SlotDir>,
     pin: Pin,
+    /// Whether the files of the directory are walked when `git` cannot list them
+    /// ([`GitAt::directory`] only).
+    walks: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +54,7 @@ impl GitAt {
         Self {
             root: Arc::new(SlotDir::open(dir).expect("a plain directory")),
             pin: Pin::Plain,
+            walks: false,
         }
     }
 
@@ -69,6 +73,7 @@ impl GitAt {
         Ok(Self {
             root: Arc::new(SlotDir::open(dir)?),
             pin: Pin::Plain,
+            walks: true,
         })
     }
 
@@ -109,7 +114,16 @@ impl GitAt {
         Self {
             root,
             pin: pin.map_or(Pin::Refused, Pin::Pinned),
+            walks: false,
         }
+    }
+
+    /// Whether the files of this directory are walked when `git` cannot list them: true for a
+    /// person's own directory ([`directory`](Self::directory)), which is often no repository and
+    /// where `git` may not be installed, and false for a slot, which `git` answers for or nothing
+    /// is listed.
+    pub fn walks_without_git(&self) -> bool {
+        self.walks
     }
 
     /// The directory the questions are asked in: the slot's.

@@ -62,7 +62,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adam_llm_agent::{ToolCtx, ToolOutput, paging};
 use adam_workspace::safe_fs::{Dir, SlotDir, race};
@@ -234,8 +234,101 @@ fn list_failure(e: ListError) -> String {
 }
 
 /// The files git shows below `rel`, sorted by bytes.
+///
+/// A person's own directory ([`GitAt::walks_without_git`]) is often no repository, and `git` may
+/// not be installed on their machine: where `git` cannot list its files, they are **walked**
+/// ([`walk_within`]). A directory `git` lists is listed by `git`, so a repository's ignore rules
+/// still hold; a slot is never walked. An answer that there are too many files stays an answer.
 async fn candidates(at: &GitAt, rel: &Path) -> Result<Vec<Vec<u8>>, String> {
-    gitcli::list_files(at, rel).await.map_err(list_failure)
+    match gitcli::list_files(at, rel).await {
+        Ok(listed) => Ok(listed),
+        Err(ListError::TooMany) => Err(list_failure(ListError::TooMany)),
+        Err(_) if at.walks_without_git() => {
+            let root = Arc::clone(at.root());
+            let rel = rel.to_path_buf();
+            let began = Instant::now();
+            tokio::task::spawn_blocking(move || {
+                walk_within(&root, &rel, began, gitcli::MAX_LISTED_PATHS, WALK_DIRS)
+            })
+            .await
+            .map_err(|e| format!("the listing was interrupted: {e}"))?
+        }
+        Err(e) => Err(list_failure(e)),
+    }
+}
+
+/// The most directories a walk opens: a tree of that many empty directories is as much a reason to
+/// narrow `path` as one of that many files.
+const WALK_DIRS: usize = 50_000;
+
+/// The files and links below `rel`, walked through descriptors, sorted by bytes: what `git
+/// ls-files` gives for a directory that is no repository, without its ignore rules.
+///
+/// Each directory is opened below the root with no link on the way ([`SlotDir::dir_below`]) and a
+/// link is **never entered** (it is listed as a path, and `search_files` does not open it). A
+/// directory called `.git`, in any case, is skipped as everywhere else. The walk is held to
+/// [`gitcli::MAX_LISTED_PATHS`] paths and [`WALK_DIRS`] directories, and to the call's [`DEADLINE`]
+/// by its own clock: past any of them it is an error that says to narrow `path`, never a part of
+/// the tree.
+fn walk_within(
+    root: &SlotDir,
+    rel: &Path,
+    began: Instant,
+    max_paths: usize,
+    max_dirs: usize,
+) -> Result<Vec<Vec<u8>>, String> {
+    let narrow = "narrow `path`";
+    // a file (or a link) named as the scope is the only candidate
+    let start = root
+        .lstat_below(rel)
+        .map_err(|e| format!("cannot look at the directory: {e}"))?;
+    if !start.is_dir() {
+        return Ok(vec![rel.as_os_str().as_bytes().to_vec()]);
+    }
+    let mut files: Vec<Vec<u8>> = Vec::new();
+    let mut todo: Vec<Vec<u8>> = vec![rel.as_os_str().as_bytes().to_vec()];
+    let mut opened = 0usize;
+    while let Some(at) = todo.pop() {
+        opened += 1;
+        if opened > max_dirs {
+            return Err(format!("more than {max_dirs} directories here: {narrow}"));
+        }
+        if began.elapsed() >= DEADLINE {
+            return Err(format!("listing the files took too long: {narrow}"));
+        }
+        let Ok(dir) = root.dir_below(Path::new(OsStr::from_bytes(&at))) else {
+            // gone, or a link now: it is not a directory of this tree
+            continue;
+        };
+        let Ok((entries, more)) = dir.entries_capped(max_paths) else {
+            continue;
+        };
+        if more {
+            return Err(list_failure(ListError::TooMany));
+        }
+        for (name, meta) in entries {
+            let name = name.as_bytes();
+            if name.eq_ignore_ascii_case(b".git") {
+                continue;
+            }
+            let mut path = at.clone();
+            if !path.is_empty() {
+                path.push(b'/');
+            }
+            path.extend_from_slice(name);
+            if meta.is_dir() {
+                todo.push(path);
+            } else if meta.is_file() || meta.is_symlink() {
+                files.push(path);
+                if files.len() > max_paths {
+                    return Err(list_failure(ListError::TooMany));
+                }
+            }
+        }
+    }
+    files.sort_unstable();
+    files.dedup();
+    Ok(files)
 }
 
 /// The directories of a sorted list of paths, one open at a time: consecutive files share theirs.
@@ -1617,5 +1710,184 @@ mod tests {
         assert!(out.ends_with("[end: 3 matches in 1 file]"), "{out}");
         // Not a character of the page is a control character but the line ends.
         assert!(!out.contains('\r') && !out.contains('\u{1b}'));
+    }
+
+    // ---------------------------------------------------------- a person's own directory
+
+    /// A person's folder: no repository, a hidden `.git` directory with a file in it, a link to a
+    /// file and a link to a directory that lead out, and a note.
+    fn folder() -> (tempfile::TempDir, tempfile::TempDir) {
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret.txt"), "s3cr3t main\n").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), b"notes/todo.md", b"main thing to do\n");
+        touch(dir.path(), b"notes/deep/more.md", b"fn main_deep\n");
+        touch(dir.path(), b"a.bin", b"main\0binary");
+        touch(dir.path(), b".git/config", b"main = hidden\n");
+        touch(dir.path(), b"sub/.GIT/hooks", b"main\n");
+        symlink(
+            outside.path().join("secret.txt"),
+            dir.path().join("leak.txt"),
+        )
+        .unwrap();
+        symlink(outside.path(), dir.path().join("leakdir")).unwrap();
+        (dir, outside)
+    }
+
+    fn person(dir: &tempfile::TempDir) -> GitAt {
+        GitAt::directory(dir.path()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_person_directory_that_is_no_repository_is_walked() {
+        let (dir, _outside) = folder();
+        let at = person(&dir);
+        assert!(at.walks_without_git());
+        let found = find_in(&at, "*.md", None, None, None, stop())
+            .await
+            .unwrap();
+        assert!(
+            found.contains("notes/todo.md") && found.contains("notes/deep/more.md"),
+            "{found}"
+        );
+        // a file name anywhere, never `.git` in any case, never through a link
+        let all = find_in(&at, "*", None, None, None, stop()).await.unwrap();
+        assert!(!all.contains(".git") && !all.contains(".GIT"), "{all}");
+        assert!(!all.contains("secret"), "{all}");
+        // a link is listed as a path (and is no more than that)
+        assert!(all.contains("leak.txt") && all.contains("a.bin"), "{all}");
+        assert!(!all.contains("leakdir/"), "{all}");
+        let found = search_in(
+            &at,
+            &Redactor::default(),
+            "main",
+            None,
+            None,
+            true,
+            None,
+            None,
+            stop(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            found.contains("notes/todo.md:1:main thing to do"),
+            "{found}"
+        );
+        assert!(found.contains("notes/deep/more.md:1:"), "{found}");
+        // not a binary file, not a link's target, not what `.git` holds
+        for left_out in [
+            "a.bin", "secret", "s3cr3t", "leak", "hidden", ".git", ".GIT",
+        ] {
+            assert!(!found.contains(left_out), "{left_out}: {found}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_walk_below_a_path_stays_below_it() {
+        let (dir, _outside) = folder();
+        let at = person(&dir);
+        let found = find_in(&at, "*", Some("notes/deep"), None, None, stop())
+            .await
+            .unwrap();
+        assert!(found.contains("notes/deep/more.md"), "{found}");
+        assert!(!found.contains("todo.md"), "{found}");
+        // a file as the scope is the one candidate
+        let found = search_in(
+            &at,
+            &Redactor::default(),
+            "main",
+            Some("notes/todo.md"),
+            None,
+            true,
+            None,
+            None,
+            stop(),
+        )
+        .await
+        .unwrap();
+        assert!(found.contains("notes/todo.md:1:"), "{found}");
+    }
+
+    #[tokio::test]
+    async fn a_person_directory_refuses_what_leaves_it_before_any_listing() {
+        let (dir, _outside) = folder();
+        let at = person(&dir);
+        for (path, needle) in [
+            ("../x", "`..`"),
+            ("/etc", "absolute"),
+            (".GIT/config", ".git"),
+            ("leakdir", "outside the worktree"),
+            ("notes/../../x", "`..`"),
+        ] {
+            let why = find_in(&at, "*", Some(path), None, None, stop())
+                .await
+                .unwrap_err();
+            assert!(why.contains(needle), "find {path}: {why}");
+            let why = search_in(
+                &at,
+                &Redactor::default(),
+                "x",
+                Some(path),
+                None,
+                false,
+                None,
+                None,
+                stop(),
+            )
+            .await
+            .unwrap_err();
+            assert!(why.contains(needle), "search {path}: {why}");
+            let slot = SlotDir::open(dir.path()).unwrap();
+            let why = list_in(&slot, Some(path), None, None).unwrap_err();
+            assert!(why.contains(needle), "list {path}: {why}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slot_is_never_walked_whatever_git_says() {
+        let (dir, _outside) = folder();
+        // the coder's directory: not a repository, so there is no list, and no walk in its place
+        let slot = GitAt::plain(dir.path());
+        assert!(!slot.walks_without_git());
+        let why = find_in(&slot, "*", None, None, None, stop())
+            .await
+            .unwrap_err();
+        assert!(why.contains("git could not list the files"), "{why}");
+        let why = find_in(&GitAt::refused(dir.path()), "*", None, None, None, stop())
+            .await
+            .unwrap_err();
+        assert!(why.contains("cannot ask git"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_repository_in_a_person_directory_keeps_its_ignore_rules() {
+        let dir = repo();
+        let found = find_in(&person(&dir), "*.rs", None, None, None, stop())
+            .await
+            .unwrap();
+        assert!(found.contains("src/main.rs"), "{found}");
+        assert!(!found.contains("target/out.rs"), "{found}");
+    }
+
+    #[test]
+    fn a_walk_that_passes_a_bound_is_an_error_and_never_a_part_of_the_tree() {
+        let (dir, _outside) = folder();
+        let root = SlotDir::open(dir.path()).unwrap();
+        let rel = Path::new("");
+        let now = Instant::now();
+        let all = walk_within(&root, rel, now, 100, 100).unwrap();
+        assert!(all.len() >= 4, "{all:?}");
+        assert!(all.windows(2).all(|w| w[0] < w[1]), "sorted, each once");
+        let why = walk_within(&root, rel, now, all.len() - 1, 100).unwrap_err();
+        assert!(why.contains("narrow `path`"), "{why}");
+        let why = walk_within(&root, rel, now, 100, 1).unwrap_err();
+        assert!(
+            why.contains("directories") && why.contains("narrow"),
+            "{why}"
+        );
+        let late = now.checked_sub(DEADLINE).unwrap();
+        let why = walk_within(&root, rel, late, 100, 100).unwrap_err();
+        assert!(why.contains("took too long"), "{why}");
     }
 }

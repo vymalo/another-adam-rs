@@ -37,7 +37,7 @@ fn agent() -> AgentDef {
     std::fs::create_dir_all(dir.path().join("agent")).unwrap();
     std::fs::write(
         dir.path().join("agent/instructions.md"),
-        "---\nname: local-agent\ntools: [write_file, read_file, edit_file, apply_patch, run_command, run]\n---\nYou edit files.\n",
+        "---\nname: local-agent\ntools: [write_file, read_file, edit_file, apply_patch, run_command, run, list_files, find_files, search_files]\n---\nYou edit files.\n",
     )
     .unwrap();
     AgentDef::from_source(&Dir::new(dir.path()), Strictness::Lenient)
@@ -618,10 +618,98 @@ async fn a_read_files_does_not_ask() {
 }
 
 // ---------------------------------------------------------------------------
+// 5b. Looking around: list, find and search read at once, inside the folder
+// ---------------------------------------------------------------------------
+
+fn call(id: &str, name: &str, arguments: serde_json::Value) -> ToolCall {
+    ToolCall {
+        id: id.into(),
+        name: name.into(),
+        arguments,
+        ..Default::default()
+    }
+}
+
+/// The three tools run to completion with no approval, in a folder that is no git repository, and
+/// stay in the folder: `..`, an absolute path, `.git` and a link that leads out are refused, a
+/// link is never followed (its target is not listed, found or searched), and a hidden `.git`
+/// directory is not shown. The model's next request holds what each call answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn list_find_and_search_read_at_once_and_stay_in_the_folder() {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "s3cr3t hello\n").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("notes")).unwrap();
+    std::fs::write(dir.path().join("notes/a.md"), "hello world\n").unwrap();
+    std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+    std::fs::write(dir.path().join(".git/config"), "hello hidden\n").unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.txt"),
+        dir.path().join("leak.txt"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("leakdir")).unwrap();
+
+    let mock = Arc::new(MockModel::new());
+    mock.push_tool_calls(vec![
+        call("c1", "list_files", json!({})),
+        call("c2", "find_files", json!({ "pattern": "*.md" })),
+        call(
+            "c3",
+            "search_files",
+            json!({ "pattern": "hello", "literal": true }),
+        ),
+        call("c4", "list_files", json!({ "path": ".." })),
+        call(
+            "c5",
+            "find_files",
+            json!({ "pattern": "*", "path": "/etc" }),
+        ),
+        call(
+            "c6",
+            "search_files",
+            json!({ "pattern": "s3cr.t", "path": ".git" }),
+        ),
+        call("c7", "list_files", json!({ "path": "leakdir" })),
+    ])
+    .push_text("looked");
+    let model: DynModel = mock.clone();
+    let store: DynStore = Arc::new(MemoryStore::new());
+    let engine = Engine::builder(store, agent(), model, "m")
+        .local_agent(dir.path())
+        .start()
+        .await
+        .expect("the engine starts");
+
+    let turn = engine.send(None, Say::new("look around")).await.unwrap();
+    let done = wait_for(&engine, turn.run, RunState::Done).await;
+    assert_eq!(done.approval, None, "a look asks nothing");
+    assert_eq!(done.output.as_deref(), Some("looked"));
+
+    let seen = format!("{:?}", mock.requests()[1].messages);
+    // what was answered
+    assert!(seen.contains("notes/"), "listed: {seen}");
+    assert!(seen.contains("notes/a.md"), "found: {seen}");
+    assert!(
+        seen.contains("notes/a.md:1:hello world"),
+        "searched: {seen}"
+    );
+    // what was refused
+    for refusal in ["`..`", "absolute", ".git", "outside"] {
+        assert!(seen.contains(refusal), "{refusal} refused: {seen}");
+    }
+    // what never came through
+    for never in ["s3cr3t", "hello hidden"] {
+        assert!(!seen.contains(never), "{never} came through: {seen}");
+    }
+    shutdown(engine).await;
+}
+
+// ---------------------------------------------------------------------------
 // 6. Exposed pieces
 // ---------------------------------------------------------------------------
 
-/// `tool_set` lists the eight tools, in order (`read_output` pages what `run_command` keeps); `plugin` is the asking hook.
+/// `tool_set` lists the eleven tools, in order (`read_output` pages what `run_command` keeps); `plugin` is the asking hook.
 #[test]
 fn tool_set_and_plugin_are_exposed() {
     let tool_set = adam_engine::local_agent::tool_set();
@@ -631,6 +719,9 @@ fn tool_set_and_plugin_are_exposed() {
         vec![
             "read_file".to_owned(),
             "read_files".to_owned(),
+            "list_files".to_owned(),
+            "find_files".to_owned(),
+            "search_files".to_owned(),
             "write_file".to_owned(),
             "edit_file".to_owned(),
             "apply_patch".to_owned(),
