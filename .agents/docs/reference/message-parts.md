@@ -34,7 +34,7 @@ a message's data parts and files reach the engine and the model. The decision is
 | the line, its type, its edges | `crates/adam-a2a-runtime/src/files_in.rs`: `a_data_part_is_a_marked_line_and_not_the_persons_words`, `json_cannot_end_the_line_or_open_a_fence`, `data_is_cut_at_four_kib_with_dots` |
 | a reference goes in the payload, is a line, or is refused | `crates/adam-a2a-runtime/src/files_in.rs`: `a_file_reference_goes_in_the_payload_and_its_size_may_be_a_double`, `a_type_that_is_not_read_and_the_eleventh_file_are_lines_and_never_quote_the_id`, `a_malformed_reference_is_refused_without_quoting_it` |
 | the agent makes the part | `crates/adam-llm-agent/src/files.rs` |
-| the card | `crates/adam-a2a/src/card.rs`: `the_input_modes_list_the_file_types_only_with_the_extension`; `crates/adam-service/src/config.rs`: `the_card_lists_file_refs_with_the_responses_wire` |
+| the card | `crates/adam-a2a/src/card.rs`: `the_input_modes_list_the_file_types_only_with_the_extension`; `crates/adam-service/src/config/tests/service.rs`: `the_card_lists_file_refs_with_the_responses_wire` |
 | parts only, `Debug` | `crates/adam-engine/src/engine.rs`: `a_say_of_parts_is_a_message_the_inbound_reads`, `a_say_part_debug_holds_no_value`; `crates/adam-engine/tests/parts.rs` |
 | the wire | `crates/adam-model-responses/tests/wire.rs`: `a_file_goes_by_id_as_an_input_image_or_an_input_file`, `a_gateway_refusal_of_a_file_is_final` |
 | every client sends or refuses | `a_file_is_sent_by_id_or_refused_with_a_class` in `crates/adam-model-testkit/src/lib.rs`, run by each wire's `tests/conformance.rs` |
