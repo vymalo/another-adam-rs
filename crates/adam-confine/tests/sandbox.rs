@@ -1761,3 +1761,21 @@ async fn a_directory_that_is_not_ours_in_the_temporary_root_is_never_swept() {
     let _sb = adam_confine::sandbox_best_effort(fx.policy(Level::Full));
     assert!(precious.join("precious").exists());
 }
+
+/// A file or folder deeper than the folder's top level can be swapped by renaming its parent: the
+/// sandbox says so, and is `Partial`.
+#[tokio::test]
+async fn an_include_deeper_than_the_top_level_is_named_and_partial() {
+    let fx = Fx::new();
+    let w = fx.work();
+    git(&w, &["init", "-q", "."]);
+    std::fs::create_dir_all(w.join("sub")).unwrap();
+    std::fs::write(w.join("sub/local.cfg"), "[user]\n\tname = a\n").unwrap();
+    git(&w, &["config", "include.path", "../sub/local.cfg"]);
+    let sb = adam_confine::sandbox_best_effort(fx.policy(Level::Full));
+    assert!(
+        matches!(sb.isolation(), Isolation::Partial(m) if m.iter().any(|x| x.contains("sub/local.cfg") && x.contains("deeper"))),
+        "{}",
+        sb.isolation()
+    );
+}

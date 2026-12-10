@@ -83,7 +83,7 @@ and a seccomp filter. **The host builds and ships the helper**: `cargo build --r
   cannot commit, switch branch or configure; git answers "Read-only file system" and `git_refusal_note(output)` gives
   the text to tell the model. In "never ask" a commit therefore asks: a command that writes to git is one the app asks
   about, outside this mode. The `core.hooksPath` folder and the files the configuration includes, when inside the folder,
-  are read-only too; one that does not exist yet is named and the sandbox is `Partial`. Without a mount namespace the
+  are read-only too; one that does not exist yet, or that is deeper than the folder's top level (its parent could be renamed), is named and the sandbox is `Partial`. Without a mount namespace the
   sandbox is `Partial` and says the folder's git is not protected.
 * The git plan is decided once, at `SandboxPolicy::new` (a linked worktree's `.git` file is followed only when its
   directory is outside the folder and names the file back). A `.git` that **appears** where the policy found none makes
@@ -95,8 +95,10 @@ and a seccomp filter. **The host builds and ships the helper**: `cargo build --r
 * Of the temporary root, only directories the sandbox made (they hold a marker) are ever removed, never one found by its
   name alone.
 * `tests/sandbox.rs` runs every escape without the sandbox first (it must work) and then in it. CI sets
-  `ADAM_TEST_REQUIRE_SANDBOX=1` (job `sandbox`, part of the required `lint`), so a runner that cannot make the sandbox
-  fails instead of skipping; a skip anywhere else is printed as a CI annotation.
+  `ADAM_TEST_REQUIRE_SANDBOX=1` where the job's first step finds the runner can make `Full` (job `sandbox`, part of the
+  required `lint`). A runner that cannot make `Full` does **not** fail the job: the job says so in a warning and in its
+  summary, runs the layers the runner has, and the tests that need `Full` are skipped and named (a skip is printed as a CI
+  annotation). So a green `sandbox` job proves `Full` only when it did not warn.
 * The `test-util` feature adds `SandboxPolicy::without(Guard)` and `with_bwrap`, for the tests only.
 
 ```rust

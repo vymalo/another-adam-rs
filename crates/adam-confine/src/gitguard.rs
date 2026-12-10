@@ -363,6 +363,28 @@ fn config_facts(work: &Path, own: &[PathBuf]) -> Result<Facts, String> {
             facts.hooks_path = Some(real);
         }
     }
+    // A file or folder below the top level can be swapped by renaming its parent (a mount point keeps
+    // the file where it is, and the command makes a new folder in its place): only what is directly
+    // in the folder is held. A deeper one is named, and the sandbox is `Partial`.
+    let mut deeper: Vec<PathBuf> = facts
+        .includes
+        .iter()
+        .filter(|p| p.parent() != Some(work))
+        .cloned()
+        .collect();
+    if let Some(h) = facts
+        .hooks_path
+        .as_ref()
+        .filter(|h| h.parent() != Some(work))
+    {
+        deeper.push(h.clone());
+    }
+    for p in deeper {
+        facts.issues.push(format!(
+            "{} is deeper than the folder's top level: a command could rename its parent folder and put its own there, so it cannot be held read-only",
+            p.display()
+        ));
+    }
     Ok(facts)
 }
 
@@ -588,6 +610,44 @@ mod tests {
             problems.iter().any(|p| p.contains("later.cfg")),
             "{problems:?}"
         );
+    }
+
+    #[test]
+    fn an_include_or_a_hooks_folder_below_the_top_level_is_named_because_its_parent_can_be_renamed()
+    {
+        let d = repo();
+        let work = d.path().canonicalize().unwrap();
+        std::fs::create_dir_all(work.join("sub")).unwrap();
+        std::fs::write(work.join("sub/local.cfg"), "[user]\n\tname = a\n").unwrap();
+        std::fs::write(
+            work.join(".git/config"),
+            "[include]\n\tpath = ../sub/local.cfg\n",
+        )
+        .unwrap();
+        let problems = GitPlan::decide(&work).problems();
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("sub/local.cfg") && p.contains("deeper")),
+            "{problems:?}"
+        );
+        std::fs::create_dir_all(work.join("tools/hooks")).unwrap();
+        std::fs::write(
+            work.join(".git/config"),
+            "[core]\n\thooksPath = tools/hooks\n",
+        )
+        .unwrap();
+        let problems = GitPlan::decide(&work).problems();
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("tools/hooks") && p.contains("deeper")),
+            "{problems:?}"
+        );
+        // At the top level it is held and is not a problem.
+        std::fs::write(work.join("top.cfg"), "[user]\n").unwrap();
+        std::fs::write(work.join(".git/config"), "[include]\n\tpath = ../top.cfg\n").unwrap();
+        assert!(GitPlan::decide(&work).problems().is_empty());
     }
 
     #[test]
