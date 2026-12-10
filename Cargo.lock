@@ -1105,6 +1105,7 @@ dependencies = [
  "adam-model-testkit",
  "async-trait",
  "base64 0.22.1",
+ "bytes",
  "futures",
  "jiff 0.2.37",
  "reqwest",

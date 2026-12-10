@@ -176,12 +176,24 @@ async fn the_signature_never_reaches_a_model_request() {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     let server = MockServer::start().await;
-    // A Responses stream: the terminal `response.completed` event carries the whole response.
+    // A Responses stream: `response.created` echoes the `previous_response_id` of the request, as a
+    // gateway that keeps the chain does, and the terminal `response.completed` event carries the
+    // whole response.
     let sse = |output: Value| {
-        let done = json!({"type": "response.completed", "response": {
-            "id": "r", "object": "response", "status": "completed", "model": "m", "output": [output]}});
-        let body = format!("event: response.completed\ndata: {done}\n\n");
-        ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+        move |request: &wiremock::Request| {
+            let previous = serde_json::from_slice::<Value>(&request.body)
+                .ok()
+                .and_then(|body| body.get("previous_response_id").cloned());
+            let created = json!({"type": "response.created", "response": {
+                "id": "r", "status": "in_progress", "output": [], "previous_response_id": previous}});
+            let done = json!({"type": "response.completed", "response": {
+                "id": "r", "object": "response", "status": "completed", "model": "m",
+                "output": [output.clone()], "previous_response_id": previous}});
+            let body = format!(
+                "event: response.created\ndata: {created}\n\nevent: response.completed\ndata: {done}\n\n"
+            );
+            ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+        }
     };
     let tool_call = sse(
         json!({"type": "function_call", "id": "fc_c1", "call_id": "c1",

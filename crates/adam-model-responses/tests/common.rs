@@ -51,10 +51,14 @@ pub fn reasoning_item(encrypted: &str) -> Value {
     })
 }
 
+/// A response object. Every one of these is `resp_1`, and it echoes `previous_response_id` as
+/// `resp_1`, as a provider does that keeps the chain: a call chained to the first answer finds
+/// its id in the second.
 pub fn response(status: &str, output: Vec<Value>, usage: &Usage) -> Value {
     json!({
         "id": "resp_1", "object": "response", "status": status, "error": null,
         "incomplete_details": null, "output": output, "usage": self::usage(usage),
+        "previous_response_id": "resp_1",
     })
 }
 
@@ -74,9 +78,13 @@ pub fn sse(events: &[Value]) -> Reply {
 /// The events of a streamed answer whose final response is `done`: `output_item.added`, the
 /// deltas, `output_item.done` per item, then the terminal event.
 pub fn stream_of(items: &[(Value, Vec<Value>)], terminal: &str, done: Value) -> Reply {
-    let mut events = vec![
-        json!({"type": "response.created", "response": {"status": "in_progress", "output": []}, "sequence_number": 0}),
-    ];
+    // A provider that keeps the chain says so in `response.created`, as in the final response.
+    let mut created = json!({"status": "in_progress", "output": []});
+    if let Some(previous) = done.get("previous_response_id") {
+        created["previous_response_id"] = previous.clone();
+    }
+    let mut events =
+        vec![json!({"type": "response.created", "response": created, "sequence_number": 0})];
     for (index, (item, deltas)) in items.iter().enumerate() {
         let mut added = item.clone();
         if added["type"] == "function_call" {

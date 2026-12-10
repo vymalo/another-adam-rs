@@ -44,6 +44,20 @@ unsupported parameter, stays an `InvalidRequest`: no verified error shape for it
 text would be a guess. DeepInfra's Responses docs say it does not store responses and does not support
 `previous_response_id` (*verified* 2026-12-06 from https://docs.deepinfra.com/apis/responses.md, no live call).
 
+## A provider that ignores the id
+
+A gateway can answer `200` to a request with `previous_response_id` and ignore the id: the model gets only
+the new input, with none of the earlier context. Such a gateway does not echo the id in its answer, while
+the Responses API of OpenAI is expected to (the response object and the `response.created` event both carry
+`previous_response_id`; *unverified*: from memory of the API, not read from its reference).
+
+So the client checks every chained call. For `complete` the response object must carry the id that was sent.
+For `stream` the first event must be a `response.created` that carries it; the client reads up to that first
+event and then decodes the whole stream, the bytes it read included, so no delta is lost. If the echo is
+missing or different, the client drops that answer, logs one warning, and sends the call again with the whole
+history, `store: false` and no id. Every later call of that client, and of its clones, is sent that way too.
+A provider that echoes the id keeps its chain, and the call is sent once.
+
 ## Signed prompts
 
 The person's envelope (`Prompt-User-Signature`, `Prompt-Binding`) goes in headers, never in the body. The

@@ -20,6 +20,7 @@ adam-model.workspace = true
 adam-model-http.workspace = true
 async-trait.workspace = true
 base64.workspace = true
+bytes.workspace = true
 futures.workspace = true
 reqwest.workspace = true
 secrecy.workspace = true

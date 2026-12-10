@@ -17,12 +17,15 @@ change how the Responses wire builds a request or reads an answer.
   `previous_response_not_found` (400 or 404) to `ModelError::NotFound`.
 * **A response with `"store": false` is not a chaining point.** `parse_response` in `wire.rs` leaves the
   `ResponseLink` off it. A `400` with another code than the two above is not retried.
+* **A chain is trusted only while it is echoed.** `complete` and `stream` in `lib.rs` check that a chained call's
+  answer carries the `previous_response_id` sent (`peek` reads a stream up to its first event). If not, the answer is
+  dropped, `stop_chaining` sets the flag shared by the clones, and `send_stateless` sends the call again.
 * **The prompt pair is not in the body**, so a chained body leaves it alone.
 
 ## Tests
 
 `crates/adam-model-responses/tests/chain.rs`: a turn chained by id (complete and stream), recovery after expiry, a
-changed history, another model, a client that does not chain, a signed prompt on a chained run.
+changed history, another model, a client that does not chain, a signed prompt on a chained run, a gateway that ignores the id (complete and stream).
 `crates/adam-model-http/src/errors.rs`: the error mapping. The shared suite
 (`crates/adam-model-testkit/src/lib.rs`) accepts a chained second request.
 
