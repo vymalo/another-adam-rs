@@ -94,7 +94,7 @@ impl Fx {
         if ok {
             return Some(sb);
         }
-        let required = std::env::var("ADAM_TEST_REQUIRE_SANDBOX").is_ok_and(|v| !v.is_empty());
+        let required = required();
         assert!(
             !required,
             "ADAM_TEST_REQUIRE_SANDBOX is set but {level:?} is not available here: {got}"
@@ -102,6 +102,12 @@ impl Fx {
         skipped(&format!("{level:?} not available here: {got}"));
         None
     }
+}
+
+/// CI sets `ADAM_TEST_REQUIRE_SANDBOX` to `1` where the runner can make the sandbox; empty or unset
+/// means a test that cannot run is named as skipped, not failed.
+fn required() -> bool {
+    std::env::var("ADAM_TEST_REQUIRE_SANDBOX").is_ok_and(|v| !v.is_empty())
 }
 
 /// A test that did not run says so where CI shows it (a GitHub annotation), and not only on stderr.
@@ -1378,7 +1384,7 @@ async fn a_layer_that_is_missing_is_said_and_the_command_still_runs() {
     match sb.isolation() {
         Isolation::Partial(m) => assert!(m.iter().any(|x| x.contains("Landlock")), "{m:?}"),
         other => {
-            let required = std::env::var("ADAM_TEST_REQUIRE_SANDBOX").is_ok();
+            let required = required();
             assert!(!required, "expected Partial, got {other}");
             skipped(&format!("no namespaces here: {other}"));
             return;
