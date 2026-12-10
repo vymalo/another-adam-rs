@@ -8,9 +8,15 @@ name: cancel-stale-runs
 # whose event is `pull_request` or `push`, and whose head repository is this one. So it never cancels
 #   - a run on the default branch, on a tag or on any other branch;
 #   - a `workflow_dispatch`, `schedule` or any other event, even one started by hand on that branch;
-#   - its own run, or (when a pull request closed; a deleted branch has no cutoff and loses every run) a run
-#     created at or after the moment it closed, such as a workflow of its own `pull_request: closed` trigger;
+#   - its own run, or a run created after the cutoff. For a closed pull request the cutoff is the moment it
+#     closed, so a workflow of its own `pull_request: closed` trigger is kept. For a deleted branch the event
+#     has no timestamp, so the cutoff is the creation time of this run, read from the API;
 #   - anything for a pull request from a fork (its head branch lives in another repository).
+# The cutoff on a deleted branch matters because the job can start minutes late on a busy runner. By then the
+# same branch name may have been pushed again for the next pull request, and without a cutoff the cleanup
+# cancelled that pull request's runs too (see plat#321 and plat#323). A run created after the delete is never
+# cancelled; a run created at the same second as the delete is. If the creation time cannot be read, the job
+# fails and cancels nothing.
 # A newer push is replaced where each workflow starts, by its `concurrency` group; this covers the merge and
 # the deletion, which start no run of the pull request's own.
 #
@@ -47,10 +53,18 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           set -eu
+          inclusive=false
           if [ "$EVENT" = delete ]; then
             branch=$DELETED_REF
             repo_of_head=$REPO
-            closed_since=
+            # The delete event carries no timestamp: use the creation time of this run as the cutoff.
+            closed_since=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID" | jq -r '.created_at // empty') || closed_since=
+            if [ -z "$closed_since" ]; then
+              echo "::error::could not read the creation time of this run: nothing cancelled"
+              exit 1
+            fi
+            inclusive=true
           else
             branch=$HEAD_REF
             repo_of_head=$HEAD_REPO
@@ -76,13 +90,13 @@ jobs:
                 break
               }
               total=$(printf '%s' "$body" | jq '.workflow_runs | length')
-              ids=$(printf '%s' "$body" | jq -r --arg b "$branch" --arg r "$REPO" --arg self "$RUN_ID" --arg closed "$closed_since" '
+              ids=$(printf '%s' "$body" | jq -r --arg b "$branch" --arg r "$REPO" --arg self "$RUN_ID" --arg closed "$closed_since" --argjson incl "$inclusive" '
                 .workflow_runs[]
                 | select(.head_branch == $b
                     and .head_repository.full_name == $r
                     and (.event == "pull_request" or .event == "push")
                     and (.id | tostring) != $self
-                    and ($closed == "" or .created_at < $closed))
+                    and ($closed == "" or .created_at < $closed or ($incl and .created_at == $closed)))
                 | .id')
               for id in $ids; do
                 if curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
