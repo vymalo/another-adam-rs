@@ -1567,7 +1567,7 @@ impl Walk<'_> {
     /// twice (its MCP servers are the root's connections, not new ones). What it does not have:
     ///
     /// * the session tools and their guide: it has no subagent, so a copy never has a copy;
-    /// * the self-improvement memory (`si_tools`, `si_source`), which is the root's alone (ADR 0081
+    /// * the self-improvement memory (`left_out`, `left_sources`), which is the root's alone (ADR 0081
     ///   decision 6), and the observer of its outcomes.
     ///
     /// Everything else a deployment gives every agent (the host's hooks, sources and state, the
