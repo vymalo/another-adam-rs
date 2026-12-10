@@ -1362,7 +1362,7 @@ async fn a_linked_worktree_works_and_a_forged_one_is_refused() {
         .with_helper(HELPER);
     let sb = adam_confine::sandbox_best_effort(policy);
     assert!(
-        matches!(sb.isolation(), Isolation::Partial(m) if m.iter().any(|x| x.contains(".git file"))),
+        matches!(sb.isolation(), Isolation::Partial(m) if m.iter().any(|x| x.contains("the folder's .git"))),
         "{}",
         sb.isolation()
     );
