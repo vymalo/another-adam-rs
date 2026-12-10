@@ -840,10 +840,17 @@ async fn an_inherited_descriptor_is_closed() {
         use std::os::fd::AsRawFd;
         let f = std::fs::File::open(&secret).unwrap();
         let fd = f.as_raw_fd();
-        // SAFETY: only `dup2` between `fork` and `exec`.
+        // SAFETY: only `dup2` and `fcntl` between `fork` and `exec`.
         unsafe {
             cmd.pre_exec(move || {
-                if libc::dup2(fd, 9) < 0 {
+                // When the file already is descriptor 9 (a test that runs alone gets low numbers),
+                // `dup2` does nothing and the close-on-exec flag stays: clear it instead.
+                let ok = if fd == 9 {
+                    libc::fcntl(9, libc::F_SETFD, 0) >= 0
+                } else {
+                    libc::dup2(fd, 9) >= 0
+                };
+                if !ok {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
