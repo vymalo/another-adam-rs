@@ -252,3 +252,62 @@ fn the_copy_of_a_searchable_root_has_the_search_but_not_the_helper_group() {
     );
     assert!(!copy.tools.contains(&"load__group__helpers".to_owned()));
 }
+
+/// A group whose only tools the person's access tier does not allow is not listed and not loaded:
+/// at `plan`, a server whose one tool creates something does not exist for the model; at the
+/// default tier it is found.
+#[cfg(feature = "sessions")]
+#[tokio::test]
+async fn a_group_the_access_tier_does_not_allow_is_not_listed_or_loaded() {
+    for (tier, found) in [(None, true), (Some("plan"), false)] {
+        let mock = Arc::new(MockModel::new());
+        mock.push_tool_calls(vec![call(
+            "c1",
+            FIND_TOOLS,
+            json!({"query": "create a linear issue"}),
+        )])
+        .push_text("done");
+        let assembly = common::def(&[
+            (
+                "agent/instructions.md",
+                &common::instructions(
+                    "name: root\ntools_loading: searchable\ntools: ['linear__*']",
+                    "You are root.",
+                ),
+            ),
+            (
+                "agent/mcp.json",
+                r#"{"mcpServers": {"linear": {"type": "http", "url": "https://mcp.example/linear", "tools": ["create_issue"]}}}"#,
+            ),
+        ])
+        .mcp_tools("root", common::tools(&["linear__create_issue"]))
+        .bind(ToolSet::new())
+        .unwrap()
+        .model(mock.clone(), "m")
+        .unwrap();
+        let runtime = common::runtime(&assembly);
+        let mut first = user_message("help me");
+        if let Some(tier) = tier {
+            first.payload["context"] = json!({"vymalo.accessTier": {"tier": tier}});
+        }
+        let run = runtime.start("root", first, None).await.unwrap();
+        let worker = common::spawn_worker(&runtime);
+        let view = common::wait_done(&runtime, run).await;
+        worker.stop().await;
+        let state: Conversation = serde_json::from_value(view.state).unwrap();
+        assert_eq!(
+            !state.loaded.is_empty(),
+            found,
+            "tier {tier:?}: {:?}",
+            state.loaded
+        );
+        let text = format!("{:?}", mock.requests()[1].messages);
+        if !found {
+            assert!(text.contains("No group of tools matches"), "{text}");
+            assert!(
+                !text.contains("`linear`"),
+                "the group is not named at plan: {text}"
+            );
+        }
+    }
+}
