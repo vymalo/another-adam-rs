@@ -512,7 +512,7 @@ impl Sandbox {
         let mut notes = Vec::new();
         // What a process that is gone left in the temporary root goes, if the root is ours.
         if make_private_dir(&policy.temp_root, "probe-check")
-            .map(|d| std::fs::remove_dir_all(d))
+            .and_then(std::fs::remove_dir_all)
             .is_ok()
         {
             sweep(&policy.temp_root);

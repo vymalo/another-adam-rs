@@ -219,13 +219,13 @@ impl GitPlan {
     /// policy; nothing is deleted.
     pub(crate) fn drift(&self) -> Option<String> {
         let dot = self.work.join(".git");
-        let now = std::fs::symlink_metadata(&dot).ok();
-        match (&self.kind, now) {
+        let now_is_dir = std::fs::symlink_metadata(&dot).ok().map(|m| m.is_dir());
+        match (&self.kind, now_is_dir) {
             (Kind::None, Some(_)) => Some(
                 "a .git appeared in the folder after the policy was made: its hooks and configuration are not the person's; make a new policy"
                     .to_owned(),
             ),
-            (Kind::Dir(_), now) if !now.is_some_and(|m| m.is_dir()) => {
+            (Kind::Dir(_), now) if now != Some(true) => {
                 Some("the folder's .git is not the directory the policy was made from".to_owned())
             }
             (Kind::Worktree { .. }, _) if std::fs::read(&dot).ok() != self.dot_git_file => {
