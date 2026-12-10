@@ -177,7 +177,19 @@ impl LlmAgent {
         // leaves the request without one, so the model's own applies (ADR 0054 slice 12b).
         request.temperature = session_temperature;
         // What the newest message activated wins over the agent's resolved default (ADR 0063).
-        request.reasoning_effort = context_effort(context).or(live.reasoning_effort);
+        // A level the model of THIS call does not declare never reaches it: the conversation's level
+        // outlives a model fallback (a locked endpoint), a switch the person declined and a
+        // sub-agent that names its own model, and only the engine's intake checked it, against the
+        // model it was sent for. The call then runs at the model's own default.
+        let asked = context_effort(context).filter(|effort| {
+            self.model.profile(&live_alias).is_none_or(|profile| {
+                profile
+                    .reasoning_efforts
+                    .as_deref()
+                    .is_some_and(|declared| declared.contains(effort))
+            })
+        });
+        request.reasoning_effort = asked.or(live.reasoning_effort);
         // Kept for the report: a call names the level it asked for, and the request is moved into
         // the model call before the call is reported (ADR 0063 decision 7).
         let call_effort = request.reasoning_effort;

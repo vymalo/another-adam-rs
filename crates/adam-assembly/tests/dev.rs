@@ -20,7 +20,7 @@ use adam_a2a::{
     A2aServer, AgentCardConfig, AuthConfig, BackendError, Caller, InMemoryBackend, TaskBackend,
     TaskEvent,
 };
-use adam_assembly::{Error, LiveAssembly, LiveBuilder, ReloadError, ToolChange};
+use adam_assembly::{AgentDef, Error, LiveAssembly, LiveBuilder, ReloadError, ToolChange};
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus, Store};
 use adam_llm_agent::{
     FnTool, StateKey, Tool, ToolCtx, ToolError, ToolOutput, ToolSet, user_message,
@@ -108,7 +108,7 @@ fn edit(root: &Path, file: &str, text: &str) {
 }
 
 fn builder(root: &Path, model: &Arc<MockModel>) -> LiveBuilder {
-    LiveAssembly::builder(root, model.clone(), "alias")
+    LiveAssembly::builder(root, model.clone(), "alias").configure(AgentDef::without_general)
 }
 
 fn runtime(live: &LiveAssembly, store: &DynStore) -> Runtime {

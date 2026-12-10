@@ -87,6 +87,26 @@ both `agent/` and `agents/` is a **build error** (eve silently prefers `agent/`)
   `.md` or `.agent.md` (as Copilot does), unless the frontmatter sets `name`.
 * Subagents nest through `subagents/<name>/subagents/...`. Cycles are impossible by construction.
 
+### The `general` subagent
+
+An agent whose folder declares no subagent still has one: `general`, a copy of itself with a context of its own. The
+assembly makes it when the agent binds. There is no file for it, so the folder, its digest and a run that was parked
+before it existed are as they were. An agent that declares a subagent has exactly the ones it declares, and no
+`general`; one it declares under that name is the declared one. Only the root has a copy: a subagent that declares
+none has none, and the copy has none.
+
+| | In `general` |
+|---|---|
+| Same as the agent | instructions, model and effort, skills, limits, tools (an MCP server's too, over the agent's own connection), plugins, the host's hooks, and the access tier, the person's identity and the mode of the message |
+| The model | the one the person picked for the message, else the agent's own |
+| Not the agent's | the six session tools (a copy never starts a copy), the self-improvement memory, and what only the addressed agent is given for a message: the thread-tools grant, so no `turn_output`, no `ask_agent` and none of the servers a person attached |
+| A call that waits for the person's yes, or `questions` | refused at once, in any mode: nothing shows a helper's question to the person yet, so it would hold the parent for ever. The model reads "a helper can't ask the person" and leaves the step to the main agent |
+
+The six session tools and their guide sit behind one loader, `load__group__helpers` ("start a helper, a copy of yourself, to look into something on the side"), so the first request grows by about 450 bytes and the model still knows it can. A folder that declares a helper, or sets `tools_loading: eager`, has them in every request.
+
+A tool of the folder that has the name of a session tool (`subagent_start`...) stops the load, as in a folder that declares
+a subagent.
+
 ## Build time: `build.rs` and `include_agent!`
 
 `adam_agent_fs::build("agent").emit()` in `build.rs` and `adam::include_agent!()` in the crate are the

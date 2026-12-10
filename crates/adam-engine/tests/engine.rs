@@ -2016,7 +2016,9 @@ async fn a_host_starts_lists_and_closes_a_child_session() {
     .start()
     .await
     .unwrap();
-    assert!(lone.helpers().is_empty());
+    // A folder with no subagent has its copy, `general`, and no other (ADR 0115).
+    let names: Vec<&str> = lone.helpers().iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(names, ["general"]);
     let none = lone
         .start_session(
             &parent.conversation,

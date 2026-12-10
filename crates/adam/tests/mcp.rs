@@ -35,6 +35,7 @@ async fn the_facade_connects_an_agents_mcp_json() {
         .unwrap();
     let assembly = AgentDef::from_manifest(package.agents[0].clone())
         .unwrap()
+        .without_general()
         .connect_mcp(&McpPolicy::default())
         .await
         .unwrap()

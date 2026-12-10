@@ -34,7 +34,9 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::agent::render_output;
-use crate::conversation::{MESSAGE_KIND, MODEL_CONTEXT_KEY, SESSION_TOOLS_CONTEXT_KEY};
+use crate::conversation::{
+    CANNOT_ASK_CONTEXT_KEY, MESSAGE_KIND, MODEL_CONTEXT_KEY, SESSION_TOOLS_CONTEXT_KEY,
+};
 use crate::paging::{
     PAGE_LINES, PageError, clip_item, end_line, escape_text, more_line, page_lines, window,
     window_args,
@@ -246,9 +248,17 @@ struct Roster {
     /// Sorted by name.
     agents: Vec<SessionAgent>,
     limits: SessionLimits,
+    /// The registration names of the agents whose rounds work on the model the person picked for
+    /// the parent's message ([`SessionTools::as_copies`]).
+    is_copy: Vec<String>,
 }
 
 impl Roster {
+    /// Whether a round of `agent` takes the model the parent's run was asked of.
+    fn is_copy(&self, agent: &str) -> bool {
+        self.is_copy.iter().any(|name| name == agent)
+    }
+
     fn names(&self) -> Vec<&str> {
         self.agents.iter().map(|a| a.name.as_str()).collect()
     }
@@ -277,6 +287,24 @@ impl SessionTools {
             roster: Arc::new(Roster {
                 agents,
                 limits: SessionLimits::default(),
+                is_copy: Vec::new(),
+            }),
+        }
+    }
+
+    /// The agents registered as `agents` are **copies of the parent** (`general`, ADR 0115). A round
+    /// of one works on the model the person picked for the parent's message (the context's
+    /// [`MODEL_CONTEXT_KEY`]), unless the session's own `config` names one, so a copy is never on a
+    /// stronger model than the run that started it; and it never asks the person, in any mode
+    /// ([`CANNOT_ASK_CONTEXT_KEY`](crate::CANNOT_ASK_CONTEXT_KEY)). A helper with a file of its own
+    /// keeps its own model and asks as before.
+    #[must_use]
+    pub fn as_copies(self, agents: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            roster: Arc::new(Roster {
+                agents: self.roster.agents.clone(),
+                limits: self.roster.limits,
+                is_copy: agents.into_iter().collect(),
             }),
         }
     }
@@ -289,6 +317,7 @@ impl SessionTools {
             roster: Arc::new(Roster {
                 agents: self.roster.agents.clone(),
                 limits,
+                is_copy: self.roster.is_copy.clone(),
             }),
         }
     }
@@ -969,7 +998,7 @@ fn model_context(config: Option<&SessionConfig>) -> Option<Value> {
 /// header in it, and in its context the tools the header's config narrows (ADR 0054 slice 3).
 /// Both `subagent_start` and `subagent_send` make a round's message here, from the config they
 /// carry in the header (a send's is the clamped copy), so every round writes the key.
-fn round_message(ctx: &ToolCtx, text: &str, header: &SessionHeader) -> Inbound {
+fn round_message(ctx: &ToolCtx, text: &str, header: &SessionHeader, is_copy: bool) -> Inbound {
     let mut message = ctx.child_message(text);
     if let Some(payload) = message.payload.as_object_mut() {
         payload.insert(
@@ -995,8 +1024,15 @@ fn round_message(ctx: &ToolCtx, text: &str, header: &SessionHeader) -> Inbound {
             // The alias the session named travels as the run's model, under the same key a
             // person's message uses: the agent binds that alias and its profile's window and
             // modalities with it (ADR 0054 slice 11).
+            if is_copy {
+                context.insert(CANNOT_ASK_CONTEXT_KEY.to_owned(), Value::Bool(true));
+            }
             if let Some(model) = model_context(header.config.as_ref()) {
                 context.insert(MODEL_CONTEXT_KEY.to_owned(), model);
+            } else if is_copy && let Some(pick) = ctx.context(MODEL_CONTEXT_KEY) {
+                // A copy of the parent works on the model the person picked for the parent's
+                // message, not on a stronger one (ADR 0115).
+                context.insert(MODEL_CONTEXT_KEY.to_owned(), pick.clone());
             }
         }
     }
@@ -1168,7 +1204,7 @@ pub(crate) async fn start_one_shot(
     let session = ctx.child_run_id();
     let mut header = first_header(ctx, session, agent, one_shot_description(message));
     header.closed = true;
-    let input = round_message(ctx, message, &header);
+    let input = round_message(ctx, message, &header, false);
     match starter
         .start_round(session, session, agent, input, None, within)
         .await
@@ -1475,7 +1511,7 @@ impl Tool for Start {
         let mut header = first_header(ctx, session, &agent.agent, description);
         header.mode = mode;
         header.config = config;
-        let input = round_message(ctx, prompt, &header);
+        let input = round_message(ctx, prompt, &header, self.roster.is_copy(&agent.agent));
         let within = round_within(agent, header.config.as_ref());
         starter
             .start_round(session, session, &agent.agent, input, None, within)
@@ -1684,7 +1720,7 @@ impl Tool for Send {
             header.visible = header.visible
                 || ctx.context(crate::CHILD_SESSIONS_CONTEXT_KEY) == Some(&Value::Bool(true));
             let within = agent.and_then(|a| round_within(a, header.config.as_ref()));
-            let input = round_message(ctx, message, &header);
+            let input = round_message(ctx, message, &header, self.roster.is_copy(&view.agent));
             match starter
                 .start_round(
                     session,

@@ -65,6 +65,7 @@ fn the_loaded_definition_binds_and_renders_like_any_other() {
     let folder = AgentFolder::load(dir.path()).unwrap();
     let assembly = folder
         .def
+        .without_general()
         .var("tone", "formal")
         .bind(ToolSet::new())
         .unwrap()
