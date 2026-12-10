@@ -40,6 +40,7 @@
 //! let package = Dir::new(&root).load()?.into_package(Strictness::Lenient)?;
 //!
 //! let assembly = AgentDef::from_manifest(package.agents[0].clone())?
+//!     .without_general()                // a root with no subagent also has `general`, a copy of itself
 //!     .var("tone", "formal")            // overrides the default under `vars`
 //!     .bind(tools![Clock])?             // `tools: [clock]` must name a registered tool
 //!     .model(Arc::new(MockModel::new()), "my-model")?; // the alias of an agent that names none
@@ -179,7 +180,10 @@ pub use assembly::{AgentInfo, Assembly, BoundDef, RemoteInfo};
 pub use attached::{
     ATTACHED_GROUP, ATTACHED_LOADER, ATTACHED_MAX_PAGE, ATTACHED_PAGE, AttachedGroup,
 };
-pub use def::{AgentDef, DEFAULT_SUBAGENT_MINUTES, IntoManifest, SiMemoryCeiling, SiMemorySetting};
+pub use def::{
+    AgentDef, DEFAULT_SUBAGENT_MINUTES, GENERAL_SUBAGENT, IntoManifest, SiMemoryCeiling,
+    SiMemorySetting,
+};
 #[cfg(feature = "dev")]
 pub use dev::{
     DEFAULT_DEBOUNCE, LiveAssembly, LiveBuilder, ReloadError, Reloaded, ToolChange, Watch,

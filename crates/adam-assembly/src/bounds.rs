@@ -24,7 +24,7 @@ use adam_agent_fs::{AgentManifest, Limits as FileLimits, Subagent};
 use adam_llm_agent::{DEFAULT_MAX_PARALLEL, Limits, MAX_PARALLEL_LIMIT};
 use adam_runtime::SessionBounds;
 
-use crate::def::{SessionTarget, limits};
+use crate::def::{GENERAL_SUBAGENT, SessionTarget, limits};
 
 /// The number of tool calls of a model turn that run at once for an agent: the deployment's
 /// (`MAX_PARALLEL_TOOL_CALLS`, or the loop's default) clamped to 1 to [`MAX_PARALLEL_LIMIT`],
@@ -41,42 +41,45 @@ pub(crate) fn parallel_limit(deployment: Option<usize>, file: Option<usize>) -> 
     }
 }
 
+/// The file of the root's local subagent that `target` names: the declared one, or, for a root
+/// that declares none, the root's own file as the target `general` (a copy of the root, ADR 0115).
+/// `None` for a remote target and for a name the manifest has not.
+fn local_child<'a>(
+    manifest: &'a AgentManifest,
+    target: &SessionTarget,
+) -> Option<&'a AgentManifest> {
+    if target.remote {
+        return None;
+    }
+    if manifest.subagents.is_empty() {
+        return (target.name == GENERAL_SUBAGENT).then_some(manifest);
+    }
+    manifest.subagents.iter().find_map(|sub| match sub {
+        Subagent::Local(child) if child.name == target.name => Some(child.as_ref()),
+        _ => None,
+    })
+}
+
 /// The folder's `limits:` block of the root's local subagent that `target` names.
 fn folder_limits<'a>(
     manifest: &'a AgentManifest,
     target: &SessionTarget,
 ) -> Option<&'a FileLimits> {
-    manifest.subagents.iter().find_map(|sub| match sub {
-        Subagent::Local(child) if !target.remote && child.name == target.name => {
-            child.frontmatter.limits.as_ref()
-        }
-        _ => None,
-    })
+    local_child(manifest, target)?.frontmatter.limits.as_ref()
 }
 
 /// The folder's `models:` list of the root's local subagent that `target` names: the aliases a
 /// session of it may name, on top of the deployment's (ADR 0054 slice 11).
 fn folder_models<'a>(manifest: &'a AgentManifest, target: &SessionTarget) -> &'a [String] {
-    manifest
-        .subagents
-        .iter()
-        .find_map(|sub| match sub {
-            Subagent::Local(child) if !target.remote && child.name == target.name => {
-                child.frontmatter.models.as_deref()
-            }
-            _ => None,
-        })
+    local_child(manifest, target)
+        .and_then(|child| child.frontmatter.models.as_deref())
         .unwrap_or(&[])
 }
 
 /// Whether `target` names a local subagent of the root's manifest (a remote one, or a name the
 /// manifest does not have, runs under the loop's defaults).
 fn is_local(manifest: &AgentManifest, target: &SessionTarget) -> bool {
-    !target.remote
-        && manifest
-            .subagents
-            .iter()
-            .any(|sub| matches!(sub, Subagent::Local(child) if child.name == target.name))
+    local_child(manifest, target).is_some()
 }
 
 /// The bounds of one subagent a session may be started on (ADR 0054 decision 2): each option as

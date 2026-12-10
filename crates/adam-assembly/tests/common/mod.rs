@@ -53,9 +53,14 @@ pub fn manifests(files: &[(&str, &str)]) -> (tempfile::TempDir, Vec<AgentManifes
 }
 
 /// The single agent of a directory written from `files`.
+///
+/// Without `general` (ADR 0115): most cases pin an agent's own tools and prompt. `tests/general.rs`
+/// is where the default is.
 pub fn def(files: &[(&str, &str)]) -> AgentDef {
     let (_dir, mut agents) = manifests(files);
-    AgentDef::from_manifest(agents.remove(0)).unwrap()
+    AgentDef::from_manifest(agents.remove(0))
+        .unwrap()
+        .without_general()
 }
 
 /// The fixture's remote subagent says `auth: bearer:BILLING_AGENT_TOKEN`, which `bind` reads and

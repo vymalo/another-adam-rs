@@ -894,7 +894,7 @@ mod dev {
         let model = Arc::new(MockModel::new());
         let live = LiveAssembly::builder(dir.path(), model.clone(), "alias")
             // The variable is given in code, before the connection is made.
-            .configure(|def| def.env("LINEAR_TOKEN", TOKEN))
+            .configure(|def| def.env("LINEAR_TOKEN", TOKEN).without_general())
             .connect_mcp(&policy())
             .await
             .unwrap()

@@ -68,7 +68,8 @@ the adam crates pinned in `orchestrator/Cargo.toml`.
      (`OpenAiCompatible`) needs `.with_profiles(profiles)` for a `reasoning_effort` to reach the provider: without
      it the level is dropped silently (ADR 0063 decision 6; `.models(..)` on the engine does not reach the client).
      **Subagents are started with the session tools** (ADR 0089 slice C4): `bind` gives every agent with subagents
-     `subagent_start` and the four others, and no tool named after a subagent (`adam_assembly::SubagentTool` is gone:
+     `subagent_start` and the four others (a root that declares none gets them too, with one target, `general`: a copy of
+     itself that has no session tool, ADR 0115), and no tool named after a subagent (`adam_assembly::SubagentTool` is gone:
      a breaking change); the one-shot call is `subagent_start` with `mode: one_shot` and `wait: true`. A hand-assembled
      agent gives itself `adam_llm_agent::SessionTools::new(roster).tools()` and `.session_agents(names)`, or its own
      `#[tool]` over `ToolCtx::start_one_shot_session` returning `ToolError::AwaitRun`. Details and the tool rules:
