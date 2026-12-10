@@ -18,7 +18,7 @@ use adam_model::{
 };
 use adam_model_responses::{ResponsesClient, ResponsesConfig};
 use adam_model_testkit::Reply;
-use common::{call_item, message_item, stream_of, usage};
+use common::{call_item, message_item, stream_of, text_delta, usage};
 use futures::StreamExt;
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -35,6 +35,10 @@ struct Gateway {
     count: Cell<usize>,
     /// What the response objects say in `store`; `None` leaves the member out.
     store: Option<bool>,
+    /// Whether the response objects echo the `previous_response_id` of the request, as a provider
+    /// that keeps the chain does. A gateway that does not answers `200` and ignores the id: the
+    /// model sees the new input alone.
+    echo: bool,
 }
 
 impl Gateway {
@@ -43,6 +47,15 @@ impl Gateway {
             issued,
             count: Cell::new(0),
             store,
+            echo: true,
+        }
+    }
+
+    /// A gateway that honours the id as far as it knows it, and never echoes it.
+    fn ignoring(issued: Arc<Cell<BTreeSet<String>>>) -> Self {
+        Self {
+            echo: false,
+            ..Self::new(issued, None)
         }
     }
 }
@@ -68,7 +81,10 @@ impl Respond for Gateway {
         self.issued.with(|issued| issued.insert(id.clone()));
         let last = body["input"].as_array().and_then(|items| items.last());
         let answers_a_tool = last.is_some_and(|item| item["type"] == "function_call_output");
-        let item = if answers_a_tool {
+        let item = if answers_a_tool && !self.echo && body.get("previous_response_id").is_some() {
+            // Only the tool's output reached the model: it has lost the task.
+            message_item("what task?")
+        } else if answers_a_tool {
             message_item("sunny, then")
         } else {
             call_item("call_1", "weather", &json!({"city": "Paris"}))
@@ -80,8 +96,18 @@ impl Respond for Gateway {
         if let Some(store) = self.store {
             object["store"] = json!(store);
         }
+        if self.echo
+            && let Some(previous) = body.get("previous_response_id")
+        {
+            object["previous_response_id"] = previous.clone();
+        }
         let reply = if body["stream"] == true {
-            stream_of(&[(item_of(&object), vec![])], "response.completed", object)
+            let item = item_of(&object);
+            let deltas = item["content"][0]["text"]
+                .as_str()
+                .map(|text| vec![text_delta(text)])
+                .unwrap_or_default();
+            stream_of(&[(item, deltas)], "response.completed", object)
         } else {
             Reply::json(&object)
         };
@@ -575,4 +601,114 @@ async fn a_response_the_provider_stored_is_chained_to() {
     let sent = bodies(&server).await;
     assert_eq!(sent[1]["previous_response_id"], "resp_1");
     assert_eq!(sent[1]["input"].as_array().unwrap().len(), 1);
+}
+
+/// A gateway that answers `200` to a chained call and ignores its `previous_response_id`.
+async fn serve_ignoring() -> MockServer {
+    let issued = Arc::new(Cell::new(BTreeSet::new()));
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(Gateway::ignoring(issued))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn a_gateway_that_ignores_the_id_gets_the_call_again_in_full_and_no_chain_after() {
+    let server = serve_ignoring().await;
+    let client = client(&server);
+    let mut chat = Chat::new();
+    chat.turn(&client).await; // resp_1, not chained: nothing to chain to
+    chat.tool_result();
+    // Chained to resp_1, answered without the echo: dropped, sent again in full.
+    let answer = chat.turn(&client).await;
+    assert_eq!(answer.text(), "sunny, then", "only the second answer");
+    chat.user("and tomorrow?");
+    chat.turn(&client).await;
+
+    let sent = bodies(&server).await;
+    assert_eq!(sent.len(), 4, "first, chained, the same call again, next");
+    assert!(sent[0].get("previous_response_id").is_none());
+    assert_eq!(sent[1]["previous_response_id"], "resp_1");
+    assert_eq!(sent[1]["input"].as_array().unwrap().len(), 1);
+    assert!(sent[2].get("previous_response_id").is_none());
+    assert_eq!(sent[2]["store"], json!(false));
+    assert_eq!(sent[2]["input"].as_array().unwrap().len(), 3);
+    // The client has stopped chaining.
+    assert!(sent[3].get("previous_response_id").is_none());
+    assert_eq!(sent[3]["store"], json!(false));
+    assert_eq!(sent[3]["input"].as_array().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn a_clone_of_a_client_that_stopped_chaining_does_not_chain_either() {
+    let server = serve_ignoring().await;
+    let client = client(&server);
+    let clone = client.clone();
+    let mut chat = Chat::new();
+    chat.turn(&client).await;
+    chat.tool_result();
+    chat.turn(&client).await; // the call that shows the gateway ignores the id
+    chat.user("and tomorrow?");
+    chat.turn(&clone).await;
+    let sent = bodies(&server).await;
+    assert_eq!(sent.len(), 4);
+    assert!(sent[3].get("previous_response_id").is_none());
+    assert_eq!(sent[3]["store"], json!(false));
+}
+
+#[tokio::test]
+async fn a_streamed_call_to_a_gateway_that_ignores_the_id_is_sent_again_and_loses_no_delta() {
+    let server = serve_ignoring().await;
+    let client = client(&server);
+    let mut messages = vec![Message::user_text("weather in Paris?")];
+    let mut texts = Vec::new();
+    for step in 0..3 {
+        let mut stream = client.stream(request(&messages)).await.unwrap();
+        let mut text = String::new();
+        let mut finished = None;
+        while let Some(delta) = stream.next().await {
+            match delta.unwrap() {
+                ModelDelta::Text(piece) => text.push_str(&piece),
+                ModelDelta::Finished(response) => finished = Some(response.message),
+                _ => {}
+            }
+        }
+        texts.push(text);
+        messages.push(finished.unwrap());
+        match step {
+            0 => messages.push(Message::tool_result("call_1", "sunny")),
+            _ => messages.push(Message::user_text("and tomorrow?")),
+        }
+    }
+    // Only the answers of the full calls reached the caller.
+    assert_eq!(texts, ["", "sunny, then", ""], "a tool call has no text");
+    let sent = bodies(&server).await;
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[1]["previous_response_id"], "resp_1");
+    assert!(sent[2].get("previous_response_id").is_none());
+    assert_eq!(sent[2]["store"], json!(false));
+    assert_eq!(sent[2]["stream"], json!(true));
+    assert_eq!(sent[2]["input"].as_array().unwrap().len(), 3);
+    assert!(sent[3].get("previous_response_id").is_none());
+    assert_eq!(sent[3]["store"], json!(false));
+}
+
+#[tokio::test]
+async fn a_gateway_that_echoes_the_id_keeps_the_chain_and_each_call_is_sent_once() {
+    let server = serve().await;
+    let client = client(&server);
+    let mut chat = Chat::new();
+    chat.turn(&client).await;
+    chat.tool_result();
+    chat.turn(&client).await;
+    chat.user("and tomorrow?");
+    chat.turn(&client).await;
+    let sent = bodies(&server).await;
+    assert_eq!(sent.len(), 3, "no call is sent twice");
+    assert_eq!(sent[1]["previous_response_id"], "resp_1");
+    assert_eq!(sent[2]["previous_response_id"], "resp_2");
+    assert_eq!(sent[2]["store"], json!(true));
 }

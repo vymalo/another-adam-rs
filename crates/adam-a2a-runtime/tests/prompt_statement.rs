@@ -111,11 +111,15 @@ fn assert_no_value_logged() {
 struct Script(Cell<VecDeque<Value>>);
 
 impl Respond for Script {
-    fn respond(&self, _request: &Request) -> ResponseTemplate {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        // A gateway that keeps the chain echoes the `previous_response_id` of the request.
+        let previous = serde_json::from_slice::<Value>(&request.body)
+            .ok()
+            .and_then(|body| body.get("previous_response_id").cloned());
         match self.0.with(|q| q.pop_front()) {
             Some(output) => ResponseTemplate::new(200).set_body_json(json!({
                 "id": "resp_1", "object": "response", "status": "completed", "model": "m",
-                "output": [output],
+                "output": [output], "previous_response_id": previous,
                 "usage": {"input_tokens": 3, "output_tokens": 1, "total_tokens": 4}
             })),
             None => ResponseTemplate::new(500).set_body_string("the script is over"),

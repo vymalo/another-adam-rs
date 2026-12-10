@@ -144,15 +144,20 @@ pub fn tool_reply(id: &str, name: &str, arguments: Value) -> Value {
 /// model calls: a text in two deltas, a tool call whole, then `response.completed`, which carries
 /// the whole response), or JSON.
 pub fn model_response(request: &wiremock::Request, reply: &Value) -> wiremock::ResponseTemplate {
-    let streaming =
-        serde_json::from_slice::<Value>(&request.body).is_ok_and(|b| b["stream"] == true);
-    if !streaming {
+    let body = serde_json::from_slice::<Value>(&request.body).unwrap_or_default();
+    // A gateway that keeps the chain echoes the `previous_response_id` of the request; the client
+    // stops chaining to one that does not.
+    let mut reply = reply.clone();
+    let mut created = json!({"id": "resp_1", "object": "response",
+        "status": "in_progress", "output": []});
+    if let Some(previous) = body.get("previous_response_id") {
+        reply["previous_response_id"] = previous.clone();
+        created["previous_response_id"] = previous.clone();
+    }
+    if body["stream"] != true {
         return wiremock::ResponseTemplate::new(200).set_body_json(reply);
     }
-    let mut events = vec![
-        json!({"type": "response.created", "response": {"id": "resp_1", "object": "response",
-            "status": "in_progress", "output": []}}),
-    ];
+    let mut events = vec![json!({"type": "response.created", "response": created})];
     for (index, item) in reply["output"].as_array().into_iter().flatten().enumerate() {
         events.push(
             json!({"type": "response.output_item.added", "output_index": index,

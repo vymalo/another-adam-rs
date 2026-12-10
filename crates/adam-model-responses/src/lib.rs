@@ -26,7 +26,12 @@
 //!   what came after it and `previous_response_id` names that turn; otherwise the whole history is
 //!   sent. If the provider has forgotten the response, the whole history is sent once. The journal
 //!   is still the state (rule 5): the id and the fingerprint are in it, so a run resumes on any
-//!   worker, and a gateway that knows nothing of them gets the whole history.
+//!   worker, and a gateway that knows nothing of them gets the whole history. A chain is trusted
+//!   only while the provider echoes `previous_response_id` in its answer (the response object, or
+//!   the `response.created` event of a stream). A gateway that answers `200` and ignores the id
+//!   would give the model the new input alone, so the client drops that answer, logs one warning,
+//!   sends the call again with the whole history, and stops chaining for good (every clone of the
+//!   client). A provider that echoes the id keeps chaining.
 //!   [`ResponsesClient::with_chaining`]`(false)` is stateless (`store: false`) for zero data retention.
 //! * **Items go back to their own binding.** The output items of a turn (`reasoning` with its
 //!   `encrypted_content`, `message`, `function_call`) are kept value for value, in order, in
@@ -54,6 +59,7 @@ mod wire;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use adam_model::{
@@ -65,6 +71,7 @@ use adam_model_http::{HttpConfigError, HttpEndpoint, Post, Settings, read_body};
 use async_trait::async_trait;
 pub use background::{BackgroundWindow, IDEMPOTENCY_HEADER, Polling};
 pub use batch::BatchOptions;
+use bytes::Bytes;
 use futures::stream::{BoxStream, StreamExt};
 pub use mixed::{
     MANIFEST_METADATA, MANIFEST_PART, MANIFEST_VERSION, Manifest, ManifestError, ManifestLine,
@@ -163,6 +170,9 @@ pub struct ResponsesClient {
     mixing: Option<mixed::Mixing>,
     polling: Polling,
     chaining: bool,
+    /// Set once the provider answered a chained call without echoing its `previous_response_id`:
+    /// it ignores the id, so no later call of this client (or of a clone) is chained.
+    chain_ignored: Arc<AtomicBool>,
 }
 
 impl fmt::Debug for ResponsesClient {
@@ -182,7 +192,7 @@ impl fmt::Debug for ResponsesClient {
             .field("reasoning_summary", &self.reasoning_summary)
             .field("background", &self.background)
             .field("batch", &self.batch)
-            .field("chaining", &self.chaining)
+            .field("chaining", &self.chaining())
             .field("mixing", &self.mixing.as_ref().map(|m| m.options))
             .field("context_windows", &self.context_windows)
             .field("input_modalities", &self.input_modalities)
@@ -235,6 +245,7 @@ impl ResponsesClient {
             mixing: None,
             polling: Polling::default(),
             chaining: true,
+            chain_ignored: Arc::default(),
         })
     }
 
@@ -307,7 +318,9 @@ impl ResponsesClient {
 
     /// Whether a conversation is chained at the provider (**on by default**): the response is kept
     /// (`store: true`) and each request sends only what came after the last turn the provider holds,
-    /// with that turn's `previous_response_id`, while the history still matches it. Off, every
+    /// with that turn's `previous_response_id`, while the history still matches it. The client
+    /// turns chaining off by itself for good if a provider answers a chained call without echoing
+    /// the id (it ignores it). Off, every
     /// request is `store: false` and carries the whole history, which is what a provider under
     /// zero data retention needs. Background and batch calls are never chained.
     #[must_use]
@@ -378,24 +391,46 @@ impl ResponsesClient {
         response
     }
 
+    /// Whether calls are chained now: asked for, and the provider has not shown it ignores the id.
+    fn chaining(&self) -> bool {
+        self.chaining && !self.chain_ignored.load(Ordering::Relaxed)
+    }
+
+    /// The provider answered a chained call without echoing its id: it ignores `previous_response_id`
+    /// and the model saw only the new input. Say so once and chain no more.
+    fn stop_chaining(&self) {
+        if !self.chain_ignored.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                url = %endpoint_for_logs(self.http.url()),
+                "the gateway ignores previous_response_id (its answer does not echo it); \
+                 the client stops chaining and sends the whole history"
+            );
+        }
+    }
+
     /// An interactive call. Chained when the client chains and the history still matches a turn the
     /// provider holds; if the provider says it does not know that response (expired, deleted), the
     /// whole history is sent once, as a new chain. The fingerprint to link the answer with comes
-    /// back, unless the client does not chain.
+    /// back, unless the client does not chain, and the id the accepted request chained to, which the
+    /// caller must find echoed in the answer.
     async fn send_interactive(
         &self,
         req: &ModelRequest,
         streaming: bool,
-    ) -> Result<(reqwest::Response, Option<wire::Prefix>), ModelError> {
-        if !self.chaining {
-            let body = wire::build_request(req, streaming, self.options())?;
-            return Ok((self.send(body, streaming, req).await?, None));
+    ) -> Result<Sent, ModelError> {
+        if !self.chaining() {
+            return Ok(Sent {
+                response: self.send_stateless(req, streaming).await?,
+                prefix: None,
+                chained_to: None,
+            });
         }
         let wire::Built {
             body,
             chained,
             prefix,
         } = wire::build(req, streaming, self.options(), wire::State::Chain)?;
+        let chained_to = if chained { previous_id(&body) } else { None };
         match self.send(body, streaming, req).await {
             Err(ModelError::NotFound { message }) if chained => {
                 tracing::info!(
@@ -404,10 +439,62 @@ impl ResponsesClient {
                 );
                 let full = wire::build(req, streaming, self.options(), wire::State::Full)?;
                 let response = self.send(full.body, streaming, req).await?;
-                Ok((response, Some(full.prefix)))
+                Ok(Sent {
+                    response,
+                    prefix: Some(full.prefix),
+                    chained_to: None,
+                })
             }
-            other => Ok((other?, Some(prefix))),
+            other => Ok(Sent {
+                response: other?,
+                prefix: Some(prefix),
+                chained_to,
+            }),
         }
+    }
+
+    /// The call with the whole history, `store: false`, no link: what `with_chaining(false)` sends.
+    async fn send_stateless(
+        &self,
+        req: &ModelRequest,
+        streaming: bool,
+    ) -> Result<reqwest::Response, ModelError> {
+        let body = wire::build_request(req, streaming, self.options())?;
+        self.send(body, streaming, req).await
+    }
+
+    /// Read the first complete event of a chained stream. [`Peek::Replay`] carries the bytes read
+    /// followed by the rest, to decode as one stream; [`Peek::Ignored`] says the provider did not
+    /// echo `previous_response_id` in its `response.created` event.
+    async fn peek(&self, response: reqwest::Response, id: &str) -> Peek {
+        let mut rest = response.bytes_stream().boxed();
+        let mut head: Vec<Bytes> = Vec::new();
+        let mut parser = adam_model_http::sse::SseParser::default();
+        let echoed = loop {
+            let chunk = match tokio::time::timeout(self.timeout, rest.next()).await {
+                Ok(Some(Ok(chunk))) => chunk,
+                // No verdict: the decoder meets the same end, error or silence, and reports it.
+                _ => break None,
+            };
+            let events = parser.push(&chunk);
+            head.push(chunk);
+            match events {
+                Ok(events) => {
+                    if let Some(first) = events.first() {
+                        break first_event_echoes(first, id);
+                    }
+                }
+                Err(_) => break None,
+            }
+        };
+        if echoed == Some(false) {
+            return Peek::Ignored;
+        }
+        Peek::Replay(
+            futures::stream::iter(head.into_iter().map(Ok))
+                .chain(rest)
+                .boxed(),
+        )
     }
 
     async fn send(
@@ -445,6 +532,40 @@ impl adam_model_http::SseDecoder for wire::Assembler {
     fn finish(self) -> Result<ModelResponse, ModelError> {
         wire::Assembler::finish(self)
     }
+}
+
+/// An interactive call that was accepted.
+struct Sent {
+    response: reqwest::Response,
+    /// The fingerprint to link the answer with; `None` when the call is not chained to.
+    prefix: Option<wire::Prefix>,
+    /// The `previous_response_id` the request carried, which the answer must echo.
+    chained_to: Option<String>,
+}
+
+/// What reading the start of a chained stream found.
+enum Peek {
+    /// The provider echoed the id, or did not get to say: decode these bytes.
+    Replay(BoxStream<'static, Result<Bytes, reqwest::Error>>),
+    /// The first event is not a `response.created` that echoes the id.
+    Ignored,
+}
+
+/// The `previous_response_id` a request body carries.
+fn previous_id(body: &[u8]) -> Option<String> {
+    let body: serde_json::Value = serde_json::from_slice(body).ok()?;
+    body.get("previous_response_id")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// Whether the first event of a stream is `response.created` echoing `id`; `None` if it is not JSON.
+fn first_event_echoes(data: &str, id: &str) -> Option<bool> {
+    let event: serde_json::Value = serde_json::from_str(data).ok()?;
+    Some(
+        event["type"] == "response.created"
+            && event["response"]["previous_response_id"].as_str() == Some(id),
+    )
 }
 
 /// The refusal of a call whose urgency this client does not serve.
@@ -508,8 +629,24 @@ impl ModelClient for ResponsesClient {
             Urgency::Deferred => return self.complete_background(req).await,
             Urgency::Bulk => return Err(unserved(&req)),
         }
-        let (response, prefix) = self.send_interactive(&req, false).await?;
-        let bytes = read_body(response).await?;
+        let Sent {
+            response,
+            mut prefix,
+            chained_to,
+        } = self.send_interactive(&req, false).await?;
+        let mut bytes = read_body(response).await?;
+        if let Some(id) = chained_to {
+            // A body that is not a JSON object is no verdict: the parse below reports it.
+            let echoed = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .filter(serde_json::Value::is_object)
+                .map(|object| object["previous_response_id"].as_str() == Some(id.as_str()));
+            if echoed == Some(false) {
+                self.stop_chaining();
+                bytes = read_body(self.send_stateless(&req, false).await?).await?;
+                prefix = None;
+            }
+        }
         let parsed = wire::parse_completion(&bytes).map(|r| match prefix {
             Some(prefix) => self.linked(r, &req.model, prefix),
             None => self.stamped(r, &req.model),
@@ -536,24 +673,42 @@ impl ModelClient for ResponsesClient {
             Urgency::Deferred => return self.stream_background(req).await,
             Urgency::Bulk => return Err(unserved(&req)),
         }
-        let (response, mut prefix) = self.send_interactive(&req, true).await?;
+        let Sent {
+            response,
+            mut prefix,
+            chained_to,
+        } = self.send_interactive(&req, true).await?;
+        let bytes = match chained_to {
+            None => response.bytes_stream().boxed(),
+            Some(id) => match self.peek(response, &id).await {
+                Peek::Replay(bytes) => bytes,
+                Peek::Ignored => {
+                    self.stop_chaining();
+                    prefix = None;
+                    self.send_stateless(&req, true)
+                        .await?
+                        .bytes_stream()
+                        .boxed()
+                }
+            },
+        };
         let this = self.clone();
         let model = req.model.clone();
-        Ok(adam_model_http::sse::deltas(
-            response.bytes_stream(),
-            self.timeout,
-            wire::Assembler::default(),
+        Ok(
+            adam_model_http::sse::deltas(bytes, self.timeout, wire::Assembler::default())
+                .map(move |item| {
+                    item.map(|delta| match delta {
+                        ModelDelta::Finished(response) => {
+                            ModelDelta::Finished(match prefix.take() {
+                                Some(prefix) => this.linked(response, &model, prefix),
+                                None => this.stamped(response, &model),
+                            })
+                        }
+                        other => other,
+                    })
+                })
+                .boxed(),
         )
-        .map(move |item| {
-            item.map(|delta| match delta {
-                ModelDelta::Finished(response) => ModelDelta::Finished(match prefix.take() {
-                    Some(prefix) => this.linked(response, &model, prefix),
-                    None => this.stamped(response, &model),
-                }),
-                other => other,
-            })
-        })
-        .boxed())
     }
 }
 
