@@ -145,7 +145,29 @@ async fn finish(mut cmd: Command) -> Out {
 async fn raw(cwd: &Path, script: &str) -> Out {
     let mut cmd = Command::new("bash");
     cmd.arg("-c").arg(script).current_dir(cwd);
+    decoy_session(&mut cmd, cwd);
     finish(cmd).await
+}
+
+/// An escape that works must hurt nothing: the unsandboxed control never sees the person's session.
+/// It gets a runtime directory of its own and none of the variables that name a live bus, agent or
+/// display.
+fn decoy_session(cmd: &mut Command, cwd: &Path) {
+    cmd.env("XDG_RUNTIME_DIR", cwd);
+    for var in [
+        "DBUS_SESSION_BUS_ADDRESS",
+        "DBUS_SYSTEM_BUS_ADDRESS",
+        "SSH_AUTH_SOCK",
+        "GPG_AGENT_INFO",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "DOCKER_HOST",
+        "GNOME_KEYRING_CONTROL",
+        "SSH_ASKPASS",
+    ] {
+        cmd.env_remove(var);
+    }
 }
 
 /// `script` in `sb`, in `cwd`.
@@ -667,11 +689,11 @@ async fn the_kernel_keyrings_are_closed() {
         return;
     }
     let fx = Fx::new();
-    // keyctl(KEYCTL_GET_KEYRING_ID=0, KEY_SPEC_SESSION_KEYRING=-3, create=0) and add_key(2).
+    // keyctl(KEYCTL_GET_KEYRING_ID=0, KEY_SPEC_PROCESS_KEYRING=-2, create=1) and add_key(2) into the process's own keyring (never the session's).
     let attack = py(
         &fx,
         "keys.py",
-        "import ctypes\nl=ctypes.CDLL(None,use_errno=True)\nr=l.syscall(250,0,-3,0)\nk=l.syscall(248,b'user',b'adam-test',b'x',1,-3)\nprint('ESC' if r>0 or k>0 else 'closed')\n",
+        "import ctypes\nl=ctypes.CDLL(None,use_errno=True)\nr=l.syscall(250,0,-2,1)\nk=l.syscall(248,b'user',b'adam-test',b'x',1,-2)\nprint('ESC' if r>0 or k>0 else 'closed')\n",
     );
     for level in LEVELS {
         must_be_stopped(&fx, level, &attack, "ESC").await;
@@ -754,6 +776,7 @@ async fn a_background_process_does_not_outlive_the_command() {
         .current_dir(fx.work())
         .process_group(0)
         .stdout(Stdio::piped());
+    decoy_session(&mut c, &fx.work());
     let child = c.spawn().unwrap();
     let group = child.id().unwrap();
     let _ = child.wait_with_output().await.unwrap();
@@ -843,6 +866,7 @@ async fn an_inherited_descriptor_is_closed() {
     };
     let mut c = Command::new("bash");
     c.arg("-c").arg(script).current_dir(fx.work());
+    decoy_session(&mut c, &fx.work());
     let _keep = open(&mut c);
     assert!(
         finish(c).await.said("ESC"),
