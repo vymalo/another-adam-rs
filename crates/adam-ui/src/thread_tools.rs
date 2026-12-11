@@ -772,13 +772,6 @@ impl ToolSource for ThreadTools {
         }
     }
 
-    async fn withhold(&self, ctx: &SourceCtx, tools: &[&str]) -> Vec<adam_llm_agent::Withheld> {
-        match &self.ui {
-            Some(ui) => crate::screen::withhold_surface(ui, ctx, tools),
-            None => Vec::new(),
-        }
-    }
-
     async fn call(
         &self,
         ctx: &ToolCtx,

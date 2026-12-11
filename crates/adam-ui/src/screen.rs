@@ -19,6 +19,8 @@ use crate::show::{SHOW, UI_CATALOG, describe_show};
 #[derive(Clone)]
 pub struct ScreenSource {
     ui: Arc<UiState>,
+    /// Leave `show` and `ui_catalog` out when the screen offered no catalog ([`requiring_an_offer`](Self::requiring_an_offer)).
+    requires_offer: bool,
 }
 
 impl std::fmt::Debug for ScreenSource {
@@ -29,7 +31,20 @@ impl std::fmt::Debug for ScreenSource {
 
 impl ScreenSource {
     pub(crate) fn new(ui: Arc<UiState>) -> Self {
-        Self { ui }
+        Self {
+            ui,
+            requires_offer: false,
+        }
+    }
+
+    /// The same source, which also **leaves `show` and `ui_catalog` out of the run's tools** (`ToolSource::withhold`,
+    /// `Withheld::unlisted`) when the message's renderer offered no catalog this turn, or none the thread names: a tool the model is
+    /// offered must work, and on such a screen these two only say "answer in text". For an embedded host that may draw no surface (the
+    /// desktop app's agent). Without it (the default) both stay offered, as every served agent has them.
+    #[must_use]
+    pub fn requiring_an_offer(mut self) -> Self {
+        self.requires_offer = true;
+        self
     }
 }
 
@@ -55,9 +70,6 @@ const NO_SURFACE: &str = "this screen did not offer a component catalog this tur
 /// `show` and `ui_catalog` left out of the run's tools when the screen offered no catalog: a tool
 /// the model is offered must work, and these two cannot draw on a screen that sent no catalog (a
 /// message with no renderer capabilities, as an embedded host that draws no surface sends).
-/// Shared by this source and [`ThreadTools`'s][tt].
-///
-/// [tt]: https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-ui/src/thread_tools.rs
 pub(crate) fn withhold_surface(ui: &UiState, ctx: &SourceCtx, tools: &[&str]) -> Vec<Withheld> {
     if ui.surface_offered(ctx.context_map()) {
         return Vec::new();
@@ -91,7 +103,11 @@ impl ToolSource for ScreenSource {
     }
 
     async fn withhold(&self, ctx: &SourceCtx, tools: &[&str]) -> Vec<Withheld> {
-        withhold_surface(&self.ui, ctx, tools)
+        if self.requires_offer {
+            withhold_surface(&self.ui, ctx, tools)
+        } else {
+            Vec::new()
+        }
     }
 
     async fn call(

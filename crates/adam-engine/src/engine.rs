@@ -585,7 +585,7 @@ impl EngineBuilder {
                 .session_limits(limits.sessions)
                 .bind(ui.tools().extend(tools))
                 .map_err(|e| EngineError::Agent(Box::new(e)))?
-                .tool_source(ui.screen())
+                .tool_source(ui.screen().requiring_an_offer())
                 .tool_source(time)
                 .state(person)
                 .max_parallel(limits.max_parallel_tools)
@@ -597,7 +597,7 @@ impl EngineBuilder {
                 .session_limits(limits.sessions)
                 .bind(ui.tools().extend(tools))
                 .map_err(|e| EngineError::Agent(Box::new(e)))?
-                .tool_source(ui.screen())
+                .tool_source(ui.screen().requiring_an_offer())
                 .max_parallel(limits.max_parallel_tools)
                 .model_profiles(profiles)
                 .allow_model_choice()

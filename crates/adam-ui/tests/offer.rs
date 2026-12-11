@@ -262,7 +262,7 @@ async fn a_second_turn_whose_context_overflows_is_in_words() {
 async fn show_and_ui_catalog_are_left_out_when_the_screen_offered_no_catalog() {
     use adam_llm_agent::{SourceCtx, ToolSource as _};
     let ui = Ui::embedded();
-    let source = ui.screen();
+    let source = ui.screen().requiring_an_offer();
     let names = ["questions", "show", "ui_catalog", "plan_work"];
     let unlisted = |held: Vec<adam_llm_agent::Withheld>| -> Vec<String> {
         held.into_iter().map(|w| w.tool).collect()
@@ -285,4 +285,6 @@ async fn show_and_ui_catalog_are_left_out_when_the_screen_offered_no_catalog() {
         source.withhold(&offered, &names).await.is_empty(),
         "an offer of the current catalog leaves them in"
     );
+    // A served agent's source is the default one: both tools stay, whatever the screen sent.
+    assert!(ui.screen().withhold(&silent, &names).await.is_empty());
 }
