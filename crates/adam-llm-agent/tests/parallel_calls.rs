@@ -256,6 +256,31 @@ impl Tool for Filer {
     }
 }
 
+/// A command that ran and exited 1: a result the model reads, whose step is drawn failed.
+struct Exiter;
+
+#[async_trait]
+impl Tool for Exiter {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "exiter".into(),
+            description: "exiter".into(),
+            parameters: json!({"type": "object"}),
+        }
+    }
+
+    fn access(&self, _args: &Value) -> ToolAccess {
+        ToolAccess::Independent
+    }
+
+    async fn call(&self, _ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
+        if args.get("fail").and_then(Value::as_bool) == Some(true) {
+            return Ok(ToolOutput::text("exit code 1").failing_step());
+        }
+        Ok(ToolOutput::text("exit code 0"))
+    }
+}
+
 struct Harness {
     mock: Arc<MockModel>,
     sink: CollectingSink,
@@ -1067,6 +1092,48 @@ async fn a_file_the_run_has_no_room_for_is_refused_when_the_results_are_applied_
         c2,
         [StepState::Running, StepState::Completed, StepState::Failed],
         "the end said as it happened, and the corrected end"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_result_that_is_not_an_error_can_end_its_step_failed_and_the_model_reads_no_error() {
+    let h = Harness::new();
+    h.mock.push_tool_calls(vec![
+        call("c1", "exiter", json!({"fail": true})),
+        call("c2", "exiter", json!({"fail": false})),
+    ]);
+    h.mock.push_text("done");
+    let agent = h.agent(10, |b| b.tool(Exiter));
+    let rt = h.runtime(agent, Duration::from_secs(10));
+    let run = rt
+        .start("llm", user_message("go"), None)
+        .await
+        .expect("start");
+    let worker = Worker::spawn(&rt);
+    let view = wait_terminal(&rt, run).await;
+    worker.stop().await;
+    assert_eq!(view.status, RunStatus::Done);
+    let answers = tool_answers(&rt, &view).await;
+    assert_eq!(
+        answers,
+        [
+            ("exit code 1".to_owned(), false),
+            ("exit code 0".to_owned(), false)
+        ],
+        "neither is an error to the model"
+    );
+    let ends = |id: &str| -> Vec<StepState> {
+        h.steps(run)
+            .into_iter()
+            .filter(|(step, state)| step == id && state.is_end())
+            .map(|(_, state)| state)
+            .collect()
+    };
+    assert_eq!(ends("tool:c1"), [StepState::Failed], "exit 1 reads failed");
+    assert_eq!(
+        ends("tool:c2"),
+        [StepState::Completed],
+        "exit 0 stays completed"
     );
 }
 

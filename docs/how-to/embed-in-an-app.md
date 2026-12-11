@@ -136,7 +136,10 @@ A tool call can wait for the person's yes ([ADR 0047](https://github.com/vymalo/
 slice 5). The host installs a hook that asks, renders what it asks, and answers with a button.
 
 1. **Install the hook.** A `Plugin` whose `before_tool` answers `Decision::Ask(question)` for the calls the person must
-   approve, given with `EngineBuilder::plugin`. It runs in every agent the engine runs.
+   approve, given with `EngineBuilder::plugin`. It runs in every agent the engine runs. It also says which tools it may
+   ask about, with `Plugin::asks_about`: a reply of several such calls is then asked one call after another, in the
+   model's order, each with its own answer. Without it, a call that asks beside others is refused, and the model is
+   told to call it alone.
 2. **Render the approval.** The run is `RunState::AwaitingApproval`, not `Waiting`, and its stream says
    `EngineEvent::ApprovalAsked`. Both carry an `ApprovalRequest`: the call's id, the tool, the hook's question and the
    arguments the call runs with. They show no more than the call's step does: with a redactor

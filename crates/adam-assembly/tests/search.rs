@@ -139,6 +139,38 @@ async fn a_find_loads_the_matching_group_and_the_tools_array_only_grows_at_its_e
     assert_eq!(state.loaded[0].loader, "load__group__screen");
 }
 
+/// A host that gives its agent a page reader beside the search (the desktop app's `web_fetch`) has both behind the `web`
+/// group: neither is in the first request, one find loads both, at the end of the tools array.
+#[tokio::test]
+async fn the_web_group_holds_the_search_and_the_page_reader() {
+    let mock = Arc::new(MockModel::new());
+    mock.push_tool_calls(vec![call(
+        "c1",
+        FIND_TOOLS,
+        json!({"query": "read a web page", "limit": 1}),
+    )])
+    .push_text("done");
+    let assembly = definition("tools_loading: searchable", "You are root.")
+        .bind(common::tools(&["web_search", "web_fetch"]))
+        .unwrap()
+        .model(mock.clone(), "m")
+        .unwrap();
+    let (requests, _) = run(&mock, &assembly).await;
+    let (before, after) = (names(&requests[0]), names(&requests[1]));
+    for tool in ["web_search", "web_fetch"] {
+        assert!(!before.iter().any(|name| name == tool), "{before:?}");
+    }
+    assert!(
+        before.iter().any(|name| name == "load__group__web"),
+        "{before:?}"
+    );
+    assert_eq!(
+        after[before.len()..],
+        ["web_search", "web_fetch"],
+        "{after:?}"
+    );
+}
+
 /// A query that matches nothing loads nothing and says which groups exist.
 #[tokio::test]
 async fn a_find_that_matches_nothing_says_which_groups_exist() {

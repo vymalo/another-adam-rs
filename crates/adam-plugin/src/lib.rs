@@ -329,6 +329,16 @@ pub trait Plugin: Send + Sync {
         Ok(Decision::Continue)
     }
 
+    /// Whether [`before_tool`](Self::before_tool) may answer [`Decision::Ask`] for a call of `tool`.
+    /// The loop schedules a reply's calls before any hook runs, so a plugin that asks must say which
+    /// tools it may ask about: the loop then runs such a call by itself, and a reply of several of
+    /// them is asked one after another, in the model's order, each with its own answer. The default
+    /// is `false` (a plugin that never asks says nothing); an `Ask` for a tool that was not declared
+    /// beside other calls of its reply is refused with "call the tool alone".
+    fn asks_about(&self, _tool: &str) -> bool {
+        false
+    }
+
     /// After the tool answered: rewrite what the model will read, or refuse it.
     fn after_tool(&self, _call: &HookedCall<'_>, _output: &mut HookedText<'_>) -> HookResult {
         Ok(Decision::Continue)
@@ -613,6 +623,12 @@ impl HookSet {
                 plugin.run_ending(end)
             })
         })
+    }
+
+    /// Whether any plugin of the set may ask about a call of `tool` ([`Plugin::asks_about`]).
+    #[must_use]
+    pub fn asks_about(&self, tool: &str) -> bool {
+        self.plugins.iter().any(|plugin| plugin.asks_about(tool))
     }
 
     /// Runs every plugin's `before_tool` in order, until one denies or stops.

@@ -19,6 +19,8 @@ One part of the [environment variables](../environment.md) reference.
 
 A deprecated alias is read only when its new name is unset, with a warning at startup; both set to different values, a bad value or a minimum above the maximum is exit 78 naming the variable. Behind a pooler, see [the database behind a pooler](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#the-database-behind-a-pooler)
 
+**Behind a pooler.** `DATABASE_URL` may name PgBouncer or a CloudNativePG `Pooler` in transaction mode (ADR 0092). The pooler must be PgBouncer 1.21 or later with `max_prepared_statements` above 0, because the store prepares its statements. Set `ADAM_DATABASE_DIRECT_URL` (the chart's `database.directUrlSecret`) for the session lock and `LISTEN`. CI proves the store: the `postgres-pooler` job runs `sh tools/check-pooler.sh`, which starts PgBouncer in transaction mode and runs the store conformance suites through it. A pooler on a real cluster is not yet proven.
+
 | Variable | Meaning | Default |
 |---|---|---|
 | `A2A_BEARER_TOKENS` | comma-separated accepted tokens; **none = no server** | required by `all`, `control-plane` |

@@ -401,7 +401,7 @@ impl LlmAgent {
     /// tool that does not declare. A call that takes no step (bad arguments, a tool nobody has) shares
     /// nothing.
     pub(super) fn access_of(&self, call: &ToolCall) -> ToolAccess {
-        access_of(self.tool(&call.name), &self.sources, call)
+        access_of(&self.hooks, self.tool(&call.name), &self.sources, call)
     }
 
     /// Fulfill an action a deciding hook asked for (ADR 0050, decision 11, slice H1d). `Compact`
@@ -1003,11 +1003,7 @@ impl LlmAgent {
             }
             Ok(hooked) => {
                 let output = &hooked.output;
-                let state = if output.is_error {
-                    StepState::Failed
-                } else {
-                    StepState::Completed
-                };
+                let state = output.step_state();
                 let text =
                     backstop(&output.content, &call.name, self.pages(&call.name)).into_owned();
                 say_with(
