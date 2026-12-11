@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.30.0](https://github.com/vymalo/another-adam-rs/compare/v0.29.0...v0.30.0) (2026-12-10)
+
+
+### Features
+
+* **assembly:** find_tools, one search over every group of a searchable agent ([#908](https://github.com/vymalo/another-adam-rs/issues/908)) ([0587e04](https://github.com/vymalo/another-adam-rs/commit/0587e04a7004fbdaa70b2deccec123a9f13ed12f))
+* **chart:** the deployment's hook programs mount from a ConfigMap (ADR 0050 P3) ([#910](https://github.com/vymalo/another-adam-rs/issues/910)) ([4424b0b](https://github.com/vymalo/another-adam-rs/commit/4424b0bd2438e18b4fb46f7ab65972b1abd8d652))
+* **coder:** use_repository_environment names the digest the node pulled (ADR 0052) ([#912](https://github.com/vymalo/another-adam-rs/issues/912)) ([67a85da](https://github.com/vymalo/another-adam-rs/commit/67a85da2a9fa5b5e40bb0e881e254816af6deb6e))
+* **confine:** a command sandbox for the local agent ([#901](https://github.com/vymalo/another-adam-rs/issues/901)) ([1b63d7e](https://github.com/vymalo/another-adam-rs/commit/1b63d7e09be206ad3ddc6d03b396305d70f8a11c))
+* **engine:** list_files, find_files and search_files for the local agent ([#914](https://github.com/vymalo/another-adam-rs/issues/914)) ([4105dc3](https://github.com/vymalo/another-adam-rs/commit/4105dc3fec9f847fcbf31f74a68e42f25b9e2dd9))
+
+
+### Bug Fixes
+
+* **a2a:** read a picked model's reasoning level and list reasoning/v1 for it ([#907](https://github.com/vymalo/another-adam-rs/issues/907)) ([49730d3](https://github.com/vymalo/another-adam-rs/commit/49730d31ddd4fa048085bd93fb8b87d048a0fbfb))
+* **engine:** a stream opened on a run that already waits starts with a snapshot of it ([#913](https://github.com/vymalo/another-adam-rs/issues/913)) ([17ba9b5](https://github.com/vymalo/another-adam-rs/commit/17ba9b5129e2f57f2692bcf5a8a97df112c83466))
+
+
+### Documentation
+
+* move the MCP servers section of the embed guide to its own page ([#915](https://github.com/vymalo/another-adam-rs/issues/915)) ([44c54f1](https://github.com/vymalo/another-adam-rs/commit/44c54f19a51c16e1750992bfa20006a5c58a7b60))
+
+
+### Continuous Integration
+
+* cap the branch-delete cleanup at the delete run's creation time ([#917](https://github.com/vymalo/another-adam-rs/issues/917)) ([81fcc6a](https://github.com/vymalo/another-adam-rs/commit/81fcc6af3c9f45bc28a32a80c30350aaf72e457f))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-17ba9b5 ([8c24ee5](https://github.com/vymalo/another-adam-rs/commit/8c24ee5d1e8376e8b8db9b2948f9d39b3ca7de93))
+* **deploy:** bump coder to sha-1b63d7e ([ac4ea81](https://github.com/vymalo/another-adam-rs/commit/ac4ea81a38bd7ecd43e02147fa4151f37b4ba910))
+* **deploy:** bump coder to sha-4424b0b ([f10b904](https://github.com/vymalo/another-adam-rs/commit/f10b904bfaf77732b1bba9ccf3e97a917a1b87f1))
+* **deploy:** bump coder to sha-67a85da ([e2d49a5](https://github.com/vymalo/another-adam-rs/commit/e2d49a502586a804d249d43acde2e728d5c51809))
+* **deploy:** bump coder to sha-a41dff6 ([d35eef4](https://github.com/vymalo/another-adam-rs/commit/d35eef43207cd97eb81c6c4afad2e3a1422d3654))
+
 ## [0.29.0](https://github.com/vymalo/another-adam-rs/compare/v0.28.0...v0.29.0) (2026-12-10)
 
 

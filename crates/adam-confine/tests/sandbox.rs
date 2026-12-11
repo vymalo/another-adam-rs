@@ -879,6 +879,19 @@ async fn an_inherited_descriptor_is_closed() {
     }
 }
 
+/// The one variable the sandbox's helper makes for itself when the workspace is built with coverage
+/// (`cargo llvm-cov`, `-C instrument-coverage`): compiler-rt's profile runtime, which runs when the
+/// helper (`adam-sandbox-exec`, a workspace binary) starts, calls
+/// `setenv("__LLVM_PROFILE_RT_INIT_ONCE", ...)` in its own process (to truncate the profile file
+/// once, however many programs it starts), and the helper's `execvp` hands its own environment on.
+/// So the command sees it although the sandbox never let it through: a release build's helper makes
+/// no such variable, and the list below is exact there. *Verified 2026-12-03* in
+/// `truncateCurrentFile` of
+/// <https://raw.githubusercontent.com/llvm/llvm-project/main/compiler-rt/lib/profile/InstrProfilingFile.c>,
+/// reached from `__llvm_profile_initialize` and `parseAndSetFilename`; the same exemption as
+/// `crates/adam-hook-exec/tests/exec.rs`'s `COVERAGE_RUNTIME_VAR`. Nothing else is tolerated.
+const COVERAGE_RUNTIME_VAR: &str = "__LLVM_PROFILE_RT_INIT_ONCE";
+
 #[tokio::test]
 async fn the_environment_is_a_short_list() {
     let fx = Fx::new();
@@ -909,7 +922,7 @@ async fn the_environment_is_a_short_list() {
         for line in got.stdout.lines() {
             let name = line.split('=').next().unwrap();
             assert!(
-                allowed.contains(&name),
+                allowed.contains(&name) || name == COVERAGE_RUNTIME_VAR,
                 "{level:?}: the variable {name} leaked into the sandbox"
             );
         }
