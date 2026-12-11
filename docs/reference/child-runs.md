@@ -106,7 +106,7 @@ Three behaviours are real today and not fixed. Each is checked against the code 
   their `access` allows it. The session tools (`subagent_start` and the rest) declare nothing, so each runs alone, and two
   `subagent_start` calls of one turn do not overlap. The children still run side by side once started.
 * **A cancel does not reach a remote task that a tool of your own started.** A tool that returns `AwaitRemote` has only
-  `poll_remote`, so cancelling its run stops the look and leaves the remote task running. A remote **session** is not
+  `poll_remote`. Cancelling its run stops the look. The remote task keeps running. A remote **session** is not
   affected: its run sends `CancelTask` when the round, the session or the parent is cancelled. A tool of your own should
   cancel its task in its own cleanup or give the task a time limit.
 
