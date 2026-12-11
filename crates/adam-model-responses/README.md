@@ -4,6 +4,8 @@ An `adam_model::ModelClient` for the OpenAI **Responses API**: `POST {base_url}/
 streaming and function tools, **chained** (`store: true`, `previous_response_id`), with the
 encrypted reasoning of a turn kept and sent back to the model that made it.
 
+A request with tools says `parallel_tool_calls: true`, one without says nothing; a `with_extra_body` member of that name wins.
+
 ## Where it sits
 
 An **adapter** of the model port in [`adam-model`](../adam-model/README.md), and the **responses

@@ -47,23 +47,25 @@ impl ConfigFile {
 
 /// The configuration files that apply to a command run in `cwd`, nearest first: the `.cargo/config.toml`
 /// (or `config`) of `cwd` and each folder above it **up to and including** `work`, then the person's, in
-/// `home/.cargo`. Unreadable or invalid files are left out: cargo says what is wrong with them.
+/// `home/.cargo`. Unreadable or invalid files are left out: cargo says what is wrong with them. A link is **not
+/// followed** for the project's files (the model writes them), and **is** for the person's: a dotfile manager keeps
+/// `~/.cargo/config.toml` as a link to a file elsewhere, and the person's files are the person's.
 pub(crate) fn config_files(work: &Path, cwd: &Path, home: Option<&Path>) -> Vec<ConfigFile> {
-    let mut folders: Vec<PathBuf> = Vec::new();
+    let mut folders: Vec<(PathBuf, bool)> = Vec::new();
     for dir in cwd.ancestors() {
         if !dir.starts_with(work) {
             break;
         }
-        folders.push(dir.to_path_buf());
+        folders.push((dir.to_path_buf(), false));
     }
     if let Some(home) = home {
-        folders.push(home.to_path_buf());
+        folders.push((home.to_path_buf(), true));
     }
     let mut files = Vec::new();
-    for dir in folders {
+    for (dir, follow) in folders {
         for name in ["config.toml", "config"] {
             let path = dir.join(".cargo").join(name);
-            if let Some(text) = read_config(&path) {
+            if let Some(text) = read_config(&path, follow) {
                 if let Some(file) = ConfigFile::parse(path, &text) {
                     files.push(file);
                 }
@@ -84,12 +86,20 @@ const MAX_CONFIG: u64 = 1 << 20;
 /// without following a link at the last step (`O_NOFOLLOW`) and without blocking (`O_NONBLOCK`, which lets a FIFO
 /// open at once), it is checked **on the opened handle** to be a regular file, and at most [`MAX_CONFIG`] bytes of it
 /// are read. Anything else is ignored: cargo, in the sandbox, says what is wrong with it.
-fn read_config(path: &Path) -> Option<String> {
+///
+/// `follow` lets a link at the last step be followed (`true` only for the person's own file, which the model cannot
+/// write): what it leads to is held to the same rules, so a link to `/dev/zero` or to a FIFO is still ignored.
+fn read_config(path: &Path, follow: bool) -> Option<String> {
     use std::io::Read as _;
     use std::os::unix::fs::OpenOptionsExt as _;
+    let flags = if follow {
+        libc::O_NONBLOCK
+    } else {
+        libc::O_NOFOLLOW | libc::O_NONBLOCK
+    };
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(flags)
         .open(path)
         .ok()?;
     let meta = file.metadata().ok()?;
@@ -498,13 +508,13 @@ mod tests {
         let real = dir.path().join("real.toml");
         write(&real, "[build]\nbuild-dir = \"/other\"\n");
         assert!(
-            read_config(&real).is_some(),
+            read_config(&real, false).is_some(),
             "the control: a plain file is read"
         );
         // A link, even to a valid file, is not followed at the last step (a link to `/dev/zero` would never end).
         let link = dir.path().join("link.toml");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert!(read_config(&link).is_none(), "a link is ignored");
+        assert!(read_config(&link, false).is_none(), "a link is ignored");
         // A FIFO opens at once and is not a regular file: it is neither read nor waited for. A thread says if it hangs.
         let fifo = dir.path().join("fifo.toml");
         assert!(
@@ -515,19 +525,67 @@ mod tests {
                 .success()
         );
         let path = fifo.clone();
-        let got = within_ten_seconds(move || read_config(&path));
+        let got = within_ten_seconds(move || read_config(&path, false));
         assert!(got.is_none(), "a FIFO is ignored");
         // Too large: valid, and ignored.
         let big = dir.path().join("big.toml");
         write(&big, &format!("#{}\n", "x".repeat(2 * 1024 * 1024)));
         assert!(
-            read_config(&big).is_none(),
+            read_config(&big, false).is_none(),
             "more than a megabyte is ignored"
         );
         // A folder named like a file.
         let folder = dir.path().join("dir.toml");
         std::fs::create_dir(&folder).unwrap();
-        assert!(read_config(&folder).is_none());
+        assert!(read_config(&folder, false).is_none());
+    }
+
+    #[test]
+    fn the_persons_own_config_may_be_a_link_and_what_it_leads_to_is_held_to_the_same_rules() {
+        let base = tempfile::tempdir().unwrap();
+        let home = base.path().join("home");
+        write(
+            &base.path().join("dotfiles/cargo-config.toml"),
+            "[build]\nbuild-dir = \"/other\"\n",
+        );
+        std::fs::create_dir_all(home.join(".cargo")).unwrap();
+        std::os::unix::fs::symlink(
+            base.path().join("dotfiles/cargo-config.toml"),
+            home.join(".cargo/config.toml"),
+        )
+        .unwrap();
+        let work = base.path().join("w");
+        std::fs::create_dir_all(&work).unwrap();
+        let got = config_files(&work, &work, Some(&home));
+        assert_eq!(got.len(), 1, "the person's link is followed");
+        // A link to a device or a FIFO is still ignored, and nothing blocks.
+        std::fs::remove_file(home.join(".cargo/config.toml")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", home.join(".cargo/config.toml")).unwrap();
+        let (w, h) = (work.clone(), home.clone());
+        assert_eq!(
+            within_ten_seconds(move || config_files(&w, &w, Some(&h)).len()),
+            0
+        );
+        std::fs::remove_file(home.join(".cargo/config.toml")).unwrap();
+        let fifo = base.path().join("fifo");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        std::os::unix::fs::symlink(&fifo, home.join(".cargo/config.toml")).unwrap();
+        let (w, h) = (work.clone(), home.clone());
+        assert_eq!(
+            within_ten_seconds(move || config_files(&w, &w, Some(&h)).len()),
+            0
+        );
+        // A link in the project is still not followed.
+        write(&work.join("real"), "[build]\ntarget-dir = \"/other\"\n");
+        std::fs::create_dir_all(work.join(".cargo")).unwrap();
+        std::os::unix::fs::symlink(work.join("real"), work.join(".cargo/config.toml")).unwrap();
+        assert!(config_files(&work, &work, None).is_empty());
     }
 
     #[test]
