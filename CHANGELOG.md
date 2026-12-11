@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.30.1](https://github.com/vymalo/another-adam-rs/compare/v0.30.0...v0.30.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **assembly:** a small window leaves an answer; one that cannot is refused at start ([#916](https://github.com/vymalo/another-adam-rs/issues/916)) ([48db79f](https://github.com/vymalo/another-adam-rs/commit/48db79f85c4a2d90b5cbf070dfb8333de8c4b2e5))
+* **confine:** the one variable a coverage build's helper adds to the sandbox ([#918](https://github.com/vymalo/another-adam-rs/issues/918)) ([8b13e4e](https://github.com/vymalo/another-adam-rs/commit/8b13e4e03d550b19a5c8e229ec839e5dd4825fb9))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-70da728 ([9510626](https://github.com/vymalo/another-adam-rs/commit/9510626b16a03dfea6cb8a98cc0f46b2e6ed65d8))
+
 ## [0.30.0](https://github.com/vymalo/another-adam-rs/compare/v0.29.0...v0.30.0) (2026-12-10)
 
 
