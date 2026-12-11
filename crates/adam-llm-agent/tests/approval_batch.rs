@@ -540,16 +540,17 @@ async fn a_host_that_answers_at_once_gets_every_write_with_no_pause() {
 // ---------------------------------------------------------------------------
 
 /// The person says yes to the first write and stops the run while it waits on the second: the
-/// second and the third never run.
+/// second and the third never run, and the next message of the conversation sends the model every
+/// call answered (the two stopped ones with the error that says so), which a provider insists on.
 #[tokio::test]
-async fn a_stop_between_the_asks_ends_the_rest() {
+async fn a_stop_between_the_asks_ends_the_rest_and_the_next_message_answers_every_call() {
     let store: DynStore = Arc::new(MemoryStore::new());
     let rig = Rig::new();
     let agent = rig.agent();
     rig.three_writes();
     let rt = runtime(&store, &agent, "w");
     let run = rt
-        .start("llm", user_message("write them"), None)
+        .start("llm", user_message("write them"), Some("ctx"))
         .await
         .expect("start");
     let worker = spawn_worker(&rt);
@@ -558,6 +559,31 @@ async fn a_stop_between_the_asks_ends_the_rest() {
     wait_asking(&rt, run, "w2").await;
     rt.cancel(run, "stop").await.expect("cancel");
     wait_for(&rt, run, "the run to end", |v| v.status.is_terminal()).await;
-    worker.stop().await;
     assert_eq!(rig.written(), ["a.txt"], "the rest never ran");
+
+    let next = rt
+        .start_continuing("llm", user_message("never mind"), Some("ctx"), run)
+        .await
+        .expect("continue");
+    wait_done(&rt, next).await;
+    worker.stop().await;
+    assert_eq!(
+        rig.written(),
+        ["a.txt"],
+        "a stopped call is never run later"
+    );
+    let sent = rig.mock.requests()[1].messages.clone();
+    let results = |id: &str| tool_of(&sent, id).clone();
+    assert_eq!(results("w1").text(), "wrote a.txt");
+    for id in ["w2", "w3"] {
+        let stopped = results(id);
+        assert!(is_error(&stopped), "{stopped:?}");
+        assert_eq!(stopped.text(), adam_llm_agent::STOPPED_BY_THE_PERSON);
+    }
+    assert_eq!(
+        result_order(&sent),
+        ["w1", "w2", "w3"],
+        "every call has its answer"
+    );
+    assert!(matches!(sent.last(), Some(Message::User { .. })));
 }
