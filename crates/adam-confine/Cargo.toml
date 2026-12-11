@@ -28,6 +28,12 @@ toml.workspace = true
 [dev-dependencies]
 adam-confine = { path = ".", features = ["test-util"] }
 adam-confine-testkit = { workspace = true }
+# The host-git tests run the file tools of a person's directory over a real sandbox.
+adam-admission-local = { workspace = true }
+adam-budget = { workspace = true }
+adam-code-tools = { workspace = true }
+adam-llm-agent = { workspace = true }
+adam-runtime = { workspace = true }
 tempfile.workspace = true
 tokio = { workspace = true }
 

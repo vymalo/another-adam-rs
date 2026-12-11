@@ -92,6 +92,13 @@ impl Place {
         }
     }
 
+    /// The same place, whose `git` runs in the sandbox `host` holds ([`GitAt::confined`]).
+    #[must_use]
+    pub fn with_git_confined(mut self, host: adam_workspace::HostConfine) -> Self {
+        self.git = self.git.confined(host);
+        self
+    }
+
     /// The same place, which no tool may write (a reference the run only reads).
     #[must_use]
     pub fn read_only(mut self) -> Self {

@@ -108,8 +108,10 @@ the adam crates pinned in `orchestrator/Cargo.toml`.
      a command takes a seat of `Pool::Processes` (a full pool is `RunError::Busy`, retryable) and
      its group is ended when it ends, so nothing it started outlives its seat. Read
      `ShellOutcome::stopped` for the limit that ended it. A confine you write passes
-     `adam_confine_testkit::confine_conformance!`. Not governed yet: background commands, language
-     servers, git. Sources: `crates/adam-code-tools/src/governor.rs`, `crates/adam-confine/`
+     `adam_confine_testkit::confine_conformance!`. With a sandbox attached (`adam_confine::sandbox_best_effort`)
+     the file tools' own git (`ls-files`, `status`, `apply`) runs in it too, network off, and fails closed:
+     `isolation() == Full` means that holds. Not governed yet: background commands, language
+     servers. Sources: `crates/adam-code-tools/src/governor.rs`, `crates/adam-confine/`
      at https://github.com/vymalo/another-adam-rs/tree/main/crates/adam-confine.
    * **A wrapper agent must delegate the split.** `adam_runtime::Agent` has provided `split`/`join`
      methods (and so does `AgentStarter`) that let a run keep its transcript in an append-only body

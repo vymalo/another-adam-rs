@@ -34,6 +34,7 @@ mod gitguard;
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub mod helper;
+mod hostgit;
 mod rlimits;
 #[cfg(target_os = "linux")]
 pub mod sandbox;

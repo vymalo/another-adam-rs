@@ -4,7 +4,9 @@
 
 use std::io;
 
-use rustix::process::{Resource, Rlimit, getrlimit, setpriority_process, setrlimit};
+use rustix::process::{
+    Resource, Rlimit, getpriority_process, getrlimit, setpriority_process, setrlimit,
+};
 use tokio::process::Command;
 
 /// The nice value commands start with: low, so a build never competes with the person's screen.
@@ -63,7 +65,10 @@ fn apply(plan: &Plan) -> io::Result<()> {
         lower(Resource::Nofile, n)?;
     }
     if let Some(nice) = plan.nice {
-        setpriority_process(None, nice).map_err(io::Error::from)?;
+        // Never a nicer value than the process already has: a process that is at nice 19 (a build run at
+        // idle priority) may not lower its niceness to 10 (EACCES), and then no command could start.
+        let current = getpriority_process(None).map_err(io::Error::from)?;
+        setpriority_process(None, nice.max(current)).map_err(io::Error::from)?;
     }
     #[cfg(target_os = "linux")]
     if plan.idle_io {

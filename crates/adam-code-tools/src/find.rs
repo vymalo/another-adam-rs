@@ -230,6 +230,10 @@ fn list_failure(e: ListError) -> String {
             let why: String = why.chars().take(300).collect();
             format!("git could not list the files: {why}")
         }
+        ListError::Refused(why) => {
+            let why: String = why.chars().take(300).collect();
+            format!("the files could not be listed: {why}")
+        }
     }
 }
 
@@ -243,6 +247,17 @@ async fn candidates(at: &GitAt, rel: &Path) -> Result<Vec<Vec<u8>>, String> {
     match gitcli::list_files(at, rel).await {
         Ok(listed) => Ok(listed),
         Err(ListError::TooMany) => Err(list_failure(ListError::TooMany)),
+        // With a sandbox attached, `git` that does not answer is an error and never a walk, which shows
+        // what the repository's ignore rules hide (a `.env`): the sandbox refusing, git not starting, a
+        // failure of any other kind. The one answer that lets the walk go on is git's own "this is no
+        // repository", which is the same answer it gives with no sandbox.
+        Err(ListError::Refused(why)) => Err(list_failure(ListError::Refused(why))),
+        Err(ListError::Failed(why)) if at.is_sandboxed() && !says_no_repository(&why) => {
+            Err(list_failure(ListError::Failed(why)))
+        }
+        Err(ListError::Unavailable) if at.is_sandboxed() => {
+            Err(list_failure(ListError::Unavailable))
+        }
         Err(_) if at.walks_without_git() => {
             let root = Arc::clone(at.root());
             let rel = rel.to_path_buf();
@@ -255,6 +270,11 @@ async fn candidates(at: &GitAt, rel: &Path) -> Result<Vec<Vec<u8>>, String> {
         }
         Err(e) => Err(list_failure(e)),
     }
+}
+
+/// Whether git said the directory is no repository (what it says in the `C` locale the host gives it).
+fn says_no_repository(said: &str) -> bool {
+    said.contains("not a git repository")
 }
 
 /// The most directories a walk opens: a tree of that many empty directories is as much a reason to
