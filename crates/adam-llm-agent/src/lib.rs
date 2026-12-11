@@ -212,8 +212,8 @@ pub use agent::{
 pub use catalog::{DynSkillCatalog, SkillCatalog, system_prompt};
 pub use clock::CURRENT_TIME_TOOL;
 pub use compaction::{
-    COMPACTION_TURN, Compaction, CompactionReason, MAX_COMPACTIONS, PromptSize,
-    WINDOW_MARGIN_TOKENS, summary_output_tokens,
+    COMPACTION_TURN, Compaction, CompactionReason, MAX_COMPACTIONS, MIN_ANSWER_TOKENS, PromptSize,
+    WINDOW_MARGIN_TOKENS, summary_output_tokens, window_margin,
 };
 pub use conversation::{
     ACCESS_TIER_CONTEXT_KEY, Approval, ArtifactRef, CALLER_CONTEXT_KEY, CANNOT_ASK_CONTEXT_KEY,

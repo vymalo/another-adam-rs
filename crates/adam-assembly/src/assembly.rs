@@ -7,8 +7,8 @@ use std::time::Duration;
 use adam_agent_fs::{AgentManifest, ModelRef, RemoteAgent, Subagent, ToolsLoading};
 use adam_budget::DynAdmission;
 use adam_llm_agent::{
-    DynTool, DynToolSource, Limits, LlmAgent, LlmAgentBuilder, ModelBinding, ModelParking,
-    SESSION_TOOLS, SessionAgent, SessionTools, StepIo, ToolSource, WINDOW_MARGIN_TOKENS,
+    DynTool, DynToolSource, Limits, LlmAgent, LlmAgentBuilder, MIN_ANSWER_TOKENS, ModelBinding,
+    ModelParking, SESSION_TOOLS, SessionAgent, SessionTools, StepIo, ToolSource, window_margin,
 };
 use adam_model::{
     DEFAULT_MAX_OUTPUT_TOKENS, DynModel, ModelProfiles, Preset, ReasoningEffort, Urgency,
@@ -781,7 +781,8 @@ impl BoundDef {
     /// `maxOutputTokens`, else the profile's base preset, else
     /// [`DEFAULT_MAX_OUTPUT_TOKENS`]. The value is then clamped to the model's
     /// `maxOutputTokensLimit` and, when the window is known, to what the window leaves after
-    /// [`WINDOW_MARGIN_TOKENS`] and the history the agent keeps: `max_history_tokens` (an omitted
+    /// [`window_margin`] (the margin, at most a quarter of the window) and the history the agent
+    /// keeps: `max_history_tokens` (an omitted
     /// key is [`DEFAULT_MAX_HISTORY_TOKENS`](adam_llm_agent::DEFAULT_MAX_HISTORY_TOKENS)), at most
     /// half the window, and half the window when it is `0`. A history larger than half the window
     /// is one the window cannot hold anyway: the window wins (ADR 0088 decision 4), so a 200,000
@@ -865,9 +866,22 @@ impl BoundDef {
             }
         });
         if let (Some(window), Some(history)) = (window, history) {
-            let room = window
-                .saturating_sub(WINDOW_MARGIN_TOKENS.saturating_add(history))
-                .max(1);
+            let margin = window_margin(window);
+            let room = window.saturating_sub(margin.saturating_add(history));
+            // The window must leave an answer: below a few thousand tokens it cannot, whatever the
+            // history is cut to. Refused here, at start, with the numbers, never served as answers
+            // of one token that look like a dead agent.
+            if room < MIN_ANSWER_TOKENS {
+                return Err(Error::WindowTooSmall {
+                    origin: origin.clone(),
+                    model: alias.to_owned(),
+                    window,
+                    margin,
+                    history,
+                    room,
+                    needed: MIN_ANSWER_TOKENS,
+                });
+            }
             cap = cap.min(u32::try_from(room).unwrap_or(u32::MAX));
         }
         let cap = cap.max(1);
@@ -880,7 +894,7 @@ impl BoundDef {
                 limit,
                 window,
                 history,
-                margin = WINDOW_MARGIN_TOKENS,
+                margin = window.map(window_margin),
                 "the output cap is lowered to what the model allows (its maxOutputTokensLimit or \
                  the window; ADR 0064)"
             );

@@ -1352,7 +1352,8 @@ async fn without_a_window_the_history_budget_triggers_it() {
 
 #[tokio::test]
 async fn with_a_window_the_reported_tokens_trigger_it() {
-    // A window of 26,096 tokens, less 20,000 and the 4,096 of output, leaves a budget of 2,000. The
+    // A window of 26,096 tokens, less its margin (a quarter, 6,524) and the 4,096 of output, leaves a
+    // budget of 15,476. The
     // texts are tiny: only what the provider reports says the prompt is big, and a compaction keeps
     // at most eight turns, so ten turns are needed for two to go.
     let script = |mock: &MockModel, input: u64, summary: bool| {
@@ -1379,7 +1380,7 @@ async fn with_a_window_the_reported_tokens_trigger_it() {
             })
         },
     );
-    script(&reports.mock, 2_500, true);
+    script(&reports.mock, 16_000, true);
     let run = reports.start().await;
     let (requests, state) = reports.finish(run).await;
     assert_eq!(state.compactions.len(), 1, "{:?}", state.compactions);
@@ -1466,7 +1467,7 @@ fn with_cap(b: LlmAgentBuilder) -> LlmAgentBuilder {
 #[tokio::test]
 async fn a_sessions_context_window_starts_compaction_sooner() {
     // The model's window is 100,000: a budget of 75,904, and 9,000 reported tokens are far under
-    // it. The session asks for 32,096, which leaves 8,000, so the same run compacts.
+    // it. The session asks for 32,096, which leaves 19,976, so the same run compacts.
     let plain = Rig::with(
         MockModel::new().with_context_window("test-model", 100_000),
         0,
@@ -1485,7 +1486,7 @@ async fn a_sessions_context_window_starts_compaction_sooner() {
         0,
         with_cap,
     );
-    script_reports(&sooner.mock, 9_000, true);
+    script_reports(&sooner.mock, 20_000, true);
     let run = sooner.start_session(json!({"contextWindow": 32_096})).await;
     let (_, state) = sooner.finish(run).await;
     assert_eq!(state.compactions.len(), 1, "{:?}", state.compactions);
@@ -1506,10 +1507,10 @@ fn profiled(window: u64) -> MockModel {
 #[tokio::test]
 async fn the_budget_is_taken_from_the_window_of_the_models_profile() {
     // ADR 0088 decision 1: the profile's 26,096 wins over the configured 400,000, so the budget is
-    // 2,000 and 2,500 reported tokens compact the run, as `with_a_window_the_reported_tokens_trigger_it`.
+    // 15,476 and 16,000 reported tokens compact the run, as `with_a_window_the_reported_tokens_trigger_it`.
     let small = Rig::with(profiled(26_096), 0, with_cap);
     assert_eq!(small.mock.context_window("test-model"), Some(26_096));
-    script_reports(&small.mock, 2_500, true);
+    script_reports(&small.mock, 16_000, true);
     let run = small.start().await;
     let (_, state) = small.finish(run).await;
     assert_eq!(state.compactions.len(), 1, "{:?}", state.compactions);
@@ -1523,7 +1524,7 @@ async fn the_budget_is_taken_from_the_window_of_the_models_profile() {
 
     // ADR 0088 decision 6: a session's `contextWindow` narrows the profile's window.
     let narrowed = Rig::with(profiled(100_000), 0, with_cap);
-    script_reports(&narrowed.mock, 9_000, true);
+    script_reports(&narrowed.mock, 20_000, true);
     let run = narrowed
         .start_session(json!({"contextWindow": 32_096}))
         .await;
@@ -1533,20 +1534,20 @@ async fn the_budget_is_taken_from_the_window_of_the_models_profile() {
 
 #[tokio::test]
 async fn a_sessions_context_window_is_the_minimum_with_the_models_never_instead_of_it() {
-    // The model's window leaves a budget of 2,000. A session that asks for more does not widen it.
+    // The model's window leaves a budget of 15,476. A session that asks for more does not widen it.
     let rig = Rig::with(
         MockModel::new().with_context_window("test-model", 26_096),
         0,
         with_cap,
     );
-    script_reports(&rig.mock, 2_500, true);
+    script_reports(&rig.mock, 16_000, true);
     let run = rig.start_session(json!({"contextWindow": 200_000})).await;
     let (_, state) = rig.finish(run).await;
     assert_eq!(state.compactions.len(), 1, "the model's window still holds");
 
     // With no window known, the session's alone is the window.
     let none = Rig::with(MockModel::new(), 0, with_cap);
-    script_reports(&none.mock, 9_000, true);
+    script_reports(&none.mock, 20_000, true);
     let run = none.start_session(json!({"contextWindow": 32_096})).await;
     let (_, state) = none.finish(run).await;
     assert_eq!(state.compactions.len(), 1);
@@ -1554,9 +1555,9 @@ async fn a_sessions_context_window_is_the_minimum_with_the_models_never_instead_
 
 #[tokio::test]
 async fn a_sessions_window_that_leaves_no_budget_does_not_turn_compaction_into_a_loop_or_off() {
-    // 1,000 is below 20,000 + 4,096 + 8,000: the window is held to that floor, a budget of 8,000.
-    // A prompt of 300 tokens is under it and is not compacted (a budget of one token would
-    // compact every turn); one of 9,000 is over it and is.
+    // 1,000 is below 20,000 + 4,096 + 8,000: the window is held to that floor, 32,096, a budget of
+    // 19,976. A prompt of 300 tokens is under it and is not compacted (a budget of one token would
+    // compact every turn); one of 20,000 is over it and is.
     let small = Rig::with(MockModel::new(), 0, with_cap);
     script_reports(&small.mock, 300, false);
     let run = small.start_session(json!({"contextWindow": 1_000})).await;
@@ -1564,7 +1565,7 @@ async fn a_sessions_window_that_leaves_no_budget_does_not_turn_compaction_into_a
     assert!(state.compactions.is_empty(), "{:?}", state.compactions);
 
     let big_prompt = Rig::with(MockModel::new(), 0, with_cap);
-    script_reports(&big_prompt.mock, 9_000, true);
+    script_reports(&big_prompt.mock, 20_000, true);
     let run = big_prompt
         .start_session(json!({"contextWindow": 1_000}))
         .await;
@@ -1574,10 +1575,10 @@ async fn a_sessions_window_that_leaves_no_budget_does_not_turn_compaction_into_a
 
 #[tokio::test]
 async fn a_sessions_floor_follows_its_narrower_output_cap() {
-    // With a 512-token cap the floor is 28,512 and the budget 8,000 again: a window of 28,512
-    // compacts a prompt of 9,000.
+    // With a 512-token cap the floor is 28,512 and the budget 20,872: a window of 28,512
+    // compacts a prompt of 21,000.
     let rig = Rig::with(MockModel::new(), 0, with_cap);
-    script_reports(&rig.mock, 9_000, true);
+    script_reports(&rig.mock, 21_000, true);
     let run = rig
         .start_session(json!({"contextWindow": 28_512, "maxOutputTokens": 512}))
         .await;
@@ -1910,14 +1911,14 @@ async fn a_replay_applies_the_cut_the_journal_recorded() {
     // the window shrinks to a budget of 800, where one turn stays, and the commit is lost: the
     // replay takes the summary from the journal and the cut it was made for.
     let rig = Rig::with(
-        MockModel::new().with_context_window("test-model", 25_738),
+        MockModel::new().with_context_window("test-model", 100_000),
         0,
-        // The window is measured to the token: no `after_previous` in the request. The 4,096 output
-        // cap and the 42 tokens of the built-in `current_time` spec are what leave the 1,600 and
-        // 800 budgets above.
+        // The window is measured to the token: no `after_previous` in the request. The 78,358 output
+        // cap (the margin of a window this size is the whole 20,000) and the 42 tokens of the
+        // built-in `current_time` spec are what leave the 1,600 and 800 budgets above.
         |b| {
             b.max_parallel(1).limits(Limits {
-                max_output_tokens: 4096,
+                max_output_tokens: 78_358,
                 max_history_tokens: 0,
                 ..Limits::default()
             })
@@ -1930,7 +1931,7 @@ async fn a_replay_applies_the_cut_the_journal_recorded() {
         .push_text("S")
         .push_tool_calls(vec![big("c11", 100)])
         .push_text("done");
-    rig.change_the_window_after_call(11, 24_938);
+    rig.change_the_window_after_call(11, 99_200);
     rig.lose_the_commit_after_call(11, false);
     let run = rig.start().await;
     let (requests, state) = rig.finish(run).await;
