@@ -175,6 +175,9 @@ pub struct EngineBuilder {
     /// The pool and the sandbox of the local agent's commands
     /// ([`local_agent_governor`](Self::local_agent_governor)).
     person_governor: Option<adam_code_tools::governor::Governor>,
+    /// The time the local agent's commands get by default and the most one may ask for
+    /// ([`local_agent_command_time`](Self::local_agent_command_time)).
+    person_time: Option<(Duration, Duration)>,
     /// What the host allows of MCP servers ([`mcp_policy`](Self::mcp_policy)); `None` allows none.
     #[cfg(feature = "mcp")]
     mcp: Option<adam_mcp::McpPolicy>,
@@ -351,6 +354,17 @@ impl EngineBuilder {
         self
     }
 
+    /// The time the local agent's commands get: `default` for a command whose call asks for none, and
+    /// at most `most` for one that asks (`timeout`, in seconds). Without this a command gets 30
+    /// seconds and may ask for no more, which is a server's limit, not a person's computer's, where
+    /// a build takes minutes. The model is told both in the descriptions of `run_command` and `run`,
+    /// so it does not guess. A `most` under `default` is `default`. A call that is stopped (the
+    /// person's stop) ends its command at once, whatever its time.
+    pub fn local_agent_command_time(mut self, default: Duration, most: Duration) -> Self {
+        self.person_time = Some((default, most.max(default)));
+        self
+    }
+
     /// The limits the engine runs within. Default [`Limits::default`].
     pub fn limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
@@ -461,6 +475,7 @@ impl EngineBuilder {
             step_io,
             person_dir,
             person_governor,
+            person_time,
             #[cfg(feature = "mcp")]
             mcp,
         } = self;
@@ -542,16 +557,28 @@ impl EngineBuilder {
             .map(|person| match person_governor {
                 Some(governor) => person.with_governor(governor),
                 None => person,
+            })
+            .map(|person| match person_time {
+                Some((default, most)) => person
+                    .with_limits(adam_code_tools::CommandLimits {
+                        timeout: default,
+                        ..adam_code_tools::person::DEFAULT_LIMITS
+                    })
+                    .with_most_timeout(most),
+                None => person,
             });
         let mut tools = tools;
         let mut hooks = hooks;
         let bound = if let Some(person) = person {
             // The local agent's tools (file + command) on top of the host's; the hook that asks
             // before every write or command is appended to the host's hook set below.
-            tools = tools.extend(crate::local_agent::tool_set());
+            tools = tools.extend(crate::local_agent::tool_set_within(
+                person_time.map(|(_, most)| most),
+            ));
             hooks = hooks.with(crate::local_agent::plugin());
             // The directory the tools read is the same one `EngineBuilder::local_agent` opened;
             // shared through `State<PersonDir>`, which is `Arc<PersonDir>`.
+            let time = crate::local_agent::CommandTime::of(&person);
             let person: Arc<PersonDir> = Arc::new(person);
             agent
                 .secrets(secrets)
@@ -559,6 +586,7 @@ impl EngineBuilder {
                 .bind(ui.tools().extend(tools))
                 .map_err(|e| EngineError::Agent(Box::new(e)))?
                 .tool_source(ui.screen())
+                .tool_source(time)
                 .state(person)
                 .max_parallel(limits.max_parallel_tools)
                 .model_profiles(profiles)
@@ -1112,6 +1140,7 @@ impl Engine {
             step_io: None,
             person_dir: None,
             person_governor: None,
+            person_time: None,
             #[cfg(feature = "mcp")]
             mcp: None,
         }

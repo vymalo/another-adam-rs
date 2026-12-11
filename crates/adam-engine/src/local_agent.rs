@@ -19,11 +19,17 @@
 
 use std::sync::Arc;
 
-use adam_code_tools::{PersonDir, files, find, inspect, make};
+use std::time::Duration;
+
+use adam_code_tools::{CommandWorkspace, PersonDir, files, find, inspect, make};
 use adam_llm_agent::{
-    Decision, HookResult, HookedCall, Plugin, State, ToolCtx, ToolError, ToolOutput,
+    AnswerCheck, Decision, Declared, DynTool, HookResult, HookedCall, Plugin, SourceCtx, State,
+    StateKey, StepStyle, Tool, ToolAccess, ToolCtx, ToolError, ToolOutput, ToolSource,
 };
 use adam_macros::tool;
+use adam_model::ToolSpec;
+use async_trait::async_trait;
+use serde_json::Value;
 
 /// What the local agent's hook asks: writes (file tools that change a file, `apply_patch` included)
 /// and commands (`run_command`, `run`). Reads never ask.
@@ -483,6 +489,166 @@ pub fn tool_set() -> adam_llm_agent::ToolSet {
     .tool(adam_llm_agent::ReadOutput)
 }
 
+/// Says how long a command may run in the descriptions of `run_command` and `run`, so the model
+/// reads the limit and does not guess it: the time a command gets when its call asks for none,
+/// and the most a call's `timeout` may ask for. It offers no tool and refines two descriptions.
+#[derive(Debug, Clone, Copy)]
+pub struct CommandTime {
+    default: Duration,
+    most: Duration,
+}
+
+impl CommandTime {
+    /// The times of `person`'s commands.
+    pub fn of(person: &PersonDir) -> Self {
+        Self {
+            default: person.limits().timeout,
+            most: person.most_timeout(),
+        }
+    }
+
+    /// The sentence the descriptions end with.
+    fn sentence(&self) -> String {
+        let (default, most) = (self.default.as_secs(), self.most.as_secs());
+        if most > default {
+            format!(
+                " A command is stopped after {default} s unless the call asks for more with `timeout` (seconds); \
+                 at most {most} s. Ask for what a build or an install needs; a command that is stopped is not finished."
+            )
+        } else {
+            format!(" A command is stopped after {default} s, and `timeout` cannot ask for more.")
+        }
+    }
+}
+
+#[async_trait]
+impl ToolSource for CommandTime {
+    async fn specs(&self, _ctx: &SourceCtx) -> Vec<ToolSpec> {
+        Vec::new()
+    }
+
+    /// It offers no tool: an `All` of nothing.
+    fn declared(&self) -> Declared {
+        Declared::All(Vec::new())
+    }
+
+    async fn refine(&self, _ctx: &SourceCtx, specs: &mut [ToolSpec]) {
+        let sentence = self.sentence();
+        for spec in specs
+            .iter_mut()
+            .filter(|spec| spec.name == "run_command" || spec.name == "run")
+        {
+            spec.description.push_str(&sentence);
+        }
+    }
+
+    async fn call(
+        &self,
+        _ctx: &ToolCtx,
+        _name: &str,
+        _args: Value,
+    ) -> Option<Result<ToolOutput, ToolError>> {
+        None
+    }
+}
+
+/// A command tool that may run longer than the agent's default for a tool call (300 s): the tool
+/// declares `limit`, so the loop does not drop a command the person's own limit
+/// ([`EngineBuilder::local_agent_command_time`](crate::EngineBuilder::local_agent_command_time)) allows. The command's
+/// own timeout, which says what happened, fires first: the loop's limit is that plus half a minute.
+struct Timed {
+    inner: DynTool,
+    limit: Duration,
+}
+
+impl Timed {
+    /// The wrapper for [`ToolSet::wrap`](adam_llm_agent::ToolSet::wrap): only `run_command` and `run` are given a limit.
+    fn layer(most: Duration) -> impl FnMut(DynTool) -> DynTool {
+        move |inner| {
+            let name = inner.spec().name;
+            if name == "run_command" || name == "run" {
+                Arc::new(Self {
+                    inner,
+                    limit: most + Duration::from_secs(30),
+                })
+            } else {
+                inner
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for Timed {
+    fn spec(&self) -> ToolSpec {
+        self.inner.spec()
+    }
+
+    fn required_state(&self) -> Vec<StateKey> {
+        self.inner.required_state()
+    }
+
+    fn events(&self) -> Vec<adam_llm_agent::EventSpec> {
+        self.inner.events()
+    }
+
+    fn asks_user(&self) -> bool {
+        self.inner.asks_user()
+    }
+
+    fn paged(&self) -> bool {
+        self.inner.paged()
+    }
+
+    fn time_limit(&self) -> Option<Duration> {
+        Some(self.limit)
+    }
+
+    fn time_limit_for(&self, _args: &Value) -> Option<Duration> {
+        Some(self.limit)
+    }
+
+    fn retry_policy(&self) -> Option<adam_runtime::RetryPolicy> {
+        self.inner.retry_policy()
+    }
+
+    fn step_style(&self) -> StepStyle {
+        self.inner.step_style()
+    }
+
+    fn access(&self, args: &Value) -> ToolAccess {
+        self.inner.access(args)
+    }
+
+    fn schema_is_foreign(&self) -> bool {
+        self.inner.schema_is_foreign()
+    }
+
+    fn read_answer(
+        &self,
+        call_id: &str,
+        args: &Value,
+        ui: Option<&Value>,
+        payload: &Value,
+    ) -> AnswerCheck {
+        self.inner.read_answer(call_id, args, ui, payload)
+    }
+
+    async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
+        self.inner.call(ctx, args).await
+    }
+}
+
+/// [`tool_set`], with `run_command` and `run` allowed to run for up to `most` (and half a minute more
+/// for the loop's own bound), so a command the person's limit allows is never dropped by the agent's
+/// default time limit for a tool call.
+pub(crate) fn tool_set_within(most: Option<Duration>) -> adam_llm_agent::ToolSet {
+    match most {
+        Some(most) => tool_set().wrap(Timed::layer(most)),
+        None => tool_set(),
+    }
+}
+
 /// The hook the local agent installs: asks before every write or command, lets reads through.
 pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(AsksBeforeWritingOrCommand)
@@ -491,6 +657,27 @@ pub fn plugin() -> Arc<dyn Plugin> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    /// The agent drops a tool call at 300 s unless the tool says it may run longer: a command the person's
+    /// limit allows (10 minutes) must not be cut at 5, and only the two command tools are given the time.
+    #[test]
+    fn a_command_the_limit_allows_is_not_dropped_by_the_default_time_limit_of_a_tool_call() {
+        let long = tool_set_within(Some(Duration::from_secs(600)));
+        for name in ["run_command", "run"] {
+            let limit = long.get(name).unwrap().time_limit();
+            assert_eq!(limit, Some(Duration::from_secs(630)), "{name}");
+            assert_eq!(
+                long.get(name)
+                    .unwrap()
+                    .time_limit_for(&serde_json::json!({"timeout": 600})),
+                Some(Duration::from_secs(630))
+            );
+        }
+        assert_eq!(long.get("read_file").unwrap().time_limit(), None);
+        assert_eq!(long.get("run").unwrap().spec().name, "run");
+        let plain = tool_set_within(None);
+        assert_eq!(plain.get("run").unwrap().time_limit(), None);
+    }
+
     use serde_json::json;
 
     use super::*;

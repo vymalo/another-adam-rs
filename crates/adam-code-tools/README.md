@@ -87,3 +87,10 @@ against 650 needles). `cargo test -p adam-code-tools` (needs `git`); nothing nee
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-code-tools/README.md):
 
 - [API at a glance](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-code-tools/README.md#api-at-a-glance)
+
+## The step of a command that did not pass
+
+A command that ran and did not pass (a non-zero exit, a timeout, a stop) is still a **result** for the model (`ToolOutput::is_error` stays
+`false`), and `run_command` and `run` mark it `ToolOutput::failing_step()`, so its step is drawn failed instead of completed. A workspace
+may let a call ask for more time than a call that asks for none gets (`CommandWorkspace::most_timeout`, `PersonDir::with_most_timeout`,
+`output::timeout_within`).
