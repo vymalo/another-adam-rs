@@ -217,7 +217,7 @@ impl LlmAgent {
         let fixed_tools = state.fixed_tools.clone();
         let fixed_system = state.fixed_system.clone();
         let added_before = state.added_tools();
-        let wire = self.model.wire();
+        let extend = additions_extend_array(self.model.wire(), self.model.profile(&live_alias));
         let run = ctx.run_id();
         let cancel = ctx.cancel_token();
         let at = cut.index;
@@ -272,7 +272,7 @@ impl LlmAgent {
                 // own array, whatever the sources offer now (ADR 0097). A run that never fixed
                 // one (a journal from before it) is asked with what the sources offer.
                 if !fixed_tools.is_empty() {
-                    request.tools = sent_array(&fixed_tools, &added_before, wire);
+                    request.tools = sent_array(&fixed_tools, &added_before, extend);
                 }
                 // The compaction hooks (ADR 0050, slice H9) run here, inside the journaled step:
                 // a replay of a recorded summary asks none. A hook may add context to the request

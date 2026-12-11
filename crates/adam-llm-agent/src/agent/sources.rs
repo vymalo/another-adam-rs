@@ -62,33 +62,38 @@ pub(super) struct Sourced {
     pub(super) words: Vec<String>,
 }
 
-/// Whether the wire takes a tool added after a run's first call as a suffix of the tools array
-/// (`true`) or as a record in the input (`false`). The match is closed on purpose: a new wire
-/// fails to compile here until its cache rule is written down (ADR 0097, decision 4).
+/// Whether a tool added after a run's first call is a suffix of the tools array (`true`) or a
+/// record in the input (`false`), for the wire and the model's profile. The match is closed on
+/// purpose: a new wire fails to compile here until its cache rule is written down (ADR 0097,
+/// decision 4).
 ///
 /// * Chat Completions has no place in the history for a tool: the array grows by a suffix, which
 ///   the provider's prefix cache survives as a tail (`tools_appended` records the turn).
-/// * Responses keeps the array whole and declares the tool in an `additional_tools` item.
+/// * Responses keeps the array whole and declares the tool in an `additional_tools` item, **only
+///   for a model whose profile says `additionalTools: true`**. An endpoint that does not know the
+///   item (llama.cpp refuses it: "Cannot determine type of 'item'") gets the suffix, as on chat.
+///   Nothing is assumed from the endpoint's name.
 /// * Anthropic (slice W5) takes a suffix of the array too, and its client marks the tools the
 ///   history records as added (`Message::ToolsAdded`) `defer_loading: true` when it has a tool
 ///   search tool, which keeps the cache (a deferred tool is not in the prefix); without one the
 ///   suffix costs what it costs on chat.
-pub(super) fn additions_extend_array(wire: adam_model::Wire) -> bool {
+pub(super) fn additions_extend_array(
+    wire: adam_model::Wire,
+    profile: Option<&adam_model::ModelProfile>,
+) -> bool {
     match wire {
         adam_model::Wire::Chat | adam_model::Wire::Anthropic => true,
-        adam_model::Wire::Responses => false,
+        adam_model::Wire::Responses => {
+            !profile.is_some_and(|profile| profile.additional_tools == Some(true))
+        }
     }
 }
 
 /// The tools array a request of this run sends: the run's fixed array and, on a wire whose
 /// additions extend the array, what the history records as added.
-pub(super) fn sent_array(
-    fixed: &[ToolSpec],
-    added: &[ToolSpec],
-    wire: adam_model::Wire,
-) -> Vec<ToolSpec> {
+pub(super) fn sent_array(fixed: &[ToolSpec], added: &[ToolSpec], extend: bool) -> Vec<ToolSpec> {
     let mut out = fixed.to_vec();
-    if additions_extend_array(wire) {
+    if extend {
         out.extend(added.iter().cloned());
     }
     out
@@ -227,7 +232,7 @@ pub(super) fn settle_tools(
     restricted: &[String],
     fixed: &[ToolSpec],
     added_before: &[ToolSpec],
-    wire: adam_model::Wire,
+    extend: bool,
     choice: &ToolChoice,
 ) -> Settled {
     let (base, added, first) = if fixed.is_empty() {
@@ -248,7 +253,7 @@ pub(super) fn settle_tools(
     };
     let mut all_added: Vec<ToolSpec> = added_before.to_vec();
     all_added.extend(added.iter().cloned());
-    let array = sent_array(&base, &all_added, wire);
+    let array = sent_array(&base, &all_added, extend);
     let in_play: Vec<String> = base
         .iter()
         .chain(all_added.iter())
@@ -265,7 +270,7 @@ pub(super) fn settle_tools(
         other => other.clone(),
     };
     Settled {
-        grew: !added.is_empty() && additions_extend_array(wire),
+        grew: !added.is_empty() && extend,
         fixed: first.then(|| base.clone()),
         added,
         array,
@@ -498,4 +503,64 @@ pub(super) fn with_answer_mode(
 
 pub(super) fn does_work(session: &SessionSummary) -> bool {
     session.does_work()
+}
+
+#[cfg(test)]
+mod late_tools_tests {
+    use adam_model::{ToolChoice, ToolSpec, Wire};
+    use serde_json::json;
+
+    use super::*;
+
+    fn tool(name: &str) -> ToolSpec {
+        ToolSpec {
+            name: name.into(),
+            description: String::new(),
+            parameters: json!({"type": "object"}),
+        }
+    }
+
+    fn profile(declared: Option<bool>) -> adam_model::ModelProfile {
+        adam_model::ModelProfile {
+            additional_tools: declared,
+            ..Default::default()
+        }
+    }
+
+    /// Only a Responses model whose profile says `additionalTools: true` keeps the array whole.
+    #[test]
+    fn only_a_declared_responses_model_takes_the_item() {
+        assert!(!additions_extend_array(
+            Wire::Responses,
+            Some(&profile(Some(true)))
+        ));
+        assert!(additions_extend_array(
+            Wire::Responses,
+            Some(&profile(Some(false)))
+        ));
+        assert!(additions_extend_array(
+            Wire::Responses,
+            Some(&profile(None))
+        ));
+        assert!(additions_extend_array(Wire::Responses, None));
+        assert!(additions_extend_array(
+            Wire::Chat,
+            Some(&profile(Some(true)))
+        ));
+    }
+
+    /// A chat made when the deployment declared the item holds an addition in its history: when the
+    /// deployment no longer declares it, the next call's array carries that tool, after the fixed ones.
+    #[test]
+    fn an_addition_the_history_holds_is_in_the_array_when_the_model_does_not_declare() {
+        let fixed = [tool("a"), tool("b")];
+        let before = [tool("late")];
+        let current = [tool("a"), tool("b"), tool("late"), tool("newer")];
+        let settled = settle_tools(&current, &[], &fixed, &before, true, &ToolChoice::Auto);
+        let names: Vec<&str> = settled.array.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["a", "b", "late", "newer"]);
+        let kept = settle_tools(&current, &[], &fixed, &before, false, &ToolChoice::Auto);
+        let names: Vec<&str> = kept.array.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["a", "b"], "a declared model keeps the array whole");
+    }
 }

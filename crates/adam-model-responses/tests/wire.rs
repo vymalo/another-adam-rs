@@ -346,7 +346,11 @@ async fn a_neutral_text_turn_is_an_assistant_message() {
     let body = &bodies(&server).await[0];
     assert_eq!(
         body["input"][1],
-        json!({"role": "assistant", "content": "earlier answer"})
+        json!({
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "earlier answer"}]
+        })
     );
     assert!(!body.to_string().contains("not sent"));
 }
@@ -881,8 +885,78 @@ async fn the_journal_size_of_a_turn_with_reasoning_is_bounded() {
     }
 }
 
+fn client_taking_additional_tools(server: &MockServer) -> ResponsesClient {
+    let profiles: adam_model::ModelProfiles =
+        serde_json::from_value(json!({"profiles": {MODEL: {"additionalTools": true}}})).unwrap();
+    client(server).with_profiles(profiles)
+}
+
+/// What llama.cpp's Responses route accepts as an input item (`server-chat.cpp`): anything else is
+/// "Cannot determine type of 'item'". Returns the first item it would refuse.
+fn first_item_llama_refuses(body: &Value) -> Option<Value> {
+    body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .find_map(|(at, item)| {
+            let ty = item["type"].as_str();
+            let role = item["role"].as_str();
+            // A developer message becomes `system`, and Qwen's template refuses one that is not first.
+            let ok = match (ty, role) {
+                (_, Some("developer")) => at == 0,
+                (_, Some("user" | "system")) => true,
+                (Some("message"), Some("assistant")) => true,
+                (Some("function_call" | "function_call_output" | "reasoning"), _) => true,
+                _ => false,
+            };
+            (!ok).then(|| item.clone())
+        })
+}
+
+/// A chat started with one tool set and continued with a larger one, against an endpoint whose
+/// profile does not declare `additionalTools`: no input item the endpoint does not know, the new
+/// tool is a suffix of the array, and an earlier assistant turn carries its `type`.
+#[tokio::test]
+async fn an_addition_for_an_endpoint_that_does_not_know_the_item_is_not_sent_as_one() {
+    let server = serve(vec![json_reply(vec![message_item("x")], &Usage::new(1, 1))]).await;
+    let late = ToolSpec {
+        name: "late__ping".into(),
+        description: "pings".into(),
+        parameters: json!({"type": "object"}),
+    };
+    let mut req = request(vec![
+        Message::Assistant {
+            extra_content: None,
+            content: vec![ContentPart::text("earlier answer")],
+            tool_calls: vec![],
+            reasoning: None,
+            provider: None,
+        },
+        Message::ToolsAdded {
+            tools: vec![late.clone()],
+        },
+        Message::WordsAdded {
+            text: "Instructions added during this run.\n\n## docs".into(),
+        },
+        Message::user_text("and now?"),
+    ]);
+    // What the loop sends for such a model: the array carries the addition.
+    req.tools.push(late);
+    client(&server).complete(req).await.unwrap();
+    let body = &bodies(&server).await[0];
+    assert_eq!(first_item_llama_refuses(body), None, "{body}");
+    assert_eq!(
+        body["input"][2]["role"], "user",
+        "late words are a user message here: {body}"
+    );
+    assert!(!body.to_string().contains("additional_tools"));
+    assert_eq!(body["tools"].as_array().unwrap().len(), 2);
+}
+
 /// ADR 0097, decision 4: a tool that appears after the first call is an `additional_tools` item at
-/// its place in the input and never an edit of `tools`; the tier is `allowed_tools`, the array whole.
+/// its place in the input and never an edit of `tools`, for a model whose profile declares it takes
+/// the item; the tier is `allowed_tools`, the array whole.
 #[tokio::test]
 async fn an_addition_is_an_input_item_and_a_restriction_is_an_allowed_set() {
     let server = serve(vec![json_reply(vec![message_item("x")], &Usage::new(1, 1))]).await;
@@ -898,11 +972,17 @@ async fn an_addition_is_an_input_item_and_a_restriction_is_an_allowed_set() {
         Message::user_text("and now?"),
     ]);
     req.tool_choice = adam_model::ToolChoice::Allowed(vec!["weather".into()]);
-    client(&server).complete(req.clone()).await.unwrap();
+    client_taking_additional_tools(&server)
+        .complete(req.clone())
+        .await
+        .unwrap();
     // The same request without the addition and the restriction: the array is the same bytes.
     let mut plain = request(vec![Message::user_text("and now?")]);
     plain.tool_choice = adam_model::ToolChoice::Auto;
-    client(&server).complete(plain).await.unwrap();
+    client_taking_additional_tools(&server)
+        .complete(plain)
+        .await
+        .unwrap();
     let sent = bodies(&server).await;
     assert_eq!(sent[0]["tools"], sent[1]["tools"], "no byte of tools moves");
     assert_eq!(
@@ -943,8 +1023,14 @@ async fn words_added_are_a_developer_message_at_their_place_and_instructions_do_
             text: "Instructions added during this run.\n\n## docs".into(),
         },
     ]);
-    client(&server).complete(plain).await.unwrap();
-    client(&server).complete(with).await.unwrap();
+    client_taking_additional_tools(&server)
+        .complete(plain)
+        .await
+        .unwrap();
+    client_taking_additional_tools(&server)
+        .complete(with)
+        .await
+        .unwrap();
     let sent = bodies(&server).await;
     assert_eq!(sent[0]["instructions"], sent[1]["instructions"]);
     assert_eq!(sent[0]["tools"], sent[1]["tools"]);
@@ -965,4 +1051,41 @@ async fn words_added_are_a_developer_message_at_their_place_and_instructions_do_
 #[test]
 fn the_client_says_its_wire() {
     assert_eq!(client_at("http://localhost/v1").wire(), Wire::Responses);
+}
+
+/// A real llama.cpp server (`LLAMA_CPP_URL`, e.g. `http://127.0.0.1:18102/v1`; a Qwen-style template
+/// that refuses a late system message): a history with an earlier assistant turn, a tool and words
+/// added mid-chat is answered, for a model that does not declare `additionalTools`. Ignored unless
+/// the server is named, so it never passes by skipping when it is required: run it with
+/// `cargo test -p adam-model-responses --test wire -- --ignored llama_cpp`.
+#[tokio::test]
+#[ignore = "needs LLAMA_CPP_URL"]
+async fn llama_cpp_answers_a_chat_that_grew_a_tool_and_words() {
+    let url = std::env::var("LLAMA_CPP_URL").expect("LLAMA_CPP_URL names a llama.cpp server");
+    let late = ToolSpec {
+        name: "late__ping".into(),
+        description: "pings".into(),
+        parameters: json!({"type": "object"}),
+    };
+    let mut req = request(vec![
+        Message::Assistant {
+            extra_content: None,
+            content: vec![ContentPart::text("earlier answer")],
+            tool_calls: vec![],
+            reasoning: None,
+            provider: None,
+        },
+        Message::ToolsAdded {
+            tools: vec![late.clone()],
+        },
+        Message::WordsAdded {
+            text: "Instructions added during this run.\n\n## docs".into(),
+        },
+        Message::user_text("and now?"),
+    ]);
+    req.tools.push(late);
+    req.model = "tiny".into();
+    req.max_output_tokens = Some(8);
+    let reply = client_at(&url).complete(req).await;
+    assert!(reply.is_ok(), "{reply:?}");
 }

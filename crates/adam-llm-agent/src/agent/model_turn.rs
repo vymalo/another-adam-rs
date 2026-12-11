@@ -225,7 +225,7 @@ impl LlmAgent {
         let fixed_tools = state.fixed_tools.clone();
         let fixed_system = state.fixed_system.clone();
         let added_before = state.added_tools();
-        let wire = self.model.wire();
+        let extend = additions_extend_array(self.model.wire(), self.model.profile(&live_alias));
         let need_loaders = loaders_needed(state.turns, &state.loaders);
         let seen = state.messages.len();
         let run = ctx.run_id();
@@ -394,7 +394,7 @@ impl LlmAgent {
                     &restricted,
                     &fixed_tools,
                     &added_before,
-                    wire,
+                    extend,
                     &request.tool_choice,
                 );
                 request.tools = settled.array;
