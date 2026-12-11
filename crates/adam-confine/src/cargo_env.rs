@@ -63,7 +63,7 @@ pub(crate) fn config_files(work: &Path, cwd: &Path, home: Option<&Path>) -> Vec<
     for dir in folders {
         for name in ["config.toml", "config"] {
             let path = dir.join(".cargo").join(name);
-            if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Some(text) = read_config(&path) {
                 if let Some(file) = ConfigFile::parse(path, &text) {
                     files.push(file);
                 }
@@ -73,6 +73,33 @@ pub(crate) fn config_files(work: &Path, cwd: &Path, home: Option<&Path>) -> Vec<
         }
     }
     files
+}
+
+/// The most a configuration file may be: cargo's own are a few lines.
+const MAX_CONFIG: u64 = 1 << 20;
+
+/// A configuration file's text, or `None` when it is not a plain, small, readable file. **This runs in the host,
+/// outside the sandbox, on a path a command may have written** (the project's `.cargo/config.toml` is the model's to
+/// write): a link to `/dev/zero` would be read until memory ran out, a FIFO would hang the read. So the file is opened
+/// without following a link at the last step (`O_NOFOLLOW`) and without blocking (`O_NONBLOCK`, which lets a FIFO
+/// open at once), it is checked **on the opened handle** to be a regular file, and at most [`MAX_CONFIG`] bytes of it
+/// are read. Anything else is ignored: cargo, in the sandbox, says what is wrong with it.
+fn read_config(path: &Path) -> Option<String> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_CONFIG {
+        return None;
+    }
+    let mut text = String::new();
+    // A file that grew while it was read is cut too.
+    file.take(MAX_CONFIG + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= MAX_CONFIG).then_some(text)
 }
 
 /// What the plan needs to know of the sandbox.
@@ -244,6 +271,23 @@ fn hidden_program(program: &str, file: &Path, setting: &Setting<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs `f` on a thread and gives its answer, or fails if it has not finished in ten seconds (a read that blocks).
+    fn within_ten_seconds<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let handle = std::thread::spawn(f);
+        for _ in 0..200 {
+            if handle.is_finished() {
+                return handle.join().unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the read blocked");
+    }
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
 
     const WORK: &str = "/w/project";
     const HOME: &str = "/h/ann";
@@ -446,6 +490,67 @@ mod tests {
             Some("true")
         );
         assert!(plan(&f, false, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_plain_small_file_is_read_and_a_link_a_fifo_and_a_huge_file_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.toml");
+        write(&real, "[build]\nbuild-dir = \"/other\"\n");
+        assert!(
+            read_config(&real).is_some(),
+            "the control: a plain file is read"
+        );
+        // A link, even to a valid file, is not followed at the last step (a link to `/dev/zero` would never end).
+        let link = dir.path().join("link.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(read_config(&link).is_none(), "a link is ignored");
+        // A FIFO opens at once and is not a regular file: it is neither read nor waited for. A thread says if it hangs.
+        let fifo = dir.path().join("fifo.toml");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let path = fifo.clone();
+        let got = within_ten_seconds(move || read_config(&path));
+        assert!(got.is_none(), "a FIFO is ignored");
+        // Too large: valid, and ignored.
+        let big = dir.path().join("big.toml");
+        write(&big, &format!("#{}\n", "x".repeat(2 * 1024 * 1024)));
+        assert!(
+            read_config(&big).is_none(),
+            "more than a megabyte is ignored"
+        );
+        // A folder named like a file.
+        let folder = dir.path().join("dir.toml");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(read_config(&folder).is_none());
+    }
+
+    #[test]
+    fn a_project_config_that_is_a_link_or_a_fifo_gives_no_override_and_no_hang() {
+        let base = tempfile::tempdir().unwrap();
+        let work = base.path().join("w");
+        write(&work.join("real"), "[build]\ntarget-dir = \"/other\"\n");
+        std::fs::create_dir_all(work.join(".cargo")).unwrap();
+        std::os::unix::fs::symlink(work.join("real"), work.join(".cargo/config.toml")).unwrap();
+        assert!(config_files(&work, &work, None).is_empty());
+        std::fs::remove_file(work.join(".cargo/config.toml")).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(work.join(".cargo/config.toml"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (w, c) = (work.clone(), work.clone());
+        assert_eq!(
+            within_ten_seconds(move || config_files(&w, &c, None).len()),
+            0
+        );
     }
 
     #[test]
