@@ -67,7 +67,7 @@ pub async fn run(
         return Ok(ToolOutput::error("command is required"));
     };
     let limits = ws.limits();
-    let timeout = match output::timeout_of(&limits, timeout) {
+    let timeout = match output::timeout_within(&limits, ws.most_timeout(), timeout) {
         Ok(timeout) => timeout,
         Err(reason) => return Ok(ToolOutput::error(reason)),
     };
@@ -181,6 +181,12 @@ pub async fn run(
     let mut output = ToolOutput::text(text);
     if let Some(key) = outcome.repeat_key() {
         output = output.with_repeat_key(key);
+    }
+    // A command that did not pass (a non-zero exit, a timeout, a stop) is a result the model reads,
+    // not an error of the tool, but its step is drawn failed: the person must not read a green
+    // "completed" beside `exit code 101`.
+    if !outcome.passed() {
+        output = output.failing_step();
     }
     Ok(output)
 }

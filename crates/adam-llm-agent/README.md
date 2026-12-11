@@ -226,3 +226,9 @@ Read these sections, moved out on 2026-12-03, in [the last full version of this 
 - [The prefix holds (ADR 0044, slice 4)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#the-prefix-holds-adr-0044-slice-4)
 - [Images in (ADR 0044)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#images-in-adr-0044)
 - [Compaction (ADR 0044 slice 9)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#compaction-adr-0044-slice-9-1)
+
+## A result whose step ends failed
+
+`ToolOutput::failing_step()` (field `failed_step`) draws the call's step `failed` though the result is not an error: the model reads an
+ordinary result, its artifacts, plan and images are kept, and the person does not see a green "completed" beside a command that exited 101.
+It changes the step's state and nothing else (a hook's `tool.failed` event still follows `is_error`).

@@ -541,6 +541,15 @@ pub struct ToolOutput {
     /// Absent from a journal written before it existed, and not written while empty.
     #[serde(default, skip_serializing_if = "no_kept_images")]
     pub kept_images: Box<[KeptImage]>,
+    /// The call's **step is drawn failed** (`StepState::Failed`) though the result is not an error
+    /// to the model: a command that ran and exited non-zero is a result the model reads and acts
+    /// on (`is_error` stays `false`: its answer is not marked as an error, its artifacts, plan and
+    /// images are kept), yet the person must not see a green "completed" for it. Set it with
+    /// [`failing_step`](Self::failing_step). It changes the step's state and nothing else.
+    ///
+    /// Absent from a journal written before it existed, and not written while it is `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub failed_step: bool,
 }
 
 /// `kept_images` is a boxed slice, which keeps a [`ToolOutput`] small: most results return none.
@@ -624,6 +633,7 @@ impl ToolOutput {
             images: Vec::new(),
             loaded: Vec::new(),
             kept_images: Box::default(),
+            failed_step: false,
         }
     }
 
@@ -645,6 +655,7 @@ impl ToolOutput {
             images: Vec::new(),
             loaded: Vec::new(),
             kept_images: Box::default(),
+            failed_step: false,
         }
     }
 
@@ -708,6 +719,24 @@ impl ToolOutput {
     pub fn with_repeat_key(mut self, key: impl Into<String>) -> Self {
         self.repeat_key = Some(Box::new(key.into()));
         self
+    }
+
+    /// Draw the call's step as failed, though the result is not an error: see
+    /// [`failed_step`](Self::failed_step).
+    #[must_use]
+    pub fn failing_step(mut self) -> Self {
+        self.failed_step = true;
+        self
+    }
+
+    /// The state the call's step ends in: failed for an error result or a [`failing_step`](Self::failing_step),
+    /// completed otherwise.
+    pub(crate) fn step_state(&self) -> StepState {
+        if self.is_error || self.failed_step {
+            StepState::Failed
+        } else {
+            StepState::Completed
+        }
     }
 
     /// Pin the result: see [`pinned`](Self::pinned).

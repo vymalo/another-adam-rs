@@ -1003,11 +1003,7 @@ impl LlmAgent {
             }
             Ok(hooked) => {
                 let output = &hooked.output;
-                let state = if output.is_error {
-                    StepState::Failed
-                } else {
-                    StepState::Completed
-                };
+                let state = output.step_state();
                 let text =
                     backstop(&output.content, &call.name, self.pages(&call.name)).into_owned();
                 say_with(

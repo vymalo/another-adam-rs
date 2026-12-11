@@ -506,3 +506,23 @@ async fn the_workspaces_default_is_what_a_look_without_output_shows() {
         "`run_command` keeps its own default"
     );
 }
+
+/// A command that ran and did not pass is a result the model reads (no error), but its step is
+/// drawn failed; one that passed is not.
+#[tokio::test]
+async fn a_command_that_did_not_pass_has_a_failed_step_and_one_that_passed_has_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let (failed, _, _) = look(dir.path(), Ok(Settled::Unchanged), "exit 101").await;
+    assert!(
+        failed.content.contains("exit code 101"),
+        "{}",
+        failed.content
+    );
+    assert!(
+        !failed.is_error,
+        "a non-zero exit is a result, not a tool error"
+    );
+    assert!(failed.failed_step, "its step is drawn failed");
+    let (passed, _, _) = look(dir.path(), Ok(Settled::Unchanged), "true").await;
+    assert!(!passed.failed_step && !passed.is_error);
+}
