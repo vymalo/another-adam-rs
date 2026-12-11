@@ -88,10 +88,19 @@ and a seccomp filter. **The host builds and ships the helper**: `cargo build --r
 * The git plan is decided once, at `SandboxPolicy::new` (a linked worktree's `.git` file is followed only when its
   directory is outside the folder and names the file back). A `.git` that **appears** where the policy found none makes
   the sandbox `Partial` until the host makes a new policy, with the person's say; nothing is deleted. A repository a
-  command creates in a subfolder is not covered: the app's own git must not trust a repository it did not see at start.
-  `adam-code-tools` runs its own git (`ls-files`, `rev-parse`) in the app's process, from an empty environment with
-  `core.hooksPath=/dev/null` and `core.fsmonitor=false`, and not in this sandbox (unless the deployment has a git
-  sandbox). Whether the app may run unattended is the owner's decision.
+  command creates in a subfolder is not covered by the plan, and the app's own git does not trust it either:
+* **The app's own git runs in this sandbox.** `adam-code-tools` runs `git` for its file tools (`ls-files`, `rev-parse`,
+  `status`, `apply`). When the host attached a sandbox to the local agent (`EngineBuilder::local_agent_governor`, or
+  `PersonDir::with_governor`), every one of those runs through the same sandbox (`Confine::confine_host`), **with the
+  network off even when the person's `NetworkSwitch` is on**, from the empty environment and the flags it always had
+  (`GIT_CONFIG_NOSYSTEM`, `core.hooksPath=/dev/null`, `core.fsmonitor=false`) plus `GIT_OPTIONAL_LOCKS=0`. It **fails
+  closed**: a sandbox that cannot be made, or cannot hold the command, gives an error that says git was not run; there
+  is no bare fallback. So **`isolation() == Full` implies the app's own git is held too**: a host needs no other check
+  to offer a mode that never asks. With no governor, or a governor whose backend is not a sandbox (rlimits, a systemd
+  scope), git runs as it did, and in the deployment's git sandbox when `GIT_SANDBOX_SOCKET` is set. The folder's `.git`
+  is read-only in there, so a git that must write (a commit) is not one of the file tools' questions. `git` must be
+  reachable at the sandbox's system `PATH` (`/usr/bin/git`); where it is not, the listing falls back to walking the
+  folder, as for a folder that is no repository.
 * Of the temporary root, only directories the sandbox made (they hold a marker) are ever removed, never one found by its
   name alone.
 * `tests/sandbox.rs` runs every escape without the sandbox first (it must work) and then in it. CI sets

@@ -88,6 +88,8 @@ pub use confine::{
     Confine, ConfineError, Confined, Confinement, DynConfine, Ended, Enforcement, Isolation,
     NoConfine, ProcessLimits, Stopped, human_bytes,
 };
+#[cfg(any(test, feature = "test-util"))]
+pub use confine::{SpyCall, SpyConfine, SpyHost};
 pub use credentials::{DynGitCredentials, GitCredentials, HostScoped, ScopedToken, StaticToken};
 pub use disk::{DiskBudget, DiskSpace, FreeSpace, HostDisk, Sweep};
 pub use environment::{
@@ -98,7 +100,8 @@ pub use environment::{
 };
 pub use error::{WorkspaceError, WorkspaceResult};
 pub use git::{
-    CappedOutput, GitPin, GitSandbox, LOCAL_TIMEOUT, LocalGit, LocalOutput, NETWORK_TIMEOUT,
+    CappedOutput, GitPin, GitSandbox, HostConfine, LOCAL_TIMEOUT, LocalGit, LocalOutput,
+    NETWORK_TIMEOUT,
 };
 pub use git_env::{GIT_INHERITED_ENV, confine_git_env};
 pub use git_gate::govern_git;

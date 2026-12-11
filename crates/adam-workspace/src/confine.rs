@@ -338,6 +338,27 @@ pub trait Confine: Send + Sync {
     /// [`Enforcement::Partial`] names what is not.
     fn describe(&self) -> Enforcement;
 
+    /// Confines a command the **host's own code** runs on the person's folder, as opposed to one the
+    /// model asked for: the app's `git` (`ls-files`, `rev-parse`, `status`, `apply`) behind the file
+    /// tools. A backend that is **not a sandbox** answers `None` and the command runs as it always
+    /// did (the default). A sandbox answers `Some`: the command wrapped as [`confine`](Self::confine)
+    /// would, **with the network off whatever the host's switch says** (nothing the host itself runs
+    /// needs it, and the person's yes to the network was for the model's commands), or the error
+    /// that stops it. It never runs a command bare: a sandbox that cannot be made is an `Err`.
+    ///
+    /// This is what makes a [`Full`](Isolation::Full) sandbox cover the app's own git as well (ADR
+    /// 0116, the owner's decision 4): a repository the model's commands created, or a nested one, has
+    /// hooks and configuration the model chose, and a git the app runs on it is held in the same
+    /// walls.
+    fn confine_host(
+        &self,
+        cmd: &mut Command,
+        limits: &ProcessLimits,
+    ) -> Option<Result<Confined, ConfineError>> {
+        let _ = (cmd, limits);
+        None
+    }
+
     /// What this backend isolates of the machine (files, network, processes, sockets), apart from
     /// the limits [`describe`](Self::describe) names. The default is [`Isolation::None`]: a backend
     /// that does not sandbox says so without being asked.
@@ -365,6 +386,128 @@ impl Confine for NoConfine {
 
     fn describe(&self) -> Enforcement {
         Enforcement::None
+    }
+}
+
+/// What a [`SpyConfine`] does with a command the host's own code runs ([`Confine::confine_host`]).
+#[cfg(any(test, feature = "test-util"))]
+#[derive(Debug, Clone)]
+pub enum SpyHost {
+    /// It is not a sandbox: `confine_host` says `None` (the default of the trait).
+    NotASandbox,
+    /// It is a sandbox: the command is rewritten to a shell that appends `wrapped` and the value of
+    /// `GIT_OPTIONAL_LOCKS` to this file, then runs the command as it was.
+    Wrap(std::path::PathBuf),
+    /// It is a sandbox that cannot hold the command: the error that stops it.
+    Refuse(String),
+}
+
+/// What a [`SpyConfine`] was asked to confine.
+#[cfg(any(test, feature = "test-util"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpyCall {
+    /// The program.
+    pub program: std::ffi::OsString,
+    /// Its arguments.
+    pub args: Vec<std::ffi::OsString>,
+    /// The variables set on it by name.
+    pub env: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>,
+    /// Its working directory.
+    pub cwd: Option<std::path::PathBuf>,
+}
+
+/// A [`Confine`] for tests that records what it was asked to wrap and answers as [`SpyHost`] says.
+/// `confine` (the model's commands) only counts: it never changes a command.
+#[cfg(any(test, feature = "test-util"))]
+#[derive(Debug)]
+pub struct SpyConfine {
+    host: SpyHost,
+    host_calls: adam_cell::Cell<Vec<SpyCall>>,
+    plain_calls: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl SpyConfine {
+    /// A spy that answers host commands as `host` says.
+    #[must_use]
+    pub fn new(host: SpyHost) -> Arc<Self> {
+        Arc::new(Self {
+            host,
+            host_calls: adam_cell::Cell::new(Vec::new()),
+            plain_calls: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    /// The commands of the host's own code it was asked to confine, in order.
+    #[must_use]
+    pub fn host_calls(&self) -> Vec<SpyCall> {
+        self.host_calls.read(Clone::clone)
+    }
+
+    /// How many commands of the model's kind it was asked to confine.
+    #[must_use]
+    pub fn plain_calls(&self) -> usize {
+        self.plain_calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl Confine for SpyConfine {
+    fn confine(
+        &self,
+        _cmd: &mut Command,
+        _limits: &ProcessLimits,
+    ) -> Result<Confined, ConfineError> {
+        self.plain_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Confined::unconfined())
+    }
+
+    fn describe(&self) -> Enforcement {
+        Enforcement::None
+    }
+
+    fn confine_host(
+        &self,
+        cmd: &mut Command,
+        _limits: &ProcessLimits,
+    ) -> Option<Result<Confined, ConfineError>> {
+        let std_cmd = cmd.as_std();
+        self.host_calls.with(|calls| {
+            calls.push(SpyCall {
+                program: std_cmd.get_program().to_owned(),
+                args: std_cmd.get_args().map(std::ffi::OsStr::to_owned).collect(),
+                env: std_cmd
+                    .get_envs()
+                    .map(|(k, v)| (k.to_owned(), v.map(std::ffi::OsStr::to_owned)))
+                    .collect(),
+                cwd: std_cmd.get_current_dir().map(std::path::Path::to_path_buf),
+            })
+        });
+        match &self.host {
+            SpyHost::NotASandbox => None,
+            SpyHost::Refuse(why) => Some(Err(ConfineError::Unavailable(why.clone()))),
+            SpyHost::Wrap(mark) => {
+                let mut wrapped = Command::new("/bin/sh");
+                wrapped.arg("-c").arg(format!(
+                    "echo \"wrapped ${{GIT_OPTIONAL_LOCKS:-unset}}\" >> '{}'; exec \"$0\" \"$@\"",
+                    mark.display()
+                ));
+                wrapped.arg(std_cmd.get_program());
+                wrapped.args(std_cmd.get_args());
+                wrapped.env_clear();
+                for (k, v) in std_cmd.get_envs() {
+                    if let Some(v) = v {
+                        wrapped.env(k, v);
+                    }
+                }
+                if let Some(dir) = std_cmd.get_current_dir() {
+                    wrapped.current_dir(dir);
+                }
+                *cmd = wrapped;
+                Some(Ok(Confined::unconfined()))
+            }
+        }
     }
 }
 
@@ -397,6 +540,15 @@ mod tests {
             e.to_string(),
             "partial (not enforced: cpu share, process count)"
         );
+    }
+
+    #[test]
+    fn a_backend_that_is_no_sandbox_leaves_the_hosts_own_commands_alone() {
+        // The default of `confine_host`, and `NoConfine`'s: `None`, so the command is not touched.
+        let mut cmd = Command::new("git");
+        let limits = ProcessLimits::new();
+        assert!(NoConfine.confine_host(&mut cmd, &limits).is_none());
+        assert_eq!(cmd.as_std().get_program(), "git");
     }
 
     #[test]

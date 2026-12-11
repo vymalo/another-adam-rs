@@ -144,8 +144,21 @@ impl PersonDir {
     /// command runs in it, and **is refused** when the sandbox cannot be made. Without a governor
     /// (the default) a command runs as the person, unconfined: the host's explicit choice, which
     /// keeps asking before each command.
+    ///
+    /// The `git` the file tools start in the directory (`ls-files`, `rev-parse`, `status`, `apply`)
+    /// runs in the same sandbox, with the network off whatever the person's switch says, and is
+    /// refused (never run bare) when the sandbox cannot hold it: a repository a command created, or
+    /// a nested one, has hooks and configuration the command chose (ADR 0116, decision 4). A
+    /// [`Full`](adam_workspace::Isolation::Full) sandbox therefore means this git is held too. A
+    /// governor whose backend is not a sandbox leaves it as it was.
     #[must_use]
     pub fn with_governor(mut self, governor: Governor) -> Self {
+        let host = adam_workspace::HostConfine::new(governor.confine().clone(), *governor.limits());
+        self.places = self
+            .places
+            .into_iter()
+            .map(|place| place.with_git_confined(host.clone()))
+            .collect();
         self.governor = Some(governor);
         self
     }
@@ -673,6 +686,127 @@ mod tests {
         assert!(
             !after_make.is_error,
             "run_command after make is not an error: {after_make:?}"
+        );
+    }
+
+    // ---- the file tools' git, held by the sandbox attached to the directory (ADR 0116, decision 4) ----
+
+    fn repo_with_a_file() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.name", "t"],
+            &["config", "user.email", "t@t"],
+        ] {
+            assert!(
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(dir.path())
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        std::fs::write(dir.path().join("a.txt"), "a").unwrap();
+        dir
+    }
+
+    fn governed(
+        dir: &Path,
+        host: adam_workspace::SpyHost,
+    ) -> (PersonDir, Arc<adam_workspace::SpyConfine>) {
+        let spy = adam_workspace::SpyConfine::new(host);
+        let admission = Arc::new(adam_admission_local::LocalAdmission::new(
+            adam_budget::Budget::UNLIMITED,
+        ));
+        let governor = Governor::new(admission, spy.clone(), adam_workspace::ProcessLimits::new());
+        let person = PersonDir::new(dir, std::iter::empty::<&str>())
+            .unwrap()
+            .with_governor(governor);
+        (person, spy)
+    }
+
+    /// Every git the tools start in the directory (the listing, the questions, `status`, a patch) goes
+    /// through the sandbox the host attached.
+    #[tokio::test]
+    async fn the_git_of_the_file_tools_goes_through_the_attached_sandbox() {
+        use crate::git::{git_stdout, list_files, status_text};
+        let repo = repo_with_a_file();
+        let aux = tempfile::tempdir().unwrap();
+        let mark = aux.path().join("mark");
+        let (person, spy) = governed(repo.path(), adam_workspace::SpyHost::Wrap(mark.clone()));
+        let at = person.places[0].git();
+        let listed = list_files(at, Path::new("")).await.unwrap();
+        assert_eq!(listed, vec![b"a.txt".to_vec()]);
+        assert!(
+            git_stdout(at, &["rev-parse", "--show-toplevel"])
+                .await
+                .is_some()
+        );
+        assert!(status_text(at).await.unwrap().contains("a.txt"));
+        assert_eq!(spy.host_calls().len(), 3);
+        assert_eq!(
+            spy.plain_calls(),
+            0,
+            "the model's commands are another path"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&mark)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            ["wrapped 0"; 3]
+        );
+    }
+
+    /// A sandbox that cannot hold git: the tools get a clear error. That git is not started is the
+    /// workspace's own test (`a_sandbox_that_refuses_git_ends_it_and_no_git_runs`).
+    #[tokio::test]
+    async fn a_refusing_sandbox_gives_the_tools_an_error_and_no_git_runs() {
+        use crate::git::{ListError, list_files};
+        let repo = repo_with_a_file();
+        let (person, spy) = governed(
+            repo.path(),
+            adam_workspace::SpyHost::Refuse("no sandbox here".to_owned()),
+        );
+        let at = person.places[0].git();
+        let Err(ListError::Failed(why)) = list_files(at, Path::new("")).await else {
+            panic!("the listing must fail, not fall back to a bare git");
+        };
+        assert!(why.contains("git was not run"), "{why}");
+        assert!(why.contains("no sandbox here"), "{why}");
+        assert_eq!(spy.host_calls().len(), 1);
+        // The control: the same tool with no sandbox attached lists the file.
+        let bare = PersonDir::new(repo.path(), std::iter::empty::<&str>()).unwrap();
+        let listed = list_files(bare.places[0].git(), Path::new(""))
+            .await
+            .unwrap();
+        assert_eq!(listed, vec![b"a.txt".to_vec()]);
+    }
+
+    /// With no governor, and with a governor that is no sandbox, git is as it was.
+    #[tokio::test]
+    async fn without_a_sandbox_the_git_of_the_tools_is_as_it_was() {
+        use crate::git::list_files;
+        let repo = repo_with_a_file();
+        let bare = PersonDir::new(repo.path(), std::iter::empty::<&str>()).unwrap();
+        assert_eq!(
+            list_files(bare.places[0].git(), Path::new(""))
+                .await
+                .unwrap(),
+            vec![b"a.txt".to_vec()]
+        );
+        let (person, spy) = governed(repo.path(), adam_workspace::SpyHost::NotASandbox);
+        assert_eq!(
+            list_files(person.places[0].git(), Path::new(""))
+                .await
+                .unwrap(),
+            vec![b"a.txt".to_vec()]
+        );
+        assert_eq!(
+            spy.host_calls().len(),
+            1,
+            "asked, and said it is no sandbox"
         );
     }
 }

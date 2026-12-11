@@ -44,6 +44,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adam_git_sandbox::{Client, ClientError, Request, environment};
+
+use crate::confine::{Confined, DynConfine, ProcessLimits};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use secrecy::{ExposeSecret, SecretString};
@@ -538,11 +540,23 @@ impl Invocation {
     /// Run `git` in this container: a child process of this one, from the environment in `env`
     /// and no other, killed if the future is dropped.
     pub(crate) async fn run_here(&self) -> io::Result<Ran> {
+        self.run_spawned(self.command()).await
+    }
+
+    /// `git` as a command that is not started: the arguments, the whole environment (nothing else is
+    /// inherited) and the directory.
+    fn command(&self) -> Command {
         let mut cmd = Command::new("git");
         cmd.args(&self.args).env_clear().envs(&self.env);
         if let Some(cwd) = &self.cwd {
             cmd.current_dir(cwd);
         }
+        cmd
+    }
+
+    /// Start `cmd` (this invocation's [`command`](Self::command), confined or not) with its streams
+    /// and run it to the end.
+    async fn run_spawned(&self, mut cmd: Command) -> io::Result<Ran> {
         cmd.stdin(if self.stdin.is_empty() {
             Stdio::null()
         } else {
@@ -578,13 +592,17 @@ impl Invocation {
     /// Standard error keeps at most [`CAPPED_STDERR`] bytes (the rest is read and dropped, so the
     /// command never blocks on a full pipe).
     pub(crate) async fn run_here_capped(&self, max_stdout: usize) -> io::Result<CappedRan> {
+        self.run_spawned_capped(self.command(), max_stdout).await
+    }
+
+    /// As [`run_spawned`](Self::run_spawned), with the cap of [`run_here_capped`](Self::run_here_capped).
+    async fn run_spawned_capped(
+        &self,
+        mut cmd: Command,
+        max_stdout: usize,
+    ) -> io::Result<CappedRan> {
         use tokio::io::AsyncReadExt as _;
 
-        let mut cmd = Command::new("git");
-        cmd.args(&self.args).env_clear().envs(&self.env);
-        if let Some(cwd) = &self.cwd {
-            cmd.current_dir(cwd);
-        }
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1073,6 +1091,48 @@ fn sandbox_failed(sub: &str, failure: SandboxFailure) -> WorkspaceError {
 pub struct LocalGit {
     invocation: Invocation,
     sandbox: Option<GitSandbox>,
+    confine: Option<HostConfine>,
+}
+
+/// The sandbox the host's own `git` runs in: a [`Confine`](crate::Confine) and the limits of one command. See
+/// [`Confine::confine_host`](crate::Confine::confine_host): a backend that is no sandbox leaves the command as it was, a sandbox
+/// holds it with the network off, and one that cannot be made stops it.
+#[derive(Clone)]
+pub struct HostConfine {
+    confine: DynConfine,
+    limits: ProcessLimits,
+}
+
+impl HostConfine {
+    /// `confine`, holding each command to `limits`.
+    #[must_use]
+    pub fn new(confine: DynConfine, limits: ProcessLimits) -> Self {
+        Self { confine, limits }
+    }
+
+    /// The command, wrapped when the backend is a sandbox: `Ok(None)` when it is not (run as it
+    /// was), `Err` when it is and cannot hold the command (**do not run it**).
+    fn wrap(&self, invocation: &Invocation) -> io::Result<Option<(Command, Confined)>> {
+        let mut cmd = invocation.command();
+        match self.confine.confine_host(&mut cmd, &self.limits) {
+            None => Ok(None),
+            Some(Ok(confined)) => Ok(Some((cmd, confined))),
+            Some(Err(why)) => {
+                tracing::warn!(%why, "git was not run: the sandbox cannot hold it");
+                Err(io::Error::other(format!(
+                    "git was not run, because the sandbox the agent's commands run in could not hold it: {why}"
+                )))
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for HostConfine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostConfine")
+            .field("isolation", &self.confine.isolation())
+            .finish_non_exhaustive()
+    }
 }
 
 /// What a [`LocalGit`] left.
@@ -1116,7 +1176,21 @@ impl LocalGit {
                 stdin: Vec::new(),
             },
             sandbox: sandbox.cloned(),
+            confine: None,
         }
+    }
+
+    /// Run it in `host`'s sandbox where that backend is one (see [`HostConfine`]). The command then
+    /// also gets `GIT_OPTIONAL_LOCKS=0`: the folder's git is read-only in there, and a refresh of
+    /// the index must not try to write. It has no effect on a git that runs in the deployment's git
+    /// sandbox ([`GitSandbox`]), which is another process's.
+    #[must_use]
+    pub fn confined(mut self, host: &HostConfine) -> Self {
+        self.invocation
+            .env
+            .insert("GIT_OPTIONAL_LOCKS".into(), "0".into());
+        self.confine = Some(host.clone());
+        self
     }
 
     /// Work on the repository `pin` names (`GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`).
@@ -1180,10 +1254,22 @@ impl LocalGit {
                 if self.invocation.carries_credentials() {
                     return Err(io::Error::other(SandboxFailure::Credential));
                 }
+                // Before the seat and before anything starts: a sandbox that cannot hold git ends it here.
+                let wrapped = match &self.confine {
+                    Some(host) => host.wrap(&self.invocation)?,
+                    None => None,
+                };
                 let _seat = crate::git_gate::seat(self.invocation.cwd.as_deref())
                     .await
                     .map_err(io::Error::other)?;
-                self.invocation.run_here().await?
+                match wrapped {
+                    Some((cmd, confined)) => {
+                        let ran = self.invocation.run_spawned(cmd).await;
+                        confined.stop().await;
+                        ran?
+                    }
+                    None => self.invocation.run_here().await?,
+                }
             }
         };
         Ok(LocalOutput {
@@ -1226,10 +1312,21 @@ impl LocalGit {
                 if self.invocation.carries_credentials() {
                     return Err(io::Error::other(SandboxFailure::Credential));
                 }
+                let wrapped = match &self.confine {
+                    Some(host) => host.wrap(&self.invocation)?,
+                    None => None,
+                };
                 let _seat = crate::git_gate::seat(self.invocation.cwd.as_deref())
                     .await
                     .map_err(io::Error::other)?;
-                self.invocation.run_here_capped(max_stdout).await?
+                match wrapped {
+                    Some((cmd, confined)) => {
+                        let ran = self.invocation.run_spawned_capped(cmd, max_stdout).await;
+                        confined.stop().await;
+                        ran?
+                    }
+                    None => self.invocation.run_here_capped(max_stdout).await?,
+                }
             }
         };
         Ok(CappedOutput {
@@ -1728,5 +1825,173 @@ mod tests {
                 prop_assert_eq!(auth.scrub(&text), text);
             }
         }
+    }
+
+    // ---- the host's own git, held by the sandbox the host attached (ADR 0116, decision 4) ----
+
+    fn repo_with_a_file() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("a directory");
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.name", "t"],
+            &["config", "user.email", "t@t"],
+        ] {
+            assert!(
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(dir.path())
+                    .status()
+                    .expect("git")
+                    .success()
+            );
+        }
+        std::fs::write(dir.path().join("a.txt"), "a").expect("a file");
+        dir
+    }
+
+    fn host(spy: &Arc<crate::SpyConfine>) -> HostConfine {
+        HostConfine::new(spy.clone(), ProcessLimits::new())
+    }
+
+    fn marks(path: &Path) -> Vec<String> {
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Every git the host starts goes through the sandbox it attached: the two ways of reading its output, each
+    /// with the flags it always had and `GIT_OPTIONAL_LOCKS=0` besides.
+    #[tokio::test]
+    async fn every_host_git_goes_through_the_sandbox_that_was_attached() {
+        let repo = repo_with_a_file();
+        let aux = tempfile::tempdir().expect("a directory");
+        let mark = aux.path().join("mark");
+        let spy = crate::SpyConfine::new(crate::SpyHost::Wrap(mark.clone()));
+        let out = LocalGit::new(repo.path(), None)
+            .confined(&host(&spy))
+            .args(["ls-files", "--others"])
+            .output()
+            .await
+            .expect("ran");
+        assert!(out.success, "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "a.txt");
+        let capped = LocalGit::new(repo.path(), None)
+            .confined(&host(&spy))
+            .args(["rev-parse", "--show-toplevel"])
+            .output_capped(4096)
+            .await
+            .expect("ran");
+        assert!(capped.success && !capped.exceeded, "{capped:?}");
+        // Both went through it, and no model-style command did.
+        assert_eq!(spy.host_calls().len(), 2);
+        assert_eq!(spy.plain_calls(), 0);
+        assert_eq!(marks(&mark), ["wrapped 0", "wrapped 0"]);
+        // The flags it has always had, and the optional locks off.
+        let call = &spy.host_calls()[0];
+        let args: Vec<String> = call
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-c", "core.hooksPath=/dev/null"]),
+            "{args:?}"
+        );
+        assert!(
+            args.windows(2).any(|w| w == ["-c", "core.fsmonitor=false"]),
+            "{args:?}"
+        );
+        let env = |name: &str| {
+            call.env
+                .iter()
+                .find(|(k, _)| k == name)
+                .and_then(|(_, v)| v.as_ref())
+                .map(|v| v.to_string_lossy().into_owned())
+        };
+        assert_eq!(env("GIT_CONFIG_NOSYSTEM").as_deref(), Some("1"));
+        assert_eq!(env("GIT_OPTIONAL_LOCKS").as_deref(), Some("0"));
+        assert!(
+            env("GIT_DIR").is_none(),
+            "no variable that points git elsewhere"
+        );
+    }
+
+    /// A sandbox that cannot hold git ends it with an error before anything starts: git is never run bare.
+    #[tokio::test]
+    async fn a_sandbox_that_refuses_git_ends_it_and_no_git_runs() {
+        let repo = repo_with_a_file();
+        // What a git that ran would leave: its own trace file.
+        let aux = tempfile::tempdir().expect("a directory");
+        let trace = aux.path().join("trace");
+        let spy = crate::SpyConfine::new(crate::SpyHost::Refuse("no sandbox here".to_owned()));
+        let git = || {
+            LocalGit::new(repo.path(), None)
+                .confined(&host(&spy))
+                .env("GIT_TRACE", &trace)
+                .args(["ls-files"])
+        };
+        let error = git().output().await.expect_err("refused");
+        assert!(
+            error.to_string().contains("git was not run")
+                && error.to_string().contains("no sandbox here"),
+            "{error}"
+        );
+        let error = git().output_capped(1024).await.expect_err("refused");
+        assert!(error.to_string().contains("git was not run"), "{error}");
+        assert!(!trace.exists(), "git ran: it left its trace");
+        assert_eq!(spy.host_calls().len(), 2, "it was asked, twice");
+        assert_eq!(spy.plain_calls(), 0);
+        // The control: the same command with no sandbox leaves the trace, so the check can fail.
+        let ran = LocalGit::new(repo.path(), None)
+            .env("GIT_TRACE", &trace)
+            .args(["ls-files"])
+            .output()
+            .await
+            .expect("ran bare");
+        assert!(ran.success);
+        assert!(
+            trace.exists(),
+            "the control: git writes its trace when it runs"
+        );
+    }
+
+    /// A backend that is no sandbox (a governor that only limits resources) leaves git as it was.
+    #[tokio::test]
+    async fn a_backend_that_is_no_sandbox_leaves_git_as_it_was() {
+        let repo = repo_with_a_file();
+        let spy = crate::SpyConfine::new(crate::SpyHost::NotASandbox);
+        let out = LocalGit::new(repo.path(), None)
+            .confined(&host(&spy))
+            .args(["ls-files", "--others"])
+            .output()
+            .await
+            .expect("ran");
+        assert!(out.success);
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "a.txt");
+        assert_eq!(spy.host_calls().len(), 1, "asked, and said no");
+        assert_eq!(spy.plain_calls(), 0);
+    }
+
+    /// With no sandbox attached at all nothing changes: the command is the one it always was, with no new variable.
+    #[tokio::test]
+    async fn with_no_sandbox_attached_nothing_changes() {
+        let repo = repo_with_a_file();
+        let bare = LocalGit::new(repo.path(), None);
+        assert!(
+            !bare
+                .invocation
+                .env
+                .contains_key(OsStr::new("GIT_OPTIONAL_LOCKS"))
+        );
+        assert!(bare.confine.is_none());
+        let out = bare
+            .args(["ls-files", "--others"])
+            .output()
+            .await
+            .expect("ran");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "a.txt");
     }
 }

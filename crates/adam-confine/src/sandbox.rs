@@ -1023,8 +1023,14 @@ fn command_env(
     env
 }
 
-impl Confine for Sandbox {
-    fn confine(&self, cmd: &mut Command, limits: &ProcessLimits) -> Result<Confined, ConfineError> {
+impl Sandbox {
+    /// [`Confine::confine`] with the network given instead of read from the policy's switch.
+    fn confine_with(
+        &self,
+        cmd: &mut Command,
+        limits: &ProcessLimits,
+        network: Network,
+    ) -> Result<Confined, ConfineError> {
         match self.isolation() {
             Isolation::None(reason) => {
                 return Err(ConfineError::Unavailable(format!(
@@ -1071,7 +1077,6 @@ impl Confine for Sandbox {
             .map(|(k, v)| (k.to_owned(), v.map(OsStr::to_owned)))
             .collect();
         let via_shell = rlimits::is_shell(&program);
-        let network = self.policy.network.get();
         let namespaced = self.found.bwrap.is_some();
 
         let run = RunDir::make(&self.policy.temp_root).map_err(|e| {
@@ -1136,6 +1141,22 @@ impl Confine for Sandbox {
         let held = Held { run, via_shell };
         *cmd = wrapped;
         Ok(Confined::held(*limits, Arc::new(held)))
+    }
+}
+
+impl Confine for Sandbox {
+    fn confine(&self, cmd: &mut Command, limits: &ProcessLimits) -> Result<Confined, ConfineError> {
+        self.confine_with(cmd, limits, self.policy.network.get())
+    }
+
+    /// The app's own `git` on the person's folder: in this sandbox, **with the network off whatever the
+    /// switch says**, and refused (never run bare) when the sandbox cannot be made.
+    fn confine_host(
+        &self,
+        cmd: &mut Command,
+        limits: &ProcessLimits,
+    ) -> Option<Result<Confined, ConfineError>> {
+        Some(self.confine_with(cmd, limits, Network::Off))
     }
 
     fn describe(&self) -> Enforcement {
