@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.32.0](https://github.com/vymalo/another-adam-rs/compare/v0.31.0...v0.32.0) (2026-12-11)
+
+
+### Features
+
+* **confine:** the app's own git runs in the local agent's sandbox, network off, and fails closed ([#920](https://github.com/vymalo/another-adam-rs/issues/920)) ([506111c](https://github.com/vymalo/another-adam-rs/commit/506111cf178256ae927c62b13e7ee97055ee9bcc))
+
+
+### Bug Fixes
+
+* **confine:** the person's own cargo config may be a link, the project's may not ([#929](https://github.com/vymalo/another-adam-rs/issues/929)) ([5a5a2cd](https://github.com/vymalo/another-adam-rs/commit/5a5a2cdb20fd3838347d01735cec4207144bd916))
+* **model-responses:** late tools and words reach only endpoints that declare them ([#933](https://github.com/vymalo/another-adam-rs/issues/933)) ([43198f2](https://github.com/vymalo/another-adam-rs/commit/43198f2a3294e99bd98d1dc08c2efeee2ed07214))
+* **tools:** the stronger run leaves the pooler suite to its own job ([#932](https://github.com/vymalo/another-adam-rs/issues/932)) ([bc73250](https://github.com/vymalo/another-adam-rs/commit/bc73250f8ecfa01c2a94c9b5d934200291578afa))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-0daf9d3 ([4e49e3a](https://github.com/vymalo/another-adam-rs/commit/4e49e3a00b44ec6f461e27b8ff4721369e967f99))
+* **deploy:** bump coder to sha-506111c ([3e65a72](https://github.com/vymalo/another-adam-rs/commit/3e65a720eb8d1e68ae45eb17cd99eac94cfa8dda))
+* **deploy:** bump coder to sha-5a5a2cd ([993775a](https://github.com/vymalo/another-adam-rs/commit/993775ad38bcbc36cc48bd2e5e417b02e51eecba))
+* **deploy:** bump coder to sha-6af06d4 ([dba090e](https://github.com/vymalo/another-adam-rs/commit/dba090e9b112550c4d0203a84ee8298c14ba7b21))
+
 ## [0.31.0](https://github.com/vymalo/another-adam-rs/compare/v0.30.1...v0.31.0) (2026-12-11)
 
 
