@@ -38,6 +38,7 @@ use tokio::process::Command;
 
 use crate::child;
 use crate::gitguard::GitPlan;
+use crate::hostgit;
 use crate::rlimits;
 
 /// Whether a command may use the network.
@@ -812,6 +813,9 @@ impl Sandbox {
         }
         let work = self.canonical_work();
         bind(&mut a, "--bind", &work, &work);
+        for p in &run.extra_ro {
+            bind(&mut a, "--ro-bind", p, p);
+        }
         // The folder's git directory is read-only, whole: a command reads history and cannot commit,
         // switch or configure.
         for (from, to) in self.policy.git.ro_binds() {
@@ -866,6 +870,9 @@ impl Sandbox {
         };
         for p in self.read_paths(network) {
             rule("--ro", &p);
+        }
+        for p in &run.extra_ro {
+            rule("--ro", p);
         }
         for p in PROC_FILES {
             rule("--ro", Path::new(p));
@@ -1030,6 +1037,7 @@ impl Sandbox {
         cmd: &mut Command,
         limits: &ProcessLimits,
         network: Network,
+        host: bool,
     ) -> Result<Confined, ConfineError> {
         match self.isolation() {
             Isolation::None(reason) => {
@@ -1079,11 +1087,30 @@ impl Sandbox {
         let via_shell = rlimits::is_shell(&program);
         let namespaced = self.found.bwrap.is_some();
 
-        let run = RunDir::make(&self.policy.temp_root).map_err(|e| {
+        let mut run = RunDir::make(&self.policy.temp_root).map_err(|e| {
             ConfineError::Unavailable(format!("cannot make the command's private directory: {e}"))
         })?;
         let home = self.policy.home.clone();
         let mut own: BTreeMap<OsString, OsString> = BTreeMap::new();
+        if host {
+            // The ignore rules the host's own git needs where the folder is (see `hostgit`): the same files
+            // read-only at their own paths, and for a folder inside a larger repository a synthetic empty one.
+            if let Some(enclosing) = hostgit::enclosing(&work) {
+                let repo = run.path.join("enclosing-repo");
+                hostgit::make_repository(&repo, enclosing.exclude.as_deref()).map_err(|e| {
+                    ConfineError::Unavailable(format!(
+                        "cannot make the ignore rules of the folder's repository: {e}"
+                    ))
+                })?;
+                run.extra_ro.push(repo.clone());
+                run.extra_ro.extend(enclosing.ignores);
+                own.insert("GIT_DIR".into(), repo.into());
+                own.insert("GIT_WORK_TREE".into(), enclosing.top.into());
+            }
+            if let Some(home) = &home {
+                run.extra_ro.extend(hostgit::global_excludes(home));
+            }
+        }
         let dirs = home.as_deref().map(toolchain_path).unwrap_or_default();
         let mut path = dirs.clone();
         path.extend(SYSTEM_PATH.split(':').map(PathBuf::from));
@@ -1146,7 +1173,7 @@ impl Sandbox {
 
 impl Confine for Sandbox {
     fn confine(&self, cmd: &mut Command, limits: &ProcessLimits) -> Result<Confined, ConfineError> {
-        self.confine_with(cmd, limits, self.policy.network.get())
+        self.confine_with(cmd, limits, self.policy.network.get(), false)
     }
 
     /// The app's own `git` on the person's folder: in this sandbox, **with the network off whatever the
@@ -1156,7 +1183,7 @@ impl Confine for Sandbox {
         cmd: &mut Command,
         limits: &ProcessLimits,
     ) -> Option<Result<Confined, ConfineError>> {
-        Some(self.confine_with(cmd, limits, Network::Off))
+        Some(self.confine_with(cmd, limits, Network::Off, true))
     }
 
     fn describe(&self) -> Enforcement {
@@ -1237,17 +1264,28 @@ fn shell_quote(s: &str) -> String {
 struct RunDir {
     path: PathBuf,
     owned: bool,
+    /// Files and folders this command may read besides the usual ones, at their own paths (the ignore
+    /// rules the host's own git needs, [`hostgit`]).
+    extra_ro: Vec<PathBuf>,
 }
 
 impl RunDir {
     fn make(root: &Path) -> io::Result<Self> {
         let path = make_private_dir(root, "run")?;
-        Ok(Self { path, owned: true })
+        Ok(Self {
+            path,
+            owned: true,
+            extra_ro: Vec::new(),
+        })
     }
 
     /// A directory that someone else removes (the probe's).
     fn at(path: PathBuf) -> Self {
-        Self { path, owned: false }
+        Self {
+            path,
+            owned: false,
+            extra_ro: Vec::new(),
+        }
     }
 }
 

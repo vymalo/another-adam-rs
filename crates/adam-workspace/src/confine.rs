@@ -350,13 +350,27 @@ pub trait Confine: Send + Sync {
     /// 0116, the owner's decision 4): a repository the model's commands created, or a nested one, has
     /// hooks and configuration the model chose, and a git the app runs on it is held in the same
     /// walls.
+    ///
+    /// The default is `None` for a backend that says [`isolation`](Self::isolation) is
+    /// [`None`](Isolation::None) (it is no sandbox), and **an error for one that says it isolates**
+    /// ([`Full`](Isolation::Full) or [`Partial`](Isolation::Partial)) without answering for the
+    /// host's own commands: a wrapper that forwards `isolation()` to a sandbox but not this method
+    /// would otherwise let git run bare while the host believes it is held. Such a backend
+    /// implements `confine_host` (`adam_confine_testkit::confine_conformance!` checks it).
     fn confine_host(
         &self,
         cmd: &mut Command,
         limits: &ProcessLimits,
     ) -> Option<Result<Confined, ConfineError>> {
         let _ = (cmd, limits);
-        None
+        match self.isolation() {
+            Isolation::None(_) => None,
+            _ => Some(Err(ConfineError::Unavailable(
+                "this backend reports that it isolates commands but does not answer for the host's own \
+                 (it must implement `confine_host`), so the command was not run"
+                    .to_owned(),
+            ))),
+        }
     }
 
     /// What this backend isolates of the machine (files, network, processes, sockets), apart from
@@ -467,6 +481,14 @@ impl Confine for SpyConfine {
         Enforcement::None
     }
 
+    /// `Full` for a spy that stands for a sandbox (it wraps or refuses), `None` for one that is not.
+    fn isolation(&self) -> Isolation {
+        match self.host {
+            SpyHost::NotASandbox => Isolation::None("a spy that is no sandbox".to_owned()),
+            _ => Isolation::Full,
+        }
+    }
+
     fn confine_host(
         &self,
         cmd: &mut Command,
@@ -539,6 +561,40 @@ mod tests {
         assert_eq!(
             e.to_string(),
             "partial (not enforced: cpu share, process count)"
+        );
+    }
+
+    /// A wrapper that says it isolates (it forwards `isolation()`) but did not implement `confine_host`.
+    struct Forwarder(Isolation);
+
+    impl Confine for Forwarder {
+        fn confine(&self, _: &mut Command, _: &ProcessLimits) -> Result<Confined, ConfineError> {
+            Ok(Confined::unconfined())
+        }
+        fn describe(&self) -> Enforcement {
+            Enforcement::None
+        }
+        fn isolation(&self) -> Isolation {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn a_backend_that_says_it_isolates_but_does_not_answer_for_the_hosts_commands_stops_them() {
+        let limits = ProcessLimits::new();
+        for isolation in [Isolation::Full, Isolation::Partial(vec!["x".to_owned()])] {
+            let mut cmd = Command::new("git");
+            let got = Forwarder(isolation).confine_host(&mut cmd, &limits);
+            assert!(
+                matches!(got, Some(Err(ConfineError::Unavailable(_)))),
+                "{got:?}"
+            );
+        }
+        let mut cmd = Command::new("git");
+        let none = Forwarder(Isolation::None("no".to_owned())).confine_host(&mut cmd, &limits);
+        assert!(
+            none.is_none(),
+            "a backend that is no sandbox leaves the command alone"
         );
     }
 

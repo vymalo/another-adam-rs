@@ -770,7 +770,7 @@ mod tests {
             adam_workspace::SpyHost::Refuse("no sandbox here".to_owned()),
         );
         let at = person.places[0].git();
-        let Err(ListError::Failed(why)) = list_files(at, Path::new("")).await else {
+        let Err(ListError::Refused(why)) = list_files(at, Path::new("")).await else {
             panic!("the listing must fail, not fall back to a bare git");
         };
         assert!(why.contains("git was not run"), "{why}");
@@ -807,6 +807,109 @@ mod tests {
             spy.host_calls().len(),
             1,
             "asked, and said it is no sandbox"
+        );
+    }
+
+    // ---- a sandbox that does not answer makes the listing an error, never a walk that shows what git hides ----
+
+    fn repo_hiding_an_env_file() -> tempfile::TempDir {
+        let dir = repo_with_a_file();
+        std::fs::write(dir.path().join(".gitignore"), "*.env\n").unwrap();
+        std::fs::write(dir.path().join("secret.env"), "KEY=1\n").unwrap();
+        dir
+    }
+
+    async fn find_all(person: &PersonDir) -> (bool, String) {
+        let ctx = ToolCtx::detached("find-test", "c1", Arc::new(NoopSink));
+        let out = crate::find::find_files(person, &ctx, "*".into(), None, None, None, None)
+            .await
+            .unwrap();
+        (out.is_error, out.content)
+    }
+
+    #[tokio::test]
+    async fn a_refusing_sandbox_makes_find_files_an_error_and_not_a_walk() {
+        let repo = repo_hiding_an_env_file();
+        // The control: with no sandbox git hides the file the rule names.
+        let bare = PersonDir::new(repo.path(), std::iter::empty::<&str>()).unwrap();
+        let (is_error, shown) = find_all(&bare).await;
+        assert!(
+            !is_error && shown.contains("a.txt") && !shown.contains("secret.env"),
+            "{shown}"
+        );
+        // With a sandbox that cannot hold git, the same tool does not walk the folder.
+        let (person, _) = governed(
+            repo.path(),
+            adam_workspace::SpyHost::Refuse("no sandbox here".to_owned()),
+        );
+        let (is_error, shown) = find_all(&person).await;
+        assert!(is_error, "an error, not a listing: {shown}");
+        assert!(!shown.contains("secret.env"), "{shown}");
+        assert!(shown.contains("no sandbox here"), "{shown}");
+    }
+
+    /// git runs in the sandbox and fails for a reason that is not "no repository" (here a repository it cannot read): an
+    /// error, never a walk. Without a sandbox the walk is what it always was.
+    #[tokio::test]
+    async fn a_git_that_fails_in_the_sandbox_is_an_error_and_not_a_walk() {
+        let repo = repo_hiding_an_env_file();
+        let config = repo.path().join(".git/config");
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(
+            &config,
+            text.replace(
+                "repositoryformatversion = 0",
+                "repositoryformatversion = 99",
+            ),
+        )
+        .unwrap();
+        let bare = PersonDir::new(repo.path(), std::iter::empty::<&str>()).unwrap();
+        let (is_error, shown) = find_all(&bare).await;
+        assert!(
+            !is_error && shown.contains("secret.env"),
+            "the control: today it walks: {shown}"
+        );
+        let aux = tempfile::tempdir().unwrap();
+        let (person, spy) = governed(
+            repo.path(),
+            adam_workspace::SpyHost::Wrap(aux.path().join("mark")),
+        );
+        let (is_error, shown) = find_all(&person).await;
+        assert!(is_error, "an error, not a listing: {shown}");
+        assert!(!shown.contains("secret.env"), "{shown}");
+        assert_eq!(spy.host_calls().len(), 1);
+    }
+
+    /// A governor that is no sandbox changes nothing: git runs as it did, and where git cannot list, the walk is
+    /// what it always was.
+    #[tokio::test]
+    async fn a_governor_that_is_no_sandbox_leaves_the_listing_as_it_was() {
+        let repo = repo_hiding_an_env_file();
+        let (person, _) = governed(repo.path(), adam_workspace::SpyHost::NotASandbox);
+        let (is_error, shown) = find_all(&person).await;
+        assert!(
+            !is_error && shown.contains("a.txt") && !shown.contains("secret.env"),
+            "{shown}"
+        );
+    }
+
+    /// A folder that is no repository is still listed with a sandbox attached: git's own "not a git repository" is
+    /// the one answer the walk may follow.
+    #[tokio::test]
+    async fn a_folder_that_is_no_repository_is_still_listed_with_a_sandbox_attached() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a").unwrap();
+        let aux = tempfile::tempdir().unwrap();
+        let (person, spy) = governed(
+            dir.path(),
+            adam_workspace::SpyHost::Wrap(aux.path().join("mark")),
+        );
+        let (is_error, shown) = find_all(&person).await;
+        assert!(!is_error && shown.contains("a.txt"), "{shown}");
+        assert_eq!(
+            spy.host_calls().len(),
+            1,
+            "git was asked, and said there is no repository"
         );
     }
 }

@@ -8,7 +8,10 @@
 //!   never finishes;
 //! * a command that spins is stopped as `Cpu`; a cleared environment stays cleared; an exit code is a
 //!   signal only through a shell; a scope reports every memory kill and leaves no failed unit;
-//! * a backend that enforces everything holds a flood of processes to `max_processes`.
+//! * a backend that enforces everything holds a flood of processes to `max_processes`;
+//! * a backend that says it isolates (`isolation()` is not `None`) answers for the host's own commands too
+//!   (`confine_host` is not `None`): a wrapper that forwards `isolation()` and not `confine_host` would let
+//!   the app's git run bare while the host believes it is held.
 //!
 //! The hog and the flood only ever run in a backend that claims to cap them: a backend that does not
 //! is not asked to, so the suite never starts one on a machine that nothing protects.
@@ -29,7 +32,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use adam_workspace::{Confine, Confined, Ended, Enforcement, ProcessLimits, Stopped};
+use adam_workspace::{Confine, Confined, Ended, Enforcement, Isolation, ProcessLimits, Stopped};
 use tokio::process::Command;
 
 /// How long a case waits for a command, at most.
@@ -90,6 +93,23 @@ pub async fn run_command(
         },
         confined,
     )
+}
+
+/// A backend that says it isolates (`Full` or `Partial`) answers for the host's own commands:
+/// [`Confine::confine_host`] is not `None`, so the app's own git is held in it or refused, never run bare.
+/// A backend that is no sandbox (`isolation()` is `None`) may leave them alone.
+pub fn a_backend_that_isolates_answers_for_the_hosts_own_commands(confine: &dyn Confine) {
+    if matches!(confine.isolation(), Isolation::None(_)) {
+        return;
+    }
+    let mut cmd = Command::new("true");
+    assert!(
+        confine
+            .confine_host(&mut cmd, &ProcessLimits::new())
+            .is_some(),
+        "isolation() says {} but confine_host leaves the host's own commands bare",
+        confine.isolation()
+    );
 }
 
 /// A confined command still runs, in its directory, with its variables.
@@ -360,6 +380,53 @@ macro_rules! confine_conformance {
             async fn a_process_flood_is_held_to_its_limit() {
                 $crate::a_process_flood_is_held_to_its_limit(&*$make()).await;
             }
+
+            #[test]
+            fn a_backend_that_isolates_answers_for_the_hosts_own_commands() {
+                $crate::a_backend_that_isolates_answers_for_the_hosts_own_commands(&*$make());
+            }
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Says it isolates and leaves the host's commands bare: what the check exists to catch.
+    struct Leaky;
+
+    impl Confine for Leaky {
+        fn confine(
+            &self,
+            _: &mut Command,
+            _: &ProcessLimits,
+        ) -> Result<Confined, adam_workspace::ConfineError> {
+            Ok(Confined::unconfined())
+        }
+        fn describe(&self) -> Enforcement {
+            Enforcement::None
+        }
+        fn isolation(&self) -> Isolation {
+            Isolation::Full
+        }
+        fn confine_host(
+            &self,
+            _: &mut Command,
+            _: &ProcessLimits,
+        ) -> Option<Result<Confined, adam_workspace::ConfineError>> {
+            None
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "leaves the host's own commands bare")]
+    fn a_backend_that_isolates_and_leaves_them_bare_fails_the_check() {
+        a_backend_that_isolates_answers_for_the_hosts_own_commands(&Leaky);
+    }
+
+    #[test]
+    fn a_backend_that_is_no_sandbox_passes_the_check() {
+        a_backend_that_isolates_answers_for_the_hosts_own_commands(&adam_workspace::NoConfine);
+    }
 }

@@ -1110,22 +1110,48 @@ impl HostConfine {
         Self { confine, limits }
     }
 
+    /// Whether the backend says it isolates commands (a sandbox, even a partial one): the host's own
+    /// git then runs held or not at all, and its failures are never answered by another way of looking.
+    #[must_use]
+    pub fn is_sandbox(&self) -> bool {
+        !matches!(self.confine.isolation(), crate::confine::Isolation::None(_))
+    }
+
     /// The command, wrapped when the backend is a sandbox: `Ok(None)` when it is not (run as it
-    /// was), `Err` when it is and cannot hold the command (**do not run it**).
+    /// was, from the invocation untouched), `Err` ([`HostGitRefused`]) when it is and cannot hold the
+    /// command (**do not run it**). The wrapped command also gets `GIT_OPTIONAL_LOCKS=0`: the
+    /// folder's git is read-only in there, and a refresh of the index must not try to write.
     fn wrap(&self, invocation: &Invocation) -> io::Result<Option<(Command, Confined)>> {
-        let mut cmd = invocation.command();
+        let mut held = invocation.clone();
+        held.env.insert("GIT_OPTIONAL_LOCKS".into(), "0".into());
+        let mut cmd = held.command();
         match self.confine.confine_host(&mut cmd, &self.limits) {
             None => Ok(None),
             Some(Ok(confined)) => Ok(Some((cmd, confined))),
             Some(Err(why)) => {
                 tracing::warn!(%why, "git was not run: the sandbox cannot hold it");
-                Err(io::Error::other(format!(
-                    "git was not run, because the sandbox the agent's commands run in could not hold it: {why}"
-                )))
+                Err(io::Error::other(HostGitRefused(why.to_string())))
             }
         }
     }
 }
+
+/// The host's own `git` was not run: the sandbox it must run in could not hold it. Never answered by
+/// running it some other way (`io::Error::get_ref` and `downcast_ref` find it).
+#[derive(Debug)]
+pub struct HostGitRefused(pub String);
+
+impl std::fmt::Display for HostGitRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "git was not run, because the sandbox the agent's commands run in could not hold it: {}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for HostGitRefused {}
 
 impl std::fmt::Debug for HostConfine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1180,15 +1206,11 @@ impl LocalGit {
         }
     }
 
-    /// Run it in `host`'s sandbox where that backend is one (see [`HostConfine`]). The command then
-    /// also gets `GIT_OPTIONAL_LOCKS=0`: the folder's git is read-only in there, and a refresh of
-    /// the index must not try to write. It has no effect on a git that runs in the deployment's git
-    /// sandbox ([`GitSandbox`]), which is another process's.
+    /// Run it in `host`'s sandbox where that backend is one (see [`HostConfine`]); a backend that is
+    /// no sandbox leaves the command exactly as it was. It has no effect on a git that runs in the
+    /// deployment's git sandbox ([`GitSandbox`]), which is another process's.
     #[must_use]
     pub fn confined(mut self, host: &HostConfine) -> Self {
-        self.invocation
-            .env
-            .insert("GIT_OPTIONAL_LOCKS".into(), "0".into());
         self.confine = Some(host.clone());
         self
     }
@@ -1973,6 +1995,18 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "a.txt");
         assert_eq!(spy.host_calls().len(), 1, "asked, and said no");
         assert_eq!(spy.plain_calls(), 0);
+        // And the git it ran is the one it always was: no variable of the sandbox's.
+        let env = LocalGit::new(repo.path(), None)
+            .confined(&host(&spy))
+            .args(["-c", "alias.e=!env", "e"])
+            .output()
+            .await
+            .expect("ran");
+        assert!(env.success);
+        assert!(
+            !String::from_utf8_lossy(&env.stdout).contains("GIT_OPTIONAL_LOCKS"),
+            "a backend that is no sandbox changes nothing of git's environment"
+        );
     }
 
     /// With no sandbox attached at all nothing changes: the command is the one it always was, with no new variable.

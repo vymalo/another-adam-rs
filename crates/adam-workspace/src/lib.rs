@@ -100,8 +100,8 @@ pub use environment::{
 };
 pub use error::{WorkspaceError, WorkspaceResult};
 pub use git::{
-    CappedOutput, GitPin, GitSandbox, HostConfine, LOCAL_TIMEOUT, LocalGit, LocalOutput,
-    NETWORK_TIMEOUT,
+    CappedOutput, GitPin, GitSandbox, HostConfine, HostGitRefused, LOCAL_TIMEOUT, LocalGit,
+    LocalOutput, NETWORK_TIMEOUT,
 };
 pub use git_env::{GIT_INHERITED_ENV, confine_git_env};
 pub use git_gate::govern_git;

@@ -82,6 +82,13 @@ impl GitAt {
         })
     }
 
+    /// Whether this directory's `git` runs in a sandbox the host attached (a backend that says it
+    /// isolates): what it cannot list is then an error, never a reason to look another way.
+    #[must_use]
+    pub fn is_sandboxed(&self) -> bool {
+        self.host.as_ref().is_some_and(HostConfine::is_sandbox)
+    }
+
     /// The same directory, whose `git` runs in the sandbox `host` holds (the local agent's governor,
     /// [`PersonDir::with_governor`](crate::PersonDir::with_governor)): every `git` the tools start
     /// there runs in it, **with the network off whatever the person's switch says**, and **fails**
@@ -298,6 +305,9 @@ pub enum ListError {
     TooMany,
     /// `git` ran and failed; what it said, with no path of this machine in it.
     Failed(String),
+    /// The sandbox the host attached could not hold `git`, so it was **not run**. It is never answered by
+    /// looking another way: no listing, no walk.
+    Refused(String),
 }
 
 /// What `git` said, for the model: the slot's directory is `.` and any other absolute path is
@@ -362,10 +372,16 @@ pub async fn list_files_within(
     if !dir.as_os_str().is_empty() {
         git = git.arg("--").arg(dir);
     }
-    let out = git
-        .output_capped(max_bytes)
-        .await
-        .map_err(|e| ListError::Failed(without_host_paths(&e.to_string(), at.path())))?;
+    let out = git.output_capped(max_bytes).await.map_err(|e| {
+        let said = without_host_paths(&e.to_string(), at.path());
+        if e.get_ref()
+            .is_some_and(|inner| inner.is::<adam_workspace::HostGitRefused>())
+        {
+            ListError::Refused(said)
+        } else {
+            ListError::Failed(said)
+        }
+    })?;
     if out.exceeded {
         return Err(ListError::TooMany);
     }

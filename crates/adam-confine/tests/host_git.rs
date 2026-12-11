@@ -12,8 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 
+use adam_code_tools::governor::Governor;
+use adam_code_tools::{PersonDir, find};
 use adam_confine::sandbox::Guard;
 use adam_confine::{Network, NetworkSwitch, Sandbox, SandboxPolicy};
+use adam_llm_agent::ToolCtx;
+use adam_runtime::CollectingSink;
 use adam_workspace::{Confine, HostConfine, LocalGit, ProcessLimits};
 use tokio::process::Command;
 
@@ -371,5 +375,225 @@ async fn timing_of_ls_files_outside_and_inside_the_sandbox() {
         bare[0],
         held[held.len() / 2],
         held[0]
+    );
+}
+
+// ---- the file tools over a real sandbox: never more than without one ---------------------------------------------
+
+fn sh(dir: &Path, script: &str) {
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(script)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@t")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@t")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{script}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn person(work: &Path, sandbox: Option<Arc<Sandbox>>) -> PersonDir {
+    let person = PersonDir::new(work, std::iter::empty::<&str>()).unwrap();
+    match sandbox {
+        None => person,
+        Some(sandbox) => {
+            let admission = Arc::new(adam_admission_local::LocalAdmission::new(
+                adam_budget::Budget::UNLIMITED,
+            ));
+            person.with_governor(Governor::new(admission, sandbox, ProcessLimits::new()))
+        }
+    }
+}
+
+fn ctx() -> ToolCtx {
+    ToolCtx::detached("probe", "c1", Arc::new(CollectingSink::new()))
+}
+
+/// What `find_files` and `search_files` say of a folder: (is an error, the text).
+async fn tools(work: &Path, sandbox: Option<Arc<Sandbox>>) -> [(bool, String); 2] {
+    let ws = person(work, sandbox);
+    let c = ctx();
+    let found = find::find_files(&ws, &c, "*".into(), None, None, None, None)
+        .await
+        .unwrap();
+    let searched = find::search_files(&ws, &c, "KEY".into(), None, None, None, None, None, None)
+        .await
+        .unwrap();
+    [
+        (found.is_error, found.content),
+        (searched.is_error, searched.content),
+    ]
+}
+
+/// A repository with an ignore rule in its top, and a folder below it whose ignored file holds a secret.
+fn repository_with_a_subfolder(base: &Path) -> PathBuf {
+    let top = base.join("repo");
+    std::fs::create_dir_all(top.join("sub")).unwrap();
+    sh(
+        &top,
+        "git init -q -b main && printf '*.env\\n' > .gitignore && printf 'ok\\n' > sub/ok.txt && printf 'KEY=1\\n' > sub/secret.env && git add .gitignore sub/ok.txt && git commit -q -m x",
+    );
+    top.join("sub")
+}
+
+/// The reviewer's first case: the project is a **subfolder** of a repository, and the rule that hides `secret.env`
+/// is in the parent's `.gitignore`. In the sandbox the repository is not there to be found, so git could not list,
+/// and the tools walked the folder and showed the file and its content.
+#[tokio::test]
+async fn a_subfolder_of_a_repository_keeps_the_parents_ignore_rules_in_the_sandbox() {
+    let fx = Fx::new();
+    let work = repository_with_a_subfolder(fx.base.path());
+    let Some(sb) = fx.sandbox(&work) else { return };
+    let bare = tools(&work, None).await;
+    assert!(
+        bare[0].1.contains("ok.txt") && !bare[0].1.contains("secret.env"),
+        "the control: without a sandbox the rule hides it: {bare:?}"
+    );
+    assert!(!bare[1].1.contains("KEY=1"), "{bare:?}");
+    let held = tools(&work, Some(sb)).await;
+    assert!(held[0].1.contains("ok.txt"), "{held:?}");
+    assert!(
+        !held[0].1.contains("secret.env"),
+        "the rule of the parent still hides it: {held:?}"
+    );
+    assert!(
+        !held[1].1.contains("KEY=1"),
+        "and its content is not read: {held:?}"
+    );
+    assert_eq!(held, bare, "the same answers");
+}
+
+/// The rules the person keeps for every repository (a global excludes file) and the repository's own
+/// `info/exclude` hide files the same way inside the sandbox.
+#[tokio::test]
+async fn the_info_exclude_and_the_persons_global_excludes_hide_files_in_the_sandbox_too() {
+    let fx = Fx::new();
+    let work = repository_with_a_subfolder(fx.base.path());
+    let top = work.parent().unwrap().to_path_buf();
+    std::fs::write(top.join(".git/info/exclude"), "scratch.txt\n").unwrap();
+    std::fs::create_dir_all(fx.p("home/.config/git")).unwrap();
+    std::fs::write(fx.p("home/.config/git/ignore"), "*.log\n").unwrap();
+    for name in ["scratch.txt", "debug.log", "shown.txt"] {
+        std::fs::write(work.join(name), "x").unwrap();
+    }
+    let Some(sb) = fx.sandbox(&work) else { return };
+    let ask = |held: bool| {
+        let work = work.clone();
+        let home = fx.p("home");
+        let sb = sb.clone();
+        async move {
+            let mut git = LocalGit::new(&work, None).env("HOME", &home).args([
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ]);
+            if held {
+                git = git.confined(&host(&sb));
+            }
+            let out = git.output().await.unwrap();
+            assert!(out.success, "{}", String::from_utf8_lossy(&out.stderr));
+            // The same files; git lists the tracked ones first, and a synthetic index tracks none.
+            let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                .split('\0')
+                .map(str::to_owned)
+                .collect();
+            files.sort();
+            files.join("|")
+        }
+    };
+    let bare = ask(false).await;
+    assert!(
+        bare.contains("shown.txt") && !bare.contains("scratch.txt") && !bare.contains("debug.log"),
+        "the control: {bare:?}"
+    );
+    assert_eq!(ask(true).await, bare);
+}
+
+/// The listing of a folder with no repository at all is still a walk: git says so, and the walk is the answer it
+/// has always been.
+#[tokio::test]
+async fn a_folder_that_is_no_repository_is_still_listed_in_the_sandbox() {
+    let fx = Fx::new();
+    let work = fx.p("plain");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("ok.txt"), "ok").unwrap();
+    std::fs::write(work.join("secret.env"), "KEY=1").unwrap();
+    std::fs::write(work.join(".gitignore"), "*.env\n").unwrap();
+    let Some(sb) = fx.sandbox(&work) else { return };
+    let bare = tools(&work, None).await;
+    let held = tools(&work, Some(sb)).await;
+    assert!(bare[0].1.contains("ok.txt"), "{bare:?}");
+    assert_eq!(held, bare);
+}
+
+/// The reviewer's second case: a sandbox that cannot be made is attached. The tools say they could not list, and
+/// do not walk the folder.
+#[tokio::test]
+async fn a_sandbox_that_cannot_be_made_is_an_error_for_the_listing_tools_and_never_a_walk() {
+    let fx = Fx::new();
+    let work = repository_with_a_subfolder(fx.base.path());
+    let policy = SandboxPolicy::new(&work, fx.p("troot"))
+        .with_home(fx.p("home"))
+        .with_helper(fx.p("no-such-helper"))
+        .without(Guard::Namespaces);
+    let sb = adam_confine::sandbox_best_effort(policy);
+    assert!(
+        matches!(sb.isolation(), adam_workspace::Isolation::None(_)),
+        "{}",
+        sb.isolation()
+    );
+    let held = tools(&work, Some(sb)).await;
+    for (is_error, text) in &held {
+        assert!(*is_error, "an error, not a listing: {text}");
+        assert!(
+            !text.contains("secret.env") && !text.contains("KEY=1"),
+            "{text}"
+        );
+    }
+    assert!(held[0].1.contains("could not"), "{}", held[0].1);
+}
+
+/// A repository inside the folder, a submodule and a repository a command made show **no more** than without a
+/// sandbox.
+#[tokio::test]
+async fn a_nested_repository_and_a_submodule_show_no_more_than_without_a_sandbox() {
+    let fx = Fx::new();
+    let b = fx.base.path();
+    let sm = b.join("sm");
+    std::fs::create_dir_all(&sm).unwrap();
+    sh(
+        &sm,
+        "git init -q -b main && printf 'x\\n' > x.txt && git add . && git commit -q -m x",
+    );
+    let work = b.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    sh(
+        &work,
+        &format!(
+            "git init -q -b main && printf '*.env\\n' > .gitignore && printf 'ok\\n' > ok.txt && printf 'K\\n' > s.env && git -c protocol.file.allow=always submodule add -q {} mod && git add . && git commit -q -m x && mkdir nested && cd nested && git init -q && printf 'n\\n' > n.txt",
+            sm.display()
+        ),
+    );
+    let Some(sb) = fx.sandbox(&work) else { return };
+    let bare = tools(&work, None).await;
+    let held = tools(&work, Some(sb)).await;
+    let lines =
+        |t: &str| -> std::collections::BTreeSet<String> { t.lines().map(str::to_owned).collect() };
+    assert!(
+        held[0].1.contains("ok.txt") && !held[0].1.contains("s.env"),
+        "{held:?}"
+    );
+    assert!(
+        lines(&held[0].1).is_subset(&lines(&bare[0].1)),
+        "more than without a sandbox:\nheld: {held:?}\nbare: {bare:?}"
     );
 }

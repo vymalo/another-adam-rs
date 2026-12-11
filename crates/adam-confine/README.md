@@ -88,7 +88,8 @@ and a seccomp filter. **The host builds and ships the helper**: `cargo build --r
 * The git plan is decided once, at `SandboxPolicy::new` (a linked worktree's `.git` file is followed only when its
   directory is outside the folder and names the file back). A `.git` that **appears** where the policy found none makes
   the sandbox `Partial` until the host makes a new policy, with the person's say; nothing is deleted. A repository a
-  command creates in a subfolder is not covered by the plan, and the app's own git does not trust it either:
+  command creates in a subfolder is not covered by the plan; the app's own git (next point) runs in the sandbox, so a
+  repository like that cannot make it run a hook or a filter outside the walls.
 * **The app's own git runs in this sandbox.** `adam-code-tools` runs `git` for its file tools (`ls-files`, `rev-parse`,
   `status`, `apply`). When the host attached a sandbox to the local agent (`EngineBuilder::local_agent_governor`, or
   `PersonDir::with_governor`), every one of those runs through the same sandbox (`Confine::confine_host`), **with the
@@ -98,9 +99,22 @@ and a seccomp filter. **The host builds and ships the helper**: `cargo build --r
   is no bare fallback. So **`isolation() == Full` implies the app's own git is held too**: a host needs no other check
   to offer a mode that never asks. With no governor, or a governor whose backend is not a sandbox (rlimits, a systemd
   scope), git runs as it did, and in the deployment's git sandbox when `GIT_SANDBOX_SOCKET` is set. The folder's `.git`
-  is read-only in there, so a git that must write (a commit) is not one of the file tools' questions. `git` must be
-  reachable at the sandbox's system `PATH` (`/usr/bin/git`); where it is not, the listing falls back to walking the
-  folder, as for a folder that is no repository.
+  is read-only in there, so a git that must write (a commit) is not one of the file tools' questions.
+* **With a sandbox attached, the listing tools never show more than without one.** When git does not answer in the
+  sandbox (the sandbox refused it, git did not start, any failure), `list_files`, `find_files` and `search_files` give an
+  error: they do not walk the folder, which would show the files the repository's ignore rules hide (a `.env`). The
+  only failure that lets the walk go on is git's own "not a git repository", the answer it gives without a sandbox too.
+  `git` must be reachable at the sandbox's system `PATH` (`/usr/bin/git`).
+* **A folder inside a larger repository** (the common case: the project is a subfolder) keeps the ignore rules of the
+  folders above it, and the repository's history stays out of the sandbox. For the host's own git only, the
+  `.gitignore` files from the repository's top down to the folder, and the person's global excludes file, are bound
+  read-only at their own paths, and git is given a synthetic empty repository (`GIT_DIR`, with `GIT_WORK_TREE` the
+  top) that carries a copy of the repository's `info/exclude`. Git then applies the same rules and sees no history, no
+  index, no configuration of the repository. The listing is the untracked files no rule hides: a file that is tracked
+  **and** matches an ignore rule is shown by a git with the real index and not by this one (less, never more), and
+  `status` says everything is untracked. The sandbox stays `Full`: nothing of the real `.git` is mounted.
+* A command that starts in a process that is already nicer than 10 (a build at idle priority) still starts: the
+  command's niceness is the larger of the two, never a value the process may not set.
 * Of the temporary root, only directories the sandbox made (they hold a marker) are ever removed, never one found by its
   name alone.
 * `tests/sandbox.rs` runs every escape without the sandbox first (it must work) and then in it. CI sets

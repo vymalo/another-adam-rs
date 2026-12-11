@@ -525,8 +525,13 @@ dependencies = [
 name = "adam-confine"
 version = "0.30.1"
 dependencies = [
+ "adam-admission-local",
+ "adam-budget",
+ "adam-code-tools",
  "adam-confine",
  "adam-confine-testkit",
+ "adam-llm-agent",
+ "adam-runtime",
  "adam-workspace",
  "async-trait",
  "libc",
