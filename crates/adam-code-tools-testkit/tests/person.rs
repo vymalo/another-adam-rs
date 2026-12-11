@@ -149,3 +149,42 @@ async fn the_repository_bookkeeping_is_not_a_change() {
     assert_eq!(guard.settle().await, adam_code_tools::Settled::Unchanged);
     assert_eq!(workspace.after_run(&ctx, &place).await.unwrap(), "");
 }
+
+/// A person's computer lets a command that asks run longer than one that does not: the default stays
+/// short, the most is the host's, and a call over the most is refused with the number it may ask.
+#[test]
+fn a_command_may_ask_for_up_to_the_hosts_most_and_no_more() {
+    use adam_code_tools::output::timeout_within;
+    use std::time::Duration;
+    let kept = TempDir::new().unwrap();
+    let (plain, root) = workspace(&kept);
+    let limits = plain.limits();
+    assert_eq!(
+        limits.timeout,
+        Duration::from_secs(30),
+        "the default is short"
+    );
+    assert_eq!(
+        plain.most_timeout(),
+        limits.timeout,
+        "no most: the default is the most"
+    );
+    assert!(timeout_within(&limits, plain.most_timeout(), Some(60)).is_err());
+
+    let longer = PersonDir::new(&root, [SECRET])
+        .unwrap()
+        .with_most_timeout(Duration::from_secs(600));
+    assert_eq!(longer.limits().timeout, Duration::from_secs(30));
+    let most = longer.most_timeout();
+    assert_eq!(
+        timeout_within(&limits, most, None),
+        Ok(Duration::from_secs(30))
+    );
+    assert_eq!(
+        timeout_within(&limits, most, Some(600)),
+        Ok(Duration::from_secs(600))
+    );
+    let refused = timeout_within(&limits, most, Some(601)).unwrap_err();
+    assert!(refused.contains("600 s"), "{refused}");
+    assert!(timeout_within(&limits, most, Some(0)).is_err());
+}
