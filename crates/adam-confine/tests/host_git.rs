@@ -470,22 +470,10 @@ async fn a_subfolder_of_a_repository_keeps_the_parents_ignore_rules_in_the_sandb
     assert_eq!(held, bare, "the same answers");
 }
 
-/// The rules the person keeps for every repository (a global excludes file) and the repository's own
-/// `info/exclude` hide files the same way inside the sandbox.
-#[tokio::test]
-async fn the_info_exclude_and_the_persons_global_excludes_hide_files_in_the_sandbox_too() {
-    let fx = Fx::new();
-    let work = repository_with_a_subfolder(fx.base.path());
-    let top = work.parent().unwrap().to_path_buf();
-    std::fs::write(top.join(".git/info/exclude"), "scratch.txt\n").unwrap();
-    std::fs::create_dir_all(fx.p("home/.config/git")).unwrap();
-    std::fs::write(fx.p("home/.config/git/ignore"), "*.log\n").unwrap();
-    for name in ["scratch.txt", "debug.log", "shown.txt"] {
-        std::fs::write(work.join(name), "x").unwrap();
-    }
-    let Some(sb) = fx.sandbox(&work) else { return };
+/// The files `ls-files` shows in `work` with git's `HOME` the fixture's, outside the sandbox and in it, sorted.
+async fn listed_with_the_persons_home(fx: &Fx, work: &Path, sb: &Arc<Sandbox>) -> (String, String) {
     let ask = |held: bool| {
-        let work = work.clone();
+        let work = work.to_path_buf();
         let home = fx.p("home");
         let sb = sb.clone();
         async move {
@@ -510,12 +498,58 @@ async fn the_info_exclude_and_the_persons_global_excludes_hide_files_in_the_sand
             files.join("|")
         }
     };
-    let bare = ask(false).await;
+    (ask(false).await, ask(true).await)
+}
+
+/// The rules the person keeps for every repository, kept as a dotfile manager does (the file is a **link** to one
+/// elsewhere), and the repository's own `info/exclude`, hide files inside the sandbox the same way.
+#[tokio::test]
+async fn the_info_exclude_and_a_global_excludes_file_that_is_a_link_hide_files_in_the_sandbox_too()
+{
+    let fx = Fx::new();
+    let work = repository_with_a_subfolder(fx.base.path());
+    let top = work.parent().unwrap().to_path_buf();
+    std::fs::write(top.join(".git/info/exclude"), "scratch.txt\n").unwrap();
+    std::fs::create_dir_all(fx.p("home/.config/git")).unwrap();
+    std::fs::create_dir_all(fx.p("dotfiles")).unwrap();
+    std::fs::write(fx.p("dotfiles/ignore"), "*.log\n").unwrap();
+    std::os::unix::fs::symlink(fx.p("dotfiles/ignore"), fx.p("home/.config/git/ignore")).unwrap();
+    for name in ["scratch.txt", "debug.log", "shown.txt"] {
+        std::fs::write(work.join(name), "x").unwrap();
+    }
+    let Some(sb) = fx.sandbox(&work) else { return };
+    let (bare, held) = listed_with_the_persons_home(&fx, &work, &sb).await;
     assert!(
         bare.contains("shown.txt") && !bare.contains("scratch.txt") && !bare.contains("debug.log"),
         "the control: {bare:?}"
     );
-    assert_eq!(ask(true).await, bare);
+    assert_eq!(held, bare);
+}
+
+/// `core.excludesFile` named in a configuration that is itself `[include]`d, with `~`: git is asked, nothing is
+/// parsed, and the file is given to git in the sandbox whatever its name.
+#[tokio::test]
+async fn a_global_excludes_file_named_through_an_include_and_a_tilde_hides_files_in_the_sandbox_too()
+ {
+    let fx = Fx::new();
+    let work = repository_with_a_subfolder(fx.base.path());
+    std::fs::write(fx.p("home/.gitignore_mine"), "*.log\n").unwrap();
+    std::fs::write(fx.p("home/.gitconfig"), "[include]\n\tpath = more\n").unwrap();
+    std::fs::write(
+        fx.p("home/more"),
+        "[core]\n\texcludesfile = ~/.gitignore_mine\n",
+    )
+    .unwrap();
+    for name in ["debug.log", "shown.txt"] {
+        std::fs::write(work.join(name), "x").unwrap();
+    }
+    let Some(sb) = fx.sandbox(&work) else { return };
+    let (bare, held) = listed_with_the_persons_home(&fx, &work, &sb).await;
+    assert!(
+        bare.contains("shown.txt") && !bare.contains("debug.log"),
+        "the control: {bare:?}"
+    );
+    assert_eq!(held, bare);
 }
 
 /// The listing of a folder with no repository at all is still a walk: git says so, and the walk is the answer it

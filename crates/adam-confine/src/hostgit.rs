@@ -91,34 +91,129 @@ pub(crate) fn enclosing(work: &Path) -> Option<Enclosing> {
     None
 }
 
-/// The person's global excludes files that exist: `$HOME/.config/git/ignore` and what `core.excludesFile` names in
-/// `~/.gitconfig` or `~/.config/git/config`.
-pub(crate) fn global_excludes(home: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = vec![home.join(".config/git/ignore")];
-    for config in [home.join(".gitconfig"), home.join(".config/git/config")] {
-        let Ok(text) = std::fs::read_to_string(config) else {
-            continue;
-        };
-        for line in text.lines() {
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            if !key.trim().eq_ignore_ascii_case("excludesfile") {
-                continue;
+/// The person's global excludes file, and the path git will look for it at inside the sandbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GlobalExcludes {
+    /// The file itself, links followed: what is bound.
+    pub(crate) src: PathBuf,
+    /// The path git is told, which is where it looks (`core.excludesFile`, or the default folder under the home).
+    pub(crate) named: PathBuf,
+    /// Whether the configuration names it, so that git inside is told the path too (it may not see the file that does:
+    /// an `[include]`d configuration is not bound).
+    pub(crate) configured: bool,
+}
+
+/// What `git config --global --includes --path core.excludesFile` says for the person: asked of git itself, outside the
+/// folder, from an empty environment with the person's home (and `XDG_CONFIG_HOME` where they have one), so that
+/// `~`, `~user`, `$XDG_CONFIG_HOME` and `[include]`d files are git's own business and not parsed here. It reads the
+/// person's own global configuration and nothing of any repository. Stopped after five seconds.
+fn configured_excludes(home: &Path, xdg: Option<&Path>) -> Option<PathBuf> {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new("git");
+    cmd.args([
+        "config",
+        "--global",
+        "--includes",
+        "--path",
+        "core.excludesFile",
+    ])
+    .env_clear()
+    .env("HOME", home)
+    .env("GIT_CONFIG_NOSYSTEM", "1")
+    .env("GIT_TERMINAL_PROMPT", "0")
+    .env("LC_ALL", "C")
+    .current_dir(if home.is_dir() { home } else { Path::new("/") })
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    if let Some(path) = std::env::var_os("PATH") {
+        cmd.env("PATH", path);
+    }
+    if let Some(xdg) = xdg {
+        cmd.env("XDG_CONFIG_HOME", xdg);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let began = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait().ok()? {
+            Some(status) => break status,
+            None if began.elapsed() > std::time::Duration::from_secs(5) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
             }
-            let value = value.trim().trim_matches('"');
-            let path = match value.strip_prefix("~/") {
-                Some(rest) => home.join(rest),
-                None => PathBuf::from(value),
+            None => std::thread::sleep(std::time::Duration::from_millis(2)),
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let mut said = String::new();
+    child
+        .stdout
+        .take()?
+        .take(4096)
+        .read_to_string(&mut said)
+        .ok()?;
+    let said = said.trim_end_matches('\n');
+    (!said.is_empty()).then(|| PathBuf::from(said))
+}
+
+/// The person's global excludes file, when there is one that exists: the one `core.excludesFile` names, else the
+/// default (`$XDG_CONFIG_HOME/git/ignore`, `~/.config/git/ignore`). A link is followed to the file it names (a dotfile
+/// manager's), and what is bound is that file.
+pub(crate) fn global_excludes(home: &Path, work: &Path) -> Option<GlobalExcludes> {
+    let xdg = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    let default = home.join(".config/git/ignore");
+    let (named, from, configured) = match configured_excludes(home, xdg.as_deref()) {
+        // A relative path is relative to where git runs: the folder.
+        Some(path) => {
+            let path = if path.is_absolute() {
+                path
+            } else {
+                work.join(path)
             };
-            if path.is_absolute() {
-                found.push(path);
+            (normal(&path), None, true)
+        }
+        None => (
+            default,
+            Some(
+                xdg.unwrap_or_else(|| home.join(".config"))
+                    .join("git/ignore"),
+            ),
+            false,
+        ),
+    };
+    let looked_at = from.unwrap_or_else(|| named.clone());
+    // `metadata` and `canonicalize` follow links; only a regular file is given to git.
+    let src = std::fs::canonicalize(&looked_at).ok()?;
+    std::fs::metadata(&src)
+        .ok()?
+        .is_file()
+        .then_some(GlobalExcludes {
+            src,
+            named,
+            configured,
+        })
+}
+
+/// `path` without `.` and `..` (no file is looked at).
+fn normal(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
             }
+            other => out.push(other.as_os_str()),
         }
     }
-    found.retain(|p| is_plain_file(p));
-    found.dedup();
-    found
+    out
 }
 
 /// Makes the synthetic repository in `dir`: a git directory with no history and the repository's `info/exclude`.
@@ -204,31 +299,45 @@ mod tests {
     }
 
     #[test]
-    fn the_global_excludes_are_the_default_file_and_what_the_config_names() {
-        let home = tempfile::tempdir().unwrap();
-        write(&home.path().join(".config/git/ignore"), "a\n");
-        write(&home.path().join(".gitignore_global"), "b\n");
-        write(
-            &home.path().join(".gitconfig"),
-            "[user]\n\tname = t\n[core]\n\texcludesfile = ~/.gitignore_global\n",
-        );
-        let got = global_excludes(home.path());
+    fn the_global_excludes_are_asked_of_git_and_a_link_is_followed() {
+        let base = tempfile::tempdir().unwrap();
+        let home = base.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let work = base.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        // None: no file, nothing named.
+        assert!(global_excludes(&home, &work).is_none());
+        // The default, as a dotfile manager keeps it: a link to a file elsewhere.
+        write(&base.path().join("dotfiles/ignore"), "a\n");
+        std::fs::create_dir_all(home.join(".config/git")).unwrap();
+        std::os::unix::fs::symlink(
+            base.path().join("dotfiles/ignore"),
+            home.join(".config/git/ignore"),
+        )
+        .unwrap();
+        let got = global_excludes(&home, &work).unwrap();
         assert_eq!(
-            got,
-            vec![
-                home.path().join(".config/git/ignore"),
-                home.path().join(".gitignore_global")
-            ]
+            got.src,
+            std::fs::canonicalize(base.path().join("dotfiles/ignore")).unwrap()
         );
-        // A file that is not there is not named.
+        assert_eq!(got.named, home.join(".config/git/ignore"));
+        assert!(!got.configured);
+        // Named by the configuration in the forms git expands: `~/`, and a file `[include]`d from the config.
+        write(&home.join(".gitignore_global"), "b\n");
+        write(&home.join(".gitconfig"), "[include]\n\tpath = extra\n");
         write(
-            &home.path().join(".gitconfig"),
+            &home.join("extra"),
+            "[core]\n\texcludesfile = ~/.gitignore_global\n",
+        );
+        let got = global_excludes(&home, &work).unwrap();
+        assert_eq!(got.named, home.join(".gitignore_global"));
+        assert!(got.configured);
+        // Named and missing: nothing to give git, which hides nothing either.
+        write(
+            &home.join("extra"),
             "[core]\n\texcludesfile = /nowhere/at/all\n",
         );
-        assert_eq!(
-            global_excludes(home.path()),
-            vec![home.path().join(".config/git/ignore")]
-        );
+        assert!(global_excludes(&home, &work).is_none());
     }
 
     #[test]

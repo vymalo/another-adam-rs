@@ -451,7 +451,7 @@ jobs:
       - name: The sandbox holds
         env:
           ADAM_TEST_REQUIRE_SANDBOX: ${{ steps.cap.outputs.kind == 'full' && '1' || '' }}
-        run: cargo test -p adam-confine --locked --test sandbox --test host_git -- --test-threads 2 --nocapture
+        run: cargo test -p adam-confine --locked --test sandbox --test host_git --test cargo_config --test login_shell -- --test-threads 2 --nocapture
 
   # The compile tests of `#[tool]` (crates/adam/tests/ui), on the toolchain their
   # rustc-produced snapshots were written with. The errors the macro produces
@@ -633,12 +633,13 @@ jobs:
       # adam-agent, the hook and egress binaries) has that path baked in at build time,
       # and a temporary extraction directory left it pointing at nothing. The `#[tool]` compile
       # tests (`adam::ui`) are left to the `ui` job: trybuild builds a crate of its own, which needs
-      # the registry this job never fetches.
+      # the registry this job never fetches. The pooler suite (`adam-store-postgres::pooler`) is left
+      # to the `postgres-pooler` job, the one that starts PgBouncer and sets ADAM_TEST_POOLER_URL.
       - name: Tests (memory, Postgres, MongoDB, coder end to end)
         run: >-
           cargo nextest run --archive-file "$RUNNER_TEMP/adam-tests.tar.zst"
           --workspace-remap "$GITHUB_WORKSPACE" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --profile ci
-          -E 'not binary_id(adam::ui)'
+          -E 'not binary_id(adam::ui) & not binary_id(adam-store-postgres::pooler)'
       # Run the database suites a second time: this pass exercises migrate() on
       # an existing schema. The offline suites (coder end to end) do not repeat.
       - name: Database suites again, on the migrated schema
@@ -647,7 +648,7 @@ jobs:
         run: >-
           cargo nextest run --archive-file "$RUNNER_TEMP/adam-tests.tar.zst"
           --workspace-remap "$GITHUB_WORKSPACE" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --profile ci
-          -E 'package(adam-store-postgres) | package(adam-store-mongodb) | package(adam-runtime) | package(adam-a2a-runtime) | package(adam-notify-postgres)'
+          -E '(package(adam-store-postgres) | package(adam-store-mongodb) | package(adam-runtime) | package(adam-a2a-runtime) | package(adam-notify-postgres)) & not binary_id(adam-store-postgres::pooler)'
 
   # ADR 0094 Q1: the pgmq write path. pgmq is installed into the service's database as plain SQL
   # (pgmq 1.13.2, `pgmq-extension/sql/pgmq.sql` at the release tag, checked by hash; *verified
@@ -689,6 +690,40 @@ jobs:
         env:
           ADAM_STORE_WRITE_PATH: queue
         run: cargo test -p adam-store-postgres --features pgmq --locked --test conformance
+
+  # ADR 0092: the Postgres store behind PgBouncer in transaction mode. `tools/check-pooler.sh` starts
+  # PgBouncer (1.21 or later, for `max_prepared_statements`; the step below installs it) in front of the
+  # service's PostgreSQL and runs `tests/pooler.rs` through it.
+  postgres-pooler:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        # The same pinned image as every Postgres of CI (see `conformance`).
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: adam_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    env:
+      ADAM_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/adam_test
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # PgBouncer from the runner's archive; the script prints the version and refuses one below 1.21.
+      - name: Install PgBouncer
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends pgbouncer
+          sudo systemctl stop pgbouncer 2>/dev/null || true
+      - name: The store conformance through PgBouncer
+        run: sh tools/check-pooler.sh
 
   # Line coverage of the whole workspace against the newest servers. The lcov
   # file is an artifact; the summary is on the run page; the gate ratchets.
@@ -755,6 +790,7 @@ jobs:
         run: >-
           cargo llvm-cov nextest --workspace --locked --profile ci --features adam-llm-agent/schema,adam-assembly/dev,adam/dev,adam-assembly/mcp,adam/mcp,adam-engine/mcp,adam-engine/remote,adam-store-postgres/memory
           --ignore-filename-regex "$COVERAGE_IGNORE" --no-report
+          -E 'not binary_id(adam-store-postgres::pooler)'
       - name: lcov report
         run: cargo llvm-cov report --lcov --output-path lcov.info --ignore-filename-regex "$COVERAGE_IGNORE"
       - name: Summary and gate

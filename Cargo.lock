@@ -538,6 +538,7 @@ dependencies = [
  "rustix",
  "tempfile",
  "tokio",
+ "toml",
  "tracing",
 ]
 

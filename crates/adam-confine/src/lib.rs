@@ -27,6 +27,7 @@
 #![warn(missing_docs)]
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
+mod cargo_env;
 mod child;
 #[cfg(target_os = "linux")]
 mod gitguard;
@@ -53,8 +54,8 @@ pub use scope::SystemdScope;
 
 #[cfg(target_os = "linux")]
 pub use sandbox::{
-    ENV_ALLOW, GIT_REFUSAL_NOTE, Network, NetworkSwitch, Sandbox, SandboxPolicy, git_refusal_note,
-    sandbox_best_effort,
+    ENV_ALLOW, GIT_REFUSAL_NOTE, NETWORK_OFF_NOTE, Network, NetworkSwitch, Sandbox, SandboxPolicy,
+    git_refusal_note, network_off_note, sandbox_best_effort,
 };
 
 /// The best backend this system has: [`SystemdScope`] when a user manager delegates the memory

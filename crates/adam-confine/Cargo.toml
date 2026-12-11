@@ -22,6 +22,8 @@ rustix = { workspace = true, features = ["process", "std"] }
 tokio = { workspace = true }
 tracing.workspace = true
 libc.workspace = true
+# The person's cargo configuration, read to see where it points (see `cargo_env`).
+toml.workspace = true
 
 [dev-dependencies]
 adam-confine = { path = ".", features = ["test-util"] }

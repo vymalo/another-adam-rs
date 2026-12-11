@@ -671,3 +671,14 @@ async fn the_workspaces_default_is_what_a_call_without_output_shows() {
         .unwrap();
     assert_eq!(out.content, rendered(&call), "`run` keeps its own default");
 }
+
+/// As for `run_command`: a make that did not pass has a failed step, no tool error.
+#[tokio::test]
+async fn a_make_that_did_not_pass_has_a_failed_step_and_one_that_passed_has_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let (failed, _, _, _) = make(dir.path(), Ok(Settled::Unwatched), "exit 1").await;
+    assert!(failed.content.contains("exit code 1"), "{}", failed.content);
+    assert!(!failed.is_error && failed.failed_step);
+    let (passed, _, _, _) = make(dir.path(), Ok(Settled::Unwatched), "true").await;
+    assert!(!passed.is_error && !passed.failed_step);
+}

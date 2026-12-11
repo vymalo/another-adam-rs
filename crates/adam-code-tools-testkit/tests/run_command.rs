@@ -506,3 +506,23 @@ async fn the_workspaces_default_is_what_a_look_without_output_shows() {
         "`run_command` keeps its own default"
     );
 }
+
+/// A look that crashed (exit 2 or more) is a result the model reads (no error), but its step is drawn failed; exit 1, an answer
+/// for a look (`grep` found nothing), and a command that passed are not.
+#[tokio::test]
+async fn a_look_that_crashed_has_a_failed_step_and_exit_one_and_a_pass_have_not() {
+    let dir = tempfile::tempdir().unwrap();
+    for (command, failed) in [
+        ("exit 101", true),
+        ("exit 2", true),
+        ("exit 1", false),
+        ("true", false),
+    ] {
+        let (out, _, _) = look(dir.path(), Ok(Settled::Unchanged), command).await;
+        assert!(
+            !out.is_error,
+            "{command}: a non-zero exit is a result, not a tool error"
+        );
+        assert_eq!(out.failed_step, failed, "{command}: {}", out.content);
+    }
+}

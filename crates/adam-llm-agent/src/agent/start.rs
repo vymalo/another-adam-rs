@@ -72,11 +72,7 @@ pub(super) async fn output_message(
             .content
             .push_str(&crate::tool::files_not_shared(&refused, files_used));
     }
-    let outcome = if output.is_error {
-        StepState::Failed
-    } else {
-        StepState::Completed
-    };
+    let outcome = output.step_state();
     let refs: Vec<ArtifactRef> = output
         .artifacts
         .iter()

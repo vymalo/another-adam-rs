@@ -82,6 +82,7 @@ pub struct PersonDir {
     places: Vec<Place>,
     redactor: Redactor,
     limits: CommandLimits,
+    most_timeout: Option<Duration>,
     kept: MemoryKept,
     seen: SeenByPlace,
     governor: Option<Governor>,
@@ -133,6 +134,7 @@ impl PersonDir {
             places: vec![Place::new(name, GitAt::directory(dir)?)],
             redactor,
             limits: DEFAULT_LIMITS,
+            most_timeout: None,
             kept,
             seen: Arc::new(Cell::new(BTreeMap::new())),
             governor: None,
@@ -167,6 +169,16 @@ impl PersonDir {
     #[must_use]
     pub fn with_limits(mut self, limits: CommandLimits) -> Self {
         self.limits = limits;
+        self
+    }
+
+    /// The same workspace, whose commands may ask for up to `most` with a call's `timeout`, while one
+    /// that asks for none still gets [`CommandLimits::timeout`]: a build on the person's own computer
+    /// takes minutes, and the default stays short. Without it the most is the default
+    /// ([`CommandWorkspace::most_timeout`]).
+    #[must_use]
+    pub fn with_most_timeout(mut self, most: Duration) -> Self {
+        self.most_timeout = Some(most);
         self
     }
 
@@ -237,6 +249,12 @@ impl CommandWorkspace for PersonDir {
 
     fn limits(&self) -> CommandLimits {
         self.limits
+    }
+
+    fn most_timeout(&self) -> Duration {
+        self.most_timeout
+            .unwrap_or(self.limits.timeout)
+            .max(self.limits.timeout)
     }
 
     fn governor(&self) -> Option<&Governor> {

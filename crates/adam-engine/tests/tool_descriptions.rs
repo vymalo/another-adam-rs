@@ -17,6 +17,13 @@ use tokio::time::timeout;
 
 /// The first request of a local agent: the tools it offers, as the model reads them.
 async fn offered() -> Vec<ToolSpec> {
+    offered_with(|builder| builder).await
+}
+
+/// [`offered`], with the engine's builder changed by `change`.
+async fn offered_with(
+    change: impl FnOnce(adam_engine::EngineBuilder) -> adam_engine::EngineBuilder,
+) -> Vec<ToolSpec> {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("agent")).unwrap();
     std::fs::write(
@@ -31,11 +38,12 @@ async fn offered() -> Vec<ToolSpec> {
     let mock = Arc::new(MockModel::new());
     mock.push_text("hello");
     let model: DynModel = mock.clone();
-    let engine = Engine::builder(Arc::new(MemoryStore::new()), def, model, "m")
-        .local_agent(work.path())
-        .start()
-        .await
-        .unwrap();
+    let engine = change(
+        Engine::builder(Arc::new(MemoryStore::new()), def, model, "m").local_agent(work.path()),
+    )
+    .start()
+    .await
+    .unwrap();
     let turn = engine.send(None, Say::new("hi")).await.unwrap();
     let mut events = engine.events(turn.run).await.unwrap();
     let mut last = None;
@@ -117,4 +125,47 @@ async fn no_description_carries_developer_text() {
             );
         }
     }
+}
+
+/// The model reads the time a command gets, so it does not guess: the default and the most, in the
+/// descriptions of both command tools; and nothing of the kind in a run that set none... which says the
+/// limit it has.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_command_tools_say_how_long_a_command_may_run() {
+    let long = offered_with(|builder| {
+        builder.local_agent_command_time(Duration::from_secs(30), Duration::from_secs(600))
+    })
+    .await;
+    for name in ["run_command", "run"] {
+        let spec = long.iter().find(|t| t.name == name).expect("offered");
+        assert!(
+            spec.description.contains("stopped after 30 s")
+                && spec.description.contains("at most 600 s"),
+            "{name}: {}",
+            spec.description
+        );
+    }
+    let plain = offered().await;
+    let spec = plain.iter().find(|t| t.name == "run").expect("offered");
+    assert!(
+        spec.description.contains("stopped after 30 s")
+            && spec.description.contains("cannot ask for more"),
+        "{}",
+        spec.description
+    );
+}
+
+/// A screen that offered no catalog is not told `show` and `ui_catalog` exist.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn show_and_ui_catalog_are_not_offered_to_a_screen_with_no_catalog() {
+    let tools = offered().await;
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(
+        !names.contains(&"show") && !names.contains(&"ui_catalog"),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&"questions"),
+        "the screen's questions stay: {names:?}"
+    );
 }
