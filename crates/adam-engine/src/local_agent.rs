@@ -46,6 +46,13 @@ impl Plugin for AsksBeforeWritingOrCommand {
         "asks-before-writing-or-command"
     }
 
+    fn asks_about(&self, tool: &str) -> bool {
+        matches!(
+            tool,
+            "write_file" | "edit_file" | "apply_patch" | "run_command" | "run"
+        )
+    }
+
     fn before_tool(&self, call: &mut HookedCall<'_>) -> HookResult {
         let question = match call.tool {
             // File writes — every path that changes, named, so the person reads what the run
@@ -494,6 +501,32 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// The hook says which tools it may ask about, and asks exactly about them: a reply of several
+    /// writes is asked one call after another (the loop runs a call a hook may ask about by itself).
+    #[test]
+    fn the_hook_asks_about_exactly_the_tools_it_declares() {
+        let plugin = AsksBeforeWritingOrCommand;
+        for tool in [
+            "write_file",
+            "edit_file",
+            "apply_patch",
+            "run_command",
+            "run",
+            "read_file",
+            "read_files",
+            "list_files",
+            "find_files",
+            "search_files",
+        ] {
+            let mut arguments = json!({});
+            let asks = matches!(
+                plugin.before_tool(&mut build_call(tool, &mut arguments)),
+                Ok(Decision::Ask(_))
+            );
+            assert_eq!(plugin.asks_about(tool), asks, "{tool}");
+        }
+    }
 
     /// Build a `HookedCall` with `tool` and `arguments` JSON for the hook to inspect.
     fn build_call<'a>(tool: &'a str, arguments: &'a mut serde_json::Value) -> HookedCall<'a> {

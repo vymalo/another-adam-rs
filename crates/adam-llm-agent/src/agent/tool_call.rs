@@ -22,12 +22,19 @@ impl Conversation {
 /// The loop asks it twice for a call a hook rewrote — the schedule was made from the model's
 /// arguments, and the rewrite runs only if it changes nothing (ADR 0049, ADR 0050 decision 7).
 pub(super) fn access_of(
+    hooks: &HookSet,
     own: Option<&DynTool>,
     sources: &[DynToolSource],
     call: &ToolCall,
 ) -> ToolAccess {
     if call.invalid_arguments.is_some() {
         return ToolAccess::Independent;
+    }
+    // A call a hook may ask the person about runs by itself: the ask is known only in the call's
+    // own step, and the person is asked about one call at a time, in the model's order (ADR 0050
+    // decision 12). The calls that need no yes still run together.
+    if hooks.asks_about(&call.name) {
+        return ToolAccess::Alone;
     }
     match own {
         Some(tool) => {
@@ -88,7 +95,7 @@ pub(super) fn decide_before(
         }
         let mut rewritten = call.clone();
         rewritten.arguments = args.clone();
-        access_of(own, sources, &rewritten) != access_of(own, sources, call)
+        access_of(hooks, own, sources, &rewritten) != access_of(hooks, own, sources, call)
     };
     let changed_access = || {
         format!(
