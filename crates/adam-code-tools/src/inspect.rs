@@ -134,13 +134,23 @@ pub async fn run_command(
     if let Some(key) = outcome.repeat_key() {
         output = output.with_repeat_key(key);
     }
-    // A command that did not pass (a non-zero exit, a timeout, a stop) is a result the model reads,
-    // not an error of the tool, but its step is drawn failed: the person must not read a green
-    // "completed" beside `exit code 101`.
-    if !outcome.passed() {
+    // A look that ended badly has a failed step: a timeout, a stop, a signal, or an exit of 2 or more
+    // (a crash, `exit code 101`). Exit 1 is often the answer of a look (`grep` found nothing, `test`,
+    // `which`, `diff` found a difference), so it stays completed; the model still reads the code.
+    // `run` draws any non-zero exit failed. The result is no tool error either way.
+    if looked_badly(&outcome) {
         output = output.failing_step();
     }
     Ok(output)
+}
+
+/// Whether a look ended in a way the person should read as failed: killed (timeout, stop, signal) or an exit of 2 or more.
+fn looked_badly(outcome: &ShellOutcome) -> bool {
+    outcome.timed_out
+        || outcome.stopped.is_some()
+        || outcome
+            .exit_code
+            .is_none_or(|code| !(0..=1).contains(&code))
 }
 
 /// What a result says when the guard saw files change and did not undo them (a workspace that
@@ -177,7 +187,7 @@ fn changed_the_worktree(command: &str, outcome: &ShellOutcome, restored: bool) -
 
 /// The command, how it ended, and its output as `mode` shows it ([`output::section_as`]). A
 /// non-zero exit is said plainly: for a command that only looks, it is an answer ("no such file"),
-/// not a failure. `run` ([`make::run`](crate::make::run)) starts its result with it too.
+/// not a tool error (its step is drawn failed only from exit 2 up, see [`run_command`]). `run` ([`make::run`](crate::make::run)) starts its result with it too.
 pub fn render(command: &str, outcome: &ShellOutcome, mode: OutputMode) -> String {
     let how = if outcome.timed_out {
         "timed out (the command was killed)".to_owned()

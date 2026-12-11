@@ -438,7 +438,7 @@ pub async fn run_command(
     command: String,
     /// Optional sub-directory of the person's directory to run in (relative, inside it)
     cwd: Option<String>,
-    /// Seconds before the command is killed; at most the directory's limit, which is also the default. Example: {"command":"ls -la","timeout":10}
+    /// Seconds before the command is killed. Leave it out for the default time; the most a call may ask for is written at the end of this tool's description. Example: {"command":"ls -la","timeout":10}
     timeout: Option<i64>,
     /// What the result shows of the output: `full` (the default) or `on_error`, the exit code alone when it is 0
     output: Option<String>,
@@ -460,7 +460,7 @@ pub async fn run(
     command: String,
     /// Optional sub-directory of the person's directory to run in (relative, inside it)
     cwd: Option<String>,
-    /// Seconds before the command is killed; at most the directory's limit, which is also the default. Example: {"command":"npm install","timeout":120}
+    /// Seconds before the command is killed. Leave it out for the default time; the most a call may ask for is written at the end of this tool's description. Example: {"command":"npm install","timeout":120}
     timeout: Option<i64>,
     /// What the result shows of the output: `on_error` (the default: the exit code and the changed files alone when it succeeds) or `full`
     output: Option<String>,
