@@ -910,6 +910,8 @@ async fn the_environment_is_a_short_list() {
             "RUSTUP_HOME",
             "GIT_CONFIG_GLOBAL",
             "GIT_OPTIONAL_LOCKS",
+            // While the network is off cargo is told so (`cargo_env`): the sandbox's own.
+            "CARGO_NET_OFFLINE",
         ])
         .collect();
     let control = raw(&fx.work(), "env").await;
