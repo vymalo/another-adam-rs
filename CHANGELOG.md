@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.31.0](https://github.com/vymalo/another-adam-rs/compare/v0.30.1...v0.31.0) (2026-12-11)
+
+
+### Features
+
+* **assembly:** web_fetch loads with web_search in the web group of a searchable agent ([#923](https://github.com/vymalo/another-adam-rs/issues/923)) ([672944c](https://github.com/vymalo/another-adam-rs/commit/672944c47fbff54e1d10451fc5b3ea0b41f8699f))
+* **model-responses:** a request with tools says parallel_tool_calls true ([#925](https://github.com/vymalo/another-adam-rs/issues/925)) ([6af06d4](https://github.com/vymalo/another-adam-rs/commit/6af06d4cbc9e7b4c7fad5915dc17af4f4046b36f))
+* the local agent's commands run up to a host's limit, a failed command ends its step failed, and a screen with no catalog is not offered show ([#926](https://github.com/vymalo/another-adam-rs/issues/926)) ([3e02f47](https://github.com/vymalo/another-adam-rs/commit/3e02f4771aefbf5c8ab94536ca8b4c7a7c729eee))
+
+
+### Bug Fixes
+
+* **confine:** cargo builds in the sandbox despite the person's cargo config; a login shell runs none of the machine's startup files ([#927](https://github.com/vymalo/another-adam-rs/issues/927)) ([86af826](https://github.com/vymalo/another-adam-rs/commit/86af8268a603454785f9d35d4065de57f6af7398))
+* **llm-agent:** the calls of one reply that need the person's yes are asked one after another ([#928](https://github.com/vymalo/another-adam-rs/issues/928)) ([06eeded](https://github.com/vymalo/another-adam-rs/commit/06eeded7892c817b03cb7e6927cb753ceefc9989))
+
+
+### Documentation
+
+* write down the three known gaps of child runs ([#921](https://github.com/vymalo/another-adam-rs/issues/921)) ([1604d1a](https://github.com/vymalo/another-adam-rs/commit/1604d1a460a878182945244586804521612b2a06))
+
+
+### Tests
+
+* **store-postgres:** run the store suites behind PgBouncer in transaction mode ([#924](https://github.com/vymalo/another-adam-rs/issues/924)) ([8a32685](https://github.com/vymalo/another-adam-rs/commit/8a326850528fbbae309f284e3d7c43d9bef48ed7))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-672944c ([2f95883](https://github.com/vymalo/another-adam-rs/commit/2f958831cc1a3ce093a9adb34095ee9f972cd367))
+* **deploy:** bump coder to sha-9ac9755 ([668fb72](https://github.com/vymalo/another-adam-rs/commit/668fb72e9e636181b97cbd9553da8f00bcab4a37))
+
 ## [0.30.1](https://github.com/vymalo/another-adam-rs/compare/v0.30.0...v0.30.1) (2026-12-11)
 
 
