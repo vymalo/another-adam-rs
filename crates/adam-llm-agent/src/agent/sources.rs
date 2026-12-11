@@ -504,3 +504,63 @@ pub(super) fn with_answer_mode(
 pub(super) fn does_work(session: &SessionSummary) -> bool {
     session.does_work()
 }
+
+#[cfg(test)]
+mod late_tools_tests {
+    use adam_model::{ToolChoice, ToolSpec, Wire};
+    use serde_json::json;
+
+    use super::*;
+
+    fn tool(name: &str) -> ToolSpec {
+        ToolSpec {
+            name: name.into(),
+            description: String::new(),
+            parameters: json!({"type": "object"}),
+        }
+    }
+
+    fn profile(declared: Option<bool>) -> adam_model::ModelProfile {
+        adam_model::ModelProfile {
+            additional_tools: declared,
+            ..Default::default()
+        }
+    }
+
+    /// Only a Responses model whose profile says `additionalTools: true` keeps the array whole.
+    #[test]
+    fn only_a_declared_responses_model_takes_the_item() {
+        assert!(!additions_extend_array(
+            Wire::Responses,
+            Some(&profile(Some(true)))
+        ));
+        assert!(additions_extend_array(
+            Wire::Responses,
+            Some(&profile(Some(false)))
+        ));
+        assert!(additions_extend_array(
+            Wire::Responses,
+            Some(&profile(None))
+        ));
+        assert!(additions_extend_array(Wire::Responses, None));
+        assert!(additions_extend_array(
+            Wire::Chat,
+            Some(&profile(Some(true)))
+        ));
+    }
+
+    /// A chat made when the deployment declared the item holds an addition in its history: when the
+    /// deployment no longer declares it, the next call's array carries that tool, after the fixed ones.
+    #[test]
+    fn an_addition_the_history_holds_is_in_the_array_when_the_model_does_not_declare() {
+        let fixed = [tool("a"), tool("b")];
+        let before = [tool("late")];
+        let current = [tool("a"), tool("b"), tool("late"), tool("newer")];
+        let settled = settle_tools(&current, &[], &fixed, &before, true, &ToolChoice::Auto);
+        let names: Vec<&str> = settled.array.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["a", "b", "late", "newer"]);
+        let kept = settle_tools(&current, &[], &fixed, &before, false, &ToolChoice::Auto);
+        let names: Vec<&str> = kept.array.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["a", "b"], "a declared model keeps the array whole");
+    }
+}

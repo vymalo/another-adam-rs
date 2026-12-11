@@ -16,10 +16,14 @@ use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
 use adam_llm_agent::{
     LlmAgent, SourceCtx, ToolCtx, ToolError, ToolOutput, ToolSource, user_message,
 };
-use adam_model::{DynModel, ModelProfiles, ToolSpec};
+use adam_model::{
+    DynModel, ModelClient, ModelDelta, ModelError, ModelProfile, ModelProfiles, ModelRequest,
+    ModelResponse, ToolSpec, Wire,
+};
 use adam_model_responses::{ResponsesClient, ResponsesConfig};
 use adam_runtime::{CollectingSink, ManualClock, RetryPolicy, Runtime};
 use async_trait::async_trait;
+use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -96,13 +100,12 @@ fn call(id: &str, name: &str) -> Value {
 }
 
 /// The fake endpoint. It records every body it was sent. A request with an item it does not know
-/// is a 400 with llama.cpp's words when `strict`. Its answers follow the script: a call of
-/// `current_time` (which turns `late` on), then the call of the tool that appeared, then words;
-/// afterwards words.
+/// is a 400 with llama.cpp's words while `strict`. Its answers follow the script: a call of
+/// `current_time` (which turns `late` on), then the call of the tool that appeared, then words.
 struct Endpoint {
-    strict: bool,
+    strict: Arc<AtomicBool>,
     late: Arc<AtomicBool>,
-    seen: Arc<std::sync::Mutex<Vec<Value>>>,
+    seen: Arc<adam_cell::Cell<Vec<Value>>>,
     calls: AtomicUsize,
     script: bool,
 }
@@ -110,8 +113,8 @@ struct Endpoint {
 impl Respond for Endpoint {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let body: Value = serde_json::from_slice(&request.body).unwrap();
-        self.seen.lock().unwrap().push(body.clone());
-        if self.strict && refused_item(&body).is_some() {
+        self.seen.with(|seen| seen.push(body.clone()));
+        if self.strict.load(SeqCst) && refused_item(&body).is_some() {
             return ResponseTemplate::new(400).set_body_json(json!({
                 "error": {
                     "code": 400, "type": "invalid_request_error",
@@ -132,30 +135,81 @@ impl Respond for Endpoint {
     }
 }
 
+/// One model for the whole run, whose profile can change in the middle of it: the deployment that
+/// declares `additionalTools`, then one that does not.
+struct Switch {
+    plain: ResponsesClient,
+    declared: ResponsesClient,
+    declares: Arc<AtomicBool>,
+}
+
+impl Switch {
+    fn active(&self) -> &ResponsesClient {
+        if self.declares.load(SeqCst) {
+            &self.declared
+        } else {
+            &self.plain
+        }
+    }
+}
+
+#[async_trait]
+impl ModelClient for Switch {
+    async fn complete(&self, req: ModelRequest) -> Result<ModelResponse, ModelError> {
+        self.active().complete(req).await
+    }
+
+    async fn stream(
+        &self,
+        req: ModelRequest,
+    ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError> {
+        self.active().stream(req).await
+    }
+
+    fn wire(&self) -> Wire {
+        Wire::Responses
+    }
+
+    fn endpoint(&self) -> Option<&str> {
+        self.plain.endpoint()
+    }
+
+    fn profile(&self, model: &str) -> Option<&ModelProfile> {
+        self.active().profile(model)
+    }
+}
+
 struct Rig {
     rt: Runtime,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     worker: Option<tokio::task::JoinHandle<()>>,
 }
 
+fn client(url: &str, declared: bool) -> ResponsesClient {
+    let profiles: ModelProfiles =
+        serde_json::from_value(json!({"profiles": {"test-model": {"additionalTools": declared}}}))
+            .unwrap();
+    ResponsesClient::new(ResponsesConfig::new(
+        format!("{url}/v1"),
+        secrecy::SecretString::from("k"),
+    ))
+    .unwrap()
+    .with_profiles(profiles)
+}
+
 impl Rig {
-    fn new(store: DynStore, url: &str, declared: bool, late: Arc<AtomicBool>) -> Self {
-        let profiles: ModelProfiles = serde_json::from_value(
-            json!({"profiles": {"test-model": {"additionalTools": declared}}}),
-        )
-        .unwrap();
-        let client = ResponsesClient::new(ResponsesConfig::new(
-            format!("{url}/v1"),
-            secrecy::SecretString::from("k"),
-        ))
-        .unwrap()
-        .with_profiles(profiles);
-        let model: DynModel = Arc::new(client);
+    fn new(url: &str, declares: Arc<AtomicBool>, late: Arc<AtomicBool>) -> Self {
+        let model: DynModel = Arc::new(Switch {
+            plain: client(url, false),
+            declared: client(url, true),
+            declares,
+        });
         let agent = LlmAgent::builder("llm", model, "test-model")
             .instructions("be brief")
             .stream_text(false)
             .tool_source(Late(late))
             .build();
+        let store: DynStore = Arc::new(MemoryStore::new());
         let rt = Runtime::builder(store)
             .agent(agent)
             .clock(ManualClock::new())
@@ -205,17 +259,17 @@ impl Rig {
     }
 }
 
-async fn endpoint(
-    strict: bool,
-    script: bool,
-) -> (
-    MockServer,
-    Arc<std::sync::Mutex<Vec<Value>>>,
-    Arc<AtomicBool>,
-) {
+struct Fake {
+    server: MockServer,
+    seen: Arc<adam_cell::Cell<Vec<Value>>>,
+    late: Arc<AtomicBool>,
+}
+
+async fn endpoint(strict: bool) -> Fake {
     let server = MockServer::start().await;
     let late = Arc::new(AtomicBool::new(false));
-    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::new(adam_cell::Cell::new(Vec::new()));
+    let strict = Arc::new(AtomicBool::new(strict));
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
         .respond_with(Endpoint {
@@ -223,11 +277,11 @@ async fn endpoint(
             late: late.clone(),
             seen: seen.clone(),
             calls: AtomicUsize::new(0),
-            script,
+            script: true,
         })
         .mount(&server)
         .await;
-    (server, seen, late)
+    Fake { server, seen, late }
 }
 
 fn names(body: &Value) -> Vec<String> {
@@ -244,11 +298,15 @@ fn names(body: &Value) -> Vec<String> {
 /// request is one the endpoint accepts, and the new tool is in the array.
 #[tokio::test]
 async fn a_tool_that_appears_mid_chat_does_not_reach_an_endpoint_as_an_unknown_item() {
-    let (server, seen, late) = endpoint(true, true).await;
-    let rig = Rig::new(Arc::new(MemoryStore::new()), &server.uri(), false, late);
+    let fake = endpoint(true).await;
+    let rig = Rig::new(
+        &fake.server.uri(),
+        Arc::new(AtomicBool::new(false)),
+        fake.late.clone(),
+    );
     let (status, error) = rig.say("what time is it?", "chat").await;
     assert_eq!(status, RunStatus::Done, "{error:?}");
-    let seen = seen.lock().unwrap().clone();
+    let seen = fake.seen.get();
     assert_eq!(seen.len(), 3);
     assert!(!names(&seen[0]).contains(&"late__ping".to_owned()));
     assert!(names(&seen[1]).contains(&"late__ping".to_owned()));
@@ -256,51 +314,18 @@ async fn a_tool_that_appears_mid_chat_does_not_reach_an_endpoint_as_an_unknown_i
     rig.stop().await;
 }
 
-/// A chat that is already stuck: its history holds the addition record a declaring model wrote. The
-/// next message, on a model that does not declare, is answered.
-#[tokio::test]
-async fn a_chat_whose_history_holds_an_addition_goes_on_on_the_next_message() {
-    let store: DynStore = Arc::new(MemoryStore::new());
-    // The chat as it was made: an endpoint that takes the item, a model that sends it.
-    let (open, open_seen, open_late) = endpoint(false, true).await;
-    let first = Rig::new(store.clone(), &open.uri(), true, open_late);
-    let (status, error) = first.say("what time is it?", "chat").await;
-    assert_eq!(status, RunStatus::Done, "{error:?}");
-    assert!(
-        open_seen
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|b| b.to_string().contains("additional_tools")),
-        "the first chat did write the record"
-    );
-    first.stop().await;
-    // The same chat, on the endpoint that refuses it, with the model undeclared.
-    let (strict, seen, late) = endpoint(true, false).await;
-    late.store(true, SeqCst);
-    let second = Rig::new(store, &strict.uri(), false, late);
-    let (status, error) = second.say("and now?", "chat").await;
-    assert_eq!(status, RunStatus::Done, "{error:?}");
-    let seen = seen.lock().unwrap().clone();
-    assert!(!seen.is_empty());
-    assert!(
-        seen[0].to_string().contains("what time is it?"),
-        "the chat's history is sent: {}",
-        seen[0]
-    );
-    assert!(seen.iter().all(|b| refused_item(b).is_none()), "{seen:?}");
-    assert!(names(&seen[0]).contains(&"late__ping".to_owned()));
-    second.stop().await;
-}
-
 /// The declaration is the way to the item: a model that declares it gets it.
 #[tokio::test]
 async fn a_model_that_declares_it_gets_the_additional_tools_item() {
-    let (server, seen, late) = endpoint(false, true).await;
-    let rig = Rig::new(Arc::new(MemoryStore::new()), &server.uri(), true, late);
+    let fake = endpoint(false).await;
+    let rig = Rig::new(
+        &fake.server.uri(),
+        Arc::new(AtomicBool::new(true)),
+        fake.late.clone(),
+    );
     let (status, error) = rig.say("what time is it?", "chat").await;
     assert_eq!(status, RunStatus::Done, "{error:?}");
-    let seen = seen.lock().unwrap().clone();
+    let seen = fake.seen.get();
     assert!(seen[1].to_string().contains("additional_tools"));
     assert!(!names(&seen[1]).contains(&"late__ping".to_owned()));
     rig.stop().await;
