@@ -93,6 +93,23 @@ wakes the child through itself:
 * **The coder's commands.** An until-woken park, the run's own or a child's it waits on, ends the coder's
   background commands as a question does; a timer park keeps them, bounded by `MODEL_PARK_LIMIT`.
 
+## Known gaps
+
+Three behaviours are real today and not fixed. Each is checked against the code (2026-12-11).
+
+* **A pinned run can be stranded.** With `ClaimScope::Pinned` (the workspace placements `affinity` and `isolated`), a run
+  stays with the worker that first claimed it, and nothing clears that owner. A child run is pinned like any other. If its
+  worker never comes back, no other worker steps the child, and its parent waits on it until a cancel or a time limit. Give
+  such a worker a stable `worker_id`, so a restart claims its runs again. The owner is described in
+  [`adam-core`](../../crates/adam-core/README.md).
+* **The calls of one turn that start or read a session run one after the other.** The loop runs calls in parallel only when
+  their `access` allows it. The session tools (`subagent_start` and the rest) declare nothing, so each runs alone, and two
+  `subagent_start` calls of one turn do not overlap. The children still run side by side once started.
+* **A cancel does not reach a remote task that a tool of your own started.** A tool that returns `AwaitRemote` has only
+  `poll_remote`. Cancelling its run stops the look. The remote task keeps running. A remote **session** is not
+  affected: its run sends `CancelTask` when the round, the session or the parent is cancelled. A tool of your own should
+  cancel its task in its own cleanup or give the task a time limit.
+
 ## More
 
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md):
