@@ -2021,8 +2021,8 @@ const BUILTIN_GROUPS: [(&str, &str, &[&str]); 3] = [
     ),
     (
         "web",
-        "search the web for pages that answer a question",
-        &["web_search"],
+        "search the web for pages that answer a question, and read a page",
+        &["web_search", "web_fetch"],
     ),
 ];
 
