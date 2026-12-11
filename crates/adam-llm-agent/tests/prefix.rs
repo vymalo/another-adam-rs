@@ -156,6 +156,10 @@ impl ModelClient for Arm {
         self.inner.wire()
     }
 
+    fn profile(&self, model: &str) -> Option<&adam_model::ModelProfile> {
+        self.inner.profile(model)
+    }
+
     fn input_modalities(&self, model: &str) -> InputModalities {
         match &self.modalities.get() {
             Some(set) => set.clone(),
@@ -3295,10 +3299,14 @@ impl ToolSource for Lowered {
 /// | 2 | + the group's tools, `handle` restricted | `handle` (refused) |
 /// | 3 | the same | `done` |
 async fn the_run_of_the_proof(wire: adam_model::Wire) -> (Vec<ModelRequest>, Conversation) {
+    the_run_of_the_proof_on(declared(MockModel::new().with_wire(wire))).await
+}
+
+async fn the_run_of_the_proof_on(model: MockModel) -> (Vec<ModelRequest>, Conversation) {
     let attached = Arc::new(AtomicBool::new(false));
     let lowered = Arc::new(AtomicBool::new(false));
     let (a, l) = (attached.clone(), lowered.clone());
-    let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
+    let rig = Rig::build_with(model, 0, false, move |b| {
         with_deferred(b)
             .tool_source(Attached(a))
             .tool_source(Lowered(l))
@@ -3315,6 +3323,15 @@ async fn the_run_of_the_proof(wire: adam_model::Wire) -> (Vec<ModelRequest>, Con
         .push_text("done");
     let run = rig.start().await;
     rig.finish(run).await
+}
+
+/// A mock whose alias `test-model` declares it takes the `additional_tools` item (`additionalTools`
+/// in its profile): without the declaration a Responses model gets the array's suffix, as chat does.
+fn declared(mock: MockModel) -> MockModel {
+    mock.with_profiles(
+        serde_json::from_value(json!({"profiles": {"test-model": {"additionalTools": true}}}))
+            .unwrap(),
+    )
 }
 
 fn added_names(request: &ModelRequest) -> Vec<Vec<String>> {
@@ -3397,6 +3414,25 @@ async fn on_responses_no_byte_of_tools_moves_in_a_run_that_loads_attaches_and_lo
     assert!(system.is_some());
 }
 
+/// Responses to an endpoint whose profile does not declare `additionalTools` (llama.cpp refuses the
+/// item): what appears later is a suffix of the array, as on chat.
+#[tokio::test]
+async fn on_responses_without_the_declaration_an_addition_is_a_suffix_of_the_array() {
+    let (requests, state) =
+        the_run_of_the_proof_on(MockModel::new().with_wire(adam_model::Wire::Responses)).await;
+    assert_eq!(requests.len(), 4);
+    assert_eq!(state.tools_appended, [1, 2], "the late server and the load");
+    for (n, request) in requests.iter().enumerate() {
+        if n > 0 {
+            assert!(
+                request.tools.starts_with(&requests[n - 1].tools),
+                "request {n} extends the array of the one before it"
+            );
+        }
+    }
+    assert!(requests[3].tools.len() > requests[0].tools.len());
+}
+
 /// Chat Completions and the wires that append: the array differs only where the state records an
 /// addition, and then only by a suffix; the tier moves nothing, and the model is not told.
 #[tokio::test]
@@ -3445,11 +3481,16 @@ async fn a_lost_commit_replays_the_array_and_the_additions() {
         let attached = Arc::new(AtomicBool::new(false));
         let lowered = Arc::new(AtomicBool::new(false));
         let (a, l) = (attached.clone(), lowered.clone());
-        let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
-            with_deferred(b)
-                .tool_source(Attached(a))
-                .tool_source(Lowered(l))
-        });
+        let rig = Rig::build_with(
+            declared(MockModel::new().with_wire(wire)),
+            0,
+            false,
+            move |b| {
+                with_deferred(b)
+                    .tool_source(Attached(a))
+                    .tool_source(Lowered(l))
+            },
+        );
         rig.after_each_call(move |n| match n {
             0 => attached.store(true, SeqCst),
             1 => lowered.store(true, SeqCst),
@@ -3499,7 +3540,7 @@ async fn a_compaction_folds_the_added_tools_into_the_array() {
     let attached = Arc::new(AtomicBool::new(false));
     let a = attached.clone();
     let rig = Rig::build_with(
-        MockModel::new().with_wire(adam_model::Wire::Responses),
+        declared(MockModel::new().with_wire(adam_model::Wire::Responses)),
         SIX_TURNS_BUDGET,
         true,
         move |b| b.tool_source(Attached(a)),
@@ -3595,9 +3636,12 @@ fn scripted_words_run(rig: &Rig, mode: Arc<AtomicBool>) {
 async fn the_words_run(wire: adam_model::Wire) -> (Vec<ModelRequest>, Conversation) {
     let mode = Arc::new(AtomicBool::new(false));
     let m = mode.clone();
-    let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
-        with_deferred(b).tool_source(Moded(m))
-    });
+    let rig = Rig::build_with(
+        declared(MockModel::new().with_wire(wire)),
+        0,
+        false,
+        move |b| with_deferred(b).tool_source(Moded(m)),
+    );
     scripted_words_run(&rig, mode);
     let run = rig.start().await;
     rig.finish(run).await
@@ -3680,9 +3724,12 @@ async fn a_lost_commit_replays_the_words_and_the_system() {
         for lost in [1usize, 2, 3] {
             let mode = Arc::new(AtomicBool::new(false));
             let m = mode.clone();
-            let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
-                with_deferred(b).tool_source(Moded(m))
-            });
+            let rig = Rig::build_with(
+                declared(MockModel::new().with_wire(wire)),
+                0,
+                false,
+                move |b| with_deferred(b).tool_source(Moded(m)),
+            );
             scripted_words_run(&rig, mode);
             rig.lose_the_commit_after_call(lost, false);
             let run = rig.start().await;
@@ -3719,7 +3766,7 @@ async fn a_compaction_folds_the_words_in_force_into_the_system() {
     let mode = Arc::new(AtomicBool::new(false));
     let m = mode.clone();
     let rig = Rig::build_with(
-        MockModel::new().with_wire(adam_model::Wire::Responses),
+        declared(MockModel::new().with_wire(adam_model::Wire::Responses)),
         SIX_TURNS_BUDGET,
         true,
         move |b| b.tool_source(Moded(m)),
@@ -3822,9 +3869,12 @@ async fn a_removed_tool_stays_listed_and_its_call_is_refused() {
     for wire in [adam_model::Wire::Responses, adam_model::Wire::Chat] {
         let detached = Arc::new(AtomicBool::new(false));
         let d = detached.clone();
-        let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
-            b.tool_source(Vanishing(d))
-        });
+        let rig = Rig::build_with(
+            declared(MockModel::new().with_wire(wire)),
+            0,
+            false,
+            move |b| b.tool_source(Vanishing(d)),
+        );
         rig.after_each_call(move |n| {
             if n == 0 {
                 detached.store(true, SeqCst);

@@ -49,6 +49,9 @@ pub(crate) struct RequestOptions<'a> {
     pub(crate) reasoning_summary: Option<ReasoningSummary>,
     /// Run the call as a background response with this completion window (ADR 0098, slice D2).
     pub(crate) background: Option<crate::BackgroundWindow>,
+    /// The deployment's profiles: whether a model takes the `additional_tools` item is read from
+    /// its profile (`additionalTools`), and no other way.
+    pub(crate) profiles: Option<&'a adam_model::ModelProfiles>,
 }
 
 // ---------------------------------------------------------------- request --
@@ -196,7 +199,11 @@ pub(crate) fn build(
     if let Some(system) = req.system.as_deref().filter(|s| !s.is_empty()) {
         body.insert("instructions".into(), json!(system));
     }
-    let rendered = input_items(req, options.endpoint)?;
+    let takes_additional_tools = options
+        .profiles
+        .and_then(|profiles| profiles.profile(&req.model))
+        .is_some_and(|profile| profile.additional_tools == Some(true));
+    let rendered = input_items(req, options.endpoint, takes_additional_tools)?;
     let mut prefix = Prefix::default();
     for item in &rendered.items {
         prefix.feed(item);
@@ -384,11 +391,15 @@ fn tool_choice(choice: &ToolChoice) -> Value {
 /// The `input` items of the history, in order. An assistant turn bound to this request's model,
 /// wire and endpoint goes back as the provider's own items, value for value; any other renders its
 /// neutral fields.
-fn input_items(req: &ModelRequest, endpoint: &str) -> Result<Rendered, ModelError> {
+fn input_items(
+    req: &ModelRequest,
+    endpoint: &str,
+    takes_additional_tools: bool,
+) -> Result<Rendered, ModelError> {
     let mut items = Vec::with_capacity(req.messages.len() + 4);
     let mut ends = Vec::with_capacity(req.messages.len());
     for message in req.messages.iter() {
-        render_message(req, endpoint, message, &mut items)?;
+        render_message(req, endpoint, takes_additional_tools, message, &mut items)?;
         ends.push(items.len());
     }
     Ok(Rendered { items, ends })
@@ -398,6 +409,7 @@ fn input_items(req: &ModelRequest, endpoint: &str) -> Result<Rendered, ModelErro
 fn render_message(
     req: &ModelRequest,
     endpoint: &str,
+    takes_additional_tools: bool,
     message: &Message,
     items: &mut Vec<Value>,
 ) -> Result<(), ModelError> {
@@ -421,7 +433,13 @@ fn render_message(
             }
             let text = joined_text(content);
             if !text.is_empty() {
-                items.push(json!({"role": "assistant", "content": text}));
+                // `type` is written: llama.cpp reads an assistant item by it and refuses one without
+                // ("Cannot determine type of 'item'"); OpenAI takes the same item.
+                items.push(json!({
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": text}],
+                }));
             }
             for call in tool_calls {
                 // A call whose text was not JSON goes back as `{}`: the text is not echoed.
@@ -448,17 +466,29 @@ fn render_message(
         // here on, and the `tools` array does not change (ADR 0097, decision 4; *verified
         // 2026-11-29*: tool-search guide, "Add tools at a specific point with
         // `additional_tools`", `role: developer`, the tools after that item only).
-        Message::ToolsAdded { tools } => items.push(json!({
-            "type": "additional_tools",
-            "role": "developer",
-            "tools": tool_defs(tools),
-        })),
-        // Words the run was given after its first call: a `developer` message at the point
-        // they came, so `instructions` keeps the bytes of the first call and the cache of the
-        // whole input holds (ADR 0097, slice W3b).
+        // Only for a model whose profile declares it takes the item (`additionalTools`): for
+        // any other the loop has put the tools in the array, and the record sends nothing.
+        Message::ToolsAdded { tools } => {
+            if takes_additional_tools {
+                items.push(json!({
+                    "type": "additional_tools",
+                    "role": "developer",
+                    "tools": tool_defs(tools),
+                }));
+            }
+        }
+        // Words the run was given after its first call, at the point they came, so `instructions`
+        // keeps the bytes of the first call and the cache of the whole input holds (ADR 0097,
+        // slice W3b). A `developer` message for a model whose profile declares it takes late
+        // items (`additionalTools`); for any other a `user` message, as the chat wire sends it:
+        // llama.cpp turns a developer message into `system`, and a template such as Qwen's
+        // refuses one that is not first ("System message must be at the beginning", a 500). The
+        // record's text opens with the lead that says the words are the application's own
+        // (`WORDS_ADDED_LEAD`), the same marking on every wire. `instructions` is not rewritten
+        // instead: that would re-read the whole chat at the provider on every change.
         Message::WordsAdded { text } => items.push(json!({
             "type": "message",
-            "role": "developer",
+            "role": if takes_additional_tools { "developer" } else { "user" },
             "content": [{"type": "input_text", "text": text}],
         })),
         // The Responses format has no error flag on a call's output, so `is_error` is not sent:

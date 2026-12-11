@@ -316,6 +316,12 @@ pub struct ModelProfile {
     /// the history budget, the output cap and each `usage/v1` report use for this model, over
     /// `DEFAULT_MODEL_CONTEXT_WINDOW` ([`resolve_context_window`]). A fact of the model, so no preset sets it.
     pub context_window: Option<u64>,
+    /// Whether the endpoint takes the Responses wire's `additional_tools` input item, which the
+    /// loop uses to give a run a tool after its first call without changing the `tools` array.
+    /// Only `true` sends it: absent or `false`, the tool is a suffix of the array, as on chat
+    /// completions. An endpoint that does not know the item refuses the whole request (llama.cpp:
+    /// "Cannot determine type of 'item'"), so it is never assumed from the endpoint's name.
+    pub additional_tools: Option<bool>,
     /// Members merged into this model's requests only; never one the runtime owns
     /// ([`RESERVED_EXTRA_BODY_KEYS`]).
     pub extra_body: Option<serde_json::Map<String, Value>>,
@@ -622,6 +628,7 @@ struct RawProfile {
     max_output_tokens: Option<u32>,
     max_output_tokens_limit: Option<u32>,
     context_window: Option<u64>,
+    additional_tools: Option<bool>,
     extra_body: Option<serde_json::Map<String, Value>>,
     preset: Option<String>,
     fallback: Option<String>,
@@ -818,6 +825,7 @@ fn convert_profile(
         max_output_tokens,
         max_output_tokens_limit,
         context_window,
+        additional_tools: raw.additional_tools,
         extra_body: raw.extra_body,
         preset: raw.preset,
         fallback: raw.fallback,
@@ -938,6 +946,7 @@ mod tests {
             temperature: Some(TemperatureRange { min: 0.0, max: 1.5 }),
             max_output_tokens: Some(64_000),
             max_output_tokens_limit: Some(131_072),
+            additional_tools: None,
             context_window: Some(400_000),
             extra_body: Some(serde_json::Map::from_iter([(
                 "enable_thinking".to_owned(),
