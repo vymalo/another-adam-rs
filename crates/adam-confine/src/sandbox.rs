@@ -1138,7 +1138,14 @@ impl Sandbox {
                 own.insert("GIT_WORK_TREE".into(), enclosing.top.into());
             }
             if let Some(home) = &home
-                && let Some(global) = hostgit::global_excludes(home, &cwd)
+                && let Some(global) = hostgit::global_excludes(
+                    home,
+                    &cwd,
+                    explicit
+                        .get(OsStr::new("XDG_CONFIG_HOME"))
+                        .and_then(Option::as_deref)
+                        .map(Path::new),
+                )
             {
                 // Seen at the path git looks at where there is a mount namespace; without one only the real path can
                 // be read, so git is told that one.

@@ -163,12 +163,20 @@ fn configured_excludes(home: &Path, xdg: Option<&Path>) -> Option<PathBuf> {
 /// The person's global excludes file, when there is one that exists: the one `core.excludesFile` names, else the
 /// default (`$XDG_CONFIG_HOME/git/ignore`, `~/.config/git/ignore`). A link is followed to the file it names (a dotfile
 /// manager's), and what is bound is that file.
-pub(crate) fn global_excludes(home: &Path, work: &Path) -> Option<GlobalExcludes> {
-    let xdg = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute());
-    let default = home.join(".config/git/ignore");
-    let (named, from, configured) = match configured_excludes(home, xdg.as_deref()) {
+///
+/// `xdg` is the `XDG_CONFIG_HOME` **of the command** (what the host set on it: git outside would read that one), not
+/// of this process. Git inside is given it too, so the default it looks at is under it, and that is where the file is
+/// bound.
+pub(crate) fn global_excludes(
+    home: &Path,
+    work: &Path,
+    xdg: Option<&Path>,
+) -> Option<GlobalExcludes> {
+    let xdg = xdg.filter(|p| p.is_absolute());
+    let default = xdg
+        .map_or_else(|| home.join(".config"), Path::to_path_buf)
+        .join("git/ignore");
+    let (named, from, configured) = match configured_excludes(home, xdg) {
         // A relative path is relative to where git runs: the folder.
         Some(path) => {
             let path = if path.is_absolute() {
@@ -178,14 +186,7 @@ pub(crate) fn global_excludes(home: &Path, work: &Path) -> Option<GlobalExcludes
             };
             (normal(&path), None, true)
         }
-        None => (
-            default,
-            Some(
-                xdg.unwrap_or_else(|| home.join(".config"))
-                    .join("git/ignore"),
-            ),
-            false,
-        ),
+        None => (default, None, false),
     };
     let looked_at = from.unwrap_or_else(|| named.clone());
     // `metadata` and `canonicalize` follow links; only a regular file is given to git.
@@ -306,7 +307,7 @@ mod tests {
         let work = base.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
         // None: no file, nothing named.
-        assert!(global_excludes(&home, &work).is_none());
+        assert!(global_excludes(&home, &work, None).is_none());
         // The default, as a dotfile manager keeps it: a link to a file elsewhere.
         write(&base.path().join("dotfiles/ignore"), "a\n");
         std::fs::create_dir_all(home.join(".config/git")).unwrap();
@@ -315,7 +316,7 @@ mod tests {
             home.join(".config/git/ignore"),
         )
         .unwrap();
-        let got = global_excludes(&home, &work).unwrap();
+        let got = global_excludes(&home, &work, None).unwrap();
         assert_eq!(
             got.src,
             std::fs::canonicalize(base.path().join("dotfiles/ignore")).unwrap()
@@ -329,15 +330,26 @@ mod tests {
             &home.join("extra"),
             "[core]\n\texcludesfile = ~/.gitignore_global\n",
         );
-        let got = global_excludes(&home, &work).unwrap();
+        let got = global_excludes(&home, &work, None).unwrap();
         assert_eq!(got.named, home.join(".gitignore_global"));
         assert!(got.configured);
+        // With an `XDG_CONFIG_HOME` on the command, the default is under it, and that is the path git inside is given.
+        let clean = tempfile::tempdir().unwrap();
+        let (home, xdg) = (clean.path().join("h"), clean.path().join("x"));
+        std::fs::create_dir_all(&home).unwrap();
+        write(&xdg.join("git/ignore"), "c\n");
+        let got = global_excludes(&home, &work, Some(&xdg)).unwrap();
+        assert_eq!(got.named, xdg.join("git/ignore"));
+        assert!(
+            global_excludes(&home, &work, None).is_none(),
+            "and not under the home"
+        );
         // Named and missing: nothing to give git, which hides nothing either.
         write(
             &home.join("extra"),
             "[core]\n\texcludesfile = /nowhere/at/all\n",
         );
-        assert!(global_excludes(&home, &work).is_none());
+        assert!(global_excludes(&home, &work, None).is_none());
     }
 
     #[test]

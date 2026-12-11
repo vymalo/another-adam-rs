@@ -477,13 +477,17 @@ async fn listed_with_the_persons_home(fx: &Fx, work: &Path, sb: &Arc<Sandbox>) -
         let home = fx.p("home");
         let sb = sb.clone();
         async move {
-            let mut git = LocalGit::new(&work, None).env("HOME", &home).args([
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-            ]);
+            // `XDG_CONFIG_HOME` is where git looks for the default, whatever the machine's own setting is.
+            let mut git = LocalGit::new(&work, None)
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join(".config"))
+                .args([
+                    "ls-files",
+                    "-z",
+                    "--cached",
+                    "--others",
+                    "--exclude-standard",
+                ]);
             if held {
                 git = git.confined(&host(&sb));
             }
