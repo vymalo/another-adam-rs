@@ -4,6 +4,10 @@ An `adam_model::ModelClient` for the OpenAI **Responses API**: `POST {base_url}/
 streaming and function tools, **chained** (`store: true`, `previous_response_id`), with the
 encrypted reasoning of a turn kept and sent back to the model that made it.
 
+A request with tools carries `parallel_tool_calls: true`: the agent runs the calls of one reply together, and a self-hosted
+server that decides from its chat template (llama.cpp) would otherwise be free to allow one call a reply. A request with no
+tools has no such member (OpenAI refuses it), and a `with_extra_body` member of the same name wins.
+
 ## Where it sits
 
 An **adapter** of the model port in [`adam-model`](../adam-model/README.md), and the **responses

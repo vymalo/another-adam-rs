@@ -153,6 +153,11 @@ async fn a_first_request_is_kept_at_the_provider_and_names_its_tools_non_strict(
     assert_eq!(body["max_output_tokens"], 64);
     assert_eq!(body["tool_choice"], "auto");
     assert_eq!(
+        body["parallel_tool_calls"],
+        json!(true),
+        "several calls of one reply may be made: the agent runs them together"
+    );
+    assert_eq!(
         body["tools"],
         json!([{
             "type": "function", "name": "weather", "description": "Get the weather",
@@ -160,6 +165,32 @@ async fn a_first_request_is_kept_at_the_provider_and_names_its_tools_non_strict(
             "strict": false
         }])
     );
+}
+
+#[tokio::test]
+async fn a_request_with_no_tools_says_nothing_of_parallel_calls_and_an_extra_body_wins() {
+    let server = serve(vec![
+        json_reply(vec![message_item("hi")], &Usage::new(1, 1)),
+        json_reply(vec![message_item("hi")], &Usage::new(1, 1)),
+    ])
+    .await;
+    let mut plain = request(vec![]);
+    plain.tools.clear();
+    client(&server).complete(plain).await.unwrap();
+    let mut extra = serde_json::Map::new();
+    extra.insert("parallel_tool_calls".into(), json!(false));
+    client(&server)
+        .with_extra_body(extra)
+        .unwrap()
+        .complete(request(vec![]))
+        .await
+        .unwrap();
+    let sent = bodies(&server).await;
+    assert!(
+        sent[0].get("parallel_tool_calls").is_none(),
+        "OpenAI refuses the member when there are no tools"
+    );
+    assert_eq!(sent[1]["parallel_tool_calls"], json!(false));
 }
 
 #[tokio::test]
