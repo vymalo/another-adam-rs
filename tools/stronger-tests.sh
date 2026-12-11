@@ -138,6 +138,11 @@ case " $only " in
     ;;
   *) filter="($filter) & !($wire)" ;;
 esac
+# The pooler suite (`adam-store-postgres::pooler`, ADR 0092) is not this run's: it needs PgBouncer in front of the
+# server, which `tools/check-pooler.sh` starts and `ci.yml`'s `postgres-pooler` job runs, and its race cases carry
+# the conformance names the filter above selects. `ci.yml`'s conformance job excludes it the same way, so a run here
+# would fail on `ADAM_TEST_POOLER_URL` under the `ADAM_TEST_REQUIRE_DB=1` this script sets.
+filter="$filter & !binary_id(adam-store-postgres::pooler)"
 
 # `--deep` runs three times the work of `--full`: its nextest profile (`.config/nextest.toml`) allows a test an hour, not 20 minutes.
 profile=stronger
