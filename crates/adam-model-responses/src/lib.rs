@@ -357,6 +357,7 @@ impl ResponsesClient {
             prompt_cache_key: self.prompt_cache_key,
             endpoint: self.http.endpoint(),
             reasoning_summary: self.reasoning_summary,
+            profiles: Some(&self.profiles),
         }
     }
 
