@@ -215,6 +215,11 @@ pub(crate) fn build(
     if !req.tools.is_empty() {
         body.insert("tools".into(), Value::Array(tools(req)));
         body.insert("tool_choice".into(), tool_choice(&req.tool_choice));
+        // The agent runs the calls of one reply together (up to its parallel limit) and says so in its
+        // instructions, so the request says the model may make several. OpenAI's default is true, but a
+        // self-hosted server decides from its chat template (llama.cpp: a template it does not read as
+        // parallel gets a grammar that ends after ONE call). `MODEL_EXTRA_BODY` is merged after this and wins.
+        body.insert("parallel_tool_calls".into(), json!(true));
     }
     if let Some(max) = req.max_output_tokens {
         body.insert("max_output_tokens".into(), json!(max));
