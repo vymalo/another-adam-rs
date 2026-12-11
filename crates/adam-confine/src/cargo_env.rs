@@ -1,0 +1,457 @@
+//! What a person's cargo configuration would break in the sandbox, and the environment that mends it
+//! (ADR 0116): the person changes nothing.
+//!
+//! `~/.cargo/config.toml` is read-only in the sandbox (it is a toolchain file), and cargo reads it. A
+//! `build.build-dir` or `build.target-dir` that points outside the project (another drive, a shared
+//! cache, `{workspace-path-hash}` under a folder of the home) names a place the sandbox does not let a
+//! command write, so `cargo build` stops at `target/CACHEDIR.TAG`. A `build.rustc-wrapper` of `sccache`
+//! needs a cache folder and a unix socket the sandbox refuses; a linker at a path the sandbox hides is
+//! not found; and with the network off a crate that is not in the cache cannot be fetched.
+//!
+//! The environment wins over the configuration in cargo, so the sandbox sets, **for the command only**:
+//!
+//! * `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`, inside the project, **only when the configuration
+//!   that applies points outside it**. The configuration that applies is cargo's own order: the
+//!   project's `.cargo/config.toml` files, nearest first, then the person's. A project's own file that
+//!   points inside the project still wins.
+//! * `RUSTC_WRAPPER` and `RUSTC_WORKSPACE_WRAPPER` empty, when the configuration names `sccache`.
+//! * `CARGO_TARGET_<TRIPLE>_LINKER=cc`, when a `[target.<triple>]` names a linker path the sandbox
+//!   hides.
+//! * `CARGO_NET_OFFLINE=true`, while the network is off: cargo then says at once that it is offline,
+//!   instead of retrying a download that cannot happen.
+//!
+//! A variable the host set on the command itself is never replaced. Nothing here lets a command write
+//! anywhere new: the target folder is the project's own, which is writable already.
+//!
+//! Not covered (cargo's own message tells the model): `include = [...]` files, `[source]` replacements
+//! that name a hidden folder, `http.cainfo` at a hidden path with the network on, and `cfg(...)` tables.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
+
+/// A configuration file and what it says.
+pub(crate) struct ConfigFile {
+    path: PathBuf,
+    table: toml::Table,
+}
+
+impl ConfigFile {
+    pub(crate) fn parse(path: PathBuf, text: &str) -> Option<Self> {
+        Some(Self {
+            path,
+            table: text.parse().ok()?,
+        })
+    }
+}
+
+/// The configuration files that apply to a command run in `cwd`, nearest first: the `.cargo/config.toml`
+/// (or `config`) of `cwd` and each folder above it **up to and including** `work`, then the person's, in
+/// `home/.cargo`. Unreadable or invalid files are left out: cargo says what is wrong with them.
+pub(crate) fn config_files(work: &Path, cwd: &Path, home: Option<&Path>) -> Vec<ConfigFile> {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for dir in cwd.ancestors() {
+        if !dir.starts_with(work) {
+            break;
+        }
+        folders.push(dir.to_path_buf());
+    }
+    if let Some(home) = home {
+        folders.push(home.to_path_buf());
+    }
+    let mut files = Vec::new();
+    for dir in folders {
+        for name in ["config.toml", "config"] {
+            let path = dir.join(".cargo").join(name);
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                if let Some(file) = ConfigFile::parse(path, &text) {
+                    files.push(file);
+                }
+                // `config.toml` wins over `config` in the same folder.
+                break;
+            }
+        }
+    }
+    files
+}
+
+/// What the plan needs to know of the sandbox.
+pub(crate) struct Setting<'a> {
+    /// The project folder, canonical.
+    pub(crate) work: &'a Path,
+    /// The person's home folder, when there is one.
+    pub(crate) home: Option<&'a Path>,
+    /// Folders a command can read (the system's, the toolchains', the project's).
+    pub(crate) readable: &'a [PathBuf],
+    /// Whether the network is off for this command.
+    pub(crate) network_off: bool,
+    /// The variables the host set on the command itself, which are never replaced.
+    pub(crate) explicit: &'a BTreeMap<OsString, Option<OsString>>,
+}
+
+/// The first file that defines `path` (`["build", "target-dir"]`), with its value.
+fn find<'a>(files: &'a [ConfigFile], path: &[&str]) -> Option<(&'a Path, &'a toml::Value)> {
+    files.iter().find_map(|file| {
+        let mut value: Option<&toml::Value> = None;
+        let mut table = &file.table;
+        for (i, key) in path.iter().enumerate() {
+            let next = table.get(*key)?;
+            if i + 1 == path.len() {
+                value = Some(next);
+            } else {
+                table = next.as_table()?;
+            }
+        }
+        value.map(|v| (file.path.as_path(), v))
+    })
+}
+
+/// A path as written in a configuration file, resolved: relative to the folder that holds `.cargo`, the
+/// templates cargo knows filled in (`{workspace-root}`, `{cargo-cache-home}`, `{workspace-path-hash}`).
+/// `None` for a template it does not know.
+fn resolve(text: &str, file: &Path, setting: &Setting<'_>) -> Option<PathBuf> {
+    let mut text = text.replace("{workspace-root}", &setting.work.to_string_lossy());
+    if text.contains("{cargo-cache-home}") {
+        let home = setting.home?.join(".cargo");
+        text = text.replace("{cargo-cache-home}", &home.to_string_lossy());
+    }
+    text = text.replace("{workspace-path-hash}", "hash");
+    if text.contains('{') {
+        return None;
+    }
+    let path = PathBuf::from(&text);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        file.parent()?.parent()?.join(path)
+    };
+    Some(normal(&path))
+}
+
+/// `path` without `.` and `..` (no file is looked at).
+fn normal(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn is_set(setting: &Setting<'_>, name: &str) -> bool {
+    setting.explicit.contains_key(&OsString::from(name))
+}
+
+/// The environment to give a command run in the project, from the configuration files that apply.
+pub(crate) fn overrides(
+    files: &[ConfigFile],
+    setting: &Setting<'_>,
+) -> BTreeMap<OsString, OsString> {
+    let mut env: BTreeMap<OsString, OsString> = BTreeMap::new();
+    let mut put = |name: &str, value: OsString| {
+        if !is_set(setting, name) {
+            env.insert(name.into(), value);
+        }
+    };
+    // Where the target folder is: the project's default unless a file that points inside says otherwise.
+    let mut target = setting.work.join("target");
+    if let Some((file, value)) = find(files, &["build", "target-dir"])
+        && let Some(text) = value.as_str()
+    {
+        match resolve(text, file, setting) {
+            Some(path) if path.starts_with(setting.work) => target = path,
+            _ => put("CARGO_TARGET_DIR", setting.work.join("target").into()),
+        }
+    }
+    if let Some((file, value)) = find(files, &["build", "build-dir"])
+        && let Some(text) = value.as_str()
+        && !matches!(resolve(text, file, setting), Some(path) if path.starts_with(setting.work))
+    {
+        put("CARGO_BUILD_BUILD_DIR", target.join("build").into());
+    }
+    for (key, variable) in [
+        ("rustc-wrapper", "RUSTC_WRAPPER"),
+        ("rustc-workspace-wrapper", "RUSTC_WORKSPACE_WRAPPER"),
+    ] {
+        if let Some((_, value)) = find(files, &["build", key])
+            && let Some(program) = value
+                .as_str()
+                .or_else(|| value.as_array()?.first()?.as_str())
+            && is_cache_wrapper(program)
+        {
+            put(variable, OsString::new());
+        }
+    }
+    for file in files {
+        let Some(targets) = file.table.get("target").and_then(toml::Value::as_table) else {
+            continue;
+        };
+        for (triple, table) in targets {
+            if triple.starts_with("cfg(") {
+                continue;
+            }
+            let Some(linker) = table.get("linker").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            // The nearest file that names this triple's linker decides: a later one is overridden by it.
+            if find(files, &["target", triple, "linker"]).map(|(f, _)| f)
+                != Some(file.path.as_path())
+            {
+                continue;
+            }
+            if hidden_program(linker, &file.path, setting) {
+                let name = format!(
+                    "CARGO_TARGET_{}_LINKER",
+                    triple.to_uppercase().replace(['-', '.'], "_")
+                );
+                put(&name, "cc".into());
+            }
+        }
+    }
+    if setting.network_off {
+        put("CARGO_NET_OFFLINE", "true".into());
+    }
+    env
+}
+
+/// A compiler cache that needs a folder to write and a socket to listen on, which the sandbox does not
+/// give.
+fn is_cache_wrapper(program: &str) -> bool {
+    let name = Path::new(program)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(program);
+    matches!(name, "sccache" | "cachepot")
+}
+
+/// Whether a program named in the configuration is somewhere the sandbox hides: a path (not a bare name,
+/// which is looked up on the sandbox's own `PATH`) outside every folder a command can read.
+fn hidden_program(program: &str, file: &Path, setting: &Setting<'_>) -> bool {
+    if !program.contains('/') {
+        return false;
+    }
+    let Some(path) = resolve(program, file, setting) else {
+        return true;
+    };
+    !(path.starts_with(setting.work) || setting.readable.iter().any(|r| path.starts_with(r)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WORK: &str = "/w/project";
+    const HOME: &str = "/h/ann";
+
+    fn files(person: &str, project: Option<&str>) -> Vec<ConfigFile> {
+        let mut all = Vec::new();
+        if let Some(text) = project {
+            all.extend(ConfigFile::parse(
+                format!("{WORK}/.cargo/config.toml").into(),
+                text,
+            ));
+        }
+        all.extend(ConfigFile::parse(
+            format!("{HOME}/.cargo/config.toml").into(),
+            person,
+        ));
+        all
+    }
+
+    fn plan(
+        files: &[ConfigFile],
+        network_off: bool,
+        explicit: &[(&str, &str)],
+    ) -> BTreeMap<String, String> {
+        let explicit: BTreeMap<OsString, Option<OsString>> = explicit
+            .iter()
+            .map(|(k, v)| ((*k).into(), Some((*v).into())))
+            .collect();
+        let readable = [
+            PathBuf::from("/usr"),
+            PathBuf::from(format!("{HOME}/.cargo/bin")),
+        ];
+        let setting = Setting {
+            work: Path::new(WORK),
+            home: Some(Path::new(HOME)),
+            readable: &readable,
+            network_off,
+            explicit: &explicit,
+        };
+        overrides(files, &setting)
+            .into_iter()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.to_string_lossy().into_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_build_dir_outside_the_project_is_put_inside_it() {
+        let f = files(
+            "[build]\nbuild-dir = \"/other/drive/{workspace-path-hash}\"\n",
+            None,
+        );
+        let got = plan(&f, false, &[]);
+        assert_eq!(
+            got.get("CARGO_BUILD_BUILD_DIR").map(String::as_str),
+            Some("/w/project/target/build")
+        );
+        assert!(
+            !got.contains_key("CARGO_TARGET_DIR"),
+            "the target folder was not moved: {got:?}"
+        );
+    }
+
+    #[test]
+    fn a_target_dir_outside_moves_both() {
+        let f = files(
+            "[build]\ntarget-dir = \"/other/t\"\nbuild-dir = \"/other/b\"\n",
+            None,
+        );
+        let got = plan(&f, false, &[]);
+        assert_eq!(
+            got.get("CARGO_TARGET_DIR").map(String::as_str),
+            Some("/w/project/target")
+        );
+        assert_eq!(
+            got.get("CARGO_BUILD_BUILD_DIR").map(String::as_str),
+            Some("/w/project/target/build")
+        );
+    }
+
+    #[test]
+    fn a_relative_path_is_the_homes_and_so_outside() {
+        // Relative to the folder that holds `.cargo`: `/h/ann/cache`.
+        let f = files("[build]\nbuild-dir = \"cache\"\n", None);
+        assert!(plan(&f, false, &[]).contains_key("CARGO_BUILD_BUILD_DIR"));
+        let f = files("[build]\nbuild-dir = \"{cargo-cache-home}/b\"\n", None);
+        assert!(plan(&f, false, &[]).contains_key("CARGO_BUILD_BUILD_DIR"));
+    }
+
+    #[test]
+    fn a_path_inside_the_project_is_left_alone() {
+        let f = files(
+            "[build]\nbuild-dir = \"{workspace-root}/out/{workspace-path-hash}\"\ntarget-dir = \"/w/project/t\"\n",
+            None,
+        );
+        assert!(plan(&f, false, &[]).is_empty());
+        let f = files("[build]\nbuild-dir = \"/w/project/../project/b\"\n", None);
+        assert!(plan(&f, false, &[]).is_empty());
+        // A `..` that leaves the project is outside.
+        let f = files("[build]\nbuild-dir = \"/w/project/../elsewhere\"\n", None);
+        assert!(plan(&f, false, &[]).contains_key("CARGO_BUILD_BUILD_DIR"));
+    }
+
+    #[test]
+    fn the_projects_own_file_wins_where_it_points_inside() {
+        let f = files(
+            "[build]\ntarget-dir = \"/other/t\"\nbuild-dir = \"/other/b\"\n",
+            Some("[build]\ntarget-dir = \"out\"\nbuild-dir = \"out/b\"\n"),
+        );
+        // Both are the project's own and inside it: nothing is overridden.
+        assert!(
+            plan(&f, false, &[]).is_empty(),
+            "{:?}",
+            plan(&f, false, &[])
+        );
+        // The project's target folder is where the build folder goes when only that one is outside.
+        let f = files(
+            "[build]\nbuild-dir = \"/other/b\"\n",
+            Some("[build]\ntarget-dir = \"out\"\n"),
+        );
+        assert_eq!(
+            plan(&f, false, &[])
+                .get("CARGO_BUILD_BUILD_DIR")
+                .map(String::as_str),
+            Some("/w/project/out/build")
+        );
+        // A project file that points outside is overridden like the person's.
+        let f = files("", Some("[build]\ntarget-dir = \"/other/x\"\n"));
+        assert!(plan(&f, false, &[]).contains_key("CARGO_TARGET_DIR"));
+    }
+
+    #[test]
+    fn what_the_host_set_is_never_replaced() {
+        let f = files(
+            "[build]\ntarget-dir = \"/other/t\"\nbuild-dir = \"/other/b\"\n",
+            None,
+        );
+        let got = plan(
+            &f,
+            true,
+            &[
+                ("CARGO_TARGET_DIR", "/anywhere"),
+                ("CARGO_NET_OFFLINE", "false"),
+            ],
+        );
+        assert!(!got.contains_key("CARGO_TARGET_DIR"));
+        assert!(!got.contains_key("CARGO_NET_OFFLINE"));
+        assert!(got.contains_key("CARGO_BUILD_BUILD_DIR"));
+    }
+
+    #[test]
+    fn a_compiler_cache_is_switched_off_and_another_wrapper_is_left() {
+        let f = files("[build]\nrustc-wrapper = \"sccache\"\n", None);
+        assert_eq!(
+            plan(&f, false, &[])
+                .get("RUSTC_WRAPPER")
+                .map(String::as_str),
+            Some("")
+        );
+        let f = files(
+            "[build]\nrustc-workspace-wrapper = \"/h/ann/.cargo/bin/sccache\"\n",
+            None,
+        );
+        assert_eq!(
+            plan(&f, false, &[])
+                .get("RUSTC_WORKSPACE_WRAPPER")
+                .map(String::as_str),
+            Some("")
+        );
+        let f = files("[build]\nrustc-wrapper = \"my-wrapper\"\n", None);
+        assert!(plan(&f, false, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_linker_the_sandbox_hides_is_replaced_and_one_it_shows_is_left() {
+        let f = files(
+            "[target.x86_64-unknown-linux-gnu]\nlinker = \"/mnt/tools/bin/ld-fancy\"\n[target.aarch64-unknown-linux-gnu]\nlinker = \"/h/ann/.cargo/bin/mold\"\n[target.'cfg(unix)']\nlinker = \"/mnt/x\"\n[target.wasm32-unknown-unknown]\nlinker = \"wasm-ld\"\n",
+            None,
+        );
+        let got = plan(&f, false, &[]);
+        assert_eq!(
+            got.get("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER")
+                .map(String::as_str),
+            Some("cc")
+        );
+        assert_eq!(got.len(), 1, "{got:?}");
+    }
+
+    #[test]
+    fn the_network_off_makes_cargo_offline_and_on_does_not() {
+        let f = files("", None);
+        assert_eq!(
+            plan(&f, true, &[])
+                .get("CARGO_NET_OFFLINE")
+                .map(String::as_str),
+            Some("true")
+        );
+        assert!(plan(&f, false, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_file_cargo_cannot_read_is_left_to_cargo() {
+        assert!(ConfigFile::parse("/x/.cargo/config.toml".into(), "[build\nbad").is_none());
+        let f = files("[build]\nbuild-dir = 5\n", None);
+        assert!(plan(&f, false, &[]).is_empty());
+    }
+}

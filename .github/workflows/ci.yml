@@ -451,7 +451,7 @@ jobs:
       - name: The sandbox holds
         env:
           ADAM_TEST_REQUIRE_SANDBOX: ${{ steps.cap.outputs.kind == 'full' && '1' || '' }}
-        run: cargo test -p adam-confine --locked --test sandbox -- --test-threads 2 --nocapture
+        run: cargo test -p adam-confine --locked --test sandbox --test cargo_config --test login_shell -- --test-threads 2 --nocapture
 
   # The compile tests of `#[tool]` (crates/adam/tests/ui), on the toolchain their
   # rustc-produced snapshots were written with. The errors the macro produces

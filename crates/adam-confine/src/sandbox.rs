@@ -36,6 +36,7 @@ use adam_workspace::{
 use async_trait::async_trait;
 use tokio::process::Command;
 
+use crate::cargo_env;
 use crate::child;
 use crate::gitguard::GitPlan;
 use crate::rlimits;
@@ -823,6 +824,24 @@ impl Sandbox {
         {
             bind(&mut a, "--ro-bind", &profile, &home.join(".profile"));
         }
+        // The machine's login startup files are not run: `/etc/profile` and `/etc/profile.d` are the sandbox's own,
+        // empty. A login shell would otherwise run the desktop's scripts there (an input method that logs through
+        // `systemd-cat`, which opens the journal's unix socket, which this sandbox refuses: "Failed to create
+        // stream fd" before every command's output). What they give a command, its `PATH`, the sandbox sets.
+        let (etc_profile, etc_profile_d) =
+            (run.path.join("etc-profile"), run.path.join("etc-profile.d"));
+        if etc_profile.is_file() && etc_profile_d.is_dir() {
+            for (own, system) in [
+                (&etc_profile, "/etc/profile"),
+                (&etc_profile_d, "/etc/profile.d"),
+            ] {
+                let system = Path::new(system);
+                // Only over what is there as a plain file or folder: a link is another file's.
+                if std::fs::symlink_metadata(system).is_ok_and(|m| !m.file_type().is_symlink()) {
+                    bind(&mut a, "--ro-bind", own, system);
+                }
+            }
+        }
         if let Some(helper) = &self.found.helper {
             bind(&mut a, "--ro-bind", helper, Path::new("/.adam/exec"));
         }
@@ -1077,6 +1096,16 @@ impl Confine for Sandbox {
         let run = RunDir::make(&self.policy.temp_root).map_err(|e| {
             ConfineError::Unavailable(format!("cannot make the command's private directory: {e}"))
         })?;
+        if namespaced {
+            std::fs::write(
+                run.path.join("etc-profile"),
+                "# The sandbox's own: the machine's login startup files are not run here.\n",
+            )
+            .and_then(|()| std::fs::create_dir(run.path.join("etc-profile.d")))
+            .map_err(|e| {
+                ConfineError::Unavailable(format!("cannot make the command's profile: {e}"))
+            })?;
+        }
         let home = self.policy.home.clone();
         let mut own: BTreeMap<OsString, OsString> = BTreeMap::new();
         let dirs = home.as_deref().map(toolchain_path).unwrap_or_default();
@@ -1124,6 +1153,21 @@ impl Confine for Sandbox {
                     own.insert("GIT_CONFIG_GLOBAL".into(), home.join(".gitconfig").into());
                 }
             }
+        }
+        // What the person's cargo configuration would break here, mended through the environment (only for
+        // a variable the host did not set on the command).
+        {
+            let files = cargo_env::config_files(&work, &cwd, home.as_deref());
+            let mut readable: Vec<PathBuf> = SYSTEM.iter().map(PathBuf::from).collect();
+            readable.extend(self.read_paths(network));
+            let setting = cargo_env::Setting {
+                work: &work,
+                home: home.as_deref(),
+                readable: &readable,
+                network_off: network == Network::Off,
+                explicit: &explicit,
+            };
+            own.extend(cargo_env::overrides(&files, &setting));
         }
         let env = command_env(
             &self.policy.env_allow,
@@ -1268,6 +1312,31 @@ pub fn git_refusal_note(output: &str) -> Option<&'static str> {
         && (output.contains(".git") || output.contains("index.lock"));
     refused.then_some(GIT_REFUSAL_NOTE)
 }
+
+/// What to tell the model when a command's output shows a download that could not happen because the network is
+/// off (a crate or a package that is not in the cache, a clone, a name that does not resolve). The host calls it only
+/// while its [`NetworkSwitch`] is off; with the network on the same lines mean a real network problem. `None` when
+/// the output says nothing of the kind.
+#[must_use]
+pub fn network_off_note(output: &str) -> Option<&'static str> {
+    const SIGNS: &[&str] = &[
+        "Could not resolve host",
+        "Couldn't resolve host",
+        "Temporary failure in name resolution",
+        "Name or service not known",
+        "Network is unreachable",
+        "failed to lookup address information",
+        "ENOTFOUND",
+        "offline mode (",
+    ];
+    SIGNS
+        .iter()
+        .any(|sign| output.contains(sign))
+        .then_some(NETWORK_OFF_NOTE)
+}
+
+/// The text of [`network_off_note`].
+pub const NETWORK_OFF_NOTE: &str = "The network is off for commands in this mode, so nothing can be downloaded: a crate or package that is not already in the machine's cache cannot be fetched, and a clone or an install cannot run. Work with what is local, or ask the person to turn the network on (the switch is in the folder menu; it also ends the mode that never asks).";
 
 /// The text of [`git_refusal_note`].
 pub const GIT_REFUSAL_NOTE: &str = "The folder's git is read-only in this mode: commands can read history (status, diff, log) and edit files, but cannot commit, switch branches or change git's configuration. A command that needs to write to git is one the person is asked about, outside this mode.";
