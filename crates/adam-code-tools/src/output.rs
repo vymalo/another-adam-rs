@@ -139,20 +139,34 @@ impl Default for OutputDefaults {
 ///
 /// A message for the model for a timeout below 1 second or over the limit (it is never clamped).
 pub fn timeout_of(limits: &CommandLimits, asked: Option<i64>) -> Result<Duration, String> {
-    let limit = limits.timeout;
+    timeout_within(limits, limits.timeout, asked)
+}
+
+/// [`timeout_of`] for a workspace whose commands may ask for more than the time they get by default:
+/// the call's `timeout` may be up to `most` ([`CommandWorkspace::most_timeout`]); with none asked,
+/// the command gets [`CommandLimits::timeout`].
+///
+/// # Errors
+///
+/// A message for the model for a timeout below 1 second or over `most` (it is never clamped).
+pub fn timeout_within(
+    limits: &CommandLimits,
+    most: Duration,
+    asked: Option<i64>,
+) -> Result<Duration, String> {
     let Some(asked) = asked else {
-        return Ok(limit);
+        return Ok(limits.timeout);
     };
     if asked < 1 {
         return Err("timeout must be at least 1 second".to_owned());
     }
     let seconds = u64::try_from(asked).unwrap_or(u64::MAX);
-    if Duration::from_secs(seconds) > limit {
+    if Duration::from_secs(seconds) > most {
         return Err(format!(
             "timeout {asked} s is over the most this deployment allows, {} s: ask for at most {} s, \
              or leave it out",
-            limit.as_secs(),
-            limit.as_secs()
+            most.as_secs(),
+            most.as_secs()
         ));
     }
     Ok(Duration::from_secs(seconds))

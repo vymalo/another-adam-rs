@@ -59,6 +59,13 @@ pub trait CommandWorkspace: CodeWorkspace {
     /// The bounds of a command.
     fn limits(&self) -> CommandLimits;
 
+    /// The most a call's `timeout` may ask for: [`CommandLimits::timeout`] (the default), unless the
+    /// workspace lets a command that asks run longer than one that does not. A new method with a
+    /// default, so no implementation breaks.
+    fn most_timeout(&self) -> Duration {
+        self.limits().timeout
+    }
+
     /// The process pool and the OS limits the commands of this workspace run under (ADR 0065):
     /// `None` (the default) is a workspace whose commands take no seat and are not confined. A new
     /// method with a default, so no implementation breaks.
