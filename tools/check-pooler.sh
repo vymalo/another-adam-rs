@@ -21,8 +21,9 @@ echo "PgBouncer $version"
   exit 1
 }
 
-# postgres://user:password@host:port/db: the pooler passes the user and password through (auth is
-# trust here, and the server's own check still runs on the backend connection).
+# postgres://user:password@host:port/db: clients reach the pooler on trust, and the pooler logs in to
+# the server with the password from the URL, which it reads from its auth file. With an empty
+# password there, a server that asks for one (CI's, by scram-sha-256) refuses every backend login.
 rest=${ADAM_TEST_POSTGRES_URL#*://}
 hostport=${rest#*@}
 hostport=${hostport%%/*}
@@ -34,10 +35,12 @@ db=${db%%\?*}
 cred=${rest%%@*}
 [ "$cred" = "$rest" ] && cred=postgres
 user=${cred%%:*}
+password=
+case $cred in *:*) password=${cred#*:} ;; esac
 
 dir=$(mktemp -d)
 trap 'if [ -f "$dir/pgbouncer.pid" ]; then kill "$(cat "$dir/pgbouncer.pid")" 2>/dev/null || true; fi; rm -rf "$dir"' EXIT
-printf '"%s" ""\n' "$user" >"$dir/userlist.txt"
+printf '"%s" "%s"\n' "$user" "$password" >"$dir/userlist.txt"
 cat >"$dir/pgbouncer.ini" <<INI
 [databases]
 * = host=$host port=$port
