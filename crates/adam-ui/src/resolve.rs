@@ -160,6 +160,13 @@ impl UiState {
         }
     }
 
+    /// Whether this turn's screen offered a catalog at all: with no renderer entry, or no catalog
+    /// of the thread, `show` and `ui_catalog` can only answer "answer in text", and the model is
+    /// better not told they exist. Held back or stale is still an offer (a tool can read it again).
+    pub(crate) fn surface_offered(&self, context: &Map<String, Value>) -> bool {
+        !matches!(self.held(context), Held::NotOffered | Held::NoCatalog)
+    }
+
     /// What is known of the current catalog without a request.
     fn held(&self, context: &Map<String, Value>) -> Held {
         // This turn's offer comes first: with none, nothing is drawn, cached or not.

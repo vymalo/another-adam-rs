@@ -5,14 +5,14 @@
 
 use std::sync::Arc;
 
-use adam_llm_agent::{Declared, SourceCtx, ToolCtx, ToolError, ToolOutput, ToolSource};
+use adam_llm_agent::{Declared, SourceCtx, ToolCtx, ToolError, ToolOutput, ToolSource, Withheld};
 use adam_model::ToolSpec;
 use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::mentions::mentioned_agents;
 use crate::resolve::UiState;
-use crate::show::{SHOW, describe_show};
+use crate::show::{SHOW, UI_CATALOG, describe_show};
 
 /// What [`Ui::screen`](crate::Ui::screen) gives: the mentioned agents and the description of
 /// `show`, with no tool of its own and nothing read from anywhere.
@@ -48,6 +48,27 @@ pub(crate) fn describe_show_in(ui: &UiState, ctx: &SourceCtx, specs: &mut [ToolS
     }
 }
 
+/// What the model is told when it is not offered the screen's tools: the same words the tools
+/// answer with when they are called without a catalog to read.
+const NO_SURFACE: &str = "this screen did not offer a component catalog this turn; answer in text";
+
+/// `show` and `ui_catalog` left out of the run's tools when the screen offered no catalog: a tool
+/// the model is offered must work, and these two cannot draw on a screen that sent no catalog (a
+/// message with no renderer capabilities, as an embedded host that draws no surface sends).
+/// Shared by this source and [`ThreadTools`'s][tt].
+///
+/// [tt]: https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-ui/src/thread_tools.rs
+pub(crate) fn withhold_surface(ui: &UiState, ctx: &SourceCtx, tools: &[&str]) -> Vec<Withheld> {
+    if ui.surface_offered(ctx.context_map()) {
+        return Vec::new();
+    }
+    tools
+        .iter()
+        .filter(|tool| **tool == SHOW || **tool == UI_CATALOG)
+        .map(|tool| Withheld::unlisted(*tool, NO_SURFACE))
+        .collect()
+}
+
 #[async_trait]
 impl ToolSource for ScreenSource {
     async fn specs(&self, _ctx: &SourceCtx) -> Vec<ToolSpec> {
@@ -67,6 +88,10 @@ impl ToolSource for ScreenSource {
 
     async fn refine(&self, ctx: &SourceCtx, specs: &mut [ToolSpec]) {
         describe_show_in(&self.ui, ctx, specs);
+    }
+
+    async fn withhold(&self, ctx: &SourceCtx, tools: &[&str]) -> Vec<Withheld> {
+        withhold_surface(&self.ui, ctx, tools)
     }
 
     async fn call(

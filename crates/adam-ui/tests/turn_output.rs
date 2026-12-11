@@ -151,14 +151,13 @@ async fn an_announced_answer_is_the_answer_and_the_end_of_the_turn() {
     assert_eq!(server.announcements(), [ANSWER]);
     // The model was offered the tool under its listed name, and called once: it was not asked to
     // say anything after its answer.
+    // These messages carry no renderer capabilities, so `show` and `ui_catalog` are not offered (a tool offered must work).
     let requests = rig.model.requests();
     assert_eq!(requests.len(), 1, "no model call after the answer");
     assert_eq!(
         names(&requests[0]),
         [
             "questions",
-            "show",
-            "ui_catalog",
             "plan_work",
             "plan_check",
             "plan_add",
@@ -256,8 +255,6 @@ async fn an_endpoint_without_the_tool_changes_nothing() {
         names(&rig.model.requests()[0]),
         [
             "questions",
-            "show",
-            "ui_catalog",
             "plan_work",
             "plan_check",
             "plan_add",
