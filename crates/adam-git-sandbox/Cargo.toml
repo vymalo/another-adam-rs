@@ -1,6 +1,6 @@
 [package]
 name = "adam-git-sandbox"
-description = "Runs the coder's local git where no secret is readable: a server on a Unix socket that only executes git, and the relay that stands in for git"
+description = "Runs the coder's local git where no secret is readable: a server on a Unix socket (a named pipe on Windows) that only executes git, and the relay that stands in for git"
 readme = "README.md"
 publish = false
 version.workspace = true
@@ -30,6 +30,8 @@ required-features = ["server"]
 # links no HTTP client and no C allocator, and checks for a phone target (ADR 0047).
 default = ["server"]
 server = ["dep:mimalloc", "adam-otel/sdk"]
+# The conformance suite of a transport (`transport::testkit`), for a crate that implements one.
+testkit = []
 
 [dependencies]
 adam-error.workspace = true
@@ -49,6 +51,10 @@ tokio = { workspace = true }
 tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# The named pipe with an owner-only DACL: the one place that needs `unsafe` (this crate forbids it).
+adam-owner-pipe.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

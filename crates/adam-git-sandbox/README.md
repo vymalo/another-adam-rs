@@ -133,6 +133,29 @@ and so is any `v` but `1`. `reason` is one of `bad_request`, `unsupported_versio
   server because it does not trust its client. The server starts from an empty environment, so nothing of the server's own is inherited.
 * **The process** is the server's `git` in a process group of its own, with the client's input and the output going back as frames.
 
+## The transport
+
+How a client reaches the server is one trait, `transport::Transport`, and the server and the client touch nothing else. A
+connection carries one command; what it is made of is the transport's business.
+
+| Target | Transport | The address | Only the user can reach it because |
+|---|---|---|---|
+| Unix | a stream socket | a path, `GIT_SANDBOX_LISTEN` | the socket is made in a `0700` directory, set to `0600`, then renamed into place |
+| Windows | a named pipe | `\\.\pipe\name` | the pipe has a DACL with one entry, for the user of the process, made by [`adam-owner-pipe`](../adam-owner-pipe/README.md) |
+
+The Windows pipe has the first-instance flag. A process that took the name first makes the server fail to start, so it never
+receives the clients. The pipe refuses clients on other machines. The client opens it at the identification impersonation level,
+so a server that is not ours cannot act as the user.
+
+`transport::testkit::conformance` is the suite every transport passes. With no server there is no stream. Bytes go both ways, and
+each side sees the other's end of file. Clients at once get streams of their own. A taken address is not bound twice, `close` gives
+the address up, and a dead server's address is taken over. The Unix transport runs the suite on every build. The Windows one runs
+it on a Windows runner only: its behaviour is *unverified* until then.
+
+The crate checks for Windows in part. The transport and the client do. Five files still use Unix-only APIs: OS strings as bytes and
+file modes, the process group and its signal, and the directory check by descriptor. `tools/windows-check/check.sh` lists them and
+fails when any other file uses one.
+
 ## More
 
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-git-sandbox/README.md):
