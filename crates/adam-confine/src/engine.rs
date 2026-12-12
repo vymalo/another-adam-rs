@@ -1223,8 +1223,9 @@ mod tests {
                 && readable(Path::new("/var/cache/fontconfig"))
                     .map_or_else(|e| !e.contains("is under"), |()| true)
         );
-        // the invariant, on a directory of ours: 0755 is a read grant, 0777, a sticky one are not
-        let dir = tempfile::tempdir().unwrap();
+        // the invariant, on a directory of ours: 0755 is a read grant, 0777, a sticky one are not.
+        // Not under the temporary folder: `/tmp` is a shared place, refused whatever the mode.
+        let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
         let mode = |name: &str, mode: u32| {
             let p = dir.path().join(name);
             std::fs::create_dir(&p).unwrap();

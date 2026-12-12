@@ -12,8 +12,8 @@
 //!
 //! What a deployment does with the facts (the GitHub check, the lease of a token) is not here.
 //!
-//! With the `testkit` feature, [`testkit`] holds a key source in memory, a clock a test moves and
-//! a minter of assertions, for tests of a crate that builds on this one.
+//! With the `testkit` feature, the `testkit` module holds a key source in memory, a clock a test
+//! moves and a minter of assertions, for tests of a crate that builds on this one.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
