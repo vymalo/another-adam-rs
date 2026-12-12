@@ -41,11 +41,14 @@ Sockets: `AF_UNIX` of type `SOCK_STREAM` and `SOCK_SEQPACKET` only, `socketpair`
 
 A read grant (the executable's directory and `EngineProfile::reading`) is a file, or a directory that no other user
 can write: owned by root or by the user, not world-writable, not sticky, and not group-writable unless the group is the
-user's own private one (group id equal to user id). It may not be under `/tmp`, `/var/tmp`, `/dev`, `/run` (except
-`/run/media`, where the user's volumes are mounted), `/var` (except `/var/cache/fontconfig`), `/etc` (the listed files
-only), `/proc`, `/sys`, `/home`, `/root`, `/mnt`, `/media`, `/srv` or `/opt`, nor be the home folder or hold it: list the
-files. The IPC and temporary directories must be directories of the user's own that no one else can write to, and not a
-place that holds more than the host meant to give.
+user's own private one (group id equal to user id). It may not be under `/tmp`, `/run` (except `/run/media`, where the
+user's volumes are mounted), `/var` (except `/var/cache/fontconfig`), `/mnt`, `/media`, `/srv` or `/opt`, nor under
+`/etc` (the listed files only), `/proc`, `/sys`, `/dev`, `/home`, `/root` or `/boot`, nor be the home folder or hold it:
+list the files. **A grant on a filesystem mounted read-only is accepted wherever it is**, except under the private and
+system places (`/etc`, `/proc`, `/sys`, `/dev`, `/home`, `/root`, `/boot`): nobody can write it, so the owner and mode
+checks and the shared places do not apply. That is how an AppImage's squashfs at `/tmp/.mount_XXXXXX` can be the
+executable's directory. The IPC and temporary directories must be directories of the user's own that no one else can
+write to, and not a place that holds more than the host meant to give.
 
 **Descriptors.** Entering closes every descriptor above standard error except the ones the host lists
 (`EngineProfile::keeping_descriptor`), so a descriptor made before the call keeps no power: an inotify descriptor, a

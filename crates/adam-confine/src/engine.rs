@@ -312,18 +312,20 @@ fn too_broad(path: &Path) -> bool {
     path.components().count() < 3
 }
 
-/// Where a read grant may not be, whoever owns it: places other programs and users share, and
-/// places that hold sockets, state or secrets. (`/run/media` holds the user's own volumes; the
-/// owner and mode checks still apply there.)
-const NOT_READABLE_UNDER: &[&str] = &[
-    "/tmp", "/dev", "/run", "/etc", "/proc", "/sys", "/home", "/root", "/boot", "/mnt", "/media",
-    "/srv", "/opt", "/var",
-];
+/// Where a read grant may not be, whatever the filesystem: private or system places.
+const NEVER_READABLE_UNDER: &[&str] = &["/etc", "/proc", "/sys", "/dev", "/home", "/root", "/boot"];
 
-/// A read grant by invariant, not by name: a file, or a directory no other user can write (not
-/// group- or world-writable, not sticky), owned by root or by us, and not in a shared or private
-/// place. From `/etc` only the files the profile lists; from `/var` only fontconfig's cache
-/// (`/var/tmp`, `/var/lib` and `/var/cache` are under `/var`).
+/// Where a read grant may not be **on a filesystem that can be written**: places other programs and
+/// users share, and places that hold sockets or state. (`/run/media` holds the user's own volumes;
+/// the owner and mode checks still apply there.)
+const SHARED_UNDER: &[&str] = &["/tmp", "/run", "/var", "/mnt", "/media", "/srv", "/opt"];
+
+/// A read grant by invariant, not by name. On a filesystem mounted **read-only** (an AppImage's
+/// squashfs at `/tmp/.mount_XXXXXX`, a read-only bind mount) nobody can write it, so only the private
+/// and system places stay banned. On one that can be written: a file, or a directory no other user
+/// can write (not group- or world-writable, not sticky), owned by root or by us, and not in a shared
+/// or private place. From `/etc` only the files the profile lists; from `/var` only fontconfig's
+/// cache (`/var/tmp`, `/var/lib` and `/var/cache` are under `/var`).
 fn readable(real: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     if too_broad(real) {
@@ -332,18 +334,24 @@ fn readable(real: &Path) -> Result<(), String> {
             real.display()
         ));
     }
-    let outside_media = !real.starts_with("/run/media");
-    if let Some(bad) = NOT_READABLE_UNDER
+    if let Some(bad) = NEVER_READABLE_UNDER.iter().find(|b| real.starts_with(b)) {
+        return Err(format!(
+            "{} is under {bad}: private or system, never a read grant",
+            real.display()
+        ));
+    }
+    if helper::read_only_fs(real) {
+        return Ok(());
+    }
+    if let Some(bad) = SHARED_UNDER
         .iter()
-        .find(|b| real.starts_with(b) && (**b != "/run" || outside_media))
+        .find(|b| real.starts_with(b) && (**b != "/run" || !real.starts_with("/run/media")))
+        && !real.starts_with("/var/cache/fontconfig")
     {
-        // the one place under these that the profile lists itself
-        if !real.starts_with("/var/cache/fontconfig") {
-            return Err(format!(
-                "{} is under {bad}: shared, private or state, never a read grant",
-                real.display()
-            ));
-        }
+        return Err(format!(
+            "{} is under {bad}: shared or state on a filesystem that can be written, never a read grant",
+            real.display()
+        ));
     }
     let meta = std::fs::metadata(real).map_err(|e| format!("{}: {e}", real.display()))?;
     if others_can_write(

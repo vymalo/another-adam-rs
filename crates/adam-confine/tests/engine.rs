@@ -680,3 +680,64 @@ fn descriptors_made_before_the_call_are_closed_except_the_ones_listed() {
     assert_eq!(get(&r, "inotify_fd_closed"), "ok");
     assert_eq!(get(&r, "kept_fd_open"), "ok");
 }
+
+/// An AppImage runs from a read-only squashfs at `/tmp/.mount_XXXXXX`: nobody can write it, so the
+/// engine's own directory must be a read grant there, while the same place on a filesystem that can be
+/// written stays refused. (A user and mount namespace makes the read-only mount without privileges.)
+#[test]
+fn a_grant_on_a_read_only_filesystem_is_accepted_wherever_it_is() {
+    if !capable() {
+        return;
+    }
+    let probe = Command::new("/usr/bin/unshare")
+        .args(["-Urm", "/bin/true"])
+        .output();
+    if !probe.is_ok_and(|o| o.status.success()) {
+        assert!(
+            !required(),
+            "ADAM_TEST_REQUIRE_SANDBOX is set but there is no user namespace"
+        );
+        println!(
+            "::warning title=engine test skipped::no user namespace to make a read-only mount"
+        );
+        return;
+    }
+    let fx = Fx::new();
+    let dir = format!("/tmp/.mount_adamtest{}", rand_tag());
+    let script = r#"set -e
+mkdir -p "$D"
+mount -t tmpfs tmpfs "$D"
+mkdir "$D/lib"
+chmod 755 "$D" "$D/lib"
+if [ "$RO" = 1 ]; then mount -o remount,bind,ro "$D"; fi
+exec "$@""#;
+    let run = |ro: bool| {
+        let canary = fx.command();
+        let mut cmd = Command::new("/usr/bin/unshare");
+        cmd.args(["-Urm", "/bin/sh", "-c", script, "sh"])
+            .arg(canary.get_program())
+            .args(canary.get_args())
+            .arg("--ro")
+            .arg(format!("{dir}/lib"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("D", &dir)
+            .env("RO", if ro { "1" } else { "0" });
+        run_with_timeout(&mut cmd)
+    };
+    let read_only = run(true);
+    let writable = run(false);
+    let _ = std::fs::remove_dir(&dir);
+    assert!(
+        read_only.status.success(),
+        "a read-only mount under /tmp was refused: {}",
+        String::from_utf8_lossy(&read_only.stderr)
+    );
+    assert!(String::from_utf8_lossy(&read_only.stdout).contains("canary_read=EACCES"));
+    assert_eq!(writable.status.code(), Some(125));
+    assert!(
+        String::from_utf8_lossy(&writable.stderr).contains("under /tmp"),
+        "{}",
+        String::from_utf8_lossy(&writable.stderr)
+    );
+}

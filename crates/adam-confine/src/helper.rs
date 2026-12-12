@@ -306,6 +306,19 @@ pub(crate) fn install_program(program: &[libc::sock_filter]) -> Result<(), Strin
     Ok(())
 }
 
+/// Whether `path` is on a filesystem mounted read-only (`ST_RDONLY`): nobody can write it, whoever
+/// owns it and whatever its mode (an AppImage's squashfs, a read-only bind mount).
+pub(crate) fn read_only_fs(path: &std::path::Path) -> bool {
+    let Ok(c) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `c` is a NUL-terminated path, and `st` is a buffer the call fills.
+    unsafe {
+        let mut st: libc::statvfs = std::mem::zeroed();
+        libc::statvfs(c.as_ptr(), &raw mut st) == 0 && st.f_flag & libc::ST_RDONLY != 0
+    }
+}
+
 /// Close every descriptor above standard error except `keep`: what was made before keeps no power.
 pub(crate) fn close_descriptors_except(keep: &[i32]) -> Result<(), String> {
     let mut keep: Vec<u32> = keep
