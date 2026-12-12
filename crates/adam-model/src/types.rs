@@ -149,7 +149,27 @@ impl std::fmt::Debug for ImageData {
     }
 }
 
+/// The bytes of JSON per token that [`ModelRequest::tools_size`] estimates a tool list with.
+pub const TOOLS_BYTES_PER_TOKEN: u64 = 4;
+
 impl ModelRequest {
+    /// How big the tool list of this request is: its bytes as JSON (each tool as a model client
+    /// sends it, name, description and schema) and an estimate of its tokens, at
+    /// [`TOOLS_BYTES_PER_TOKEN`] bytes a token, rounded up. `None` when the request has no tool. A
+    /// host that wants to show what the tool list costs reads it from [`Usage`], where the agent
+    /// records it per call.
+    pub fn tools_size(&self) -> Option<(u64, u64)> {
+        if self.tools.is_empty() {
+            return None;
+        }
+        let bytes: u64 = self
+            .tools
+            .iter()
+            .map(|tool| serde_json::to_string(tool).map_or(0, |json| json.len() as u64))
+            .sum();
+        Some((bytes, bytes.div_ceil(TOOLS_BYTES_PER_TOKEN)))
+    }
+
     /// A request for `model` with no messages, tools or limits.
     pub fn new(model: impl Into<String>) -> Self {
         Self {
@@ -1072,6 +1092,14 @@ pub struct Usage {
     /// call, so a sum of calls has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub billing_id: Option<String>,
+    /// The bytes of the tool list the call sent, as JSON ([`ModelRequest::tools_size`]); `None`
+    /// when the call sent no tool. It belongs to one call, so a sum of calls has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_bytes: Option<u64>,
+    /// An estimate of the tokens of that tool list, at [`TOOLS_BYTES_PER_TOKEN`] bytes a token: the
+    /// provider's own count of the prompt does not say how much of it the tools take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_tokens: Option<u64>,
 }
 
 /// The most bytes of a gateway's `billing_id` that [`Usage`] keeps.
@@ -1112,6 +1140,14 @@ impl Usage {
     #[must_use]
     pub fn with_urgency(mut self, note: crate::UrgencyNote) -> Self {
         self.urgency = Some(note);
+        self
+    }
+
+    /// With the size of the tool list the call sent ([`ModelRequest::tools_size`]).
+    #[must_use]
+    pub fn with_tools_size(mut self, size: Option<(u64, u64)>) -> Self {
+        self.tools_bytes = size.map(|(bytes, _)| bytes);
+        self.tools_tokens = size.map(|(_, tokens)| tokens);
         self
     }
 
@@ -1185,6 +1221,9 @@ impl Usage {
             },
             // A debit belongs to one call: a sum of calls has no one id.
             billing_id: None,
+            // So does a tool list.
+            tools_bytes: None,
+            tools_tokens: None,
         }
     }
 }
@@ -1237,6 +1276,41 @@ pub enum ModelDelta {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_size_of_a_requests_tool_list_is_its_json_and_an_estimate_of_its_tokens() {
+        let mut request = ModelRequest::new("m");
+        assert_eq!(request.tools_size(), None, "no tool, no size");
+        request.tools = vec![ToolSpec {
+            name: "read_file".into(),
+            description: "read a file".into(),
+            parameters: serde_json::json!({"type": "object"}),
+        }];
+        let bytes = serde_json::to_string(&request.tools[0]).unwrap().len() as u64;
+        assert_eq!(
+            request.tools_size(),
+            Some((bytes, bytes.div_ceil(TOOLS_BYTES_PER_TOKEN)))
+        );
+        let usage = Usage::new(10, 2).with_tools_size(request.tools_size());
+        assert_eq!(usage.tools_bytes, Some(bytes));
+        let json = serde_json::to_value(&usage).unwrap();
+        assert!(json.get("tools_bytes").is_some());
+        assert!(
+            serde_json::to_value(Usage::new(10, 2))
+                .unwrap()
+                .get("tools_bytes")
+                .is_none(),
+            "a report without the size reads as it did"
+        );
+    }
+
+    #[test]
+    fn a_sum_of_calls_has_no_tool_list() {
+        let a = Usage::new(1, 1).with_tools_size(Some((100, 25)));
+        let b = Usage::new(2, 2).with_tools_size(Some((120, 30)));
+        let sum = a.saturating_add(b);
+        assert_eq!((sum.tools_bytes, sum.tools_tokens), (None, None));
+    }
+
     use serde::de::DeserializeOwned;
     use serde_json::json;
 
