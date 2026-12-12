@@ -469,7 +469,9 @@ fn other_process_checks(victim: libc::pid_t, say: &mut impl FnMut(&'static str, 
             -1
         };
         say("affinity_other", errno_or_ok(libc::c_long::from(other)));
-        let param = libc::sched_param { sched_priority: 0 };
+        // musl's `sched_param` has fields glibc's lacks: start from zero rather than a struct literal
+        let mut param: libc::sched_param = std::mem::zeroed();
+        param.sched_priority = 0;
         say(
             "sched_other",
             errno_or_ok(libc::c_long::from(libc::sched_setscheduler(
