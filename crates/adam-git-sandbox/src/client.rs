@@ -10,13 +10,13 @@
 use std::path::{Path, PathBuf};
 
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
-use tokio::net::UnixStream;
 
 use crate::error::ClientError;
 use crate::protocol::{
     ClientFrame, DATA_CHUNK, Exit, ProtocolError, Request, ServerFrame, read_server_frame,
     write_client_frame,
 };
+use crate::transport::{Native, Transport as _};
 
 /// A command's result, as [`Client::output`] collects it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,13 +88,13 @@ impl Client {
         E: AsyncWrite + Unpin,
     {
         let stream =
-            UnixStream::connect(&self.socket)
+            Native::connect(&self.socket)
                 .await
                 .map_err(|source| ClientError::Unreachable {
                     socket: self.socket.clone(),
                     source,
                 })?;
-        let (mut reader, mut writer) = stream.into_split();
+        let (mut reader, mut writer) = tokio::io::split(stream);
         write_client_frame(&mut writer, &ClientFrame::Request(request))
             .await
             .map_err(ClientError::Protocol)?;

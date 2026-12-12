@@ -13,8 +13,6 @@
 use std::ffi::OsString;
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::FileTypeExt as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -23,8 +21,7 @@ use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::io::{AsyncWrite, ReadHalf, WriteHalf};
 use tokio::process::{ChildStdin, Command};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
@@ -39,6 +36,7 @@ use crate::protocol::{
     Request, ServerFrame, read_client_frame, write_server_frame,
 };
 use crate::subcommand::subcommand;
+use crate::transport::{Accepted, Listener as _, Native, NativeListener, Transport as _};
 
 /// How long a client has to send its request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -54,7 +52,7 @@ const MAX_STDIN: usize = 256 * 1024 * 1024;
 /// A server bound to its socket. [`serve`](Self::serve) runs it.
 #[derive(Debug)]
 pub struct Server {
-    listener: UnixListener,
+    listener: NativeListener,
     socket: PathBuf,
     ctx: Arc<Context>,
 }
@@ -91,8 +89,7 @@ impl Server {
             path: config.listen.clone(),
             source,
         };
-        make_room(&config.listen).map_err(bind)?;
-        let listener = bind_private(&config.listen).map_err(bind)?;
+        let listener = Native::bind(&config.listen).map_err(bind)?;
         Ok(Self {
             listener,
             socket: config.listen.clone(),
@@ -112,7 +109,7 @@ impl Server {
 
     /// Serve until `shutdown` resolves, then kill the commands that still run, remove the socket and
     /// return.
-    pub async fn serve(self, shutdown: impl Future<Output = ()>) {
+    pub async fn serve(mut self, shutdown: impl Future<Output = ()>) {
         tracing::info!(
             socket = %self.socket.display(),
             root = %self.ctx.root.path().display(),
@@ -125,7 +122,7 @@ impl Server {
             tokio::select! {
                 () = &mut shutdown => break,
                 accepted = self.listener.accept() => match accepted {
-                    Ok((stream, _)) => {
+                    Ok(stream) => {
                         tasks.spawn(handle(Arc::clone(&self.ctx), stream));
                     }
                     Err(e) => {
@@ -145,66 +142,8 @@ impl Server {
         if finished.is_err() {
             tasks.abort_all();
         }
-        // Only a socket is removed, whatever has been put at the path since.
-        if std::fs::symlink_metadata(&self.socket).is_ok_and(|m| m.file_type().is_socket()) {
-            let _ = std::fs::remove_file(&self.socket);
-        }
+        self.listener.close();
     }
-}
-
-/// Clear `path` for a new socket: nothing there, or a socket nobody answers on.
-fn make_room(path: &Path) -> io::Result<()> {
-    match std::fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
-        Ok(meta) if meta.file_type().is_socket() => {
-            match std::os::unix::net::UnixStream::connect(path) {
-                Ok(_) => Err(io::Error::new(
-                    io::ErrorKind::AddrInUse,
-                    "a server already answers on this socket",
-                )),
-                Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {
-                    std::fs::remove_file(path)
-                }
-                Err(e) => Err(e),
-            }
-        }
-        Ok(_) => Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "the path exists and is not a socket; it is not replaced",
-        )),
-    }
-}
-
-/// Bind `path` so that it never exists with a mode other than `0600`.
-///
-/// The socket is bound inside a fresh `0700` directory next to `path`, made `0600`, then renamed
-/// into place. The process-wide umask is not touched: a thread that creates a file or a
-/// directory while it was changed would get the wrong mode (a directory without `x` fails with
-/// `PermissionDenied`).
-fn bind_private(path: &Path) -> io::Result<UnixListener> {
-    use std::os::unix::fs::DirBuilderExt as _;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let parent = match path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    };
-    let stage = parent.join(format!(
-        ".bind-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::DirBuilder::new().mode(0o700).create(&stage)?;
-    let staged = stage.join("s");
-    let placed = UnixListener::bind(&staged).and_then(|listener| {
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
-        std::fs::rename(&staged, path)?;
-        Ok(listener)
-    });
-    let _ = std::fs::remove_file(&staged);
-    let _ = std::fs::remove_dir(&stage);
-    placed
 }
 
 /// What the server will run, once the request is accepted.
@@ -303,7 +242,7 @@ impl Note {
 }
 
 /// Tell the client why its command is not run. Best effort: it may have gone.
-async fn refuse(mut writer: OwnedWriteHalf, refusal: &Refusal) {
+async fn refuse<W: AsyncWrite + Unpin>(mut writer: W, refusal: &Refusal) {
     let _ = tokio::time::timeout(
         FLUSH_TIMEOUT,
         write_server_frame(&mut writer, &ServerFrame::Refused(refusal.clone())),
@@ -312,8 +251,8 @@ async fn refuse(mut writer: OwnedWriteHalf, refusal: &Refusal) {
     let _ = writer.shutdown().await;
 }
 
-async fn handle(ctx: Arc<Context>, stream: UnixStream) {
-    let (mut reader, writer) = stream.into_split();
+async fn handle(ctx: Arc<Context>, stream: Accepted) {
+    let (mut reader, writer) = tokio::io::split(stream);
     let started = Instant::now();
     let request = match tokio::time::timeout(REQUEST_TIMEOUT, read_client_frame(&mut reader)).await
     {
@@ -366,8 +305,8 @@ enum Input {
 async fn run(
     ctx: &Context,
     plan: Plan,
-    reader: OwnedReadHalf,
-    writer: OwnedWriteHalf,
+    reader: ReadHalf<Accepted>,
+    writer: WriteHalf<Accepted>,
     note: &Note,
 ) {
     let mut command = Command::new(&ctx.git);
@@ -485,7 +424,7 @@ fn kill_group(group: Option<Pid>) {
 
 /// Write frames to the client in the order they come. A write that fails means the client has gone.
 async fn write_frames(
-    mut writer: OwnedWriteHalf,
+    mut writer: WriteHalf<Accepted>,
     mut outbox: mpsc::Receiver<ServerFrame>,
     gone: CancellationToken,
 ) {
@@ -537,7 +476,7 @@ async fn feed_stdin(stdin: Option<ChildStdin>, mut inbox: mpsc::UnboundedReceive
 /// Read what the client sends after its request. The client stays connected until it has read the
 /// last frame, so a connection that ends here is a client that has gone: the command is stopped.
 async fn listen(
-    mut reader: OwnedReadHalf,
+    mut reader: ReadHalf<Accepted>,
     input: mpsc::UnboundedSender<Input>,
     gone: CancellationToken,
 ) {

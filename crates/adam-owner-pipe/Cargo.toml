@@ -1,0 +1,25 @@
+[package]
+name = "adam-owner-pipe"
+description = "Named pipes for Windows that only the creating user can open: the DACL, the first-instance flag and the name check. The one place the Windows transport of adam-git-sandbox needs unsafe code"
+readme = "README.md"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tokio = { workspace = true }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

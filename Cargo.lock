@@ -732,6 +732,7 @@ version = "0.33.0"
 dependencies = [
  "adam-error",
  "adam-otel",
+ "adam-owner-pipe",
  "base64 0.22.1",
  "mimalloc",
  "rustix",
@@ -1193,6 +1194,15 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "url",
+]
+
+[[package]]
+name = "adam-owner-pipe"
+version = "0.33.0"
+dependencies = [
+ "thiserror",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
