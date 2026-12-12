@@ -585,6 +585,13 @@ impl Tool for GroupLoader {
 /// The name of the one tool that finds the tools behind every group (ADR 0066 amended, ADR 0115).
 pub const FIND_TOOLS: &str = "find_tools";
 
+/// Whether a group scoring `score` is close enough to the best group, which scored `top`, to load with it: at least three
+/// quarters of it. An agent's own query "read a web page" scored its web group 14, its helpers group 9 (the word "read" in
+/// `subagent_read`, "paged") and its plan group 1: only the web group is what the query asked for.
+fn within_reach(top: usize, score: usize) -> bool {
+    score * 4 >= top * 3
+}
+
 /// The most groups one `find_tools` call may load: a find loads whole groups, and a loose query
 /// must not load every group at once.
 pub const MAX_FIND_GROUPS: usize = 3;
@@ -810,6 +817,11 @@ impl Tool for FindTools {
             }
         }
         ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.name.cmp(&b.2.name)));
+        // A group loads only when it is about as good a match as the best: a query that names one
+        // thing must not drag in the groups that share one of its words by chance.
+        if let Some(top) = ranked.first().map(|(score, _, _)| *score) {
+            ranked.retain(|(score, _, _)| within_reach(top, *score));
+        }
         ranked.truncate(limit);
         if ranked.is_empty() {
             let not_loaded: Vec<String> = self
@@ -871,6 +883,21 @@ impl Tool for FindTools {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_find_keeps_only_the_groups_close_to_the_best_score() {
+        // The scores of the query "read a web page" on a desktop agent's real groups.
+        let scores = [14usize, 9, 1, 0];
+        let kept: Vec<usize> = scores
+            .into_iter()
+            .filter(|score| super::within_reach(14, *score))
+            .collect();
+        assert_eq!(kept, [14]);
+        // Two groups that both answer the query load together, and a tie loads both.
+        assert!(super::within_reach(10, 8));
+        assert!(super::within_reach(6, 6));
+        assert!(!super::within_reach(10, 7));
+    }
+
     use super::*;
 
     const SHORT_NOTE_MAX_BYTES: usize = adam_llm_agent::MAX_LOADED_NOTE_BYTES;
