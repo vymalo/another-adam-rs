@@ -233,6 +233,16 @@ pub struct AgentDef {
     /// The run's memory, when the deployment gave it one
     /// ([`si_memory_handle`](Self::si_memory_handle)).
     si_memory_handle: Option<SiMemoryHandle>,
+    /// The groups the host defines ([`tool_group`](Self::tool_group)).
+    host_groups: Vec<HostGroup>,
+}
+
+/// A group the host defines: its loader and its members, as the built-in groups have them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HostGroup {
+    name: String,
+    note: String,
+    members: Vec<String>,
 }
 
 /// The plugins one agent runs, by registered name.
@@ -274,6 +284,7 @@ impl AgentDef {
             plugins: BTreeMap::new(),
             si_memory_ceiling: SiMemoryCeiling::default(),
             si_memory_handle: None,
+            host_groups: Vec::new(),
             general: true,
         })
     }
@@ -543,6 +554,31 @@ impl AgentDef {
     #[must_use]
     pub fn si_memory_handle(mut self, handle: SiMemoryHandle) -> Self {
         self.si_memory_handle = Some(handle);
+        self
+    }
+
+    /// A group of tools the host defines, loaded on demand like the built-in ones: the loader
+    /// `load__group__<name>` (and `find_tools`, for a `searchable` agent) says what `note` says,
+    /// and a load adds the members to the next request.
+    ///
+    /// It applies to the root of a `searchable` agent, and only to the members the agent has
+    /// (given to [`bind`](Self::bind) and selected by its `tools:`); a group with none is not
+    /// made. Unlike a built-in group's tool, a member the instructions name still loads on
+    /// demand: the host chose the group. A name another group has, or a tool that is a member
+    /// of two groups, is refused at [`bind`](Self::bind) (`GroupName`, `GroupOverlap`). A lazy
+    /// or `eager` agent offers the members in every request.
+    #[must_use]
+    pub fn tool_group(
+        mut self,
+        name: impl Into<String>,
+        note: impl Into<String>,
+        members: Vec<String>,
+    ) -> Self {
+        self.host_groups.push(HostGroup {
+            name: name.into(),
+            note: note.into(),
+            members,
+        });
         self
     }
 
@@ -958,6 +994,7 @@ impl AgentDef {
             mcp: &self.mcp,
             plugins: &self.plugins,
             si_memory,
+            host_groups: &self.host_groups,
             run_skills: self.run_skills.as_ref(),
             session_limits: lowered_by_file(
                 self.session_limits,
@@ -1186,6 +1223,8 @@ struct Walk<'a> {
     /// The run's self-improvement memory, when the deployment gave one **and** the ceiling allows
     /// it (ADR 0081 decision 6): the root's tools, never a subagent's.
     si_memory: Option<SiMemoryHandle>,
+    /// The groups the host defines ([`AgentDef::tool_group`]); the root's only.
+    host_groups: &'a [HostGroup],
     nodes: Vec<Node>,
     remotes: Vec<Remote>,
 }
@@ -1354,6 +1393,23 @@ impl Walk<'_> {
                     .collect();
                 if !members.is_empty() {
                     defs.push(crate::groups::Group::new(group, note, members));
+                }
+            }
+            // The groups the host defined: the same loaders, a member the instructions name still
+            // loads on demand (the host chose the group).
+            for host in self.host_groups {
+                let members: Vec<String> = host
+                    .members
+                    .iter()
+                    .filter(|member| tools.iter().any(|(have, _)| have == *member))
+                    .cloned()
+                    .collect();
+                if !members.is_empty() {
+                    defs.push(crate::groups::Group::new(
+                        host.name.clone(),
+                        host.note.clone(),
+                        members,
+                    ));
                 }
             }
             if !defs.is_empty() {

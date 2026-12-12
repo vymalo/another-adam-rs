@@ -163,6 +163,10 @@ pub struct EngineBuilder {
     reasoning_effort: Option<ReasoningEffort>,
     max_access_tier: adam_a2a::AccessTier,
     tools: ToolSet,
+    /// The groups the host defines ([`tool_group`](Self::tool_group)).
+    tool_groups: Vec<(String, String, Vec<String>)>,
+    /// The tools of [`tool_group`](Self::tool_group), joined to the catalog at start.
+    group_tools: ToolSet,
     admission: Option<DynAdmission>,
     device: Option<DynDeviceState>,
     device_rules: DeviceRules,
@@ -286,6 +290,39 @@ impl EngineBuilder {
     /// name and nobody gives, is refused at [`start`](Self::start).
     pub fn tools(mut self, tools: ToolSet) -> Self {
         self.tools = tools;
+        self
+    }
+
+    /// A group of the host's own tools that an agent with `tools_loading: searchable` loads on
+    /// demand: its loader `load__group__<name>` and `find_tools` say what `note` says, and the
+    /// tools join the request only after a load. The tools are added to the catalog, as
+    /// [`tools`](Self::tools) does, so a later call of `tools` does not remove them.
+    ///
+    /// A lazy or `eager` agent offers them in every request. A name another group has, or a tool
+    /// in two groups, is refused at [`start`](Self::start). See
+    /// [`AgentDef::tool_group`](adam_assembly::AgentDef::tool_group).
+    pub fn tool_group(
+        mut self,
+        name: impl Into<String>,
+        note: impl Into<String>,
+        tools: ToolSet,
+    ) -> Self {
+        let members = tools.names();
+        self.group_tools = std::mem::take(&mut self.group_tools).extend(tools);
+        self.tool_groups.push((name.into(), note.into(), members));
+        self
+    }
+
+    /// [`tool_group`](Self::tool_group) for tools the engine or the host already has, by name: the
+    /// local agent's file and command tools ([`local_agent`](Self::local_agent)) are the case.
+    /// A name nobody has is left out of the group.
+    pub fn tool_group_of(
+        mut self,
+        name: impl Into<String>,
+        note: impl Into<String>,
+        members: Vec<String>,
+    ) -> Self {
+        self.tool_groups.push((name.into(), note.into(), members));
         self
     }
 
@@ -467,6 +504,8 @@ impl EngineBuilder {
             reasoning_effort,
             max_access_tier,
             tools,
+            tool_groups,
+            group_tools,
             admission,
             device,
             device_rules,
@@ -530,6 +569,12 @@ impl EngineBuilder {
             Some(effort) => agent.reasoning_effort(Some(effort)),
             None => agent,
         };
+        let agent = tool_groups
+            .into_iter()
+            .fold(agent, |agent, (name, note, members)| {
+                agent.tool_group(name, note, members)
+            });
+        let tools = tools.extend(group_tools);
         // The deployment's profiles answer the window of a model the host's client has no profile
         // of (ADR 0088, slice W1 amended), so the assembly and every agent read one window.
         let model = crate::profiled::profiled(model, &profiles);
@@ -1132,6 +1177,8 @@ impl Engine {
             reasoning_effort: None,
             max_access_tier: adam_a2a::AccessTier::Auto,
             tools: ToolSet::new(),
+            tool_groups: Vec::new(),
+            group_tools: ToolSet::new(),
             admission: None,
             device: None,
             device_rules: DeviceRules::default(),
