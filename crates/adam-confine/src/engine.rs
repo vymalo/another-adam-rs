@@ -312,8 +312,9 @@ fn too_broad(path: &Path) -> bool {
     path.components().count() < 3
 }
 
-/// Where a read grant may not be, whatever the filesystem: private or system places.
-const NEVER_READABLE_UNDER: &[&str] = &["/etc", "/proc", "/sys", "/dev", "/home", "/root", "/boot"];
+/// Where a read grant may not be, whatever the filesystem: system places. (A person's home folder and
+/// `/root` are refused as a whole, below, and a grant deeper inside them is judged like any other.)
+const NEVER_READABLE_UNDER: &[&str] = &["/etc", "/proc", "/sys", "/dev", "/boot"];
 
 /// Where a read grant may not be **on a filesystem that can be written**: places other programs and
 /// users share, and places that hold sockets or state. (`/run/media` holds the user's own volumes;
@@ -331,6 +332,15 @@ fn readable(real: &Path) -> Result<(), String> {
     if too_broad(real) {
         return Err(format!(
             "{} is too broad to read: list the files",
+            real.display()
+        ));
+    }
+    // A person's home directory (`/home/<name>`) and `/root`: a grant that is one, or holds one
+    // (`/home`, `/`), would expose everything of theirs. A grant inside them, such as the folder a
+    // developer runs the app from, is judged by the owner and mode invariant like any other.
+    if real.parent() == Some(Path::new("/home")) || real == Path::new("/root") {
+        return Err(format!(
+            "{} is a home folder: a grant inside it is allowed, the folder is not",
             real.display()
         ));
     }
@@ -1231,6 +1241,55 @@ mod tests {
         std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o666))
             .unwrap();
         assert!(readable(&file).is_err());
+    }
+
+    #[test]
+    fn a_grant_inside_the_home_folder_is_a_grant_but_the_home_folder_is_not() {
+        // The owner runs the app from a folder of his home, and CI from /home/runner/work/...: the
+        // executable's directory is a read grant there. What is banned is a grant that IS or CONTAINS
+        // a person's home directory (or /root): it would expose everything of theirs.
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            return;
+        };
+        let Ok(home) = std::fs::canonicalize(home) else {
+            return;
+        };
+        let Ok(inside) = tempfile::tempdir_in(&home) else {
+            return;
+        };
+        let deep = inside.path().join("dev/app/target/debug");
+        std::fs::create_dir_all(&deep).unwrap();
+        // A folder of ours, deep in the home folder: a read grant.
+        assert_eq!(readable(&deep), Ok(()));
+        assert_eq!(readable(inside.path()), Ok(()));
+        // The home folder, what holds it, and /root: not.
+        assert!(readable(&home).is_err(), "{}", home.display());
+        for bad in ["/home", "/root", "/"] {
+            assert!(readable(Path::new(bad)).is_err(), "{bad}");
+        }
+        // Through a profile that knows the home folder: the deep one passes, the home folder does not.
+        let ipc = tempfile::tempdir().unwrap();
+        let ipc_dir = ipc.path().join("ipc");
+        std::fs::create_dir(&ipc_dir).unwrap();
+        std::fs::set_permissions(
+            &ipc_dir,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        assert!(
+            EngineProfile::new(&ipc_dir)
+                .with_home(&home)
+                .reading(&deep)
+                .plan()
+                .is_ok()
+        );
+        assert!(
+            EngineProfile::new(&ipc_dir)
+                .with_home(&home)
+                .reading(&home)
+                .plan()
+                .is_err()
+        );
     }
 
     #[test]
