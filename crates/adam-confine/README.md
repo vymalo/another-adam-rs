@@ -185,8 +185,11 @@ runs the process with fewer layers than it was asked for.
   `AF_UNIX` allowed and `connect` open, the engine could reach every path socket the user's permissions reach: the
   session bus, the keyring, `docker.sock`, an agent. `UnixConnect::Never` (the default) refuses `connect` whole: give the
   engine its channel as a descriptor (`socketpair` and `SCM_RIGHTS`), or have it `bind` in the IPC directory and
-  `accept`. `UnixConnect::Anywhere` is there for a channel that connects by name (`ipc-channel`'s `IpcSender::connect`);
-  the probe then says `Partial`, naming the hole. Re-check this when a Landlock ABI that governs path sockets
+  `accept`. `UnixConnect::Anywhere` is there for a channel that connects by name (`ipc-channel`'s `IpcSender::connect`,
+  over `SOCK_SEQPACKET`, which stays allowed and is in the canary); the probe then says `Partial`, naming the hole,
+  because Landlock and seccomp alone cannot close it. **A mount namespace that mounts only the IPC directory closes
+  it** (no other path socket exists to connect to): a host that runs the engine in one (bubblewrap) reports the
+  engine isolated only when that layer is on too, and `Partial` otherwise. Re-check this when a Landlock ABI that governs path sockets
   (*unverified*: not in this kernel's header, 2026-12-12) is the floor.
 * **`Sandbox::probe_engine(&profile) -> Isolation`** runs the real profile in a process of its own (`adam-sandbox-exec
   --engine-check`, shipped beside the app like the command sandbox's) on a canary and reads what each layer did. `Full`

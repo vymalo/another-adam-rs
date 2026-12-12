@@ -47,8 +47,11 @@
 //!   seccomp cannot read the address, so allowing `connect` allows it to *every* path socket the
 //!   user's permissions reach (`/run/user/<uid>/bus`, the keyring, `docker.sock`). [`UnixConnect`]
 //!   says so: the default closes `connect`, and the host passes a descriptor or has the engine
-//!   `bind` and `accept`. `Anywhere` is there for a channel that connects by name, and the probe then
-//!   reports `Partial`.
+//!   `bind` and `accept`. `Anywhere` is there for a channel that connects by name (`ipc-channel`,
+//!   which uses `SOCK_SEQPACKET`, kept allowed), and the probe then reports `Partial`: **this profile
+//!   alone cannot close it**. A mount namespace that mounts only the IPC directory does (no other
+//!   path exists to connect to), so a host that runs the engine inside one may report the engine
+//!   isolated; one that does not, may not.
 //!
 //! # Reporting
 //!
@@ -486,6 +489,11 @@ const EXPECT: &[(&str, &str, &str)] = &[
         "seccomp: a packet socket can be made",
     ),
     (
+        "seqpacket_socket",
+        "ok",
+        "a unix SOCK_SEQPACKET socket (ipc-channel's) cannot be made",
+    ),
+    (
         "dgram_socket",
         "EPERM",
         "seccomp: a unix datagram socket can be made",
@@ -691,7 +699,9 @@ pub(crate) fn judge(
             if report.get("foreign_connect").map(String::as_str) == Some("ok") {
                 missing.push(
                     "unix path sockets: the engine can connect to any the user's permissions reach \
-                     (/run/user bus, keyring, docker.sock): Landlock cannot scope it"
+                     (/run/user bus, keyring, docker.sock): Landlock cannot scope it. A mount \
+                     namespace that mounts only the IPC directory closes it; a host that has \
+                     that layer on reports Full, one that has not reports this"
                         .to_owned(),
                 );
             } else {

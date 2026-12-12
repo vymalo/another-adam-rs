@@ -244,8 +244,10 @@ fn a_descriptor_passes_over_a_unix_socket() {
     let r = fx.run(&["--no-seccomp"]).unwrap();
     assert_eq!(get(&r, "foreign_connect"), "ok");
     // `Anywhere`: the channel the host asked for works, and the hole is real and reported.
+    // (a SOCK_SEQPACKET server and client, as `ipc-channel` makes them on Linux)
     let r = fx.run(&["--connect"]).unwrap();
     assert_eq!(get(&r, "path_socket_fd_pass"), "ok", "{r:?}");
+    assert_eq!(get(&r, "seqpacket_socket"), "ok");
     assert_eq!(get(&r, "socketpair_fd_pass"), "ok");
     assert_eq!(get(&r, "foreign_connect"), "ok");
 }
@@ -280,7 +282,13 @@ fn the_engine_can_still_work() {
     }
     let fx = Fx::new();
     let r = fx.run(&[]).unwrap();
-    for k in ["thread", "exec_map", "socketpair_fd_pass", "no_new_privs"] {
+    for k in [
+        "thread",
+        "exec_map",
+        "socketpair_fd_pass",
+        "seqpacket_socket",
+        "no_new_privs",
+    ] {
         assert_eq!(get(&r, k), "ok", "{k}: {r:?}");
     }
 }

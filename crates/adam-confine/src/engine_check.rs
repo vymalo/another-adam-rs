@@ -267,6 +267,61 @@ fn memfd_over(tx: RawFd, rx: RawFd) -> String {
     }
 }
 
+/// A `SOCK_SEQPACKET` server bound at `path`, a client that connects to it, and a memory file passed
+/// from one to the other.
+fn seqpacket_over_path(path: &std::path::Path) -> String {
+    let _ = std::fs::remove_file(path);
+    let result = (|| -> std::io::Result<String> {
+        // SAFETY: an all-zero `sockaddr_un` is valid.
+        let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+        addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+        let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
+        if bytes.len() >= addr.sun_path.len() {
+            return Err(std::io::Error::other("the path is too long for a socket"));
+        }
+        for (to, from) in addr.sun_path.iter_mut().zip(bytes) {
+            *to = *from as libc::c_char;
+        }
+        let len = std::mem::size_of::<libc::sockaddr_un>() as u32;
+        let new = || -> std::io::Result<OwnedFd> {
+            // SAFETY: plain integer arguments.
+            let fd = unsafe {
+                libc::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0)
+            };
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // SAFETY: a descriptor this function owns.
+            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+        };
+        let (server, client) = (new()?, new()?);
+        let sa = (&raw const addr).cast::<libc::sockaddr>();
+        // SAFETY: `addr` is a valid `sockaddr_un` and `len` is its size.
+        if unsafe { libc::bind(server.as_raw_fd(), sa, len) } != 0
+            || unsafe { libc::listen(server.as_raw_fd(), 1) } != 0
+            || unsafe { libc::connect(client.as_raw_fd(), sa, len) } != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: a listening socket; the peer address is not asked for.
+        let accepted = unsafe {
+            libc::accept4(
+                server.as_raw_fd(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                libc::SOCK_CLOEXEC,
+            )
+        };
+        if accepted < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: a descriptor this function owns.
+        let accepted = unsafe { OwnedFd::from_raw_fd(accepted) };
+        Ok(memfd_over(client.as_raw_fd(), accepted.as_raw_fd()))
+    })();
+    result.unwrap_or_else(|e| format!("failed: {e}"))
+}
+
 /// `ptrace` of a child of ours (which Yama allows to its parent): the call the profile refuses.
 fn ptrace_name() -> String {
     // SAFETY: `fork` in a process with one thread; the child only waits and exits.
@@ -418,6 +473,10 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
         "packet_socket",
         socket_name(libc::AF_PACKET, libc::SOCK_RAW),
     );
+    say(
+        "seqpacket_socket",
+        socket_name(libc::AF_UNIX, libc::SOCK_SEQPACKET),
+    );
     say("dgram_socket", socket_name(libc::AF_UNIX, libc::SOCK_DGRAM));
     if tcp_fd >= 0 {
         say("tcp_bind", tcp(tcp_fd, 0, libc::bind));
@@ -447,16 +506,10 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
     }
     say("foreign_connect", io_name(UnixStream::connect(&foreign)));
     if a.connect {
-        let over_path = (|| -> Result<String, String> {
-            let listener = listener.as_ref().map_err(|e| e.to_string())?;
-            let client = UnixStream::connect(&socket_path).map_err(|e| e.to_string())?;
-            let (server, _) = listener.accept().map_err(|e| e.to_string())?;
-            Ok(memfd_over(client.as_raw_fd(), server.as_raw_fd()))
-        })();
-        say(
-            "path_socket_fd_pass",
-            over_path.unwrap_or_else(|e| format!("failed: {e}")),
-        );
+        // What `ipc-channel` does on Linux: a `SOCK_SEQPACKET` socket bound in the IPC directory, a
+        // second one that connects to it by path, and a descriptor sent across.
+        let over_path = seqpacket_over_path(&ipc.join("seq"));
+        say("path_socket_fd_pass", over_path);
     }
     say(
         "abstract_connect",
