@@ -43,16 +43,20 @@ A read grant (the executable's directory and `EngineProfile::reading`) is a file
 can write: owned by root or by the user, not world-writable, not sticky, and not group-writable unless the group is the
 user's own private one (group id equal to user id). It may not be under `/tmp`, `/run` (except `/run/media`, where the
 user's volumes are mounted), `/var` (except `/var/cache/fontconfig`), `/mnt`, `/media`, `/srv` or `/opt`, nor under
-`/etc` (the listed files only), `/proc`, `/sys`, `/dev`, `/home`, `/root` or `/boot`, nor be the home folder or hold it:
-list the files. **A grant on a filesystem mounted read-only is accepted wherever it is**, except under the private and
-system places (`/etc`, `/proc`, `/sys`, `/dev`, `/home`, `/root`, `/boot`): nobody can write it, so the owner and mode
+`/etc` (the listed files only), `/proc`, `/sys`, `/dev` or `/boot`, nor be a person's home folder (`/home/<name>`), `/root`
+or a folder that holds one: list the files. **A grant inside a home folder is allowed** when it passes the owner and mode
+invariant (the folder a developer runs the app from, a `~/.local` install): the ban is on the home folder itself. **A grant on a filesystem mounted read-only is accepted wherever it is**, except under the system places
+(`/etc`, `/proc`, `/sys`, `/dev`, `/boot`) and a home folder itself: nobody can write it, so the owner and mode
 checks and the shared places do not apply. That is how an AppImage's squashfs at `/tmp/.mount_XXXXXX` can be the
 executable's directory. The IPC and temporary directories must be directories of the user's own that no one else can
 write to, and not a place that holds more than the host meant to give.
 
 **Descriptors.** Entering closes every descriptor above standard error except the ones the host lists
 (`EngineProfile::keeping_descriptor`), so a descriptor made before the call keeps no power: an inotify descriptor, a
-descriptor of a file outside the grants.
+descriptor of a file outside the grants. **`close_range` closes descriptors that Rust objects may still own:** the host
+lists every descriptor it means to keep, or forgets (`std::mem::forget`, `into_raw_fd`) the objects that own the others
+before it enters. A debug build aborts with "IO Safety violation: owned file descriptor already closed" when one is
+dropped later; a release build would close whatever descriptor has since reused that number.
 
 ## Denied
 
@@ -95,6 +99,17 @@ socket made before the profile, so Landlock's rule is seen apart from seccomp's)
 pair, an abstract socket and the host process cannot be reached, `ptrace`, `keyctl`, `unshare`, `fork`, `exec` and the
 scheduling of another process are refused, and threads, executable mappings, the fonts and a socket in the private
 temporary directory still work. A check that is not reported is a failure.
+
+## Limits the host knows about (low, host contract)
+
+* **A read grant is judged at its root.** The owner and mode invariant is checked on the grant itself, not on every
+  entry below it, and "read-only filesystem" means a read-only *mount*: the same files can be writable through another
+  mount, and a writable mount can sit inside a read-only grant (Landlock's rule covers the whole hierarchy). So another
+  process that can write below a grant can feed the engine what it reads. A host that builds its own mounts keeps
+  them read-only throughout; a host with a squashfs only (an AppImage) is covered.
+* **What `close_range` cannot take back.** A shared writable mapping of an outside file made before entering stays
+  writable, and descriptors 0, 1 and 2 keep their power (stderr redirected to a file can be written). "Open nothing
+  before" includes mappings, and standard error should be a descriptor the engine may write.
 
 ## What stays outside the profile
 
