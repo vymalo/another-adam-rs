@@ -306,6 +306,32 @@ pub(crate) fn install_program(program: &[libc::sock_filter]) -> Result<(), Strin
     Ok(())
 }
 
+/// Close every descriptor above standard error except `keep`: what was made before keeps no power.
+pub(crate) fn close_descriptors_except(keep: &[i32]) -> Result<(), String> {
+    let mut keep: Vec<u32> = keep
+        .iter()
+        .filter_map(|fd| u32::try_from(*fd).ok())
+        .filter(|fd| *fd > 2)
+        .collect();
+    keep.sort_unstable();
+    keep.dedup();
+    let mut from = 3u32;
+    for fd in keep.into_iter().chain([u32::MAX]) {
+        if fd > from {
+            // SAFETY: plain integer arguments.
+            let r = unsafe { libc::syscall(libc::SYS_close_range, from, fd - 1, 0u32) };
+            if r != 0 {
+                return Err(format!(
+                    "cannot close the inherited descriptors: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+        }
+        from = fd.saturating_add(1);
+    }
+    Ok(())
+}
+
 /// Set `no_new_privs`: setuid programs and file capabilities stop working, and an unprivileged
 /// process may install a seccomp filter and a Landlock ruleset.
 pub(crate) fn set_no_new_privs() -> Result<(), String> {

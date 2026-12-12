@@ -47,6 +47,7 @@ const JEQ_K: u16 = 0x15;
 const JSET_K: u16 = 0x45;
 const JGE_K: u16 = 0x35;
 const RET_K: u16 = 0x06;
+const JA_K: u16 = 0x05;
 const AND_K: u16 = 0x54;
 
 const OFF_NR: u32 = 0;
@@ -82,6 +83,8 @@ struct Asm {
     /// `(instruction, is the true branch, label)`
     fixes: Vec<(usize, bool, Label)>,
     labels: Vec<Option<usize>>,
+    /// `(instruction, label)` of the trampolines (`JA`) that [`relax`](Self::relax) made.
+    gotos: Vec<(usize, Label)>,
 }
 
 impl Asm {
@@ -128,7 +131,60 @@ impl Asm {
         self.push(RET_K, value);
     }
 
+    /// A conditional jump reaches 255 instructions at most. A target farther than that is reached
+    /// through a trampoline, an unconditional `JA` (a 32-bit offset) put right after the jump: the
+    /// jump goes to it, and it goes on. A program that fits is left as it is.
+    fn relax(&mut self) -> Result<(), String> {
+        loop {
+            let mut far = None;
+            for (i, (at, _, label)) in self.fixes.iter().enumerate() {
+                let target = self.labels[label.0].ok_or("a label was never bound")?;
+                if target.checked_sub(at + 1).ok_or("a jump goes backwards")? > 255 {
+                    far = Some(i);
+                    break;
+                }
+            }
+            let Some(i) = far else { return Ok(()) };
+            let (at, is_true, label) = self.fixes[i];
+            let new = self.label();
+            // The instruction after `at` and everything after it moves down by one.
+            for (a, _, _) in &mut self.fixes {
+                if *a > at {
+                    *a += 1;
+                }
+            }
+            for (a, _) in &mut self.gotos {
+                if *a > at {
+                    *a += 1;
+                }
+            }
+            for l in self.labels.iter_mut().flatten() {
+                if *l > at {
+                    *l += 1;
+                }
+            }
+            self.insns.insert(
+                at + 1,
+                sock_filter {
+                    code: JA_K,
+                    jt: 0,
+                    jf: 0,
+                    k: 0,
+                },
+            );
+            self.labels[new.0] = Some(at + 1);
+            self.fixes[i] = (at, is_true, new);
+            self.gotos.push((at + 1, label));
+        }
+    }
+
     fn finish(mut self) -> Result<Vec<sock_filter>, String> {
+        self.relax()?;
+        for (at, label) in std::mem::take(&mut self.gotos) {
+            let target = self.labels[label.0].ok_or("a label was never bound")?;
+            let offset = target.checked_sub(at + 1).ok_or("a jump goes backwards")?;
+            self.insns[at].k = u32::try_from(offset).map_err(|_| "a jump is too far".to_owned())?;
+        }
         for (at, is_true, label) in std::mem::take(&mut self.fixes) {
             let target = self.labels[label.0].ok_or("a label was never bound")?;
             let offset = target.checked_sub(at + 1).ok_or("a jump goes backwards")?;
@@ -232,20 +288,6 @@ fn deny_arg_ne(a: &mut Asm, n: c_long, i: u32, value: u32, to: Label) {
     a.bind(hit);
     a.load(off_arg(i));
     a.jump(JEQ_K, value, next, to);
-    a.bind(next);
-}
-
-/// `if syscall == n && arg(i) is not a null pointer { return action }`: both halves of the argument.
-fn deny_arg_pointer(a: &mut Asm, n: c_long, i: u32, to: Label) {
-    let (hit, high, next) = (a.label(), a.label(), a.label());
-    a.load(OFF_NR);
-    a.jump(JEQ_K, nr(n), hit, next);
-    a.bind(hit);
-    a.load(off_arg(i));
-    a.jump(JEQ_K, 0, high, to);
-    a.bind(high);
-    a.load(off_arg(i) + 4);
-    a.jump(JEQ_K, 0, next, to);
     a.bind(next);
 }
 
@@ -407,6 +449,12 @@ pub enum UnixConnect {
 const SYS_FCHMODAT2: c_long = 452;
 const SYS_SETXATTRAT: c_long = 463;
 const SYS_REMOVEXATTRAT: c_long = 466;
+/// `file_getattr` and `file_setattr` (the attributes of a file, by path).
+const SYS_FILE_GETATTR: c_long = 468;
+const SYS_FILE_SETATTR: c_long = 469;
+/// The first system call number this filter does not know: a newer kernel's calls are not allowed by
+/// default, they get `ENOSYS`.
+const FIRST_UNKNOWN: u32 = 470;
 
 /// `CLONE_THREAD`
 const CLONE_THREAD: u32 = 0x0001_0000;
@@ -420,6 +468,17 @@ fn engine_denials(a: &mut Asm, x: &Exits) {
         libc::SYS_fchmodat,
         SYS_FCHMODAT2,
         libc::SYS_fchownat,
+        // The same on a descriptor: a read-only open is enough to change the mode of a file the user
+        // owns, and the engine has no use for any of it. `utimensat` with no path is `futimens`.
+        libc::SYS_fchmod,
+        libc::SYS_fchown,
+        libc::SYS_fsetxattr,
+        libc::SYS_fremovexattr,
+        libc::SYS_utimensat,
+        libc::SYS_inotify_add_watch,
+        libc::SYS_fanotify_mark,
+        SYS_FILE_GETATTR,
+        SYS_FILE_SETATTR,
         libc::SYS_setxattr,
         libc::SYS_lsetxattr,
         libc::SYS_removexattr,
@@ -447,8 +506,6 @@ fn engine_denials(a: &mut Asm, x: &Exits) {
     for n in calls {
         deny(a, n, x.eperm);
     }
-    // `utimensat` with a path; with no path it is `futimens` on a descriptor.
-    deny_arg_pointer(a, libc::SYS_utimensat, 1, x.eperm);
     // A process makes threads, not processes.
     deny_arg_unset(a, libc::SYS_clone, 0, CLONE_THREAD, x.eperm);
     // Scheduling: only the process itself (`PRIO_PROCESS`, `IOPRIO_WHO_PROCESS` with `who` 0, or a pid
@@ -516,6 +573,11 @@ fn assemble(sockets: Sockets, regroup: bool, sysv_ipc: bool) -> Result<Vec<sock_
     }
     if matches!(sockets, Sockets::UnixOnly { .. }) {
         engine_denials(&mut a, &x);
+        // A call the table above does not know (a newer kernel's) is not allowed by default.
+        let known = a.label();
+        a.load(OFF_NR);
+        a.jump(JGE_K, FIRST_UNKNOWN, x.enosys, known);
+        a.bind(known);
     }
     deny(&mut a, libc::SYS_clone3, x.enosys);
     deny_arg_mask(&mut a, libc::SYS_clone, 0, CLONE_NEW_ANY, x.eperm);
@@ -566,6 +628,7 @@ mod tests {
                 LD_W_ABS => acc = load(i.k),
                 RET_K => return i.k,
                 AND_K => acc &= i.k,
+                JA_K => pc += i.k as usize,
                 JEQ_K | JSET_K | JGE_K => {
                     let t = match i.code {
                         JEQ_K => acc == i.k,
@@ -842,7 +905,7 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_changes_no_metadata_by_path_and_watches_no_file() {
+    fn the_engine_changes_no_metadata_and_watches_no_file() {
         #[cfg(target_arch = "x86_64")]
         let legacy = [
             libc::SYS_chmod,
@@ -865,18 +928,43 @@ mod tests {
             libc::SYS_lremovexattr,
             SYS_SETXATTRAT,
             SYS_REMOVEXATTRAT,
+            // on a descriptor, too: a read-only descriptor of a file the user owns is enough
+            libc::SYS_fchmod,
+            libc::SYS_fchown,
+            libc::SYS_fsetxattr,
+            libc::SYS_fremovexattr,
+            libc::SYS_utimensat,
+            SYS_FILE_GETATTR,
+            SYS_FILE_SETATTR,
             libc::SYS_inotify_init1,
+            libc::SYS_inotify_add_watch,
             libc::SYS_fanotify_init,
+            libc::SYS_fanotify_mark,
         ]) {
             assert_eq!(engine(n, [0; 6]), EPERM, "{n}");
+            // whatever the arguments: `utimensat(fd, NULL, ...)` is `futimens`
+            assert_eq!(engine(n, [3, 0, 0, 0, 0, 0]), EPERM, "{n}");
         }
-        // `utimensat` with a path is refused, with none (`futimens`) it is allowed.
-        assert_eq!(engine(libc::SYS_utimensat, [0, 0x1000, 0, 0, 0, 0]), EPERM);
-        assert_eq!(engine(libc::SYS_utimensat, [3, 0, 0, 0, 0, 0]), ALLOW);
-        // on a descriptor
-        for n in [libc::SYS_fchmod, libc::SYS_fchown, libc::SYS_fsetxattr] {
-            assert_eq!(engine(n, [0; 6]), ALLOW, "{n}");
-        }
+    }
+
+    #[test]
+    fn the_command_filter_needs_no_trampoline_and_the_engines_does() {
+        let command = build(&OFF).unwrap();
+        assert!(command.iter().all(|i| i.code != JA_K));
+        let engine = build_engine(UnixConnect::Never).unwrap();
+        assert!(engine.iter().any(|i| i.code == JA_K));
+        assert!(engine.len() < 4096);
+    }
+
+    #[test]
+    fn a_call_the_filter_does_not_know_is_not_allowed() {
+        assert_eq!(engine(470, [0; 6]), ENOSYS);
+        assert_eq!(engine(471, [0; 6]), ENOSYS);
+        assert_eq!(engine(1000, [0; 6]), ENOSYS);
+        // the last one it knows is a refusal of its own, and the command filter is as it was
+        assert_eq!(engine(469, [0; 6]), EPERM);
+        assert_eq!(verdict(OFF, 470, [0; 6]), ALLOW);
+        assert_eq!(verdict(OFF, 1000, [0; 6]), ALLOW);
     }
 
     #[test]

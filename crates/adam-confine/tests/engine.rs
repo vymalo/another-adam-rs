@@ -639,3 +639,44 @@ fn an_engine_check_ends_when_its_parent_is_killed() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
+// --- the remediation review's findings ----------------------------------------------------------
+
+/// The engine changes no metadata at all, through a descriptor of a read grant either: a read-only
+/// open is enough to `fchmod` a file the user owns.
+#[test]
+fn the_engine_changes_no_metadata_even_through_a_descriptor() {
+    if !capable() {
+        return;
+    }
+    let fx = Fx::new();
+    let r = fx.run(&["--no-seccomp"]).unwrap();
+    assert_eq!(
+        get(&r, "fchmod_rdonly"),
+        "ok",
+        "the control must be able to: {r:?}"
+    );
+    assert_ne!(get(&r, "fsetxattr_rdonly"), "EPERM");
+    let r = fx.run(&[]).unwrap();
+    assert_eq!(get(&r, "fchmod_rdonly"), "EPERM", "{r:?}");
+    assert_eq!(get(&r, "fsetxattr_rdonly"), "EPERM");
+    assert_eq!(get(&r, "file_setattr"), "EPERM");
+}
+
+/// What was open before the call is closed, except what the host lists.
+#[test]
+fn descriptors_made_before_the_call_are_closed_except_the_ones_listed() {
+    if !capable() {
+        return;
+    }
+    let fx = Fx::new();
+    // The control: the host lists them. They stay open, so the check can see an open one.
+    let r = fx.run(&["--keep-leaked"]).unwrap();
+    assert_eq!(get(&r, "leaked_fd_closed"), "open", "{r:?}");
+    assert_eq!(get(&r, "inotify_fd_closed"), "open");
+    assert_eq!(get(&r, "kept_fd_open"), "ok");
+    let r = fx.run(&[]).unwrap();
+    assert_eq!(get(&r, "leaked_fd_closed"), "ok", "{r:?}");
+    assert_eq!(get(&r, "inotify_fd_closed"), "ok");
+    assert_eq!(get(&r, "kept_fd_open"), "ok");
+}

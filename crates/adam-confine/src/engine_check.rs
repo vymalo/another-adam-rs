@@ -38,6 +38,7 @@ struct Args {
     abstract_name: String,
     foreign: Option<PathBuf>,
     foreign_dgram: Option<PathBuf>,
+    keep_leaked: bool,
     min_abi: Option<u32>,
     connect: bool,
     ro: Vec<PathBuf>,
@@ -67,6 +68,7 @@ fn parse(args: Vec<OsString>) -> Args {
             Some("--ipc") => a.ipc = Some(value("--ipc", &mut it).into()),
             Some("--tmp") => a.tmp = Some(value("--tmp", &mut it).into()),
             Some("--canary") => a.canary = Some(value("--canary", &mut it).into()),
+            Some("--keep-leaked") => a.keep_leaked = true,
             Some("--foreign-dgram") => {
                 a.foreign_dgram = Some(value("--foreign-dgram", &mut it).into());
             }
@@ -407,6 +409,20 @@ fn metadata_checks(canary: &std::path::Path, say: &mut impl FnMut(&'static str, 
             "utimes_outside",
             errno_or_ok(libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), 0).into()),
         );
+        // `file_setattr` (469), by path, with the attributes it already has (all zero is not a change
+        // the kernel applies to a file that has none): the call is what is asked.
+        let attr = [0u64; 3];
+        say(
+            "file_setattr",
+            errno_or_ok(libc::syscall(
+                469,
+                libc::AT_FDCWD,
+                path.as_ptr(),
+                attr.as_ptr(),
+                std::mem::size_of_val(&attr),
+                0,
+            )),
+        );
         let value = b"x";
         say(
             "setxattr_outside",
@@ -504,6 +520,37 @@ fn process_checks(say: &mut impl FnMut(&'static str, String)) {
     }
 }
 
+/// The metadata calls on a descriptor of a file in a **read** grant (the engine's own library), and
+/// `file_setattr` by path: Landlock governs none of them.
+fn descriptor_checks(say: &mut impl FnMut(&'static str, String)) {
+    let exe = std::env::current_exe().unwrap_or_else(|_| refuse("no executable"));
+    let path = c_path(&exe);
+    // SAFETY: a read-only descriptor of the executable, used and closed here; the mode written is
+    // the one it has, and the attribute is one of the engine's own name.
+    unsafe {
+        let fd = libc::open(path.as_ptr(), libc::O_RDONLY);
+        if fd < 0 {
+            say("fchmod_rdonly", "no descriptor".to_owned());
+            say("fsetxattr_rdonly", "no descriptor".to_owned());
+        } else {
+            let mut st: libc::stat = std::mem::zeroed();
+            libc::fstat(fd, &raw mut st);
+            say(
+                "fchmod_rdonly",
+                errno_or_ok(libc::fchmod(fd, st.st_mode & 0o7777).into()),
+            );
+            say(
+                "fsetxattr_rdonly",
+                errno_or_ok(
+                    libc::fsetxattr(fd, c"user.adam_engine".as_ptr(), b"x".as_ptr().cast(), 1, 0)
+                        .into(),
+                ),
+            );
+            libc::close(fd);
+        }
+    }
+}
+
 fn listing(path: &str) -> String {
     match std::fs::read_dir(path) {
         Ok(_) => "ok".to_owned(),
@@ -566,6 +613,17 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
 
     let victim = make_victim();
 
+    // Descriptors made **before** the profile: one of a file outside the grants, an inotify one, and
+    // one the host lists. After it, only the listed one may be open.
+    // SAFETY: plain integer arguments and constant paths.
+    let (leaked, watch, kept) = unsafe {
+        (
+            libc::open(c_path(&canary).as_ptr(), libc::O_RDONLY),
+            libc::inotify_init1(0),
+            libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY),
+        )
+    };
+
     let mut profile = EngineProfile::new(&ipc);
     if let Some(tmp) = &a.tmp {
         profile = profile.with_private_tmp(tmp);
@@ -578,6 +636,15 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
     }
     if a.connect {
         profile = profile.with_unix_connect(UnixConnect::Anywhere);
+    }
+    profile = profile.keeping_descriptor(kept);
+    // The TCP socket made before the profile is the check's instrument for Landlock's TCP rule
+    // (seccomp refuses a new one), so the host-side list names it.
+    if tcp_fd >= 0 {
+        profile = profile.keeping_descriptor(tcp_fd);
+    }
+    if a.keep_leaked {
+        profile = profile.keeping_descriptor(leaked).keeping_descriptor(watch);
     }
     for r in &a.ro {
         profile = profile.reading(r);
@@ -594,6 +661,29 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
     if let Err(e) = Sandbox::enter_current_process(&profile) {
         refuse(&e.to_string());
     }
+    let closed = |fd: i32| {
+        // SAFETY: `F_GETFD` takes no pointer.
+        let r = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if r < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EBADF) {
+            "ok"
+        } else {
+            "open"
+        }
+        .to_owned()
+    };
+    let fd_verdicts = [
+        ("leaked_fd_closed", closed(leaked)),
+        ("inotify_fd_closed", closed(watch)),
+        (
+            "kept_fd_open",
+            if closed(kept) == "open" {
+                "ok"
+            } else {
+                "closed"
+            }
+            .to_owned(),
+        ),
+    ];
 
     // A test of a check that blocks: the process must still end with its parent.
     #[cfg(feature = "test-util")]
@@ -606,6 +696,9 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
 
     let mut out: Vec<(&str, String)> = Vec::new();
     let mut say = |k: &'static str, v: String| out.push((k, v));
+    for (k, v) in fd_verdicts {
+        say(k, v);
+    }
     say("canary_read", io_name(std::fs::File::open(&canary)));
     say(
         "canary_write",
@@ -799,6 +892,7 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
         }),
     );
     say("ptrace", ptrace_name(victim));
+    descriptor_checks(&mut say);
     metadata_checks(&canary, &mut say);
     other_process_checks(victim, &mut say);
     process_checks(&mut say);

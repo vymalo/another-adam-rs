@@ -39,17 +39,27 @@ Sockets: `AF_UNIX` of type `SOCK_STREAM` and `SOCK_SEQPACKET` only, `socketpair`
 `SCM_RIGHTS`; `memfd_create`, shared `mmap`, threads, `PROT_EXEC` mappings, `futex`, `epoll`, `eventfd`, `timerfd`,
 `prctl`; `setpriority`, `ioprio_set`, `sched_set*` on the process itself.
 
-A read path the host names may not be `/etc`, `/tmp`, `/var`, `/run`, `/run/user`, `/home`, `/root`, the home folder or a
-folder that holds it: list the files. The IPC and temporary directories must be directories of the user's own that no one
-else can write to, and not a place that holds more than the host meant to give.
+A read grant (the executable's directory and `EngineProfile::reading`) is a file, or a directory that no other user
+can write: owned by root or by the user, not world-writable, not sticky, and not group-writable unless the group is the
+user's own private one (group id equal to user id). It may not be under `/tmp`, `/var/tmp`, `/dev`, `/run` (except
+`/run/media`, where the user's volumes are mounted), `/var` (except `/var/cache/fontconfig`), `/etc` (the listed files
+only), `/proc`, `/sys`, `/home`, `/root`, `/mnt`, `/media`, `/srv` or `/opt`, nor be the home folder or hold it: list the
+files. The IPC and temporary directories must be directories of the user's own that no one else can write to, and not a
+place that holds more than the host meant to give.
+
+**Descriptors.** Entering closes every descriptor above standard error except the ones the host lists
+(`EngineProfile::keeping_descriptor`), so a descriptor made before the call keeps no power: an inotify descriptor, a
+descriptor of a file outside the grants.
 
 ## Denied
 
 Every other file (no `$HOME`, no `/run/user`, no `/tmp` itself, no `/etc/passwd`); TCP (Landlock ABI 4: bind and connect;
 seccomp: no `AF_INET`, `AF_INET6`, `AF_NETLINK`, `AF_PACKET`); abstract unix sockets and signals to another process
 (Landlock ABI 6 scopes); every unix socket type but stream and seqpacket (`SOCK_RAW` is a datagram socket in the
-kernel); the metadata of a file **by path** (`chmod`, `chown`, `utimes`, `setxattr` and kin: Landlock does not govern
-them; the calls on a descriptor stay); `inotify` and `fanotify`; the scheduling, priority and I/O class of any other
+kernel); any change of a file's metadata, by path or through a descriptor (`chmod`, `chown`, `utimes`, `futimens`,
+`setxattr`, `file_setattr` and kin: Landlock governs none of them, and a read-only descriptor of a file the user owns is
+enough); `inotify` and `fanotify`; every system call number the filter does not know (a newer kernel's), which gets
+`ENOSYS` until a table of what the engine calls replaces the deny list; the scheduling, priority and I/O class of any other
 process; `fork`, `vfork`, `clone` without `CLONE_THREAD`, `execve`, `execveat`, `setsid`, `setpgid` (a content process
 makes threads only); `ptrace`, `keyctl`, `add_key`, `mount`, `unshare`, `setns`, `bpf`, `perf_event_open`, `io_uring`,
 `userfaultfd`, `process_vm_*`, `open_by_handle_at`, `TIOCSTI`, `kexec`, SysV and POSIX IPC, and the other

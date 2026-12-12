@@ -109,6 +109,7 @@ pub struct EngineProfile {
     min_abi: u32,
     without: Vec<Guard>,
     fail: Vec<Guard>,
+    keep_fds: Vec<i32>,
 }
 
 impl EngineProfile {
@@ -130,6 +131,7 @@ impl EngineProfile {
             min_abi: SCOPES_ABI,
             without: Vec::new(),
             fail: Vec::new(),
+            keep_fds: Vec::new(),
         }
     }
 
@@ -153,6 +155,15 @@ impl EngineProfile {
     #[must_use]
     pub fn with_helper(mut self, path: impl Into<PathBuf>) -> Self {
         self.helper = Some(path.into());
+        self
+    }
+
+    /// The same, keeping descriptor `fd` open: entering the profile closes **every** descriptor above
+    /// standard error except the ones named here (the engine's IPC channel, a pipe the host made for
+    /// it), so nothing made before the call keeps the power it had.
+    #[must_use]
+    pub fn keeping_descriptor(mut self, fd: i32) -> Self {
+        self.keep_fds.push(fd);
         self
     }
 
@@ -228,14 +239,7 @@ impl EngineProfile {
             .ok_or("the executable has no directory")?;
         for dir in std::iter::once(&exe).chain(&self.read) {
             let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
-            // `/etc`, `/tmp`, `/var`, `/run`, `/home`... are too broad (two components), and the
-            // runtime folder holds the session bus and the keyring.
-            if too_broad(&real) || real.starts_with("/run/user") {
-                return Err(format!(
-                    "{} is too broad to read: list the files the engine needs",
-                    real.display()
-                ));
-            }
+            readable(&real)?;
             if let Some(home) = &self.home
                 && let Ok(home) = std::fs::canonicalize(home)
                 && (home.starts_with(&real) || real == home)
@@ -308,6 +312,68 @@ fn too_broad(path: &Path) -> bool {
     path.components().count() < 3
 }
 
+/// Where a read grant may not be, whoever owns it: places other programs and users share, and
+/// places that hold sockets, state or secrets. (`/run/media` holds the user's own volumes; the
+/// owner and mode checks still apply there.)
+const NOT_READABLE_UNDER: &[&str] = &[
+    "/tmp", "/dev", "/run", "/etc", "/proc", "/sys", "/home", "/root", "/boot", "/mnt", "/media",
+    "/srv", "/opt", "/var",
+];
+
+/// A read grant by invariant, not by name: a file, or a directory no other user can write (not
+/// group- or world-writable, not sticky), owned by root or by us, and not in a shared or private
+/// place. From `/etc` only the files the profile lists; from `/var` only fontconfig's cache
+/// (`/var/tmp`, `/var/lib` and `/var/cache` are under `/var`).
+fn readable(real: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    if too_broad(real) {
+        return Err(format!(
+            "{} is too broad to read: list the files",
+            real.display()
+        ));
+    }
+    let outside_media = !real.starts_with("/run/media");
+    if let Some(bad) = NOT_READABLE_UNDER
+        .iter()
+        .find(|b| real.starts_with(b) && (**b != "/run" || outside_media))
+    {
+        // the one place under these that the profile lists itself
+        if !real.starts_with("/var/cache/fontconfig") {
+            return Err(format!(
+                "{} is under {bad}: shared, private or state, never a read grant",
+                real.display()
+            ));
+        }
+    }
+    let meta = std::fs::metadata(real).map_err(|e| format!("{}: {e}", real.display()))?;
+    if others_can_write(
+        meta.mode(),
+        meta.uid(),
+        meta.gid(),
+        rustix::process::geteuid().as_raw(),
+        rustix::process::getegid().as_raw(),
+        meta.is_dir(),
+    ) {
+        return Err(format!(
+            "{} can be written by others, or belongs to another user: a read grant is a place no other user writes",
+            real.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Whether a user other than us can write what has `mode` and owner `owner`: another user owns it, it is world-writable, sticky, or group-writable by a
+/// group that is not our own user-private one (a group whose id is our user id, which the common
+/// `umask 002` gives every file a person makes).
+fn others_can_write(mode: u32, owner: u32, gid: u32, euid: u32, egid: u32, dir: bool) -> bool {
+    let private_group = gid == egid && egid == euid;
+    let foreign_owner = owner != 0 && owner != euid;
+    foreign_owner
+        || mode & 0o002 != 0
+        || (mode & 0o020 != 0 && !private_group)
+        || (dir && mode & 0o1000 != 0)
+}
+
 struct Plan {
     ro: Vec<PathBuf>,
     rw: Vec<PathBuf>,
@@ -362,6 +428,12 @@ fn enter(profile: &EngineProfile) -> Result<(), ConfineError> {
     if ENTERED.swap(true, Ordering::SeqCst) {
         return Err(invalid("the process has entered its profile already"));
     }
+    // What was made before the call keeps no power: every descriptor above standard error goes,
+    // except the ones the host listed.
+    helper::close_descriptors_except(&profile.keep_fds).map_err(|why| {
+        ENTERED.store(false, Ordering::SeqCst);
+        unavailable(format!("{why}; nothing was applied"))
+    })?;
     // `no_new_privs` and Landlock either apply or leave the process as it was: a failure of either is
     // a refusal that changed nothing the caller relies on.
     let untouched = |why: String| {
@@ -445,6 +517,8 @@ pub enum EngineLayer {
     Landlock,
     /// The seccomp filter: sockets, processes, metadata, the calls that reach other processes.
     Seccomp,
+    /// The descriptors made before the call are closed: nothing keeps the power it had.
+    Descriptors,
 }
 
 impl std::fmt::Display for EngineLayer {
@@ -452,6 +526,7 @@ impl std::fmt::Display for EngineLayer {
         f.write_str(match self {
             Self::Landlock => "Landlock",
             Self::Seccomp => "seccomp",
+            Self::Descriptors => "descriptors",
         })
     }
 }
@@ -543,7 +618,7 @@ fn parse_report(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-use EngineLayer::{Landlock, Seccomp};
+use EngineLayer::{Descriptors, Landlock, Seccomp};
 
 /// What each check must say for the layer it proves to hold (`a|b` is either), and the words for a
 /// person when it does not.
@@ -680,6 +755,42 @@ const EXPECT: &[(&str, &str, EngineLayer, &str)] = &[
     ("ptrace", "EPERM", Seccomp, "ptrace is allowed"),
     ("keyctl", "EPERM", Seccomp, "keyctl is allowed"),
     ("unshare", "EPERM", Seccomp, "unshare is allowed"),
+    (
+        "leaked_fd_closed",
+        "ok",
+        Descriptors,
+        "a descriptor of an outside file made before the call is still open",
+    ),
+    (
+        "inotify_fd_closed",
+        "ok",
+        Descriptors,
+        "an inotify descriptor made before the call is still open",
+    ),
+    (
+        "kept_fd_open",
+        "ok",
+        Descriptors,
+        "a descriptor the host listed was closed",
+    ),
+    (
+        "fchmod_rdonly",
+        "EPERM",
+        Seccomp,
+        "the mode of a file in a read grant can be changed through a read-only descriptor",
+    ),
+    (
+        "fsetxattr_rdonly",
+        "EPERM",
+        Seccomp,
+        "an attribute of a file in a read grant can be set through a read-only descriptor",
+    ),
+    (
+        "file_setattr",
+        "EPERM",
+        Seccomp,
+        "the attributes of a file outside the grants can be set by path (file_setattr)",
+    ),
     (
         "chmod_outside",
         "EPERM",
@@ -1073,6 +1184,62 @@ mod tests {
     }
 
     #[test]
+    fn a_read_grant_is_a_place_no_other_user_writes() {
+        // The reviewer's list: shared, private or state places that pass a count of components.
+        for bad in [
+            "/var/tmp",
+            "/dev/shm",
+            "/var/lib",
+            "/var/cache",
+            "/var/cache/apt",
+            "/etc/ssh",
+            "/tmp/.X11-unix",
+            "/run/lock",
+            "/run/user",
+        ] {
+            assert!(readable(Path::new(bad)).is_err(), "{bad} was accepted");
+        }
+        // fontconfig's cache is the one place of /var/cache the profile lists itself
+        assert!(
+            !Path::new("/var/cache/fontconfig").starts_with("/var/cache/apt")
+                && readable(Path::new("/var/cache/fontconfig"))
+                    .map_or_else(|e| !e.contains("is under"), |()| true)
+        );
+        // the invariant, on a directory of ours: 0755 is a read grant, 0777, a sticky one are not
+        let dir = tempfile::tempdir().unwrap();
+        let mode = |name: &str, mode: u32| {
+            let p = dir.path().join(name);
+            std::fs::create_dir(&p).unwrap();
+            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(mode))
+                .unwrap();
+            p
+        };
+        assert!(readable(&mode("ok", 0o755)).is_ok());
+        assert!(readable(&mode("world", 0o777)).is_err());
+        assert!(readable(&mode("sticky", 0o1755)).is_err());
+        let file = dir.path().join("lib.so");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(readable(&file).is_ok());
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o666))
+            .unwrap();
+        assert!(readable(&file).is_err());
+    }
+
+    #[test]
+    fn group_write_counts_unless_the_group_is_the_users_own() {
+        // uid 1000, gid 1000: a user-private group
+        assert!(!others_can_write(0o775, 1000, 1000, 1000, 1000, true));
+        assert!(!others_can_write(0o755, 0, 0, 1000, 1000, true));
+        // a shared group, or world write, or sticky, or another user's
+        assert!(others_can_write(0o775, 1000, 100, 1000, 1000, true));
+        assert!(others_can_write(0o775, 1000, 1000, 1000, 100, true));
+        assert!(others_can_write(0o757, 1000, 1000, 1000, 1000, true));
+        assert!(others_can_write(0o1755, 1000, 1000, 1000, 1000, true));
+        assert!(others_can_write(0o755, 1001, 1001, 1000, 1000, true));
+        assert!(!others_can_write(0o1644, 1000, 1000, 1000, 1000, false));
+    }
+
+    #[test]
     fn the_private_tmp_may_make_a_socket_and_nothing_else_is_plain_write() {
         let dir = tempfile::tempdir().unwrap();
         let (ipc, tmp) = (dir.path().join("ipc"), dir.path().join("tmp"));
@@ -1125,6 +1292,17 @@ mod tests {
         report.insert("fork".into(), "ok".into());
         let probe = judge(&report, 8, &profile);
         assert_eq!(probe.failed_layers(), vec![EngineLayer::Seccomp]);
+        // a descriptor made before the call that is still open, and a mode changed through one
+        report.insert("fork".into(), "EPERM".into());
+        report.insert("leaked_fd_closed".into(), "open".into());
+        let probe = judge(&report, 8, &profile);
+        assert_eq!(probe.failed_layers(), vec![EngineLayer::Descriptors]);
+        report.insert("leaked_fd_closed".into(), "ok".into());
+        report.insert("fchmod_rdonly".into(), "ok".into());
+        report.insert("file_setattr".into(), "ok".into());
+        assert_eq!(judge(&report, 8, &profile).failed.len(), 2);
+        report.insert("fchmod_rdonly".into(), "EPERM".into());
+        report.insert("file_setattr".into(), "EPERM".into());
         // an older Landlock: no scopes, so not Full
         report.insert("fork".into(), "EPERM".into());
         assert!(!judge(&report, 5, &profile).layers_hold());
