@@ -534,6 +534,9 @@ impl LlmAgent {
                 if job_plan.is_none() {
                     request.urgency = served_urgency;
                 }
+                // What the call's tool list weighs, for the usage report: a host cannot see the
+                // tools a lean agent sends, and the provider's count of the prompt does not split them.
+                let tools_size = request.tools_size();
                 let recording = async {
                     match pending {
                         Some(pending) => pending.store(&blob_writer, known_request.as_ref()).await,
@@ -565,6 +568,7 @@ impl LlmAgent {
                         Err(failure) => return Err(failure),
                     };
                     answer.usage.urgency = noted(answer.usage.urgency, urgency_note);
+                    answer.usage = std::mem::take(&mut answer.usage).with_tools_size(tools_size);
                     span.record("input_tokens", answer.usage.input_tokens);
                     span.record("output_tokens", answer.usage.output_tokens);
                     crate::metrics::record_model_call(
@@ -632,6 +636,8 @@ impl LlmAgent {
                 let mut streamed = streamed.map_err(ModelFailure::from)?;
                 streamed.response.usage.urgency =
                     noted(streamed.response.usage.urgency, urgency_note);
+                streamed.response.usage = std::mem::take(&mut streamed.response.usage)
+                    .with_tools_size(tools_size);
                 crate::metrics::record_model_call(
                     &opentelemetry::global::meter(crate::metrics::SCOPE),
                     &alias,
