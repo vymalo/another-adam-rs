@@ -30,8 +30,11 @@ check() {
   done
 
   echo "windows-check: adam-git-sandbox may fail only in: ${NOT_YET//|/ }"
+  # `--color never` and the escape strip: CI's runner colours the lines even with CARGO_TERM_COLOR=never, and
+  # a coloured `path: <ESC>error[...]` line would not match the pattern below.
   out=$(cargo check -p adam-git-sandbox --no-default-features --locked --target "$TARGET" \
-    --message-format short 2>&1) || status=$?
+    --message-format short --color never 2>&1) || status=$?
+  out=$(sed -E $'s/\x1b\\[[0-9;]*m//g' <<<"$out")
   # An error line is `path:line:col: error[...]`. Errors without a path (cargo, a dependency) are not allowed.
   local errors stray
   errors=$(grep -E ': error(\[|:)' <<<"$out" || true)
