@@ -169,6 +169,13 @@ MODEL_BASE_URL=https://gateway.example.com/v1 MODEL_API_KEY=... MODEL=my-model c
   `/approve` and `/deny [reason]` answering the asks for writes and commands. Without it, the chat is the screen's
   tools only.
 
+## Groups of the host's tools
+
+`EngineBuilder::tool_group(name, note, tools)` adds tools to the catalog behind a loader of their own, and `tool_group_of(name, note, names)`
+groups tools the engine or the host already has, such as the local agent's file and command tools. An agent with `tools_loading:
+searchable` then has `load__group__<name>` in its first request and the tools only after a load (see `adam-assembly`,
+`AgentDef::tool_group`). Tests: `tests/host_groups.rs`.
+
 ## The crates it is built from
 
 The crate's dependencies are the crates an embedded agent needs, each with its server parts turned off, and it
