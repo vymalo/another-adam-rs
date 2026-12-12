@@ -172,13 +172,25 @@ async fn every_model_call_is_reported_once_with_its_tokens_and_counted_in_the_to
         assert_eq!(report.context_window, Some(131_072));
         assert_eq!(report.step, None, "the agent's own call");
     }
+    // Each report says how big the tool list was that its call sent: the request the model got.
+    let requests = mock.requests();
+    for (report, request) in reports.iter().zip(&requests) {
+        let (bytes, tokens) = request.tools_size().expect("the agent sent its tool");
+        assert!(bytes > 0 && tokens > 0, "{request:?}");
+        assert_eq!(
+            (report.usage.tools_bytes, report.usage.tools_tokens),
+            (Some(bytes), Some(tokens)),
+            "{report:#?}"
+        );
+    }
+    let without_tools = |usage: &Usage| usage.clone().with_tools_size(None);
     assert_eq!(
-        reports[0].usage,
+        without_tools(&reports[0].usage),
         Usage::new(41_250, 812)
             .with_reasoning_tokens(300)
             .with_cached_input_tokens(38_000)
     );
-    assert_eq!(reports[1].usage, Usage::new(42_000, 20));
+    assert_eq!(without_tools(&reports[1].usage), Usage::new(42_000, 20));
 
     let state = conversation(&rt, &view).await;
     let want = Usage::new(83_250, 832)
@@ -210,7 +222,11 @@ async fn a_call_without_usage_is_reported_with_zeros_and_no_provider() {
     let view = run_to_end(&rt, run).await;
     let reports = reports(&sink, run);
     assert_eq!(reports.len(), 1);
-    assert_eq!(reports[0].usage, Usage::default());
+    // The call sent no tool, or the agent's own: its report says the size of what it sent.
+    assert_eq!(
+        reports[0].usage.clone().with_tools_size(None),
+        Usage::default()
+    );
     assert_eq!(reports[0].provider, None);
     assert_eq!(reports[0].context_window, None);
     let totals = conversation(&rt, &view).await.usage_totals;

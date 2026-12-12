@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.33.0](https://github.com/vymalo/another-adam-rs/compare/v0.32.0...v0.33.0) (2026-12-12)
+
+
+### Features
+
+* **engine:** a host can define its own tool groups ([#934](https://github.com/vymalo/another-adam-rs/issues/934)) ([61150cb](https://github.com/vymalo/another-adam-rs/commit/61150cbc782a38521d40d062b349b39b56aa554e))
+
+
+### Bug Fixes
+
+* **assembly:** find_tools loads only the groups close to the best match ([#936](https://github.com/vymalo/another-adam-rs/issues/936)) ([34f1702](https://github.com/vymalo/another-adam-rs/commit/34f17022c668f1a973c10c4cbb6ac0051a4de48e))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-61150cb ([0a56158](https://github.com/vymalo/another-adam-rs/commit/0a56158ba1eb6b20d696e8df50f72892c73d4f6c))
+* **deploy:** bump coder to sha-7c9644f ([8a80cb3](https://github.com/vymalo/another-adam-rs/commit/8a80cb3c2ceb515569272e1440bc78bd4451aa49))
+
 ## [0.32.0](https://github.com/vymalo/another-adam-rs/compare/v0.31.0...v0.32.0) (2026-12-11)
 
 

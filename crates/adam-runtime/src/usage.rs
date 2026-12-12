@@ -214,8 +214,10 @@ impl UsageTotals {
             );
             return;
         }
-        // A debit belongs to one call, so a total keeps none.
+        // A debit and a tool list belong to one call, so a total keeps none.
         usage.billing_id = None;
+        usage.tools_bytes = None;
+        usage.tools_tokens = None;
         self.0.push(UsageTotal {
             provider,
             model,
@@ -430,6 +432,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_task_total_keeps_no_tool_list_which_belongs_to_one_call() {
+        let mut totals = UsageTotals::new();
+        let sized = Usage::new(10, 2).with_tools_size(Some((12_113, 3_029)));
+        totals.add(Some("p"), "m", sized.clone());
+        totals.add(Some("p"), "m", sized);
+        let entry = &totals.entries()[0];
+        assert_eq!(entry.usage.input_tokens, 20);
+        assert_eq!(
+            (entry.usage.tools_bytes, entry.usage.tools_tokens),
+            (None, None)
+        );
+    }
 
     #[test]
     fn an_event_keeps_the_bounds_and_says_only_what_is_true() {
