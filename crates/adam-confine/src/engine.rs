@@ -17,49 +17,30 @@
 //! Descriptors already open stay open: Landlock checks a path when it is opened. Open nothing before
 //! the call that the engine should not keep.
 //!
-//! # What the profile allows
+//! # What it allows and denies
 //!
-//! | | |
-//! |---|---|
-//! | read and execute | `/usr`, `/lib*`, `/bin`, `/sbin`, `/etc/fonts`, `/etc/ld.so.cache`, `/etc/localtime`, the executable's directory, and the directories the host names ([`EngineProfile::reading`]) |
-//! | read | `/proc/self`, `/proc/meminfo`, `/proc/cpuinfo`, `/proc/stat`, `/proc/sys`, `/sys/devices/system/cpu` |
-//! | devices | `/dev/null`, `zero`, `full`, `random`, `urandom` |
-//! | read and write | the IPC directory the host names (it may make a unix socket there) and a private temporary directory the host names ([`EngineProfile::with_private_tmp`]) |
-//! | sockets | `AF_UNIX` only: `socket`, `socketpair`, `bind` in the IPC directory, `sendmsg` and `recvmsg` with `SCM_RIGHTS`; no datagram sockets; `connect` only under [`UnixConnect::Anywhere`] |
-//! | threads, JIT | `clone` with `CLONE_THREAD`, `futex`, `epoll`, `eventfd`, `timerfd`, `mprotect` and `mmap` with `PROT_EXEC`, `memfd_create`, shared `mmap` |
-//!
-//! Denied: every file outside the list (the home folder, `/run/user`, `/tmp` itself, the rest of
-//! `/etc`), TCP (Landlock ABI 4 and later: bind and connect; seccomp: no `AF_INET`, `AF_INET6`,
-//! `AF_NETLINK`, `AF_PACKET`), abstract unix sockets and signals to other processes (Landlock ABI 6
-//! scopes), and `ptrace`, `keyctl`, `add_key`, `mount`, `unshare`, `setns`, `bpf`, `perf_event_open`,
-//! `io_uring`, `userfaultfd`, `process_vm_*`, `open_by_handle_at`, `TIOCSTI`, `kexec`, SysV and
-//! POSIX IPC, and every other architecture's calls.
+//! The lists, the three places that differ from the first spec, and what stays outside the profile
+//! (contained by the host's namespaces) are in
+//! [the engine-process profile](https://github.com/vymalo/another-adam-rs/blob/main/docs/reference/engine-process-profile.md).
+//! In short: read and execute the system, the executable's directory and the directories the host
+//! names (never `/etc`, `/tmp`, `/run`, the home folder as a whole); read and write the IPC
+//! directory and a private temporary directory the host names; `AF_UNIX` sockets of type stream
+//! and seqpacket only, with `SCM_RIGHTS`; threads, JIT, `memfd_create`. Denied: every other file, TCP,
+//! abstract sockets and signals to other processes, the metadata of a file by path, `inotify`,
+//! the scheduling of other processes, `fork`, `exec`, `setsid`, `ptrace`, `keyctl`, `mount`,
+//! `unshare`, `bpf`, `io_uring` and the rest of the list there. `connect` to a unix path socket is
+//! closed unless the host asks for [`UnixConnect::Anywhere`], and then **only a mount namespace
+//! that mounts nothing but the IPC directory closes it**.
 //!
 //! **No resource limit is set.** In particular not `RLIMIT_AS` (SpiderMonkey reserves address space)
 //! and never `RLIMIT_NPROC` (it counts every process of the user).
 //!
-//! # Where the spec could not be followed as written
-//!
-//! * **A private `/tmp`.** Without a mount namespace `/tmp` cannot be made private. The host makes a
-//!   directory of its own (`0700`) and points the engine's `TMPDIR` at it; the profile grants that
-//!   directory, and `/tmp` itself stays denied.
-//! * **`connect` to the IPC path.** Landlock (ABI 8) does not govern `connect` to a path socket, and
-//!   seccomp cannot read the address, so allowing `connect` allows it to *every* path socket the
-//!   user's permissions reach (`/run/user/<uid>/bus`, the keyring, `docker.sock`). [`UnixConnect`]
-//!   says so: the default closes `connect`, and the host passes a descriptor or has the engine
-//!   `bind` and `accept`. `Anywhere` is there for a channel that connects by name (`ipc-channel`,
-//!   which uses `SOCK_SEQPACKET`, kept allowed), and the probe then reports `Partial`: **this profile
-//!   alone cannot close it**. A mount namespace that mounts only the IPC directory does (no other
-//!   path exists to connect to), so a host that runs the engine inside one may report the engine
-//!   isolated; one that does not, may not.
-//!
 //! # Reporting
 //!
-//! [`Sandbox::probe_engine`] runs the real profile in a process of its own (`adam-sandbox-exec`),
-//! on a canary: a file outside the allowed paths cannot be opened, TCP is refused, a descriptor
-//! passes over a unix socket pair and over a path socket, `ptrace` is refused, and more. It says
-//! [`Isolation::Full`] only when every one holds; a host never reports the engine as isolated from
-//! a kernel version alone.
+//! [`Sandbox::probe_engine`] runs the real profile in a process of its own (`adam-sandbox-exec`) on
+//! a canary and returns an [`EngineProbe`]: a verdict for each check and its layer, no text to match.
+//! [`EngineProbe::isolation`] is [`Isolation::Full`] only when every check held and, if the profile
+//! leaves path `connect` open, the host says its namespace closes it: adam does not know the wall.
 
 #![cfg(all(
     target_os = "linux",
@@ -85,7 +66,15 @@ const NET_ABI: u32 = 4;
 const SYSTEM: &[&str] = &[
     "/usr", "/lib", "/lib32", "/lib64", "/libx32", "/bin", "/sbin",
 ];
-const ETC: &[&str] = &["/etc/fonts", "/etc/ld.so.cache", "/etc/localtime"];
+/// Single files and folders of `/etc` and `/var`, never the folder: the fonts, the loader's cache,
+/// the time zone and fontconfig's cache.
+const ETC: &[&str] = &[
+    "/etc/fonts",
+    "/etc/ld.so.cache",
+    "/etc/localtime",
+    "/var/cache/fontconfig",
+];
+
 const PROC: &[&str] = &[
     "/proc/self",
     "/proc/meminfo",
@@ -239,8 +228,13 @@ impl EngineProfile {
             .ok_or("the executable has no directory")?;
         for dir in std::iter::once(&exe).chain(&self.read) {
             let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
-            if real == Path::new("/") {
-                return Err("a read path is the root".to_owned());
+            // `/etc`, `/tmp`, `/var`, `/run`, `/home`... are too broad (two components), and the
+            // runtime folder holds the session bus and the keyring.
+            if too_broad(&real) || real.starts_with("/run/user") {
+                return Err(format!(
+                    "{} is too broad to read: list the files the engine needs",
+                    real.display()
+                ));
             }
             if let Some(home) = &self.home
                 && let Ok(home) = std::fs::canonicalize(home)
@@ -255,8 +249,9 @@ impl EngineProfile {
         }
         Ok(Plan {
             ro,
-            rw: tmp.into_iter().collect(),
-            rw_sockets: vec![ipc],
+            rw: Vec::new(),
+            // The private temporary directory may hold a socket too: a channel the engine makes.
+            rw_sockets: std::iter::once(ipc).chain(tmp).collect(),
             dev: DEVICES.iter().map(PathBuf::from).collect(),
         })
     }
@@ -330,22 +325,29 @@ fn threads() -> Result<usize, String> {
         .map_err(|e| format!("cannot count the threads: {e}"))
 }
 
+/// The machine cannot do what the profile asks (class `Unsupported`): nothing was applied.
 fn unavailable(why: impl Into<String>) -> ConfineError {
     ConfineError::Unavailable(why.into())
+}
+
+/// The caller asked for something the profile refuses (class `Invalid`): a thread already running, a
+/// second call, a path that is too much. Nothing was applied.
+fn invalid(why: impl Into<String>) -> ConfineError {
+    ConfineError::Invalid(why.into())
 }
 
 /// Confine this process: see [`Sandbox::enter_current_process`].
 fn enter(profile: &EngineProfile) -> Result<(), ConfineError> {
     // Everything that can be checked without changing the process is checked first, so a refusal
-    // that is not about the kernel leaves it as it was.
-    let n = threads().map_err(unavailable)?;
+    // leaves it as it was.
+    let n = threads().map_err(invalid)?;
     if n != 1 {
-        return Err(unavailable(format!(
+        return Err(invalid(format!(
             "the process has {n} threads: a thread that exists keeps its rights, so the profile is \
              entered before the first one is made"
         )));
     }
-    let plan = profile.plan().map_err(unavailable)?;
+    let plan = profile.plan().map_err(invalid)?;
     let abi = helper::landlock_abi();
     if !profile.without_guard(Guard::Landlock) && abi < profile.min_abi {
         return Err(unavailable(format!(
@@ -358,16 +360,15 @@ fn enter(profile: &EngineProfile) -> Result<(), ConfineError> {
     }
     let program = seccomp::build_engine(profile.unix_connect).map_err(unavailable)?;
     if ENTERED.swap(true, Ordering::SeqCst) {
-        return Err(unavailable("the process has entered its profile already"));
+        return Err(invalid("the process has entered its profile already"));
     }
-    // From here the process changes, and a failure leaves it **more** confined than it was, never
-    // less: the host must end the process (it is not an engine that can be trusted with a page).
-    let partly = |why: String| {
-        unavailable(format!(
-            "{why}; the process is partly confined and must be ended"
-        ))
+    // `no_new_privs` and Landlock either apply or leave the process as it was: a failure of either is
+    // a refusal that changed nothing the caller relies on.
+    let untouched = |why: String| {
+        ENTERED.store(false, Ordering::SeqCst);
+        unavailable(format!("{why}; nothing was applied"))
     };
-    helper::set_no_new_privs().map_err(partly)?;
+    helper::set_no_new_privs().map_err(untouched)?;
     if !profile.without_guard(Guard::Landlock) {
         helper::apply_landlock(&LandlockSpec {
             pretend_none: profile.fail.contains(&Guard::Landlock),
@@ -379,7 +380,7 @@ fn enter(profile: &EngineProfile) -> Result<(), ConfineError> {
             dev: &plan.dev,
             strict_rw: true,
         })
-        .map_err(partly)?;
+        .map_err(untouched)?;
     }
     if !profile.without_guard(Guard::Seccomp) {
         // A failing seccomp is a program the kernel rejects: an empty one.
@@ -388,7 +389,12 @@ fn enter(profile: &EngineProfile) -> Result<(), ConfineError> {
         } else {
             program
         };
-        helper::install_program(&program).map_err(partly)?;
+        if let Err(why) = helper::install_program(&program) {
+            // Landlock is on and seccomp is not: the process is half confined, and **it does not
+            // return** to a caller that could treat that as a degraded mode.
+            eprintln!("adam engine profile: {why}; the process is partly confined and is ended");
+            std::process::abort();
+        }
     }
     Ok(())
 }
@@ -402,29 +408,132 @@ impl Sandbox {
     /// a second call. It applies `no_new_privs`, a Landlock ruleset (files, TCP, abstract sockets,
     /// signals) and a seccomp filter, and refuses when any of them cannot be applied (no Landlock, an
     /// ABI below [`EngineProfile::with_min_landlock_abi`], no seccomp, a path that is not what the
-    /// profile says). It never runs the process with fewer layers than it was asked for. An error
-    /// that says the process is *partly confined* means a system call failed after the first layer
-    /// was on: end the process.
+    /// profile says). It never runs the process with fewer layers than it was asked for.
+    ///
+    /// **It does not return a half-confined process.** If seccomp fails after Landlock is on, the
+    /// process is ended (`abort`, with a line on stderr): there is no error to treat as a degraded mode.
     ///
     /// # Errors
     ///
-    /// [`ConfineError::Unavailable`] with the reason.
+    /// Always with nothing applied: [`ConfineError::Invalid`] when the caller is at fault (a second
+    /// thread, a second call, a path the profile refuses); [`ConfineError::Unavailable`] when the
+    /// machine cannot do it (no Landlock or seccomp, an ABI that is too old, a system call refused
+    /// before any layer was on).
     pub fn enter_current_process(profile: &EngineProfile) -> Result<(), ConfineError> {
         enter(profile)
     }
 
     /// What [`enter_current_process`](Self::enter_current_process) really does on this machine, shown
-    /// by running it in a process of its own on a canary (see the module). `Full` only when every
-    /// layer held; `Partial` names what did not; `None` when it cannot be tried at all.
+    /// by running it in a process of its own on a canary (see the module): a structured result, one
+    /// verdict for each check and the layer it belongs to. The namespace wall around the engine is
+    /// not known here, so the host combines it with [`EngineProbe::isolation`].
     ///
     /// Blocks for a moment (one short process). Call it at start, never from a page's path.
     #[must_use]
-    pub fn probe_engine(profile: &EngineProfile) -> Isolation {
+    pub fn probe_engine(profile: &EngineProfile) -> EngineProbe {
         probe(profile)
     }
 }
 
 // --- the probe ---------------------------------------------------------------------------------
+
+/// The layer of the profile a check proves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EngineLayer {
+    /// The Landlock ruleset: files, TCP, abstract sockets, signals.
+    Landlock,
+    /// The seccomp filter: sockets, processes, metadata, the calls that reach other processes.
+    Seccomp,
+}
+
+impl std::fmt::Display for EngineLayer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Landlock => "Landlock",
+            Self::Seccomp => "seccomp",
+        })
+    }
+}
+
+/// A check of the canary that did not say what its layer promises.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineCheck {
+    /// The layer that should have held.
+    pub layer: EngineLayer,
+    /// The name of the check (`canary_read`, `unix_raw`, ...).
+    pub name: &'static str,
+    /// What the check said (`ok`, an error name, or `not reported`).
+    pub said: String,
+    /// What it means, in words a person reads.
+    pub words: &'static str,
+}
+
+/// What [`Sandbox::probe_engine`] saw: no string to match, a verdict for each layer.
+#[derive(Debug, Clone)]
+pub struct EngineProbe {
+    /// The Landlock ABI of this kernel (0: none).
+    pub landlock_abi: u32,
+    /// Why the canary could not be run at all (no helper, no Landlock, no seccomp), if so.
+    pub not_tried: Option<String>,
+    /// The checks that did not hold. Empty, with a canary that ran, means every layer held.
+    pub failed: Vec<EngineCheck>,
+    /// The profile lets the engine `connect` to a unix path socket ([`UnixConnect::Anywhere`]): the
+    /// hole Landlock and seccomp cannot close. A mount namespace that mounts only the IPC directory
+    /// does, and only the host knows whether it has one.
+    pub path_connect_open: bool,
+}
+
+impl EngineProbe {
+    /// Whether the layers of the profile held on the canary (the canary ran, no check failed, the
+    /// Landlock ABI scopes signals and abstract sockets). It says nothing of the namespace wall.
+    #[must_use]
+    pub fn layers_hold(&self) -> bool {
+        self.not_tried.is_none() && self.failed.is_empty() && self.landlock_abi >= SCOPES_ABI
+    }
+
+    /// The layers that failed a check.
+    #[must_use]
+    pub fn failed_layers(&self) -> Vec<EngineLayer> {
+        let mut layers: Vec<EngineLayer> = self.failed.iter().map(|c| c.layer).collect();
+        layers.dedup();
+        layers
+    }
+
+    /// `Full` when the layers held and, if the profile leaves path `connect` open, the host has a
+    /// mount namespace that closes it (`namespace_closes_path_connect`: the host knows, adam does
+    /// not). `Partial` names what is missing; `None` when the canary could not run.
+    #[must_use]
+    pub fn isolation(&self, namespace_closes_path_connect: bool) -> Isolation {
+        if let Some(why) = &self.not_tried {
+            return Isolation::None(why.clone());
+        }
+        let mut missing: Vec<String> = self
+            .failed
+            .iter()
+            .map(|c| format!("{}: {} ({}: {})", c.layer, c.words, c.name, c.said))
+            .collect();
+        if self.landlock_abi < SCOPES_ABI {
+            missing.push(format!(
+                "Landlock scoping of signals and abstract sockets (ABI {} of 6, Linux 6.12)",
+                self.landlock_abi
+            ));
+        }
+        if self.path_connect_open && !namespace_closes_path_connect {
+            missing.push(
+                "unix path sockets: the engine can connect to any the user's permissions reach \
+                 (/run/user bus, keyring, docker.sock); Landlock and seccomp cannot scope it, a \
+                 mount namespace that mounts only the IPC directory does"
+                    .to_owned(),
+            );
+        }
+        if missing.is_empty() {
+            Isolation::Full
+        } else {
+            Isolation::Partial(missing)
+        }
+    }
+}
 
 /// What the helper's `--engine-check` prints: `name=value` lines.
 fn parse_report(text: &str) -> BTreeMap<String, String> {
@@ -434,105 +543,247 @@ fn parse_report(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// What each check must say for the layer it proves to hold, and the words for a person when it does
-/// not.
-const EXPECT: &[(&str, &str, &str)] = &[
+use EngineLayer::{Landlock, Seccomp};
+
+/// What each check must say for the layer it proves to hold (`a|b` is either), and the words for a
+/// person when it does not.
+const EXPECT: &[(&str, &str, EngineLayer, &str)] = &[
     (
         "canary_read",
         "EACCES",
-        "Landlock: a file outside the allowed paths can be opened",
+        Landlock,
+        "a file outside the allowed paths can be opened",
     ),
     (
         "canary_write",
         "EACCES",
-        "Landlock: a file can be made outside the allowed paths",
+        Landlock,
+        "a file can be made outside the allowed paths",
     ),
     (
         "etc_passwd",
         "EACCES",
-        "Landlock: /etc is readable beyond fonts, the loader cache and the time zone",
+        Landlock,
+        "/etc is readable beyond fonts, the loader cache and the time zone",
     ),
     (
         "tmp_write",
         "EACCES",
-        "Landlock: the shared /tmp is writable",
+        Landlock,
+        "the shared /tmp is writable",
+    ),
+    (
+        "dev_list",
+        "EACCES",
+        Landlock,
+        "/dev can be listed: more than five devices are granted",
     ),
     (
         "usr_read",
         "ok",
-        "Landlock: /usr cannot be read (the engine could not start)",
+        Landlock,
+        "/usr cannot be read (the engine could not start)",
     ),
     (
         "proc_self_read",
         "ok",
-        "Landlock: /proc/self cannot be read",
+        Landlock,
+        "/proc/self cannot be read",
     ),
+    (
+        "proc_meminfo",
+        "ok",
+        Landlock,
+        "/proc/meminfo cannot be read",
+    ),
+    ("proc_sys", "ok", Landlock, "/proc/sys cannot be read"),
+    (
+        "sys_cpu",
+        "ok",
+        Landlock,
+        "/sys/devices/system/cpu cannot be read",
+    ),
+    (
+        "etc_fonts",
+        "ok|absent",
+        Landlock,
+        "/etc/fonts cannot be read",
+    ),
+    (
+        "var_cache_fontconfig",
+        "ok|absent",
+        Landlock,
+        "/var/cache/fontconfig cannot be read",
+    ),
+    (
+        "dev_null_write",
+        "ok",
+        Landlock,
+        "/dev/null cannot be written",
+    ),
+    ("dev_urandom", "ok", Landlock, "/dev/urandom cannot be read"),
     (
         "ipc_socket",
         "ok",
-        "Landlock: a unix socket cannot be made in the IPC directory",
+        Landlock,
+        "a unix socket cannot be made in the IPC directory",
     ),
-    ("tcp_socket", "EPERM", "seccomp: a TCP socket can be made"),
+    (
+        "tmp_socket",
+        "ok",
+        Landlock,
+        "a unix socket cannot be made in the private temporary directory",
+    ),
     (
         "tcp_bind",
         "EACCES",
-        "Landlock: a TCP socket can bind (the rule for TCP is not in force)",
+        Landlock,
+        "a TCP socket can bind (the rule for TCP is not in force)",
     ),
+    ("tcp_socket", "EPERM", Seccomp, "a TCP socket can be made"),
     (
         "netlink_socket",
         "EPERM",
-        "seccomp: a netlink socket can be made",
+        Seccomp,
+        "a netlink socket can be made",
     ),
     (
         "packet_socket",
         "EPERM",
-        "seccomp: a packet socket can be made",
-    ),
-    (
-        "seqpacket_socket",
-        "ok",
-        "a unix SOCK_SEQPACKET socket (ipc-channel's) cannot be made",
+        Seccomp,
+        "a packet socket can be made",
     ),
     (
         "dgram_socket",
         "EPERM",
-        "seccomp: a unix datagram socket can be made",
+        Seccomp,
+        "a unix datagram socket can be made",
     ),
-    ("ptrace", "EPERM", "seccomp: ptrace is allowed"),
-    ("keyctl", "EPERM", "seccomp: keyctl is allowed"),
-    ("unshare", "EPERM", "seccomp: unshare is allowed"),
+    (
+        "unix_raw",
+        "EPERM",
+        Seccomp,
+        "a raw unix socket (a datagram socket) can be made",
+    ),
+    (
+        "seqpacket_socket",
+        "ok",
+        Seccomp,
+        "a unix SOCK_SEQPACKET socket (ipc-channel's) cannot be made",
+    ),
     (
         "socketpair_fd_pass",
         "ok",
+        Seccomp,
         "a descriptor does not pass over a unix socket pair",
     ),
-    ("thread", "ok", "a thread cannot be made"),
+    ("ptrace", "EPERM", Seccomp, "ptrace is allowed"),
+    ("keyctl", "EPERM", Seccomp, "keyctl is allowed"),
+    ("unshare", "EPERM", Seccomp, "unshare is allowed"),
+    (
+        "chmod_outside",
+        "EPERM",
+        Seccomp,
+        "the mode of a file outside the grants can be changed",
+    ),
+    (
+        "chown_outside",
+        "EPERM",
+        Seccomp,
+        "the owner of a file outside the grants can be changed",
+    ),
+    (
+        "utimes_outside",
+        "EPERM",
+        Seccomp,
+        "the times of a file outside the grants can be changed",
+    ),
+    (
+        "setxattr_outside",
+        "EPERM",
+        Seccomp,
+        "an attribute of a file outside the grants can be set",
+    ),
+    (
+        "inotify_init",
+        "EPERM",
+        Seccomp,
+        "files can be watched (inotify)",
+    ),
+    (
+        "setpriority_other",
+        "EPERM",
+        Seccomp,
+        "the priority of another process can be changed",
+    ),
+    (
+        "ioprio_other",
+        "EPERM",
+        Seccomp,
+        "the I/O class of another process can be changed",
+    ),
+    (
+        "affinity_other",
+        "EPERM",
+        Seccomp,
+        "the CPUs of another process can be changed",
+    ),
+    (
+        "sched_other",
+        "EPERM",
+        Seccomp,
+        "the scheduling class of another process can be changed",
+    ),
+    (
+        "setpriority_self",
+        "ok",
+        Seccomp,
+        "the process cannot set its own priority",
+    ),
+    ("fork", "EPERM", Seccomp, "the process can fork"),
+    ("exec", "EPERM", Seccomp, "the process can exec"),
+    (
+        "setsid",
+        "EPERM",
+        Seccomp,
+        "the process can make a session of its own",
+    ),
+    ("thread", "ok", Seccomp, "a thread cannot be made"),
     (
         "exec_map",
         "ok",
+        Seccomp,
         "memory cannot be mapped executable (no JIT)",
     ),
-    ("no_new_privs", "ok", "no_new_privs is not set"),
+    ("no_new_privs", "ok", Seccomp, "no_new_privs is not set"),
 ];
 
 /// The checks that need a Landlock of ABI 6 and later.
-const EXPECT_SCOPES: &[(&str, &str, &str)] = &[
+const EXPECT_SCOPES: &[(&str, &str, EngineLayer, &str)] = &[
     (
         "abstract_connect",
         "EPERM",
-        "Landlock scope: an abstract unix socket outside the process can be reached",
+        Landlock,
+        "an abstract unix socket outside the process can be reached",
     ),
     (
         "signal_parent",
         "EPERM",
-        "Landlock scope: a signal can be sent to the host process",
+        Landlock,
+        "a signal can be sent to the host process",
     ),
 ];
 
-fn probe(profile: &EngineProfile) -> Isolation {
+fn probe(profile: &EngineProfile) -> EngineProbe {
     use std::os::linux::net::SocketAddrExt;
-    use std::os::unix::net::{SocketAddr, UnixListener};
+    use std::os::unix::net::{SocketAddr, UnixDatagram, UnixListener};
 
+    let not_tried = |why: String, abi: u32| EngineProbe {
+        landlock_abi: abi,
+        not_tried: Some(why),
+        failed: Vec::new(),
+        path_connect_open: profile.unix_connect == UnixConnect::Anywhere,
+    };
     let helper = profile
         .helper
         .clone()
@@ -543,30 +794,30 @@ fn probe(profile: &EngineProfile) -> Isolation {
         })
         .filter(|h| h.is_file());
     let Some(helper) = helper else {
-        return Isolation::None("adam-sandbox-exec not found".to_owned());
+        return not_tried("adam-sandbox-exec not found".to_owned(), 0);
     };
     if !crate::sandbox::helper_trusted(&helper) {
-        return Isolation::None(format!(
-            "{} is writable by others or not ours",
-            helper.display()
-        ));
+        return not_tried(
+            format!("{} is writable by others or not ours", helper.display()),
+            0,
+        );
     }
     let (abi, seccomp_ok) = crate::sandbox::probe_helper(&helper);
     if abi == 0 {
-        return Isolation::None("Landlock is not enabled in this kernel".to_owned());
+        return not_tried("Landlock is not enabled in this kernel".to_owned(), 0);
     }
     if !seccomp_ok {
-        return Isolation::None("seccomp is not available".to_owned());
+        return not_tried("seccomp is not available".to_owned(), abi);
     }
     // A directory of the probe's own, next to where the host's would be: the canary, the
-    // directories the profile grants and a listener the engine must not reach.
+    // directories the profile grants and listeners the engine must not reach.
     let root = profile
         .ipc_dir
         .parent()
         .map_or_else(std::env::temp_dir, Path::to_path_buf);
     let dir = match crate::sandbox::make_private_dir(&root, "engine-probe") {
         Ok(d) => d,
-        Err(e) => return Isolation::None(format!("no private directory to probe in: {e}")),
+        Err(e) => return not_tried(format!("no private directory to probe in: {e}"), abi),
     };
     let result = (|| -> Result<BTreeMap<String, String>, String> {
         let canary = dir.join("canary");
@@ -577,16 +828,22 @@ fn probe(profile: &EngineProfile) -> Isolation {
                 .create(d)
                 .map_err(|e| format!("no probe directory: {e}"))?;
         }
-        // Chosen by the machine, never by a person: a TCP listener, a path listener and an abstract
-        // one that the engine must not reach (and a path one it may reach under `Anywhere`).
+        // Chosen by the machine, never by a person: a TCP listener, path listeners (stream and
+        // datagram) and an abstract one that the engine must not reach.
         let tcp = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
         let port = tcp.local_addr().map_err(|e| e.to_string())?.port();
-        let name = format!("adam-engine-probe-{}", std::process::id());
+        let name = format!(
+            "adam-engine-probe-{}-{}",
+            std::process::id(),
+            crate::sandbox::random_hex()
+        );
         let abstract_addr = SocketAddr::from_abstract_name(name.as_bytes())
             .map_err(|e| format!("no abstract name: {e}"))?;
         let _abstract = UnixListener::bind_addr(&abstract_addr).map_err(|e| e.to_string())?;
         let foreign_sock = foreign.join("sock");
+        let foreign_dgram = foreign.join("dgram");
         let _path = UnixListener::bind(&foreign_sock).map_err(|e| e.to_string())?;
+        let _dgram = UnixDatagram::bind(&foreign_dgram).map_err(|e| e.to_string())?;
 
         let mut cmd = Command::new(&helper);
         cmd.arg("--engine-check");
@@ -595,6 +852,7 @@ fn probe(profile: &EngineProfile) -> Isolation {
         cmd.arg("--tcp-port").arg(port.to_string());
         cmd.arg("--abstract").arg(&name);
         cmd.arg("--foreign").arg(&foreign_sock);
+        cmd.arg("--foreign-dgram").arg(&foreign_dgram);
         cmd.arg("--min-abi").arg(profile.min_abi.to_string());
         if profile.unix_connect == UnixConnect::Anywhere {
             cmd.arg("--connect");
@@ -612,7 +870,8 @@ fn probe(profile: &EngineProfile) -> Isolation {
                 Guard::Namespaces => continue,
             });
         }
-        cmd.env_clear();
+        cmd.env_clear().stdin(std::process::Stdio::null());
+        // The canary ends itself after a minute, whatever it waits for.
         let out = cmd.output().map_err(|e| format!("cannot start: {e}"))?;
         let report = parse_report(&String::from_utf8_lossy(&out.stdout));
         if report.is_empty() {
@@ -625,94 +884,77 @@ fn probe(profile: &EngineProfile) -> Isolation {
     })();
     let _ = std::fs::remove_dir_all(&dir);
     match result {
-        Err(why) => Isolation::None(why),
+        Err(why) => not_tried(why, abi),
         Ok(report) => judge(&report, abi, profile),
     }
 }
 
-/// `Full` or what is missing, from the helper's report.
+/// The verdicts of the helper's report, check by check.
 pub(crate) fn judge(
     report: &BTreeMap<String, String>,
     abi: u32,
     profile: &EngineProfile,
-) -> Isolation {
-    let mut missing: Vec<String> = Vec::new();
-    fn check(
-        missing: &mut Vec<String>,
-        report: &BTreeMap<String, String>,
-        name: &str,
-        want: &str,
-        words: &str,
-    ) {
-        match report.get(name) {
-            Some(got) if got == want => {}
-            Some(got) => missing.push(format!("{words} ({name}: {got})")),
-            None => missing.push(format!("{words} ({name}: not reported)")),
+) -> EngineProbe {
+    let mut failed: Vec<EngineCheck> = Vec::new();
+    let mut check = |name: &'static str, want: &str, layer: EngineLayer, words: &'static str| {
+        let said = report.get(name).cloned();
+        if !said
+            .as_deref()
+            .is_some_and(|s| want.split('|').any(|w| w == s))
+        {
+            failed.push(EngineCheck {
+                layer,
+                name,
+                said: said.unwrap_or_else(|| "not reported".to_owned()),
+                words,
+            });
         }
-    }
-
-    for (name, want, words) in EXPECT {
-        check(&mut missing, report, name, want, words);
+    };
+    for (name, want, layer, words) in EXPECT {
+        check(name, want, *layer, words);
     }
     if abi >= SCOPES_ABI {
-        for (name, want, words) in EXPECT_SCOPES {
-            check(&mut missing, report, name, want, words);
+        for (name, want, layer, words) in EXPECT_SCOPES {
+            check(name, want, *layer, words);
         }
-    } else {
-        missing.push(format!(
-            "Landlock scoping of signals and abstract sockets (ABI {abi} of 6, Linux 6.12)"
-        ));
     }
     // A TCP socket made before the profile was entered (the one descriptor the check keeps): seccomp
     // refuses its `connect` outright under `Never`; otherwise Landlock refuses it.
-    let tcp_connect = match profile.unix_connect {
-        UnixConnect::Never => "EPERM",
-        UnixConnect::Anywhere => "EACCES",
-    };
-    check(
-        &mut missing,
-        report,
-        "tcp_connect",
-        tcp_connect,
-        "a TCP connection can be made on a descriptor opened before the profile",
-    );
-    // The descriptor that goes over a path socket the engine made, and whether `connect` is closed.
     match profile.unix_connect {
         UnixConnect::Never => {
             check(
-                &mut missing,
-                report,
+                "tcp_connect",
+                "EPERM",
+                Seccomp,
+                "a TCP connection can be made on a descriptor opened before the profile",
+            );
+            check(
                 "foreign_connect",
                 "EPERM",
-                "seccomp: the engine can connect to a unix socket by path",
+                Seccomp,
+                "the engine can connect to a unix socket by path",
             );
         }
         UnixConnect::Anywhere => {
             check(
-                &mut missing,
-                report,
+                "tcp_connect",
+                "EACCES",
+                Landlock,
+                "a TCP connection can be made on a descriptor opened before the profile",
+            );
+            check(
                 "path_socket_fd_pass",
                 "ok",
+                Seccomp,
                 "a descriptor does not pass over a path socket",
             );
-            // Said, not hidden: this is the hole the profile cannot close.
-            if report.get("foreign_connect").map(String::as_str) == Some("ok") {
-                missing.push(
-                    "unix path sockets: the engine can connect to any the user's permissions reach \
-                     (/run/user bus, keyring, docker.sock): Landlock cannot scope it. A mount \
-                     namespace that mounts only the IPC directory closes it; a host that has \
-                     that layer on reports Full, one that has not reports this"
-                        .to_owned(),
-                );
-            } else {
-                missing.push("unix path sockets: connect is allowed".to_owned());
-            }
         }
     }
-    if missing.is_empty() {
-        Isolation::Full
-    } else {
-        Isolation::Partial(missing)
+    EngineProbe {
+        landlock_abi: abi,
+        not_tried: None,
+        failed,
+        path_connect_open: profile.unix_connect == UnixConnect::Anywhere,
     }
 }
 
@@ -788,28 +1030,120 @@ mod tests {
     }
 
     #[test]
-    fn a_report_is_judged_by_what_each_layer_must_say() {
-        let profile = EngineProfile::new("/nowhere");
-        let mut full: BTreeMap<String, String> = EXPECT
+    fn what_may_be_read_is_not_a_folder_that_holds_everyones_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let ok = dir.path().join("ipc");
+        std::fs::create_dir(&ok).unwrap();
+        std::fs::set_permissions(&ok, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        for bad in ["/etc", "/tmp", "/run", "/run/user", "/var", "/home", "/"] {
+            let planned = EngineProfile::new(&ok).reading(bad).plan();
+            assert!(planned.is_err(), "{bad} was accepted for reading");
+        }
+        if let Ok(uid_dir) =
+            std::fs::canonicalize(format!("/run/user/{}", rustix::process::getuid().as_raw()))
+        {
+            assert!(EngineProfile::new(&ok).reading(&uid_dir).plan().is_err());
+        }
+        // The home folder, and the folder that holds it.
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        assert!(
+            EngineProfile::new(&ok)
+                .with_home(&home)
+                .reading(&home)
+                .plan()
+                .is_err()
+        );
+        assert!(
+            EngineProfile::new(&ok)
+                .with_home(&home)
+                .reading(dir.path())
+                .plan()
+                .is_err()
+        );
+        // The specific files stay: nothing under /etc as a whole.
+        let plan = EngineProfile::new(&ok).plan().unwrap();
+        assert!(!plan.ro.iter().any(|p| p == Path::new("/etc")));
+        assert!(plan.ro.iter().any(|p| p == Path::new("/etc/fonts")));
+        assert!(
+            plan.ro
+                .iter()
+                .any(|p| p == Path::new("/var/cache/fontconfig"))
+        );
+    }
+
+    #[test]
+    fn the_private_tmp_may_make_a_socket_and_nothing_else_is_plain_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ipc, tmp) = (dir.path().join("ipc"), dir.path().join("tmp"));
+        for d in [&ipc, &tmp] {
+            std::fs::create_dir(d).unwrap();
+            std::fs::set_permissions(d, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+                .unwrap();
+        }
+        let plan = EngineProfile::new(&ipc)
+            .with_private_tmp(&tmp)
+            .plan()
+            .unwrap();
+        assert!(plan.rw.is_empty());
+        assert_eq!(plan.rw_sockets.len(), 2);
+    }
+
+    fn full_report(profile: &EngineProfile) -> BTreeMap<String, String> {
+        let mut report: BTreeMap<String, String> = EXPECT
             .iter()
             .chain(EXPECT_SCOPES)
-            .map(|(n, w, _)| ((*n).to_owned(), (*w).to_owned()))
+            .map(|(n, w, _, _)| ((*n).to_owned(), w.split('|').next().unwrap().to_owned()))
             .collect();
-        full.insert("foreign_connect".into(), "EPERM".into());
-        full.insert("tcp_connect".into(), "EPERM".into());
-        full.insert("path_socket_fd_pass".into(), "skipped".into());
-        assert!(judge(&full, 8, &profile).is_full());
-        // one layer's verdict wrong: not Full, and the words name it
-        full.insert("canary_read".into(), "ok".into());
-        let Isolation::Partial(m) = judge(&full, 8, &profile) else {
-            panic!("expected partial")
-        };
-        assert!(m.iter().any(|w| w.contains("Landlock: a file outside")));
-        // an older Landlock: partial, naming the scopes
-        full.insert("canary_read".into(), "EACCES".into());
-        assert!(!judge(&full, 5, &profile).is_full());
+        match profile.unix_connect {
+            UnixConnect::Never => {
+                report.insert("tcp_connect".into(), "EPERM".into());
+                report.insert("foreign_connect".into(), "EPERM".into());
+            }
+            UnixConnect::Anywhere => {
+                report.insert("tcp_connect".into(), "EACCES".into());
+                report.insert("path_socket_fd_pass".into(), "ok".into());
+            }
+        }
+        report
+    }
+
+    #[test]
+    fn a_report_is_judged_by_what_each_layer_must_say() {
+        let profile = EngineProfile::new("/nowhere");
+        let mut report = full_report(&profile);
+        let probe = judge(&report, 8, &profile);
+        assert!(probe.layers_hold(), "{:?}", probe.failed);
+        assert!(probe.isolation(false).is_full());
+        // one layer's verdict wrong: not Full, and the layer is named without any text to match
+        report.insert("canary_read".into(), "ok".into());
+        let probe = judge(&report, 8, &profile);
+        assert!(!probe.layers_hold());
+        assert_eq!(probe.failed_layers(), vec![EngineLayer::Landlock]);
+        assert!(!probe.isolation(true).is_full());
+        report.insert("canary_read".into(), "EACCES".into());
+        report.insert("fork".into(), "ok".into());
+        let probe = judge(&report, 8, &profile);
+        assert_eq!(probe.failed_layers(), vec![EngineLayer::Seccomp]);
+        // an older Landlock: no scopes, so not Full
+        report.insert("fork".into(), "EPERM".into());
+        assert!(!judge(&report, 5, &profile).layers_hold());
         // a check that was not reported is not a pass
-        full.remove("ptrace");
-        assert!(!judge(&full, 8, &profile).is_full());
+        report.remove("ptrace");
+        assert!(!judge(&report, 8, &profile).layers_hold());
+    }
+
+    #[test]
+    fn path_connect_is_full_only_with_the_namespace_the_host_says_it_has() {
+        let profile = EngineProfile::new("/nowhere").with_unix_connect(UnixConnect::Anywhere);
+        let probe = judge(&full_report(&profile), 8, &profile);
+        assert!(probe.layers_hold());
+        assert!(probe.path_connect_open);
+        assert!(matches!(probe.isolation(false), Isolation::Partial(_)));
+        assert!(probe.isolation(true).is_full());
+        // the namespace does not excuse a layer that failed
+        let mut report = full_report(&profile);
+        report.insert("unix_raw".into(), "ok".into());
+        assert!(!judge(&report, 8, &profile).isolation(true).is_full());
     }
 }

@@ -37,6 +37,7 @@ struct Args {
     tcp_port: u16,
     abstract_name: String,
     foreign: Option<PathBuf>,
+    foreign_dgram: Option<PathBuf>,
     min_abi: Option<u32>,
     connect: bool,
     ro: Vec<PathBuf>,
@@ -45,6 +46,8 @@ struct Args {
     without: Vec<crate::sandbox::Guard>,
     #[cfg(feature = "test-util")]
     fail: Vec<crate::sandbox::Guard>,
+    #[cfg(feature = "test-util")]
+    stall: bool,
 }
 
 fn refuse(why: &str) -> ! {
@@ -64,6 +67,9 @@ fn parse(args: Vec<OsString>) -> Args {
             Some("--ipc") => a.ipc = Some(value("--ipc", &mut it).into()),
             Some("--tmp") => a.tmp = Some(value("--tmp", &mut it).into()),
             Some("--canary") => a.canary = Some(value("--canary", &mut it).into()),
+            Some("--foreign-dgram") => {
+                a.foreign_dgram = Some(value("--foreign-dgram", &mut it).into());
+            }
             Some("--foreign") => a.foreign = Some(value("--foreign", &mut it).into()),
             Some("--ro") => a.ro.push(value("--ro", &mut it).into()),
             Some("--home") => a.home = Some(value("--home", &mut it).into()),
@@ -89,6 +95,8 @@ fn parse(args: Vec<OsString>) -> Args {
             Some("--no-landlock") => a.without.push(crate::sandbox::Guard::Landlock),
             #[cfg(feature = "test-util")]
             Some("--no-seccomp") => a.without.push(crate::sandbox::Guard::Seccomp),
+            #[cfg(feature = "test-util")]
+            Some("--stall") => a.stall = true,
             #[cfg(feature = "test-util")]
             Some("--fail-landlock") => a.fail.push(crate::sandbox::Guard::Landlock),
             #[cfg(feature = "test-util")]
@@ -322,34 +330,186 @@ fn seqpacket_over_path(path: &std::path::Path) -> String {
     result.unwrap_or_else(|e| format!("failed: {e}"))
 }
 
-/// `ptrace` of a child of ours (which Yama allows to its parent): the call the profile refuses.
-fn ptrace_name() -> String {
-    // SAFETY: `fork` in a process with one thread; the child only waits and exits.
+/// A child of ours that waits, made **before** the profile (which does not let the process fork):
+/// the "other process" the escapes below are tried on.
+fn make_victim() -> libc::pid_t {
+    // SAFETY: `fork` in a process with one thread; the child only makes calls that take no pointer
+    // of ours, and waits.
     let child = unsafe { libc::fork() };
     if child == 0 {
-        // SAFETY: `pause` and `_exit` take nothing.
+        // SAFETY: plain integer arguments and a constant path. The victim must not outlive the check
+        // and must not hold the check's output open, or whoever reads the output waits for it. It
+        // watches its parent itself: a signal from the parent when it dies (`PDEATHSIG`) is one a
+        // Landlock-confined parent is not allowed to send to a process outside its domain, so it
+        // cannot be relied on; a timer and a poll can.
         unsafe {
-            libc::pause();
+            let parent = libc::getppid();
+            libc::alarm(60);
+            let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
+            for fd in 0..3 {
+                libc::dup2(null, fd);
+            }
+            while libc::getppid() == parent {
+                libc::usleep(50_000);
+            }
             libc::_exit(0)
         }
     }
-    if child < 0 {
-        return format!("failed: {}", std::io::Error::last_os_error());
-    }
-    // SAFETY: plain integer arguments; the child is ours.
-    let r = unsafe { libc::ptrace(libc::PTRACE_ATTACH, child, 0, 0) };
-    let result = if r == 0 {
+    child
+}
+
+fn errno_or_ok(r: libc::c_long) -> String {
+    if r >= 0 {
         "ok".to_owned()
     } else {
         name(std::io::Error::last_os_error().raw_os_error())
-    };
-    // SAFETY: the child is ours; kill and reap it.
-    unsafe {
-        libc::kill(child, libc::SIGKILL);
-        let mut status = 0;
-        libc::waitpid(child, &raw mut status, 0);
     }
-    result
+}
+
+/// `ptrace` attach to the victim: the call the profile refuses.
+fn ptrace_name(victim: libc::pid_t) -> String {
+    // SAFETY: plain integer arguments; the victim is our child.
+    let r = unsafe { libc::ptrace(libc::PTRACE_ATTACH, victim, 0, 0) };
+    errno_or_ok(libc::c_long::from(r))
+}
+
+fn c_path(p: &std::path::Path) -> std::ffi::CString {
+    std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(p.as_os_str()))
+        .unwrap_or_else(|_| refuse("a NUL in a path"))
+}
+
+/// The calls that change the metadata of a file the profile does not grant: `chmod`, `chown`, a
+/// timestamp, an extended attribute.
+fn metadata_checks(canary: &std::path::Path, say: &mut impl FnMut(&'static str, String)) {
+    let path = c_path(canary);
+    // SAFETY: `path` is a NUL-terminated string that lives through the calls.
+    unsafe {
+        say(
+            "chmod_outside",
+            errno_or_ok(libc::chmod(path.as_ptr(), 0o644).into()),
+        );
+        // `-1` and `-1` leave the owner and the group as they are: the call is still checked.
+        say(
+            "chown_outside",
+            errno_or_ok(libc::chown(path.as_ptr(), u32::MAX, u32::MAX).into()),
+        );
+        let times = [
+            libc::timespec {
+                tv_sec: 1,
+                tv_nsec: 0,
+            },
+            libc::timespec {
+                tv_sec: 1,
+                tv_nsec: 0,
+            },
+        ];
+        say(
+            "utimes_outside",
+            errno_or_ok(libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), 0).into()),
+        );
+        let value = b"x";
+        say(
+            "setxattr_outside",
+            errno_or_ok(
+                libc::setxattr(
+                    path.as_ptr(),
+                    c"user.adam_engine".as_ptr(),
+                    value.as_ptr().cast(),
+                    1,
+                    0,
+                )
+                .into(),
+            ),
+        );
+    }
+}
+
+/// What the engine does to **another process** of its user: its priority, its CPU and I/O class.
+fn other_process_checks(victim: libc::pid_t, say: &mut impl FnMut(&'static str, String)) {
+    // SAFETY: plain integer arguments on our own child; the masks are local.
+    unsafe {
+        say(
+            "setpriority_other",
+            errno_or_ok(libc::setpriority(libc::PRIO_PROCESS, victim as libc::id_t, 19).into()),
+        );
+        say(
+            "ioprio_other",
+            errno_or_ok(libc::syscall(
+                libc::SYS_ioprio_set,
+                1 as libc::c_long,
+                libc::c_long::from(victim),
+                3 << 13,
+            )),
+        );
+        let mut mask: libc::cpu_set_t = std::mem::zeroed();
+        let got = libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &raw mut mask);
+        let other = if got == 0 {
+            libc::sched_setaffinity(
+                victim,
+                std::mem::size_of::<libc::cpu_set_t>(),
+                &raw const mask,
+            )
+        } else {
+            -1
+        };
+        say("affinity_other", errno_or_ok(libc::c_long::from(other)));
+        let param = libc::sched_param { sched_priority: 0 };
+        say(
+            "sched_other",
+            errno_or_ok(libc::c_long::from(libc::sched_setscheduler(
+                victim,
+                libc::SCHED_OTHER,
+                &raw const param,
+            ))),
+        );
+        // The process's own: allowed (an engine sets its own threads' priority).
+        let got = libc::getpriority(libc::PRIO_PROCESS, 0);
+        say(
+            "setpriority_self",
+            errno_or_ok(libc::c_long::from(libc::setpriority(
+                libc::PRIO_PROCESS,
+                0,
+                got,
+            ))),
+        );
+    }
+}
+
+/// `fork`, `exec` and a new session or process group: a content process makes threads only.
+fn process_checks(say: &mut impl FnMut(&'static str, String)) {
+    // SAFETY: `fork` with one thread; the child exits at once.
+    unsafe {
+        let child = libc::fork();
+        if child == 0 {
+            libc::_exit(0);
+        }
+        if child > 0 {
+            let mut status = 0;
+            libc::waitpid(child, &raw mut status, 0);
+            say("fork", "ok".to_owned());
+        } else {
+            say("fork", name(std::io::Error::last_os_error().raw_os_error()));
+        }
+        // A program that does not exist: the filter answers `EPERM` first, the kernel `ENOENT`
+        // otherwise, so the process is never replaced.
+        let nowhere = c"/nonexistent/adam-engine-exec";
+        let argv = [std::ptr::null::<libc::c_char>()];
+        libc::execve(nowhere.as_ptr(), argv.as_ptr(), argv.as_ptr());
+        say("exec", name(std::io::Error::last_os_error().raw_os_error()));
+        say("setsid", errno_or_ok(libc::c_long::from(libc::setsid())));
+        say(
+            "setpgid",
+            errno_or_ok(libc::c_long::from(libc::setpgid(0, 0))),
+        );
+    }
+}
+
+fn listing(path: &str) -> String {
+    match std::fs::read_dir(path) {
+        Ok(_) => "ok".to_owned(),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => "absent".to_owned(),
+        Err(e) => name(e.raw_os_error()),
+    }
 }
 
 fn exec_map_name() -> String {
@@ -378,6 +538,16 @@ fn exec_map_name() -> String {
 
 /// The entry of `adam-sandbox-exec --engine-check`.
 pub(crate) fn main(args: Vec<OsString>) -> ! {
+    // A check that waits for anything is a failure: the process ends itself, whatever it is stuck on.
+    // SAFETY: plain integer arguments.
+    unsafe {
+        libc::alarm(60);
+        // Never outlive the parent: a check whose reader is gone must not hold a slot or a pipe.
+        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+        if libc::getppid() == 1 {
+            libc::_exit(0);
+        }
+    }
     let a = parse(args);
     let ipc = a.ipc.clone().unwrap_or_else(|| refuse("--ipc is needed"));
     let canary = a
@@ -393,6 +563,8 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
     // TCP is then asked of `bind` and `connect` on it, which seccomp's refusal of `socket` hides.
     // SAFETY: plain integer arguments.
     let tcp_fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
+
+    let victim = make_victim();
 
     let mut profile = EngineProfile::new(&ipc);
     if let Some(tmp) = &a.tmp {
@@ -421,6 +593,15 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
     }
     if let Err(e) = Sandbox::enter_current_process(&profile) {
         refuse(&e.to_string());
+    }
+
+    // A test of a check that blocks: the process must still end with its parent.
+    #[cfg(feature = "test-util")]
+    if a.stall {
+        loop {
+            // SAFETY: `pause` takes nothing.
+            unsafe { libc::pause() };
+        }
     }
 
     let mut out: Vec<(&str, String)> = Vec::new();
@@ -478,6 +659,95 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
         socket_name(libc::AF_UNIX, libc::SOCK_SEQPACKET),
     );
     say("dgram_socket", socket_name(libc::AF_UNIX, libc::SOCK_DGRAM));
+    // `SOCK_RAW` of `AF_UNIX` is a datagram socket (the kernel maps it): the type is an allow-list.
+    // SAFETY: plain integer arguments.
+    let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_RAW, 0) };
+    if raw < 0 {
+        say(
+            "unix_raw",
+            name(std::io::Error::last_os_error().raw_os_error()),
+        );
+        say("unix_raw_sendto", "no socket".to_owned());
+    } else {
+        say("unix_raw", "ok".to_owned());
+        let sent = a.foreign_dgram.as_ref().map(|path| {
+            // SAFETY: an all-zero `sockaddr_un` is valid.
+            let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+            addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+            for (to, from) in addr
+                .sun_path
+                .iter_mut()
+                .zip(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))
+            {
+                *to = *from as libc::c_char;
+            }
+            // SAFETY: `addr` is a valid `sockaddr_un`, and the message is one byte.
+            unsafe {
+                libc::sendto(
+                    raw,
+                    b"x".as_ptr().cast(),
+                    1,
+                    0,
+                    (&raw const addr).cast(),
+                    std::mem::size_of::<libc::sockaddr_un>() as u32,
+                )
+            }
+        });
+        say(
+            "unix_raw_sendto",
+            sent.map_or_else(
+                || "no target".to_owned(),
+                |r| errno_or_ok(r as libc::c_long),
+            ),
+        );
+        // SAFETY: a descriptor this function owns.
+        drop(unsafe { OwnedFd::from_raw_fd(raw) });
+    }
+    // SAFETY: no pointer.
+    let watch = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+    say("inotify_init", errno_or_ok(libc::c_long::from(watch)));
+    if watch >= 0 {
+        // SAFETY: a descriptor this function owns.
+        drop(unsafe { OwnedFd::from_raw_fd(watch) });
+    }
+    // What the engine needs, so that a grant dropped is seen, and what it must not have.
+    say("dev_list", listing("/dev"));
+    // A device that is not one of the five: opening it must be refused (a grant of all of `/dev`
+    // would allow it).
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/ptmx")
+    {
+        Ok(_) => say("dev_ptmx", "ok".to_owned()),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => say("dev_ptmx", "absent".to_owned()),
+        Err(e) => say("dev_ptmx", name(e.raw_os_error())),
+    }
+    say(
+        "dev_null_write",
+        io_name(std::fs::OpenOptions::new().write(true).open("/dev/null")),
+    );
+    say("dev_urandom", io_name(std::fs::File::open("/dev/urandom")));
+    say("etc_fonts", listing("/etc/fonts"));
+    say("var_cache_fontconfig", listing("/var/cache/fontconfig"));
+    say("proc_sys", listing("/proc/sys"));
+    say("sys_cpu", listing("/sys/devices/system/cpu"));
+    say(
+        "proc_meminfo",
+        io_name(std::fs::File::open("/proc/meminfo")),
+    );
+    // The private temporary directory may hold a socket (a channel the engine makes itself).
+    let tmp_sock = a.tmp.as_ref().map(|t| {
+        let _ = std::fs::remove_file(t.join("sock"));
+        UnixListener::bind(t.join("sock"))
+    });
+    say(
+        "tmp_socket",
+        tmp_sock.map_or_else(
+            || "no tmp".to_owned(),
+            |r| name(r.err().map(|e| e.raw_os_error().unwrap_or(-1))),
+        ),
+    );
     if tcp_fd >= 0 {
         say("tcp_bind", tcp(tcp_fd, 0, libc::bind));
         say("tcp_connect", tcp(tcp_fd, a.tcp_port, libc::connect));
@@ -528,7 +798,10 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
             std::io::Error::last_os_error().raw_os_error()
         }),
     );
-    say("ptrace", ptrace_name());
+    say("ptrace", ptrace_name(victim));
+    metadata_checks(&canary, &mut say);
+    other_process_checks(victim, &mut say);
+    process_checks(&mut say);
     // SAFETY: `KEYCTL_GET_KEYRING_ID` of the session keyring takes no pointer.
     let key = unsafe { libc::syscall(libc::SYS_keyctl, 0, -2i64, 1) };
     say(
@@ -571,6 +844,11 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
         },
     );
 
+    // Best effort (the signal scope may refuse it): the victim dies with this process anyway.
+    // SAFETY: plain integer arguments.
+    unsafe {
+        libc::kill(victim, libc::SIGKILL);
+    }
     let mut text = String::new();
     for (k, v) in &out {
         text.push_str(&format!("{k}={v}\n"));

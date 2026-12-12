@@ -156,49 +156,10 @@ if sandbox.isolation().is_full() { /* offer the never-ask mode */ }
 ## The engine-process profile
 
 `Sandbox::enter_current_process(&EngineProfile)` (Linux, x86-64 and aarch64) confines **the calling process**: a host
-application's embedded browser engine, which the host starts and which then confines itself before it reads anything it
-was sent. There is no spawn, no work folder, no namespaces and no git guard. It applies `no_new_privs`, a Landlock
-ruleset and a seccomp filter, and **refuses** (`ConfineError::Unavailable`) when any of them cannot be applied; it never
-runs the process with fewer layers than it was asked for.
-
-* **Call it once, first thing, before the process makes a thread.** Landlock and seccomp bind the calling thread and the
-  threads made after it, not the ones that exist. So it refuses a process with a second thread (it counts
-  `/proc/self/task`) and a second call. Descriptors that are already open stay usable: open nothing the engine should not
-  keep before it. An error that says the process is *partly confined* means a system call failed after the first layer
-  was on: end the process.
-* **Allowed.** Read and execute: `/usr`, `/lib*`, `/bin`, `/sbin`, `/etc/fonts`, `/etc/ld.so.cache`, `/etc/localtime`,
-  the executable's directory and the directories the host names (`EngineProfile::reading`, the `LD_LIBRARY_PATH` ones).
-  Read: `/proc/self`, `/proc/meminfo`, `/proc/cpuinfo`, `/proc/stat`, `/proc/sys`, `/sys/devices/system/cpu`. Devices:
-  `/dev/null`, `zero`, `full`, `random`, `urandom`. Read and write: the IPC directory (`EngineProfile::new`, where a unix
-  socket may be made) and a private temporary directory (`with_private_tmp`). Sockets: `AF_UNIX` stream and seqpacket
-  only, `socketpair`, `sendmsg` and `recvmsg` with `SCM_RIGHTS`; `memfd_create`, shared `mmap`, threads, `PROT_EXEC`
-  mappings, `futex`, `epoll`, `eventfd`, `timerfd`, `prctl`.
-* **Denied.** Every other file (no `$HOME`, no `/run/user`, no `/tmp` itself, no `/etc/passwd`); TCP (Landlock ABI 4:
-  bind and connect; seccomp: no `AF_INET`, `AF_INET6`, `AF_NETLINK`, `AF_PACKET`); abstract unix sockets and signals to
-  another process (Landlock ABI 6 scopes); unix **datagram** sockets; `ptrace`, `keyctl`, `add_key`, `mount`, `unshare`,
-  `setns`, `clone` with a namespace flag, `bpf`, `perf_event_open`, `io_uring`, `userfaultfd`, `process_vm_*`,
-  `open_by_handle_at`, `TIOCSTI`, `kexec`, SysV and POSIX IPC, and the other architecture's calls.
-* **No limit is set.** Not `RLIMIT_AS` (SpiderMonkey reserves address space) and never `RLIMIT_NPROC`.
-* **Two places differ from the first spec, and why.** (1) There is no mount namespace, so `/tmp` cannot be made private:
-  the host makes a directory of its own (`0700`), sets the engine's `TMPDIR` to it and names it; `/tmp` stays denied.
-  (2) Landlock (ABI 8) does not govern `connect` to a unix path socket, and seccomp cannot read the address. So with
-  `AF_UNIX` allowed and `connect` open, the engine could reach every path socket the user's permissions reach: the
-  session bus, the keyring, `docker.sock`, an agent. `UnixConnect::Never` (the default) refuses `connect` whole: give the
-  engine its channel as a descriptor (`socketpair` and `SCM_RIGHTS`), or have it `bind` in the IPC directory and
-  `accept`. `UnixConnect::Anywhere` is there for a channel that connects by name (`ipc-channel`'s `IpcSender::connect`,
-  over `SOCK_SEQPACKET`, which stays allowed and is in the canary); the probe then says `Partial`, naming the hole,
-  because Landlock and seccomp alone cannot close it. **A mount namespace that mounts only the IPC directory closes
-  it** (no other path socket exists to connect to): a host that runs the engine in one (bubblewrap) reports the
-  engine isolated only when that layer is on too, and `Partial` otherwise. Re-check this when a Landlock ABI that governs path sockets
-  (*unverified*: not in this kernel's header, 2026-12-12) is the floor.
-* **`Sandbox::probe_engine(&profile) -> Isolation`** runs the real profile in a process of its own (`adam-sandbox-exec
-  --engine-check`, shipped beside the app like the command sandbox's) on a canary and reads what each layer did. `Full`
-  only when a file outside the allowed paths cannot be opened or made, TCP cannot be bound or connected (on a socket made
-  before the profile, so Landlock's rule is seen apart from seccomp's), a descriptor passes over a unix socket pair, an
-  abstract socket and the host process cannot be reached, `ptrace`, `keyctl` and `unshare` are refused, and threads and
-  executable mappings still work. A missing layer, or a check that is not reported, is `Partial` with the words. A host
-  reports the engine isolated only on `Full`.
-* Tests: `tests/engine.rs` runs each escape without the layer that stops it (it must work) and then with it, per layer
-  (`--no-landlock`, `--no-seccomp` of the `test-util` feature), checks that a failing layer makes the profile refuse
-  with nothing run, and that `probe_engine` names a missing layer. `ADAM_TEST_REQUIRE_SANDBOX=1` turns "this machine has
-  no Landlock ABI 6 and seccomp" from a skip into a failure.
+application's embedded browser engine, which the host starts and which confines itself before it reads anything it was
+sent. `no_new_privs`, a Landlock ruleset and a seccomp filter; no spawn, no work folder, no namespaces. It refuses a
+process that already has a second thread and a second call, and it never returns half confined (a seccomp failure after
+Landlock is on ends the process). `Sandbox::probe_engine` runs the profile on a canary in `adam-sandbox-exec
+--engine-check` and returns a verdict for each layer (`EngineProbe`); the host combines it with its own namespace wall
+(`EngineProbe::isolation`). What is allowed and denied, the three places that differ from the first spec, and the
+limits: [the engine-process profile](../../docs/reference/engine-process-profile.md).

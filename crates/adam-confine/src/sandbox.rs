@@ -428,7 +428,7 @@ pub fn sandbox_best_effort(policy: SandboxPolicy) -> Arc<Sandbox> {
 }
 
 /// A random suffix for a directory name.
-fn random_hex() -> String {
+pub(crate) fn random_hex() -> String {
     use std::io::Read as _;
     let mut b = [0u8; 8];
     if std::fs::File::open("/dev/urandom")

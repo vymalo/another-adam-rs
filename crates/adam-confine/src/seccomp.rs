@@ -57,7 +57,8 @@ const fn off_arg(i: u32) -> u32 {
 
 const AF_UNIX: u32 = 1;
 const SOCK_TYPE_MASK: u32 = 0xf;
-const SOCK_DGRAM: u32 = 2;
+const SOCK_STREAM: u32 = 1;
+const SOCK_SEQPACKET: u32 = 5;
 const AF_INET: u32 = 2;
 const AF_INET6: u32 = 10;
 const AF_NETLINK: u32 = 16;
@@ -210,12 +211,53 @@ fn unix_only_rule(a: &mut Asm, x: &Exits) {
         a.load(off_arg(0));
         a.jump(JEQ_K, AF_UNIX, unix, x.eperm);
         a.bind(unix);
-        // The type without its flags (`SOCK_NONBLOCK`, `SOCK_CLOEXEC`).
+        // The type without its flags (`SOCK_NONBLOCK`, `SOCK_CLOEXEC`), and an **allow-list**: a
+        // stream and a seqpacket socket only. `SOCK_RAW` of `AF_UNIX` is a datagram socket in the
+        // kernel, so refusing `SOCK_DGRAM` alone left it open.
+        let seqpacket = a.label();
         a.load(off_arg(1));
         a.and(SOCK_TYPE_MASK);
-        a.jump(JEQ_K, SOCK_DGRAM, x.eperm, x.allow);
+        a.jump(JEQ_K, SOCK_STREAM, x.allow, seqpacket);
+        a.bind(seqpacket);
+        a.jump(JEQ_K, SOCK_SEQPACKET, x.allow, x.eperm);
         a.bind(next);
     }
+}
+
+/// `if syscall == n && arg(i) != value { return action }`
+fn deny_arg_ne(a: &mut Asm, n: c_long, i: u32, value: u32, to: Label) {
+    let (hit, next) = (a.label(), a.label());
+    a.load(OFF_NR);
+    a.jump(JEQ_K, nr(n), hit, next);
+    a.bind(hit);
+    a.load(off_arg(i));
+    a.jump(JEQ_K, value, next, to);
+    a.bind(next);
+}
+
+/// `if syscall == n && arg(i) is not a null pointer { return action }`: both halves of the argument.
+fn deny_arg_pointer(a: &mut Asm, n: c_long, i: u32, to: Label) {
+    let (hit, high, next) = (a.label(), a.label(), a.label());
+    a.load(OFF_NR);
+    a.jump(JEQ_K, nr(n), hit, next);
+    a.bind(hit);
+    a.load(off_arg(i));
+    a.jump(JEQ_K, 0, high, to);
+    a.bind(high);
+    a.load(off_arg(i) + 4);
+    a.jump(JEQ_K, 0, next, to);
+    a.bind(next);
+}
+
+/// `if syscall == n && arg(i) & mask == 0 { return action }`
+fn deny_arg_unset(a: &mut Asm, n: c_long, i: u32, mask: u32, to: Label) {
+    let (hit, next) = (a.label(), a.label());
+    a.load(OFF_NR);
+    a.jump(JEQ_K, nr(n), hit, next);
+    a.bind(hit);
+    a.load(off_arg(i));
+    a.jump(JSET_K, mask, next, to);
+    a.bind(next);
 }
 
 fn socket_rule(a: &mut Asm, x: &Exits, network: bool) {
@@ -339,7 +381,7 @@ pub fn build(options: &Options) -> Result<Vec<sock_filter>, String> {
 ///
 /// A description when the program cannot be assembled (it cannot happen with a correct build).
 pub fn build_engine(connect: UnixConnect) -> Result<Vec<sock_filter>, String> {
-    assemble(Sockets::UnixOnly { connect }, true, false)
+    assemble(Sockets::UnixOnly { connect }, false, false)
 }
 
 /// Whether an engine process may `connect` to a unix socket **by path**.
@@ -359,6 +401,73 @@ pub enum UnixConnect {
     /// connect-by-name channel (`ipc-channel`) needs. The sandbox then says `Partial`.
     Anywhere,
 }
+
+/// `fchmodat2`, `setxattrat` and `removexattrat`: numbers the same on every architecture (a libc that
+/// is older than the kernel does not name them).
+const SYS_FCHMODAT2: c_long = 452;
+const SYS_SETXATTRAT: c_long = 463;
+const SYS_REMOVEXATTRAT: c_long = 466;
+
+/// `CLONE_THREAD`
+const CLONE_THREAD: u32 = 0x0001_0000;
+
+/// What an engine process may not do that a command may: change the metadata of a file by **path**
+/// (Landlock does not govern it), watch files, change another process's scheduling, and make
+/// anything but a thread. The calls on a descriptor stay: the descriptor can only come from an open
+/// that Landlock allowed.
+fn engine_denials(a: &mut Asm, x: &Exits) {
+    let mut calls = vec![
+        libc::SYS_fchmodat,
+        SYS_FCHMODAT2,
+        libc::SYS_fchownat,
+        libc::SYS_setxattr,
+        libc::SYS_lsetxattr,
+        libc::SYS_removexattr,
+        libc::SYS_lremovexattr,
+        SYS_SETXATTRAT,
+        SYS_REMOVEXATTRAT,
+        libc::SYS_inotify_init1,
+        libc::SYS_fanotify_init,
+        libc::SYS_execve,
+        libc::SYS_execveat,
+    ];
+    // The calls the second generation of architectures does not have.
+    #[cfg(target_arch = "x86_64")]
+    calls.extend([
+        libc::SYS_chmod,
+        libc::SYS_chown,
+        libc::SYS_lchown,
+        libc::SYS_utime,
+        libc::SYS_utimes,
+        libc::SYS_futimesat,
+        libc::SYS_inotify_init,
+        libc::SYS_fork,
+        libc::SYS_vfork,
+    ]);
+    for n in calls {
+        deny(a, n, x.eperm);
+    }
+    // `utimensat` with a path; with no path it is `futimens` on a descriptor.
+    deny_arg_pointer(a, libc::SYS_utimensat, 1, x.eperm);
+    // A process makes threads, not processes.
+    deny_arg_unset(a, libc::SYS_clone, 0, CLONE_THREAD, x.eperm);
+    // Scheduling: only the process itself (`PRIO_PROCESS`, `IOPRIO_WHO_PROCESS` with `who` 0, or a pid
+    // of 0). `PRIO_USER` would be every process of the user.
+    deny_arg_nonzero(a, libc::SYS_setpriority, 0, x.eperm);
+    deny_arg_nonzero(a, libc::SYS_setpriority, 1, x.eperm);
+    deny_arg_ne(a, libc::SYS_ioprio_set, 0, IOPRIO_WHO_PROCESS, x.eperm);
+    deny_arg_nonzero(a, libc::SYS_ioprio_set, 1, x.eperm);
+    for n in [
+        libc::SYS_sched_setaffinity,
+        libc::SYS_sched_setscheduler,
+        libc::SYS_sched_setparam,
+        libc::SYS_sched_setattr,
+    ] {
+        deny_arg_nonzero(a, n, 0, x.eperm);
+    }
+}
+
+const IOPRIO_WHO_PROCESS: u32 = 1;
 
 /// Which sockets the filter lets a process make.
 #[derive(Clone, Copy)]
@@ -404,6 +513,9 @@ fn assemble(sockets: Sockets, regroup: bool, sysv_ipc: bool) -> Result<Vec<sock_
     }
     for n in always() {
         deny(&mut a, n, x.eperm);
+    }
+    if matches!(sockets, Sockets::UnixOnly { .. }) {
+        engine_denials(&mut a, &x);
     }
     deny(&mut a, libc::SYS_clone3, x.enosys);
     deny_arg_mask(&mut a, libc::SYS_clone, 0, CLONE_NEW_ANY, x.eperm);
@@ -702,5 +814,111 @@ mod tests {
             run(&p, 0x4000_0003, nr(libc::SYS_getpid), [0; 6]),
             KILL_PROCESS
         );
+    }
+
+    #[test]
+    fn only_stream_and_seqpacket_unix_sockets_are_made() {
+        let flags = 0x8_0800;
+        // 2 datagram, 3 raw (a datagram socket in the kernel), 6 rdm, 4 and 10 unknown
+        for kind in [2, 3, 4, 6, 10, 3 | flags, 2 | flags] {
+            assert_eq!(
+                engine(libc::SYS_socket, [1, kind, 0, 0, 0, 0]),
+                EPERM,
+                "{kind}"
+            );
+            assert_eq!(
+                engine(libc::SYS_socketpair, [1, kind, 0, 0, 0, 0]),
+                EPERM,
+                "{kind}"
+            );
+        }
+        for kind in [1, 5, 1 | flags, 5 | flags] {
+            assert_eq!(
+                engine(libc::SYS_socket, [1, kind, 0, 0, 0, 0]),
+                ALLOW,
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_engine_changes_no_metadata_by_path_and_watches_no_file() {
+        #[cfg(target_arch = "x86_64")]
+        let legacy = [
+            libc::SYS_chmod,
+            libc::SYS_chown,
+            libc::SYS_lchown,
+            libc::SYS_utime,
+            libc::SYS_utimes,
+            libc::SYS_futimesat,
+            libc::SYS_inotify_init,
+        ];
+        #[cfg(not(target_arch = "x86_64"))]
+        let legacy: [c_long; 0] = [];
+        for n in legacy.into_iter().chain([
+            libc::SYS_fchmodat,
+            SYS_FCHMODAT2,
+            libc::SYS_fchownat,
+            libc::SYS_setxattr,
+            libc::SYS_lsetxattr,
+            libc::SYS_removexattr,
+            libc::SYS_lremovexattr,
+            SYS_SETXATTRAT,
+            SYS_REMOVEXATTRAT,
+            libc::SYS_inotify_init1,
+            libc::SYS_fanotify_init,
+        ]) {
+            assert_eq!(engine(n, [0; 6]), EPERM, "{n}");
+        }
+        // `utimensat` with a path is refused, with none (`futimens`) it is allowed.
+        assert_eq!(engine(libc::SYS_utimensat, [0, 0x1000, 0, 0, 0, 0]), EPERM);
+        assert_eq!(engine(libc::SYS_utimensat, [3, 0, 0, 0, 0, 0]), ALLOW);
+        // on a descriptor
+        for n in [libc::SYS_fchmod, libc::SYS_fchown, libc::SYS_fsetxattr] {
+            assert_eq!(engine(n, [0; 6]), ALLOW, "{n}");
+        }
+    }
+
+    #[test]
+    fn the_engine_schedules_only_itself() {
+        // setpriority(which, who, prio): PRIO_PROCESS (0) and who 0 only
+        assert_eq!(engine(libc::SYS_setpriority, [0, 0, 5, 0, 0, 0]), ALLOW);
+        assert_eq!(engine(libc::SYS_setpriority, [0, 1234, 5, 0, 0, 0]), EPERM);
+        assert_eq!(engine(libc::SYS_setpriority, [2, 0, 5, 0, 0, 0]), EPERM);
+        // ioprio_set(which, who, ioprio): IOPRIO_WHO_PROCESS (1) and who 0 only
+        assert_eq!(engine(libc::SYS_ioprio_set, [1, 0, 0, 0, 0, 0]), ALLOW);
+        assert_eq!(engine(libc::SYS_ioprio_set, [1, 1234, 0, 0, 0, 0]), EPERM);
+        assert_eq!(engine(libc::SYS_ioprio_set, [3, 0, 0, 0, 0, 0]), EPERM);
+        for n in [
+            libc::SYS_sched_setaffinity,
+            libc::SYS_sched_setscheduler,
+            libc::SYS_sched_setparam,
+            libc::SYS_sched_setattr,
+        ] {
+            assert_eq!(engine(n, [0, 0, 0, 0, 0, 0]), ALLOW, "{n}");
+            assert_eq!(engine(n, [1234, 0, 0, 0, 0, 0]), EPERM, "{n}");
+        }
+    }
+
+    #[test]
+    fn the_engine_makes_threads_and_no_process() {
+        // a thread
+        assert_eq!(engine(libc::SYS_clone, [0x003d_0f00, 0, 0, 0, 0, 0]), ALLOW);
+        // a fork: SIGCHLD and no CLONE_THREAD; and a vfork-shaped clone
+        assert_eq!(engine(libc::SYS_clone, [0x11, 0, 0, 0, 0, 0]), EPERM);
+        assert_eq!(engine(libc::SYS_clone, [0x4111, 0, 0, 0, 0, 0]), EPERM);
+        for n in [libc::SYS_execve, libc::SYS_execveat] {
+            assert_eq!(engine(n, [0; 6]), EPERM, "{n}");
+        }
+        #[cfg(target_arch = "x86_64")]
+        for n in [libc::SYS_fork, libc::SYS_vfork] {
+            assert_eq!(engine(n, [0; 6]), EPERM, "{n}");
+        }
+        for n in [libc::SYS_setsid, libc::SYS_setpgid] {
+            assert_eq!(engine(n, [0; 6]), EPERM, "{n}");
+        }
+        // and the command filter is as it was: it forks and execs
+        assert_eq!(verdict(OFF, libc::SYS_execve, [0; 6]), ALLOW);
+        assert_eq!(verdict(OFF, libc::SYS_fchmodat, [0; 6]), ALLOW);
     }
 }

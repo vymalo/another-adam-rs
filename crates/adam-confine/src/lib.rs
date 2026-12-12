@@ -66,7 +66,7 @@ use adam_workspace::DynConfine;
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-pub use engine::EngineProfile;
+pub use engine::{EngineCheck, EngineLayer, EngineProbe, EngineProfile};
 pub use rlimits::Rlimits;
 pub use scope::SystemdScope;
 
