@@ -53,6 +53,10 @@ published scratch project) follows each `run` that ran, once, before its guard i
 is `adam_code_tools::git::status_text`, re-exported. Both tools are pinned by `tests/command_results.rs`. `Redactor::from_config` is the
 coder's own trait, `RedactorFromConfig`, re-exported at the crate root.
 
+`use_repository_environment` (`tools::environment`) also runs the repository's `onCreateCommand`, `postCreateCommand` and
+`postStartCommand` in the new pod. They run once per pod, in 10 minutes in all. `ToolEnv::session` runs them again for a pod
+the idle sweep made again. The code is `tools::lifecycle`, and `tests/repository_environment.rs` pins it.
+
 ```mermaid
 sequenceDiagram
   participant O as Orchestrator (A2A client)

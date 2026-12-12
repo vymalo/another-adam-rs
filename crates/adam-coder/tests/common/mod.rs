@@ -1551,6 +1551,9 @@ pub struct FakeSession {
     pub kind: Cell<Option<EnvKind>>,
     /// The digest the session says the node pulled (`EnvSession::image_digest`); none when not set.
     pub digest: Cell<Option<String>>,
+    /// The pod instance the session says it is (`EnvSession::instance`); none when not set. A test
+    /// sets another to say the pod was made again.
+    pub instance: Cell<Option<String>>,
     /// What the session says its processes reserve (`EnvSession::sandbox_shape`); `None`: it is not
     /// metered.
     pub shape: Cell<Option<SandboxShape>>,
@@ -1698,6 +1701,10 @@ impl EnvSession for FakeSession {
 
     fn image_digest(&self) -> Option<String> {
         self.digest.get()
+    }
+
+    fn instance(&self) -> Option<String> {
+        self.instance.get()
     }
 
     fn prepare(&self, spec: &ExecSpec) -> Result<PreparedCommand, EnvError> {

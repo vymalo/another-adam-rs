@@ -78,6 +78,9 @@ seen), the sweep only looks at pods whose `adam.vymalo.com/worker` annotation is
 `adam-exec active`, whether a command is still alive in it (a long build, or a command that outlives its call, a development server) before it is deleted: a busy pod restarts
 its clock. A pod that cannot be asked stays for the next sweep. `None` never sweeps.
 
+The session of a pod says the pod's UID (`EnvSession::instance`). The coder reads it to learn that the sweep made the pod
+again, and runs the repository's lifecycle commands in it once more (ADR 0052).
+
 ## More
 
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-env-kubernetes/README.md):

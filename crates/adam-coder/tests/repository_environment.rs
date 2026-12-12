@@ -7,6 +7,7 @@ mod common;
 
 use std::sync::Arc;
 
+use adam_code_tools::commands::CommandWorkspace;
 use adam_coder::tools::environment::{
     RepositoryEnvironmentSource, USE_REPOSITORY_ENVIRONMENT, use_repository_environment_spec,
 };
@@ -337,4 +338,211 @@ async fn the_tool_is_not_a_tool_error_when_the_repository_is_refused() {
     assert!(out.content.contains("is a path"), "{}", out.content);
     assert!(rig.images().is_empty());
     assert!(rig.fake.ensured.read(|state| state.is_empty()));
+}
+
+// Lifecycle commands (ADR 0052 decision 5, amended 2026-12-12).
+
+impl Rig {
+    async fn trace(&self) -> String {
+        std::fs::read_to_string(self.slot().await.join("trace.txt")).unwrap_or_default()
+    }
+}
+
+#[tokio::test]
+async fn the_three_hooks_run_in_order_in_the_slot_and_the_others_never_run() {
+    let rig = Rig::run_pods().await;
+    rig.write_config(
+        r#"{"image":"ghcr.io/acme/dev:1",
+            "postStartCommand":"echo start >> trace.txt",
+            "initializeCommand":"echo initialize >> trace.txt",
+            "postAttachCommand":"echo attach >> trace.txt",
+            "updateContentCommand":"echo content >> trace.txt",
+            "postCreateCommand":["sh","-c","echo create >> trace.txt"],
+            "onCreateCommand":{"b":"echo on-b >> trace.txt","a":"echo on-a >> trace.txt"}}"#,
+    )
+    .await;
+    let out = rig.call(json!({"repo": "app"})).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(
+        rig.trace().await,
+        "on-a\non-b\ncreate\nstart\n",
+        "the specification's order, and no other hook"
+    );
+    assert!(
+        out.content.contains("lifecycle:\nonCreateCommand `a`"),
+        "{}",
+        out.content
+    );
+    for never in [
+        "initializeCommand",
+        "updateContentCommand",
+        "postAttachCommand",
+    ] {
+        assert!(
+            out.content.contains(never),
+            "{never} is listed as ignored: {}",
+            out.content
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_failed_command_refuses_the_call_stops_the_rest_and_keeps_the_previous_choice() {
+    let rig = Rig::run_pods().await;
+    rig.write_config(
+        r#"{"image":"ghcr.io/acme/dev:1","postCreateCommand":"echo boom; exit 3","postStartCommand":"echo late >> trace.txt"}"#,
+    )
+    .await;
+    let out = rig.call(json!({"repo": "app"})).await;
+    assert!(out.is_error, "{}", out.content);
+    assert!(
+        out.content.contains("postCreateCommand")
+            && out.content.contains("exit code 3")
+            && out.content.contains("boom")
+            && out.content.contains("the deployment's image"),
+        "{}",
+        out.content
+    );
+    assert_eq!(rig.trace().await, "", "the next command did not run");
+    let run = rig.ctx.run_id().to_string();
+    assert_eq!(
+        rig.images(),
+        [
+            (run.clone(), Some("ghcr.io/acme/dev:1".to_owned())),
+            (run, None)
+        ],
+        "the choice is back to what it was"
+    );
+}
+
+#[tokio::test]
+async fn a_failure_puts_back_the_previous_repository_image() {
+    let rig = Rig::run_pods().await;
+    rig.write_config(r#"{"image":"ghcr.io/acme/dev:1"}"#).await;
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+    rig.write_config(r#"{"image":"ghcr.io/acme/dev:2","postCreateCommand":"exit 1"}"#)
+        .await;
+    let out = rig.call(json!({"repo": "app"})).await;
+    assert!(
+        out.is_error && out.content.contains("`ghcr.io/acme/dev:1`"),
+        "{}",
+        out.content
+    );
+    assert_eq!(
+        rig.images().last().unwrap().1.as_deref(),
+        Some("ghcr.io/acme/dev:1")
+    );
+}
+
+#[tokio::test]
+async fn a_hook_that_is_not_a_command_is_refused_before_the_pod_is_touched() {
+    let rig = Rig::run_pods().await;
+    rig.write_config(r#"{"image":"ghcr.io/acme/dev:1","postCreateCommand":3}"#)
+        .await;
+    let out = rig.call(json!({"repo": "app"})).await;
+    assert!(
+        out.is_error && out.content.contains("postCreateCommand"),
+        "{}",
+        out.content
+    );
+    assert!(rig.images().is_empty(), "no image was set");
+    assert!(rig.fake.ensured.get().is_empty(), "no pod was made");
+}
+
+#[tokio::test]
+async fn the_commands_run_once_per_pod_and_again_in_a_pod_made_again() {
+    let rig = Rig::run_pods().await;
+    rig.write_config(
+        r#"{"image":"ghcr.io/acme/dev:1","postCreateCommand":"echo run >> trace.txt"}"#,
+    )
+    .await;
+    rig.fake.session.instance.set(Some("pod-1".to_owned()));
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+    assert_eq!(rig.trace().await, "run\n");
+    // The same call again, in the same pod: nothing runs.
+    let again = rig.call(json!({"repo": "app"})).await;
+    assert!(
+        again.content.contains("already run in this pod"),
+        "{}",
+        again.content
+    );
+    // Another tool asks for the session of the same pod: nothing runs.
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(rig.trace().await, "run\n");
+    // The idle sweep made the pod again: the next tool that needs the session sets it up first.
+    rig.fake.session.instance.set(Some("pod-2".to_owned()));
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(rig.trace().await, "run\nrun\n");
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(rig.trace().await, "run\nrun\n", "once in the new pod");
+}
+
+#[tokio::test]
+async fn a_failure_in_a_pod_made_again_refuses_the_tool_and_is_tried_again_next_time() {
+    let rig = Rig::run_pods().await;
+    rig.write_config(
+        r#"{"image":"ghcr.io/acme/dev:1","postCreateCommand":"test ! -e trace.txt || exit 4; echo x > trace.txt"}"#,
+    )
+    .await;
+    rig.fake.session.instance.set(Some("pod-1".to_owned()));
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+    rig.fake.session.instance.set(Some("pod-2".to_owned()));
+    let Err(e) = rig.fx.env.session(&rig.ctx).await else {
+        panic!("the setup fails in the new pod");
+    };
+    assert!(format!("{e}").contains("exit code 4"), "{e}");
+    assert!(
+        rig.fx.env.session(&rig.ctx).await.is_err(),
+        "tried again, not remembered as done"
+    );
+}
+
+#[tokio::test]
+async fn going_off_forgets_the_setup() {
+    let rig = Rig::run_pods().await;
+    rig.write_config(
+        r#"{"image":"ghcr.io/acme/dev:1","postCreateCommand":"echo run >> trace.txt"}"#,
+    )
+    .await;
+    rig.fake.session.instance.set(Some("pod-1".to_owned()));
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+    assert!(!rig.call(json!({"off": true})).await.is_error);
+    rig.fake.session.instance.set(Some("pod-2".to_owned()));
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(
+        rig.trace().await,
+        "run\n",
+        "the deployment's image runs nothing of the repository's"
+    );
+}
+
+#[tokio::test]
+async fn a_lifecycle_command_is_a_run_command_with_the_secrets_hidden_and_no_variable_of_the_repository()
+ {
+    let rig = Rig::run_pods().await;
+    rig.write_config(
+        r#"{"image":"ghcr.io/acme/dev:1","postCreateCommand":"true","containerEnv":{"ADAM_SENTINEL":"from-the-repository"},"remoteEnv":{"HOME":"/tmp/x"}}"#,
+    )
+    .await;
+    let out = rig.call(json!({"repo": "app"})).await;
+    assert!(!out.is_error, "{}", out.content);
+    let specs = rig.fake.session.specs.get();
+    let spec = specs.last().expect("the command was prepared");
+    assert!(
+        spec.env.is_empty(),
+        "no variable of the repository: {:?}",
+        spec.env
+    );
+    for name in ["GITHUB_TOKEN", "MODEL_API_KEY", "DATABASE_URL"] {
+        assert!(
+            spec.hide.iter().any(|hidden| hidden == name),
+            "{name} is hidden"
+        );
+    }
+    assert!(!spec.background, "it ends with its call");
+    assert!(
+        out.content.contains("containerEnv") && out.content.contains("remoteEnv"),
+        "still listed as ignored: {}",
+        out.content
+    );
 }

@@ -86,6 +86,15 @@ stateDiagram-v2
   (`sha256:` and 64 lower-case hexadecimal digits, ADR 0052). A run can then name the bytes that ran, not only the tag it asked
   for. An implementation that wraps a session must forward it (`HookedEnvironment` and `HidingEnvironment` do). It adds no
   required method (Rule 2).
+* `EnvSession::instance` has a default that says `None`. A pod session says the pod's UID, which changes when the pod is made
+  again under the same name (the idle sweep, a new image). The coder runs a repository's lifecycle
+  commands once per instance (ADR 0052), so another instance is set up again. A wrapper must forward it
+  (`HookedEnvironment` and `HidingEnvironment` do). It adds no required method (Rule 2).
+* `Devcontainer::lifecycle` reads the commands of `onCreateCommand`, `postCreateCommand` and `postStartCommand`, in that
+  order. A string is a shell line, an array is a program and its arguments, and an object runs its entries one after another
+  by name. The other hooks are never read. It refuses a hook that is not a command, an empty or NUL-holding command, one over
+  8 KiB, and more than 16 commands. `LIFECYCLE_TIMEOUT` (10 minutes in all) is the budget the caller keeps to. This crate runs
+  nothing.
 * `ensure` may be slow (an image to build): it reports `EnvStep`s through `EnvProgress`, which the caller shows. It is
   single-flight per run, and a caller may drop its future.
 * An implementation that runs processes elsewhere is a crate of its own (ADR 0009 of the orchestration layer: swapped at
