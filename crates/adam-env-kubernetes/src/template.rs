@@ -21,14 +21,18 @@
 
 use std::path::{Path, PathBuf};
 
-use adam_workspace::{EnvError, RunWorkspace, SandboxShape};
+use adam_workspace::{
+    EnvError, RepositoryVariables, ReservedVariables, RunWorkspace, SandboxShape,
+};
+use k8s_openapi::api::core::v1::EnvVar;
 use k8s_openapi::api::core::v1::{Container, Pod, PodSpec, VolumeMount};
 use serde_json::Value;
 
 use crate::mounts::WorkspaceMounts;
 use crate::names::{
-    INSTANCE_LABEL, MANAGED_BY, MANAGED_BY_LABEL, MOUNTS_ANNOTATION, REPOSITORY_IMAGE_ANNOTATION,
-    RUN_ID_ANNOTATION, RUN_LABEL, WORKER_ANNOTATION, run_hash,
+    INSTANCE_LABEL, MANAGED_BY, MANAGED_BY_LABEL, MOUNTS_ANNOTATION, REPOSITORY_ENV_ANNOTATION,
+    REPOSITORY_ENV_DIGEST_ANNOTATION, REPOSITORY_IMAGE_ANNOTATION, RUN_ID_ANNOTATION, RUN_LABEL,
+    WORKER_ANNOTATION, run_hash,
 };
 use crate::quantity;
 
@@ -147,6 +151,44 @@ impl PodTemplate {
             .as_deref()
     }
 
+    /// The variable names a repository may not set in the run container: what the run environment
+    /// reserves ([`ReservedVariables::of_the_run_environment`]), every variable the template gives
+    /// the container, and what the coder sets for each command (the git settings of
+    /// `KubeSession::prepare`, and the two `adam-exec` reads for where it keeps its records).
+    pub fn reserved_variables(&self) -> ReservedVariables {
+        let own = self
+            .run_container()
+            .into_iter()
+            .flat_map(|c| c.env.iter().flatten())
+            .map(|var| var.name.as_str());
+        ReservedVariables::of_the_run_environment()
+            .with_names(own)
+            .with_names([
+                "GIT_CONFIG_COUNT",
+                "GIT_CONFIG_KEY_0",
+                "GIT_CONFIG_VALUE_0",
+                "ADAM_EXEC_DIR",
+                "ADAM_EXEC_PROC",
+            ])
+    }
+
+    /// Whether the template takes variables for the run container from a ConfigMap (`envFrom`): the
+    /// names in it are the cluster's, not this code's, and an `env` entry would replace one of them,
+    /// so a repository may set no variable there (fail closed).
+    pub fn takes_variables_from_a_config_map(&self) -> bool {
+        self.run_container()
+            .is_some_and(|c| c.env_from.as_ref().is_some_and(|from| !from.is_empty()))
+    }
+
+    fn run_container(&self) -> Option<&Container> {
+        self.pod
+            .spec
+            .as_ref()?
+            .containers
+            .iter()
+            .find(|c| c.name == self.container)
+    }
+
     /// The name of the container the processes run in.
     pub fn container(&self) -> &str {
         &self.container
@@ -191,6 +233,24 @@ impl PodTemplate {
         mounts: &WorkspaceMounts,
         image: Option<&str>,
     ) -> Pod {
+        self.render_with(run, name, at, mounts, image, None)
+    }
+
+    /// [`render`](Self::render) with the variables a repository set (ADR 0052 decision 5): they are
+    /// added to the run container's `env` after the template's own, and the pod records their
+    /// names (`REPOSITORY_ENV_ANNOTATION`) and a digest (`REPOSITORY_ENV_DIGEST_ANNOTATION`),
+    /// never a value. A name the template already has is **not** added: the caller refuses it first
+    /// ([`reserved_variables`](Self::reserved_variables)), and this is the second wall.
+    pub fn render_with(
+        &self,
+        run: &str,
+        name: &str,
+        at: Placement<'_>,
+        mounts: &WorkspaceMounts,
+        image: Option<&str>,
+        variables: Option<&RepositoryVariables>,
+    ) -> Pod {
+        let variables = variables.filter(|set| !set.is_empty());
         let mut pod = self.pod.clone();
         let meta = &mut pod.metadata;
         meta.name = Some(name.to_owned());
@@ -206,6 +266,10 @@ impl PodTemplate {
         if let Some(image) = image {
             annotations.insert(REPOSITORY_IMAGE_ANNOTATION.to_owned(), image.to_owned());
         }
+        if let Some(set) = variables {
+            annotations.insert(REPOSITORY_ENV_ANNOTATION.to_owned(), set.names().join(","));
+            annotations.insert(REPOSITORY_ENV_DIGEST_ANNOTATION.to_owned(), set.digest());
+        }
         let whole = self.workspace.path.to_string_lossy();
         if let Some(container) = pod
             .spec
@@ -215,6 +279,21 @@ impl PodTemplate {
         {
             if let Some(image) = image {
                 container.image = Some(image.to_owned());
+            }
+            if let Some(set) = variables {
+                let env = container.env.get_or_insert_with(Vec::new);
+                let reserved =
+                    ReservedVariables::new().with_names(env.iter().map(|var| var.name.as_str()));
+                for (name, value) in set.iter() {
+                    if reserved.contains(name) {
+                        continue;
+                    }
+                    env.push(EnvVar {
+                        name: name.to_owned(),
+                        value: Some(value.to_owned()),
+                        value_from: None,
+                    });
+                }
             }
             let volume_mounts = container.volume_mounts.get_or_insert_with(Vec::new);
             if let Some(index) = volume_mounts
@@ -266,6 +345,8 @@ fn check(pod: &Pod, container: &str) -> Result<(), String> {
         WORKER_ANNOTATION,
         MOUNTS_ANNOTATION,
         REPOSITORY_IMAGE_ANNOTATION,
+        REPOSITORY_ENV_ANNOTATION,
+        REPOSITORY_ENV_DIGEST_ANNOTATION,
     ] {
         if meta
             .annotations
@@ -550,6 +631,43 @@ spec:
 
     pub(crate) fn template() -> PodTemplate {
         template_at(Path::new("/work"))
+    }
+
+    #[test]
+    fn variables_from_a_config_map_are_known_and_the_templates_own_names_are_reserved() {
+        assert!(!template().takes_variables_from_a_config_map());
+        let with = template_text("/work").replace(
+            "      env:\n",
+            "      envFrom:\n        - configMapRef: {name: c}\n      env:\n",
+        );
+        let t =
+            PodTemplate::parse(&with, Path::new("pod.yaml"), "run", Path::new("/work")).unwrap();
+        assert!(t.takes_variables_from_a_config_map());
+        let reserved = template().reserved_variables();
+        for name in [
+            "HTTPS_PROXY",
+            "no_proxy",
+            "CARGO_BUILD_JOBS",
+            "GIT_CONFIG_VALUE_0",
+            "PATH",
+        ] {
+            assert!(reserved.contains(name), "{name}");
+        }
+        assert!(!reserved.contains("MY_OWN"));
+    }
+
+    #[test]
+    fn the_repository_env_annotations_are_the_coders_to_set() {
+        for key in [
+            "adam.vymalo.com/repository-env",
+            "adam.vymalo.com/repository-env-digest",
+        ] {
+            let text = template_text("/work").replace(
+                "metadata:\n",
+                &format!("metadata:\n  annotations: {{{key}: x}}\n"),
+            );
+            assert!(refused(&text).contains(key), "{key}");
+        }
     }
 
     fn refused_at(text: &str, root: &str) -> String {

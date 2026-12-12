@@ -1296,6 +1296,150 @@ mod tests {
         assert_ne!(template_image, "ghcr.io/acme/dev:1");
     }
 
+    /// The variables of the pod's run container, as (name, value).
+    fn run_env(fx: &Fixture, pod: &str) -> Vec<(String, String)> {
+        fx.api.with(|state| {
+            state.pods[pod]
+                .spec
+                .as_ref()
+                .unwrap()
+                .containers
+                .iter()
+                .find(|c| c.name == "run")
+                .unwrap()
+                .env
+                .iter()
+                .flatten()
+                .map(|v| (v.name.clone(), v.value.clone().unwrap_or_default()))
+                .collect()
+        })
+    }
+
+    fn variables(pairs: &[(&str, &str)]) -> adam_workspace::RepositoryVariables {
+        adam_workspace::RepositoryVariables::new(
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+        )
+        .unwrap()
+    }
+
+    /// ADR 0052 decision 5: a repository's variables are variables of the pod; the pod records their
+    /// names and a digest, never a value, and is made again only when they change.
+    #[tokio::test]
+    async fn a_runs_repository_variables_are_in_its_pod_and_the_record_holds_no_value() {
+        let fx = fixture(settings());
+        let ws = fx.ws(RUN);
+        fx.env.ensure(&ws, &Steps::default()).await.unwrap();
+        fx.exec.with(|state| state.active = Some(0));
+        let pod = pod_name(RUN);
+        let own = run_env(&fx, &pod);
+
+        let set = variables(&[
+            ("B_VAR", "value-two-sentinel"),
+            ("A_VAR", "value-one-sentinel"),
+        ]);
+        fx.env.set_variables(RUN, Some(&set)).await.unwrap();
+        fx.env.ensure(&ws, &Steps::default()).await.unwrap();
+        assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
+        let now = run_env(&fx, &pod);
+        assert_eq!(
+            &now[..own.len()],
+            own.as_slice(),
+            "the template's own come first, unchanged"
+        );
+        assert_eq!(
+            &now[own.len()..],
+            [
+                ("A_VAR".to_owned(), "value-one-sentinel".to_owned()),
+                ("B_VAR".to_owned(), "value-two-sentinel".to_owned())
+            ]
+        );
+        assert_eq!(
+            fx.annotation(&pod, "adam.vymalo.com/repository-env")
+                .as_deref(),
+            Some("A_VAR,B_VAR"),
+            "names, not values"
+        );
+        let all = fx
+            .api
+            .with(|state| format!("{:?}", state.pods[&pod].metadata.annotations));
+        assert!(
+            !all.contains("sentinel"),
+            "no value in any annotation: {all}"
+        );
+        assert_eq!(
+            fx.annotation(&pod, "adam.vymalo.com/repository-env-digest"),
+            Some(set.digest())
+        );
+
+        // The same set: nothing is made again.
+        fx.env.set_variables(RUN, Some(&set)).await.unwrap();
+        fx.env.ensure(&ws, &Steps::default()).await.unwrap();
+        assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
+
+        // The same names with another value: another pod.
+        let other = variables(&[("B_VAR", "changed"), ("A_VAR", "value-one-sentinel")]);
+        fx.env.set_variables(RUN, Some(&other)).await.unwrap();
+        fx.env.ensure(&ws, &Steps::default()).await.unwrap();
+        assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (3, 2));
+
+        // None at all: back to the template's, and no record.
+        fx.env.set_variables(RUN, None).await.unwrap();
+        fx.env.ensure(&ws, &Steps::default()).await.unwrap();
+        assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (4, 3));
+        assert_eq!(run_env(&fx, &pod), own);
+        assert_eq!(fx.annotation(&pod, "adam.vymalo.com/repository-env"), None);
+        assert_eq!(
+            fx.annotation(&pod, "adam.vymalo.com/repository-env-digest"),
+            None
+        );
+    }
+
+    /// The sentinel: a repository cannot replace a variable the template or the coder sets, or one
+    /// the run environment reserves. One collision refuses the whole set, names the variable, and
+    /// leaves the pod and the choice as they were.
+    #[tokio::test]
+    async fn a_repository_cannot_override_a_template_or_coder_variable_and_the_refusal_has_no_value()
+     {
+        let fx = fixture(settings());
+        let ws = fx.ws(RUN);
+        fx.env.ensure(&ws, &Steps::default()).await.unwrap();
+        let pod = pod_name(RUN);
+        let own = run_env(&fx, &pod);
+        for name in [
+            "CARGO_BUILD_JOBS",
+            "https_proxy",
+            "NO_PROXY",
+            "GIT_CONFIG_COUNT",
+            "ADAM_EXEC_DIR",
+            "PATH",
+            "LD_PRELOAD",
+            "BASH_ENV",
+        ] {
+            let set = variables(&[("FINE", "ok-sentinel"), (name, "override-sentinel")]);
+            let Err(EnvError::Refused(why)) = fx.env.set_variables(RUN, Some(&set)).await else {
+                panic!("{name} is refused");
+            };
+            assert!(why.contains(name), "names the variable: {why}");
+            assert!(!why.contains("sentinel"), "never a value: {why}");
+            assert!(
+                !why.contains("FINE"),
+                "the whole set is refused, only the collision named: {why}"
+            );
+            fx.env.ensure(&ws, &Steps::default()).await.unwrap();
+            assert_eq!(run_env(&fx, &pod), own, "{name}: nothing was set");
+        }
+        assert_eq!(
+            (fx.requests("POST"), fx.requests("DELETE")),
+            (1, 0),
+            "the pod was never touched"
+        );
+        let reserved = fx.env.reserved_variables();
+        assert!(reserved.contains("CARGO_BUILD_JOBS") && reserved.contains("GIT_CONFIG_KEY_0"));
+    }
+
     /// ADR 0052: the session says which bytes the node pulled, from the run container's `imageID`.
     #[tokio::test]
     async fn a_session_reports_the_digest_the_node_pulled() {

@@ -1531,10 +1531,19 @@ pub struct FakeEnvironment {
     pub seal_fails: Cell<Option<fn() -> EnvError>>,
     /// The image each run was set to, as the tool asked (`set_image`).
     pub images: Cell<Vec<(String, Option<String>)>>,
+    /// The variables each run was set to (`set_variables`): the names and values as the tool gave
+    /// them, `None` for a run that was cleared. Values stay in the test, as they stay in the pod.
+    pub variables: Cell<Vec<(String, Option<ChosenVariables>)>>,
+    /// The names the fake's own "pod template" sets, which `reserved_variables` adds to the run
+    /// environment's.
+    pub template_names: Cell<Vec<String>>,
     /// What `repository_image_prefixes` says: `None` for an environment that is not run pods, `Some`
     /// (possibly empty) for one that is.
     pub prefixes: Option<Vec<String>>,
 }
+
+/// The names and values a run's pod was given.
+pub type ChosenVariables = BTreeMap<String, String>;
 
 /// The session of a [`FakeEnvironment`].
 #[derive(Default)]
@@ -1608,6 +1617,8 @@ impl FakeEnvironment {
             sealed: Cell::new(Vec::new()),
             seal_fails: Cell::new(None),
             images: Cell::new(Vec::new()),
+            variables: Cell::new(Vec::new()),
+            template_names: Cell::new(vec!["TEMPLATE_PROXY".to_owned()]),
             prefixes,
         })
     }
@@ -1681,6 +1692,34 @@ impl Environment for FakeEnvironment {
 
     fn repository_image_prefixes(&self) -> Option<&[String]> {
         self.prefixes.as_deref()
+    }
+
+    async fn set_variables(
+        &self,
+        run: &str,
+        variables: Option<&adam_workspace::RepositoryVariables>,
+    ) -> Result<(), EnvError> {
+        let set = variables.filter(|set| !set.is_empty());
+        if let Some(set) = set {
+            // As a real environment does: the second wall behind the tool's own check.
+            set.check(&self.reserved_variables())?;
+        }
+        self.variables.with(|state| {
+            state.push((
+                run.to_owned(),
+                set.map(|set| {
+                    set.iter()
+                        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                        .collect()
+                }),
+            ));
+        });
+        Ok(())
+    }
+
+    fn reserved_variables(&self) -> adam_workspace::ReservedVariables {
+        adam_workspace::ReservedVariables::of_the_run_environment()
+            .with_names(self.template_names.get())
     }
 }
 

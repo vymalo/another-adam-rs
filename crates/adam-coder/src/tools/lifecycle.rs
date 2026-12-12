@@ -1,4 +1,5 @@
-//! A repository's lifecycle commands in the run pod (ADR 0052 decision 5, amended 2026-12-12).
+//! A repository's lifecycle commands, variables and changed file in the run pod (ADR 0052
+//! decision 5, amended 2026-12-12).
 //!
 //! `use_repository_environment` runs the commands of `onCreateCommand`, `postCreateCommand` and
 //! `postStartCommand`, in that order, and never `initializeCommand`, `updateContentCommand` or
@@ -12,13 +13,23 @@
 //!   is called.
 //! * **As any command of the run.** Each is an ordinary command of the run container, started by
 //!   the run's session: the pod's user, the pod's network, the pod's mounts, and the names the
-//!   checks hide. Nothing runs on the coder's side, and the commands get no variable the repository
-//!   chose (`containerEnv` and `remoteEnv` are not set yet).
+//!   checks hide. Nothing runs on the coder's side. The variables a repository set
+//!   (`containerEnv` and `remoteEnv`) are variables of the **pod**, not of the command, so the
+//!   command's own environment (`ExecSpec::env`) holds none of them and the hidden names stay hidden.
 //! * **10 minutes in all** ([`LIFECYCLE_TIMEOUT`]), shown as one step per command. The command that
 //!   runs past the end is stopped.
 //! * **A failure refuses.** The call that ran them fails with the command, its exit code and the
 //!   tail of its output, and the setup stays undone: the next call runs the commands again.
 //!   `use_repository_environment` also puts the run's image choice back to what it was.
+//! * **Variables never replace a name of the coder's.** [`ToolEnv::reserved_variables`] is the list:
+//!   what the environment reserves (the template's own variables, the run environment's), the
+//!   secrets the checks hide ([`HIDDEN_FROM_CHECKS`]) and the names the coder's children need
+//!   ([`NEVER_HIDDEN`], `LC_*`). One collision refuses the whole set, by name and never a value.
+//! * **A changed file takes effect on the next tool call, and only then** (Q28.c). The run's plan
+//!   keeps the digest of the file it was read from. A tool that asks for the run's session
+//!   ([`ToolEnv::session`]) reads the file again: when it changed, the plan is made again from it,
+//!   the pod is replaced and the commands run in the new one ([`ToolEnv::apply_changed_file`]).
+//!   Nothing watches the file, and nothing happens between two calls.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -28,13 +39,15 @@ use std::time::Instant;
 
 use adam::prelude::*;
 use adam_cell::Cell;
+use adam_code_tools::shell::HIDDEN_FROM_CHECKS;
 use adam_code_tools::shell::shell_spec;
 use adam_llm_agent::{StepEvent, StepIcon, StepKind, StepState};
-use adam_workspace::devcontainer::{LIFECYCLE_TIMEOUT, LifecycleCommand, LifecycleProgram};
-use adam_workspace::{EnvSession, Program};
+use adam_workspace::devcontainer::{self, LIFECYCLE_TIMEOUT, LifecycleCommand, LifecycleProgram};
+use adam_workspace::{EnvError, EnvSession, Program, RepositoryVariables, ReservedVariables};
 use tokio::sync::Mutex;
 
 use super::{ToolEnv, cancelled, run_error};
+use crate::mcp_secrets::NEVER_HIDDEN;
 
 /// The most bytes of one command's output the result keeps.
 const OUTPUT_TAIL: usize = 2000;
@@ -54,6 +67,12 @@ pub(crate) struct Plan {
     pub(crate) file: String,
     /// The commands, in order.
     pub(crate) commands: Vec<LifecycleCommand>,
+    /// The variables the file set (`containerEnv`, `remoteEnv`), checked against the reserved
+    /// names. `Debug` shows names only.
+    pub(crate) variables: RepositoryVariables,
+    /// The digest of the file the plan was read from: when the file's digest is another, the file
+    /// changed and the plan is read again at the next tool call.
+    pub(crate) digest: String,
 }
 
 /// One run's setup.
@@ -258,5 +277,219 @@ impl ToolEnv {
                 plan.file
             ))),
         }
+    }
+}
+
+impl ToolEnv {
+    /// The variable names a repository may not set for the run pod: what the environment reserves
+    /// (its template's own variables, what the run environment reserves, and every name a hook hides),
+    /// the secrets the checks hide ([`HIDDEN_FROM_CHECKS`]) and the names the coder's children need
+    /// ([`NEVER_HIDDEN`], and `LC_*`).
+    pub fn reserved_variables(&self) -> ReservedVariables {
+        self.environment.reserved_variables().merged(
+            &ReservedVariables::new()
+                .with_names(HIDDEN_FROM_CHECKS.iter().copied())
+                .with_names(NEVER_HIDDEN.iter().copied())
+                .with_prefixes(["LC_"]),
+        )
+    }
+
+    /// The run's plan from a configuration `found` in the slot `dir`: its image (checked against the
+    /// deployment's prefixes), its commands, and its variables, checked against
+    /// [`reserved_variables`](Self::reserved_variables). Nothing is touched: every refusal leaves the
+    /// run as it was.
+    ///
+    /// # Errors
+    ///
+    /// [`EnvError::Refused`] in words: never a value of a variable.
+    pub(crate) fn plan_of(
+        &self,
+        dir: &std::path::Path,
+        found: &devcontainer::Devcontainer,
+    ) -> Result<Plan, EnvError> {
+        let allowed = self
+            .environment
+            .repository_image_prefixes()
+            .unwrap_or_default();
+        let image = found.image(allowed)?;
+        // The commands and the variables are read before the pod is touched: a hook that is not a
+        // command, or a variable that is not allowed, is refused with the run as it was.
+        let commands = found.lifecycle()?;
+        let variables = found.variables()?;
+        variables.check(&self.reserved_variables())?;
+        Ok(Plan {
+            image,
+            dir: dir.to_owned(),
+            file: super::repository_file(&found.source),
+            commands,
+            variables,
+            digest: found.digest.clone(),
+        })
+    }
+
+    /// Put the run's image and variables back to what `plan` (the run's earlier choice) says, or to
+    /// the deployment's when there was none.
+    async fn put_back(&self, run: &str, plan: Option<&Plan>) {
+        let image = plan.map(|plan| plan.image.as_str());
+        if let Err(e) = self.environment.set_image(run, image).await {
+            tracing::warn!(run, error = %e, "cannot put the run's image back after a failed setup");
+        }
+        let variables = plan.map(|plan| &plan.variables);
+        if let Err(e) = self.environment.set_variables(run, variables).await {
+            tracing::warn!(run, error = %e, "cannot put the run's variables back after a failed setup");
+        }
+    }
+
+    /// Move the run to `plan`: what runs in the pod that is replaced is stopped, the image and the
+    /// variables are recorded, the pod is made **now**, and the plan's commands run in it (unless
+    /// the same plan already ran in this very pod). `setup` is the run's, locked by the caller for the
+    /// whole call. A failure puts the run's choice back to the earlier plan's.
+    pub(crate) async fn switch_to(
+        &self,
+        ctx: &ToolCtx,
+        run: &str,
+        plan: Plan,
+        setup: &mut RunSetup,
+    ) -> Result<Switched, SwitchFailure> {
+        let previous = setup.plan.clone();
+        let previous_done = setup.done.clone();
+
+        // What runs in the pod that is about to be replaced ends with it; the reason is the true one.
+        let stale = super::background::stale_after(self.settings.background_sweep);
+        let why = "the run's image changed (use_repository_environment); start it again if it is still needed";
+        self.commands.stop_run(run, why).await;
+        self.commands
+            .stop_run_elsewhere(&self.kept, run, why, stale)
+            .await;
+        if let Err(e) = self.environment.set_image(run, Some(&plan.image)).await {
+            return Err(SwitchFailure::Env(e));
+        }
+        if let Err(e) = self
+            .environment
+            .set_variables(run, Some(&plan.variables))
+            .await
+        {
+            self.put_back(run, previous.as_ref()).await;
+            return Err(SwitchFailure::Env(e));
+        }
+        // Make it now: the pull and the start are this call's steps, and a failure is its result.
+        let session = self.session_made(ctx).await.map_err(SwitchFailure::Error)?;
+        let instance = session.instance();
+
+        // The same plan in the same pod has had its commands run: once per pod.
+        let already = previous.as_ref() == Some(&plan) && previous_done.as_ref() == Some(&instance);
+        let lifecycle = if plan.commands.is_empty() {
+            None
+        } else if already {
+            Some("lifecycle: already run in this pod".to_owned())
+        } else {
+            match self.run_lifecycle(ctx, session.as_ref(), &plan).await {
+                Ok(ran) => Some(format!("lifecycle:\n{}", ran.lines.join("\n"))),
+                Err(failure) => {
+                    self.put_back(run, previous.as_ref()).await;
+                    // The commands of the previous plan ran in the pod they ran in: that pod is
+                    // still this one only when the image did not change.
+                    setup.done = previous_done.filter(|done| done == &instance);
+                    let back = match &previous {
+                        Some(plan) => format!("`{}`", plan.image),
+                        None => "the deployment's image".to_owned(),
+                    };
+                    setup.plan = previous;
+                    return Err(match failure {
+                        Failure::Error(e) => SwitchFailure::Error(e),
+                        Failure::Refused(why) => SwitchFailure::Refused { why, back },
+                    });
+                }
+            }
+        };
+        setup.plan = Some(plan);
+        setup.done = Some(instance);
+        Ok(Switched { session, lifecycle })
+    }
+
+    /// The run's file changed since its plan was read: read it again and move the run to what it
+    /// says now. Called by [`session`](Self::session) at the **next tool call**, never by itself: no
+    /// watcher exists, so a changed file does nothing until a tool asks for the run's session.
+    ///
+    /// `Ok(None)`: the run chose nothing, or the file is as it was. `Ok(Some(session))`: the pod was
+    /// replaced and the commands ran in it.
+    ///
+    /// # Errors
+    ///
+    /// A [`ToolError`], failing closed, when the file cannot be read now, or it is refused (an image
+    /// outside the prefixes, a variable that collides with a reserved one, a hook that is not a
+    /// command), or the new setup fails. The pod is **not** replaced then, and the message says how
+    /// to go on (fix the file, or `use_repository_environment` with `off: true`).
+    pub(crate) async fn apply_changed_file(
+        &self,
+        ctx: &ToolCtx,
+    ) -> Result<Option<Arc<dyn EnvSession>>, ToolError> {
+        let run = ctx.workspace_run_id().to_string();
+        let Some(setup) = self.setups.existing(&run) else {
+            return Ok(None);
+        };
+        let mut setup = setup.lock().await;
+        let Some(old) = setup.plan.clone() else {
+            return Ok(None);
+        };
+        let refused = |why: String| {
+            ToolError::Permanent(format!(
+                "the repository's `{}` changed and is refused now: {why}\n\
+                 The run's pod is as it was. Fix the file, or call `use_repository_environment` \
+                 with `off: true` to go back to the deployment's image.",
+                old.file
+            ))
+        };
+        let found = match devcontainer::read(&old.dir, Some(&old.file)) {
+            Ok(found) if found.digest == old.digest => return Ok(None),
+            Ok(found) => found,
+            Err(e) => return Err(refused(env_words(&e))),
+        };
+        let plan = self
+            .plan_of(&old.dir, &found)
+            .map_err(|e| refused(env_words(&e)))?;
+        match self.switch_to(ctx, &run, plan, &mut setup).await {
+            Ok(switched) => Ok(Some(switched.session)),
+            Err(SwitchFailure::Refused { why, back }) => Err(ToolError::Permanent(format!(
+                "the repository's `{}` changed and its setup failed in the new pod: {why}\n\
+                 The run's image choice is back to {back}; its pod is made again at the next \
+                 command, and the changed file is tried again then.",
+                old.file
+            ))),
+            Err(SwitchFailure::Error(e)) => Err(e),
+            Err(SwitchFailure::Env(e)) => Err(super::environment_error(&self.redactor, &e)),
+        }
+    }
+}
+
+/// What `switch_to` made.
+pub(crate) struct Switched {
+    /// The run's session, in the pod that was made.
+    pub(crate) session: Arc<dyn EnvSession>,
+    /// What the commands did, in words, when there were some.
+    pub(crate) lifecycle: Option<String>,
+}
+
+/// Why `switch_to` did not move the run.
+pub(crate) enum SwitchFailure {
+    /// A command failed or the time ran out; the choice is back to `back`.
+    Refused {
+        /// The command's failure, in words.
+        why: String,
+        /// The earlier choice, in words.
+        back: String,
+    },
+    /// The run was cancelled or the pod could not be made: the tool's own error.
+    Error(ToolError),
+    /// The environment refused the image or the variables.
+    Env(EnvError),
+}
+
+/// A refusal of the environment in words, without a value (no variant carries one).
+fn env_words(e: &EnvError) -> String {
+    match e {
+        EnvError::Refused(reason) => reason.clone(),
+        EnvError::Config { file, reason } => format!("{}: {reason}", file.display()),
+        other => other.to_string(),
     }
 }

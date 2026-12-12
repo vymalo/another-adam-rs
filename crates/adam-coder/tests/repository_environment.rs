@@ -521,16 +521,18 @@ async fn a_lifecycle_command_is_a_run_command_with_the_secrets_hidden_and_no_var
  {
     let rig = Rig::run_pods().await;
     rig.write_config(
-        r#"{"image":"ghcr.io/acme/dev:1","postCreateCommand":"true","containerEnv":{"ADAM_SENTINEL":"from-the-repository"},"remoteEnv":{"HOME":"/tmp/x"}}"#,
+        r#"{"image":"ghcr.io/acme/dev:1","postCreateCommand":"true","containerEnv":{"ADAM_SENTINEL":"from-the-repository"},"remoteEnv":{"OTHER_SENTINEL":"x"}}"#,
     )
     .await;
     let out = rig.call(json!({"repo": "app"})).await;
     assert!(!out.is_error, "{}", out.content);
     let specs = rig.fake.session.specs.get();
     let spec = specs.last().expect("the command was prepared");
+    // The repository's variables are the pod's, not the command's: the command's own environment
+    // holds none of them, so what the checks hide stays hidden and nothing is set by the command.
     assert!(
         spec.env.is_empty(),
-        "no variable of the repository: {:?}",
+        "no variable of the repository in the command's own environment: {:?}",
         spec.env
     );
     for name in ["GITHUB_TOKEN", "MODEL_API_KEY", "DATABASE_URL"] {
@@ -540,9 +542,271 @@ async fn a_lifecycle_command_is_a_run_command_with_the_secrets_hidden_and_no_var
         );
     }
     assert!(!spec.background, "it ends with its call");
+    let set = rig.fake.variables.get();
+    assert_eq!(set.len(), 1, "the pod was given the variables once");
+    assert_eq!(
+        set[0]
+            .1
+            .as_ref()
+            .map(|v| v.keys().cloned().collect::<Vec<_>>()),
+        Some(vec![
+            "ADAM_SENTINEL".to_owned(),
+            "OTHER_SENTINEL".to_owned()
+        ])
+    );
+}
+
+/// What a test must not find in a log or a refusal.
+const VALUE: &str = "value-sentinel-7f3a";
+
+/// Collects everything logged while it is held.
+struct Logs(Arc<adam_cell::Cell<Vec<u8>>>);
+
+#[derive(Clone)]
+struct LogSink(Arc<adam_cell::Cell<Vec<u8>>>);
+
+impl std::io::Write for LogSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.with(|state| state.extend_from_slice(buf));
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogSink {
+    type Writer = LogSink;
+    fn make_writer(&'a self) -> LogSink {
+        self.clone()
+    }
+}
+
+impl Logs {
+    fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
+        let sink = Arc::new(adam_cell::Cell::new(Vec::new()));
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(LogSink(sink.clone()))
+            .with_ansi(false)
+            .with_max_level(tracing::Level::TRACE)
+            .finish();
+        (Self(sink), tracing::subscriber::set_default(subscriber))
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.get()).into_owned()
+    }
+}
+
+#[tokio::test]
+async fn a_repository_sets_variables_of_the_pod_and_only_the_names_are_shown_and_logged() {
+    let (logs, _guard) = Logs::capture();
+    let rig = Rig::run_pods().await;
+    rig.write_config(&format!(
+        r#"{{"image":"ghcr.io/acme/dev:1","containerEnv":{{"B_VAR":"{VALUE}-b","A_VAR":"{VALUE}-a"}},"remoteEnv":{{"B_VAR":"{VALUE}-remote"}}}}"#
+    ))
+    .await;
+    let out = rig.call(json!({"repo": "app"})).await;
+    assert!(!out.is_error, "{}", out.content);
     assert!(
-        out.content.contains("containerEnv") && out.content.contains("remoteEnv"),
-        "still listed as ignored: {}",
+        out.content
+            .contains("variables set from the file (names only): A_VAR, B_VAR"),
+        "{}",
         out.content
     );
+    assert!(
+        !out.content.contains(VALUE),
+        "no value in the result: {}",
+        out.content
+    );
+    let set = rig.fake.variables.get();
+    let (_, got) = set.last().unwrap();
+    let got = got.as_ref().expect("a set");
+    assert_eq!(got["A_VAR"], format!("{VALUE}-a"));
+    assert_eq!(got["B_VAR"], format!("{VALUE}-remote"), "remoteEnv wins");
+    assert!(
+        !logs.text().contains(VALUE),
+        "no value in a log: {}",
+        logs.text()
+    );
+}
+
+#[tokio::test]
+async fn a_repository_cannot_override_a_coder_template_secret_or_run_environment_variable() {
+    let (logs, _guard) = Logs::capture();
+    let rig = Rig::run_pods().await;
+    let names = [
+        // The secrets the coder hides from commands, in any case.
+        "GITHUB_TOKEN",
+        "GITHUB_APP_PRIVATE_KEY",
+        "DATABASE_URL",
+        "A2A_BEARER_TOKENS",
+        "MODEL_API_KEY",
+        "model_api_key",
+        // What the coder's children need.
+        "PATH",
+        "HOME",
+        "USER",
+        "LC_ALL",
+        // What the run environment reserves: how a program starts.
+        "BASH_ENV",
+        "LD_PRELOAD",
+        // What the pod template sets (the fake's own).
+        "TEMPLATE_PROXY",
+        "template_proxy",
+    ];
+    for name in names {
+        for map in ["containerEnv", "remoteEnv"] {
+            rig.write_config(&format!(
+                r#"{{"image":"ghcr.io/acme/dev:1","{map}":{{"FINE_VAR":"{VALUE}-fine","{name}":"{VALUE}-override"}}}}"#
+            ))
+            .await;
+            let out = rig.call(json!({"repo": "app"})).await;
+            assert!(out.is_error, "{name} in {map} is refused: {}", out.content);
+            assert!(
+                out.content.contains(name),
+                "{name} is named: {}",
+                out.content
+            );
+            assert!(!out.content.contains(VALUE), "no value: {}", out.content);
+            assert!(
+                !out.content.contains("FINE_VAR"),
+                "the whole set is refused, and only the collision is named: {}",
+                out.content
+            );
+        }
+    }
+    assert!(
+        rig.images().is_empty() && rig.fake.variables.get().is_empty(),
+        "a refused set touches neither the image nor the variables of the pod"
+    );
+    assert!(rig.fake.session.specs.get().is_empty(), "nothing ran");
+    assert!(
+        !logs.text().contains(VALUE),
+        "no value in a log: {}",
+        logs.text()
+    );
+    // A set with no collision goes through.
+    rig.write_config(r#"{"image":"ghcr.io/acme/dev:1","containerEnv":{"FINE_VAR":"x"}}"#)
+        .await;
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+}
+
+#[tokio::test]
+async fn a_name_or_value_that_is_not_allowed_is_refused_without_the_value() {
+    let rig = Rig::run_pods().await;
+    for content in [
+        format!(r#"{{"image":"ghcr.io/acme/dev:1","containerEnv":{{"BAD-NAME":"{VALUE}"}}}}"#),
+        format!(r#"{{"image":"ghcr.io/acme/dev:1","remoteEnv":{{"A":["{VALUE}"]}}}}"#),
+        format!(r#"{{"image":"ghcr.io/acme/dev:1","containerEnv":["{VALUE}"]}}"#),
+    ] {
+        rig.write_config(&content).await;
+        let out = rig.call(json!({"repo": "app"})).await;
+        assert!(out.is_error, "{}", out.content);
+        assert!(!out.content.contains(VALUE), "{}", out.content);
+    }
+    assert!(rig.images().is_empty() && rig.fake.variables.get().is_empty());
+}
+
+#[tokio::test]
+async fn going_off_clears_the_variables_too() {
+    let rig = Rig::run_pods().await;
+    rig.write_config(r#"{"image":"ghcr.io/acme/dev:1","containerEnv":{"A_VAR":"1"}}"#)
+        .await;
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+    assert!(!rig.call(json!({"off": true})).await.is_error);
+    let set = rig.fake.variables.get();
+    assert_eq!(set.last().map(|(_, v)| v.clone()), Some(None));
+}
+
+#[tokio::test]
+async fn a_changed_file_takes_effect_at_the_next_tool_call_and_never_by_itself() {
+    let rig = Rig::run_pods().await;
+    rig.write_config(
+        r#"{"image":"ghcr.io/acme/dev:1","postCreateCommand":"echo one >> trace.txt","containerEnv":{"A_VAR":"1"}}"#,
+    )
+    .await;
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+    let before = (
+        rig.images().len(),
+        rig.fake.variables.get().len(),
+        rig.fake.ensured.get().len(),
+        rig.trace().await,
+    );
+
+    // The file changes: the image, the variables and the command.
+    rig.write_config(
+        r#"{"image":"ghcr.io/acme/dev:2","postCreateCommand":"echo two >> trace.txt","containerEnv":{"A_VAR":"2","B_VAR":"3"}}"#,
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(
+        (
+            rig.images().len(),
+            rig.fake.variables.get().len(),
+            rig.fake.ensured.get().len(),
+            rig.trace().await,
+        ),
+        before,
+        "nothing happens by itself: no pod, no image, no variable, no command"
+    );
+
+    // The next tool call that needs the run's session makes it happen.
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(
+        rig.images().last().cloned().map(|(_, image)| image),
+        Some(Some("ghcr.io/acme/dev:2".to_owned()))
+    );
+    let set = rig.fake.variables.get();
+    let (_, got) = set.last().unwrap();
+    let got = got.as_ref().unwrap();
+    assert_eq!(
+        got.iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect::<Vec<_>>(),
+        [("A_VAR", "2"), ("B_VAR", "3")]
+    );
+    assert_eq!(
+        rig.trace().await,
+        "one\ntwo\n",
+        "the commands ran in the new pod"
+    );
+
+    // And once: the same file again changes nothing.
+    let after = (rig.images().len(), rig.fake.variables.get().len());
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!((rig.images().len(), rig.fake.variables.get().len()), after);
+    assert_eq!(rig.trace().await, "one\ntwo\n");
+}
+
+#[tokio::test]
+async fn a_changed_file_that_collides_fails_closed_at_the_next_call_and_leaves_the_pod_alone() {
+    let (logs, _guard) = Logs::capture();
+    let rig = Rig::run_pods().await;
+    rig.write_config(r#"{"image":"ghcr.io/acme/dev:1","containerEnv":{"A_VAR":"1"}}"#)
+        .await;
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+    let before = (rig.images().len(), rig.fake.variables.get().len());
+    rig.write_config(&format!(
+        r#"{{"image":"ghcr.io/acme/dev:1","containerEnv":{{"GITHUB_TOKEN":"{VALUE}"}}}}"#
+    ))
+    .await;
+    let Err(e) = rig.fx.env.session(&rig.ctx).await else {
+        panic!("a file that collides is refused");
+    };
+    let said = format!("{e}");
+    assert!(
+        said.contains("GITHUB_TOKEN") && said.contains("off: true"),
+        "{said}"
+    );
+    assert!(!said.contains(VALUE), "{said}");
+    assert_eq!(
+        (rig.images().len(), rig.fake.variables.get().len()),
+        before,
+        "the pod is as it was"
+    );
+    assert!(!logs.text().contains(VALUE));
+    // The way out: off.
+    assert!(!rig.call(json!({"off": true})).await.is_error);
+    rig.fx.env.session(&rig.ctx).await.unwrap();
 }

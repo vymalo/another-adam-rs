@@ -25,6 +25,7 @@
 //! hooks never run: `initializeCommand` is the host's, `postAttachCommand` waits for an editor that
 //! does not exist here, and `updateContentCommand` is not one of the three the owner chose.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -33,6 +34,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::EnvError;
+use crate::variables::RepositoryVariables;
 
 /// The largest `devcontainer.json` that is read.
 pub const MAX_CONFIG_BYTES: u64 = 1 << 20;
@@ -114,16 +116,14 @@ impl Devcontainer {
 
     /// The keys of the file a run pod **ignores**, in a stable order, so that the result can list
     /// them: the pod is the deployment's, and its user, mounts, resources, network and runtime class
-    /// do not move (ADR 0052 decision 5). `containerEnv` and `remoteEnv` are ignored too: this coder
-    /// does not set them yet. The three lifecycle hooks it runs ([`LIFECYCLE_HOOKS`]) are not
-    /// listed; the three it never runs are.
+    /// do not move (ADR 0052 decision 5). The three lifecycle hooks it runs ([`LIFECYCLE_HOOKS`]) and
+    /// the two variable maps it sets ([`variables`](Self::variables)) are not listed; the three
+    /// hooks it never runs are.
     pub fn ignored(&self) -> Vec<&'static str> {
-        const IGNORED: [&str; 19] = [
+        const IGNORED: [&str; 17] = [
             "initializeCommand",
             "updateContentCommand",
             "postAttachCommand",
-            "containerEnv",
-            "remoteEnv",
             "privileged",
             "capAdd",
             "securityOpt",
@@ -200,6 +200,45 @@ impl LifecycleCommand {
 }
 
 impl Devcontainer {
+    /// The variables the file asks for: `containerEnv`, then `remoteEnv` over it (the specification
+    /// lets `remoteEnv` win). Values are text, taken as written: `${...}` is not expanded, so
+    /// `${localEnv:NAME}` reads nothing of the coder's environment. A `null` entry (the
+    /// specification's way to remove a variable) sets nothing here. The names are **not** checked
+    /// against the reserved ones: the caller does that with
+    /// [`RepositoryVariables::check`], which needs the environment's list.
+    ///
+    /// # Errors
+    ///
+    /// [`EnvError::Refused`] in words, naming the variable and never a value, when either map is not
+    /// an object, a value is not a string, or a name or value breaks the limits of
+    /// [`RepositoryVariables`].
+    pub fn variables(&self) -> Result<RepositoryVariables, EnvError> {
+        let mut values = BTreeMap::new();
+        for key in ["containerEnv", "remoteEnv"] {
+            match self.value.get(key) {
+                None | Some(Value::Null) => {}
+                Some(Value::Object(entries)) => {
+                    for (name, value) in entries {
+                        match value {
+                            Value::String(text) => {
+                                values.insert(name.clone(), text.clone());
+                            }
+                            Value::Null => {}
+                            _ => {
+                                let cut: String = name.chars().take(40).collect();
+                                return Err(refused(format!(
+                                    "`{key}` entry {cut:?} must be a string"
+                                )));
+                            }
+                        }
+                    }
+                }
+                Some(_) => return Err(refused(format!("`{key}` must be an object of strings"))),
+            }
+        }
+        RepositoryVariables::new(values)
+    }
+
     /// The commands of the three lifecycle hooks, in the order they run: `onCreateCommand`, then
     /// `postCreateCommand`, then `postStartCommand`. A hook that is absent or `null` holds none.
     /// Variables (`${...}`) are not expanded: a command sees the text it wrote.
@@ -1007,7 +1046,6 @@ mod tests {
             found.ignored(),
             [
                 "updateContentCommand",
-                "containerEnv",
                 "privileged",
                 "runArgs",
                 "mounts",
@@ -1121,5 +1159,45 @@ mod tests {
         let commands =
             lifecycle_of(r#"{"image":"i","postCreateCommand":"echo ${localEnv:SECRET}"}"#).unwrap();
         assert_eq!(commands[0].shown(), "echo ${localEnv:SECRET}");
+    }
+    fn variables_of(content: &str) -> Result<RepositoryVariables, EnvError> {
+        let slot = slot_with(&[(".devcontainer.json", content)]);
+        read(slot.path(), None).unwrap().variables()
+    }
+
+    #[test]
+    fn container_env_and_remote_env_are_the_variables_and_remote_env_wins() {
+        let got = variables_of(
+            r#"{"image":"i","containerEnv":{"A":"1","B":"container"},"remoteEnv":{"B":"remote","C":null,"D":"4"}}"#,
+        )
+        .unwrap();
+        assert_eq!(got.names(), ["A", "B", "D"]);
+        let pairs: Vec<_> = got.iter().collect();
+        assert_eq!(pairs, [("A", "1"), ("B", "remote"), ("D", "4")]);
+        assert!(variables_of(r#"{"image":"i"}"#).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_variable_is_text_as_written_and_nothing_is_expanded() {
+        let got = variables_of(r#"{"containerEnv":{"A":"${localEnv:GITHUB_TOKEN}"}}"#).unwrap();
+        assert_eq!(
+            got.iter().collect::<Vec<_>>(),
+            [("A", "${localEnv:GITHUB_TOKEN}")]
+        );
+    }
+
+    #[test]
+    fn a_map_or_value_of_the_wrong_kind_is_refused_without_the_value() {
+        for content in [
+            r#"{"containerEnv":["A"]}"#,
+            r#"{"remoteEnv":{"A":5}}"#,
+            r#"{"containerEnv":{"A-B":"sentinel-value"}}"#,
+            r#"{"containerEnv":{"A":"a\u0000b"}}"#,
+        ] {
+            let Err(EnvError::Refused(why)) = variables_of(content) else {
+                panic!("{content} is refused");
+            };
+            assert!(!why.contains("sentinel-value"), "{why}");
+        }
     }
 }

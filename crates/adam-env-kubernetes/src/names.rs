@@ -40,6 +40,16 @@ pub const MOUNTS_ANNOTATION: &str = "adam.vymalo.com/workspace-mounts";
 /// the pod differ.
 pub const REPOSITORY_IMAGE_ANNOTATION: &str = "adam.vymalo.com/repository-image";
 
+/// The names of the variables a repository set for the pod (`containerEnv` and `remoteEnv`, ADR 0052
+/// decision 5), sorted and joined by commas: **names only**, never a value. It is the record a person
+/// reads (`kubectl describe`), as the image annotation is for the image.
+pub const REPOSITORY_ENV_ANNOTATION: &str = "adam.vymalo.com/repository-env";
+
+/// The digest of the names **and values** of those variables ([`REPOSITORY_ENV_ANNOTATION`]): it
+/// tells [`ensure`](adam_workspace::Environment::ensure) that the pod was made with other variables
+/// than the run chose now, without holding a value outside the pod's own environment.
+pub const REPOSITORY_ENV_DIGEST_ANNOTATION: &str = "adam.vymalo.com/repository-env-digest";
+
 /// How many hex digits of the run's hash name the pod: 48 bits, so a collision needs about 16
 /// million runs alive at once, and the annotation catches it.
 const HASH_DIGITS: usize = 12;
