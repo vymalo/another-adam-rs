@@ -169,8 +169,6 @@ MODEL_BASE_URL=https://gateway.example.com/v1 MODEL_API_KEY=... MODEL=my-model c
   `/approve` and `/deny [reason]` answering the asks for writes and commands. Without it, the chat is the screen's
   tools only.
 
-Host groups: see `tool_group` and `tool_group_of`.
-
 ## The crates it is built from
 
 The crate's dependencies are the crates an embedded agent needs, each with its server parts turned off, and it
