@@ -401,7 +401,7 @@ const BWRAP: &[&str] = &["/usr/bin/bwrap"];
 
 /// Whether `path` is a file only root may change: owned by root, not writable by group or others,
 /// and so is every directory above it.
-fn root_owned(path: &Path) -> bool {
+pub(crate) fn root_owned(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let Ok(real) = std::fs::canonicalize(path) else {
         return false;
@@ -412,7 +412,7 @@ fn root_owned(path: &Path) -> bool {
 
 /// Whether the helper may be trusted: ours or root's, and not writable by everyone (a group-writable
 /// build output is the user's own group on a desktop; an installed one is root's, `0755`).
-fn helper_trusted(path: &Path) -> bool {
+pub(crate) fn helper_trusted(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let me = rustix::process::geteuid().as_raw();
     std::fs::metadata(path)
@@ -428,7 +428,7 @@ pub fn sandbox_best_effort(policy: SandboxPolicy) -> Arc<Sandbox> {
 }
 
 /// A random suffix for a directory name.
-fn random_hex() -> String {
+pub(crate) fn random_hex() -> String {
     use std::io::Read as _;
     let mut b = [0u8; 8];
     if std::fs::File::open("/dev/urandom")
@@ -444,7 +444,7 @@ fn random_hex() -> String {
 }
 
 /// A new private directory `<root>/<prefix>-<pid>-<random>`: never one that exists.
-fn make_private_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
+pub(crate) fn make_private_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     // A folder that is there must be ours and a real directory: the sandbox gives it `0700`, and
     // that is not done to someone else's folder, or to what a link points to.
@@ -947,7 +947,7 @@ fn resolver_dirs() -> Vec<PathBuf> {
     out
 }
 
-fn probe_helper(helper: &Path) -> (u32, bool) {
+pub(crate) fn probe_helper(helper: &Path) -> (u32, bool) {
     let Ok(out) = std::process::Command::new(helper).arg("--probe").output() else {
         return (0, false);
     };

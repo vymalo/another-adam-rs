@@ -40,10 +40,12 @@ let confined = confine.confine(&mut cmd, &ProcessLimits::new().with_memory(2 << 
 
 ## `unsafe`
 
-Two places, both here; every other crate keeps `forbid(unsafe_code)`. `src/child.rs`: setting a limit in the child needs
+Three places, all here; every other crate keeps `forbid(unsafe_code)`. `src/child.rs`: setting a limit in the child needs
 `Command::pre_exec`, a closure that makes system calls (`getrlimit`, `setrlimit`, `setpriority`, `ioprio_set`) and
 nothing else. `src/helper.rs`: the raw system calls of Landlock, seccomp, `prctl` and `close_range` in the
 `adam-sandbox-exec` program, which runs after `exec` in a process of its own (so it may allocate and lock freely).
+`src/engine_check.rs`: the same helper's canary of the engine profile (below), raw calls for `sendmsg` with
+`SCM_RIGHTS`, `mmap`, `ptrace`, `fork` and `unshare`, which it makes to see them refused.
 
 ## Not here
 
@@ -150,3 +152,14 @@ let net = NetworkSwitch::new(Network::Off);
 let sandbox = sandbox_best_effort(SandboxPolicy::new("/work", "/app-temp").with_network(net.clone()));
 if sandbox.isolation().is_full() { /* offer the never-ask mode */ }
 ```
+
+## The engine-process profile
+
+`Sandbox::enter_current_process(&EngineProfile)` (Linux, x86-64 and aarch64) confines **the calling process**: a host
+application's embedded browser engine, which the host starts and which confines itself before it reads anything it was
+sent. `no_new_privs`, a Landlock ruleset and a seccomp filter; no spawn, no work folder, no namespaces. It refuses a
+process that already has a second thread and a second call, and it never returns half confined (a seccomp failure after
+Landlock is on ends the process). `Sandbox::probe_engine` runs the profile on a canary in `adam-sandbox-exec
+--engine-check` and returns a verdict for each layer (`EngineProbe`); the host combines it with its own namespace wall
+(`EngineProbe::isolation`). What is allowed and denied, the three places that differ from the first spec, and the
+limits: [the engine-process profile](../../docs/reference/engine-process-profile.md).

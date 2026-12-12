@@ -22,6 +22,9 @@
 //! * `helper` (Linux): the raw system calls of Landlock, seccomp, `prctl` and `close_range` in the
 //!   `adam-sandbox-exec` program, which runs after `exec` in a process of its own, so it may allocate
 //!   and lock freely. The seccomp program itself is built by safe code (`seccomp`).
+//! * `engine_check` (Linux): the canary of the engine profile, in the same helper: raw calls the
+//!   profile must refuse (`ptrace`, `unshare`, `keyctl`) or allow (`sendmsg` with `SCM_RIGHTS`,
+//!   `mmap`), made to see the verdict.
 
 #![cfg(unix)]
 #![warn(missing_docs)]
@@ -29,6 +32,16 @@
 
 mod cargo_env;
 mod child;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub mod engine;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod engine_check;
 #[cfg(target_os = "linux")]
 mod gitguard;
 #[cfg(target_os = "linux")]
@@ -49,6 +62,11 @@ use std::sync::Arc;
 
 use adam_workspace::DynConfine;
 
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub use engine::{EngineCheck, EngineLayer, EngineProbe, EngineProfile};
 pub use rlimits::Rlimits;
 pub use scope::SystemdScope;
 
@@ -57,6 +75,11 @@ pub use sandbox::{
     ENV_ALLOW, GIT_REFUSAL_NOTE, NETWORK_OFF_NOTE, Network, NetworkSwitch, Sandbox, SandboxPolicy,
     git_refusal_note, network_off_note, sandbox_best_effort,
 };
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub use seccomp::UnixConnect;
 
 /// The best backend this system has: [`SystemdScope`] when a user manager delegates the memory
 /// controller, else [`Rlimits`]. Probes the system once (a command of a second or so), so call it
