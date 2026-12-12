@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.34.0](https://github.com/vymalo/another-adam-rs/compare/v0.33.0...v0.34.0) (2026-12-12)
+
+
+### Features
+
+* **confine:** an engine-process profile that confines the calling process ([#937](https://github.com/vymalo/another-adam-rs/issues/937)) ([59a0d7b](https://github.com/vymalo/another-adam-rs/commit/59a0d7b894660ce3cd0bf96a2aaf8ddb17c4f408))
+* **person:** the coder verifies the person's signed assertion (identity/v1) ([#940](https://github.com/vymalo/another-adam-rs/issues/940)) ([996e858](https://github.com/vymalo/another-adam-rs/commit/996e858af2a500106115ed1ff55e2a90c4b2a417)), closes [#121](https://github.com/vymalo/another-adam-rs/issues/121)
+* **runtime:** a call's usage says how big the tool list it sent was ([#938](https://github.com/vymalo/another-adam-rs/issues/938)) ([6e355d5](https://github.com/vymalo/another-adam-rs/commit/6e355d5eb8dfeda698dd54fb61f96cc3d46c8f29))
+
+
+### Bug Fixes
+
+* **confine:** a read grant inside a home folder is allowed; the home folder itself is not ([#941](https://github.com/vymalo/another-adam-rs/issues/941)) ([9458922](https://github.com/vymalo/another-adam-rs/commit/94589229dba00490a7dba527ee939b12ec8e657c))
+* rustdoc, the musl agent image and the confine test on main ([#942](https://github.com/vymalo/another-adam-rs/issues/942)) ([af82966](https://github.com/vymalo/another-adam-rs/commit/af8296684972bc288dec9c0dcd1bfc970bcee75e))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-6e355d5 ([95afd15](https://github.com/vymalo/another-adam-rs/commit/95afd154389c5bd29a9affccc6a3cced453165ce))
+* **deploy:** bump coder to sha-9fffe1e ([1854931](https://github.com/vymalo/another-adam-rs/commit/1854931a081b9bc925a2c5a4d11dba039ae55286))
+
 ## [0.33.0](https://github.com/vymalo/another-adam-rs/compare/v0.32.0...v0.33.0) (2026-12-12)
 
 
