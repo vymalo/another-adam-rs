@@ -474,6 +474,16 @@ pub trait EnvSession: Send + Sync {
     fn image_digest(&self) -> Option<String> {
         None
     }
+
+    /// Names the pod (or other place) this session's processes run in, and changes when a new one
+    /// is made: a run pod's UID. A repository's lifecycle commands run once per instance (ADR 0052
+    /// decision 5), so a caller that sees another instance than the one it set up runs them again.
+    /// `None`, the default, is an environment that is never made again under the run (the caller's
+    /// own container): its one instance is `None`. An implementation that wraps another one must
+    /// forward this ([`HookedEnvironment`] does, and [`HidingEnvironment`] through it).
+    fn instance(&self) -> Option<String> {
+        None
+    }
 }
 
 /// What can go wrong with an environment. No variant carries a secret.
@@ -897,6 +907,10 @@ impl EnvSession for HookedSession {
 
     fn image_digest(&self) -> Option<String> {
         self.inner.image_digest()
+    }
+
+    fn instance(&self) -> Option<String> {
+        self.inner.instance()
     }
 }
 

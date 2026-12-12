@@ -829,6 +829,7 @@ impl Environment for KubeEnvironment {
         let pod = self.ready_pod(&run, &name, &mounts, progress).await?;
         let image = annotation(&pod, REPOSITORY_IMAGE_ANNOTATION).map(str::to_owned);
         let digest = pulled_digest(&pod, &self.inner.settings.container);
+        let instance = pod.metadata.uid.clone();
         self.inner.touch(&run);
         Ok(Arc::new(KubeSession {
             inner: Arc::clone(&self.inner),
@@ -836,6 +837,7 @@ impl Environment for KubeEnvironment {
             pod: name,
             image,
             digest,
+            instance,
             run_dir: PathBuf::from(workspace.path()),
         }))
     }

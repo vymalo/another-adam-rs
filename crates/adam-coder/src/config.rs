@@ -496,10 +496,19 @@ impl RunEnvironment {
     /// The longest the environment of a run can take to be made ready: nothing in the coder's own
     /// container, `RUN_POD_WAIT_SECS` and `RUN_POD_READY_TIMEOUT_SECS` for run pods. The time limit
     /// of a tool that makes the environment ready is this and the work it does after.
+    ///
+    /// A deployment that allows a repository image adds the time the repository's lifecycle commands
+    /// may take ([`LIFECYCLE_TIMEOUT`](adam_workspace::devcontainer::LIFECYCLE_TIMEOUT)): a tool that
+    /// finds the run's pod made again runs them before its own work.
     pub fn start_bound(&self) -> Duration {
         match self {
             Self::Local => Duration::ZERO,
-            Self::Kubernetes(pods) => pods.wait + pods.ready_timeout,
+            Self::Kubernetes(pods) if pods.repository_images.is_empty() => {
+                pods.wait + pods.ready_timeout
+            }
+            Self::Kubernetes(pods) => {
+                pods.wait + pods.ready_timeout + adam_workspace::devcontainer::LIFECYCLE_TIMEOUT
+            }
         }
     }
 }
@@ -3419,6 +3428,14 @@ mod tests {
             Duration::from_secs(900)
         );
         assert_eq!(RunEnvironment::Local.start_bound(), Duration::ZERO);
+        // A deployment that allows a repository image adds the time of the repository's setup.
+        let mut with_images = pods.clone();
+        with_images.repository_images = vec!["ghcr.io/acme/".to_owned()];
+        assert_eq!(
+            RunEnvironment::Kubernetes(with_images).start_bound(),
+            RunEnvironment::Kubernetes(pods.clone()).start_bound()
+                + adam_workspace::devcontainer::LIFECYCLE_TIMEOUT
+        );
         // The settings of the environment.
         let settings = pods.settings("coder-0");
         assert_eq!(settings.namespace, "coder-ns");

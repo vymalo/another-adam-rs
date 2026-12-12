@@ -124,6 +124,7 @@ pub mod files;
 pub mod find;
 pub(crate) mod gitcli;
 pub mod inspect;
+pub(crate) mod lifecycle;
 pub mod lsp;
 pub mod make;
 pub mod named;
@@ -416,6 +417,9 @@ pub struct ToolEnv {
     /// What a tool wants to add to its own result without being the one that builds it (a slot
     /// made while reading: which commit it holds): by call, taken by [`Gated`] when the call ends.
     notices: Cell<std::collections::HashMap<String, Vec<String>>>,
+    /// What each run chose of its repository's environment and whether its lifecycle commands ran in
+    /// the pod it has now ([`lifecycle`]).
+    pub(crate) setups: lifecycle::Setups,
 }
 
 impl ToolEnv {
@@ -444,6 +448,7 @@ impl ToolEnv {
             language_table: ServerTable::production(),
             inline_upload_threshold: adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES,
             notices: Cell::default(),
+            setups: lifecycle::Setups::default(),
         }
     }
 
@@ -578,6 +583,18 @@ impl ToolEnv {
     /// the run waits for a slot. Without it the first such error is the tool's result, as it always
     /// was (the local environment's behaviour is unchanged).
     pub(crate) async fn session(&self, ctx: &ToolCtx) -> Result<Arc<dyn EnvSession>, ToolError> {
+        let session = self.session_made(ctx).await?;
+        // A pod made again (the idle sweep) is set up again before a command runs in it.
+        self.ensure_set_up(ctx, &session).await?;
+        Ok(session)
+    }
+
+    /// [`session`](Self::session) without the repository's lifecycle commands: the pod is made
+    /// ready and nothing is run in it. `use_repository_environment` runs them itself.
+    pub(crate) async fn session_made(
+        &self,
+        ctx: &ToolCtx,
+    ) -> Result<Arc<dyn EnvSession>, ToolError> {
         // The workspace is the one the run reads ([`ToolCtx::workspace_run_id`]), which is the root
         // run's unless its session names another (ADR 0045 slice 7), so a helper works in the
         // worktree and environment of the task it serves; the steps it shows are the call's own,

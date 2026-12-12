@@ -33,6 +33,9 @@ pub(crate) struct KubeSession {
     pub(crate) image: Option<String>,
     /// The digest the node reports for the run container's image, once the pod is ready.
     pub(crate) digest: Option<String>,
+    /// The pod's UID: another one is another pod, made again under the same name (the idle sweep, a
+    /// new image), which is when a repository's lifecycle commands run again (ADR 0052).
+    pub(crate) instance: Option<String>,
     /// `<root>/workspaces/<run>`: where every cwd is.
     pub(crate) run_dir: PathBuf,
 }
@@ -205,5 +208,9 @@ impl EnvSession for KubeSession {
 
     fn image_digest(&self) -> Option<String> {
         self.digest.clone()
+    }
+
+    fn instance(&self) -> Option<String> {
+        self.instance.clone()
     }
 }

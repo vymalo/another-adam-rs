@@ -20,10 +20,13 @@
 //! metadata: a pod the idle sweep deleted before a restart, or a new run of the conversation, starts
 //! again on the deployment's image. `off: true` is the way back; a run whose file is gone has the
 //! tool withheld, so it keeps its image until it ends. The result names the digest the node pulled
-//! (`digest:`), read from the run container's status, or says the node reported none. Lifecycle
-//! commands, `containerEnv` and `remoteEnv` are **not** run or set yet and are listed as ignored in
-//! the result, and a changed file does not reset the run (ADR 0052 decision 5's file-changed reset
-//! is not built).
+//! (`digest:`), read from the run container's status, or says the node reported none.
+//!
+//! The configuration's `onCreateCommand`, `postCreateCommand` and `postStartCommand` run in the new
+//! pod, once per pod and again when the idle sweep makes the pod again (the `lifecycle` module); a
+//! failure refuses the call and puts the image choice back. `containerEnv` and `remoteEnv` are
+//! **not** set yet and are listed as ignored in the result, and a changed file does not reset the
+//! run (ADR 0052 decision 5's file-changed reset is not built).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,6 +38,7 @@ use adam_workspace::EnvError;
 use adam_workspace::devcontainer;
 use serde_json::Value;
 
+use super::lifecycle::{Failure, Plan, RunSetup};
 use super::{Outcome, ToolEnv, cancelled, environment_error};
 
 /// The name of the tool that moves a run to its repository's image.
@@ -44,8 +48,9 @@ pub const USE_REPOSITORY_ENVIRONMENT: &str = "use_repository_environment";
 const USE_REPOSITORY_ENVIRONMENT_DESCRIPTION: &str = "Run this run's commands in the image the \
      repository's own devcontainer configuration names, instead of the deployment's image. Offered \
      only when the repository has a devcontainer configuration and this deployment allows repository \
-     images. It makes the run's pod now (pulling the image can take minutes) and runs no lifecycle \
-     commands. A configuration that only builds its image (`build.dockerfile`, `features`) or uses \
+     images. It makes the run's pod now (pulling the image can take minutes) and runs the \
+     configuration's `onCreateCommand`, `postCreateCommand` and `postStartCommand` in it (10 minutes \
+     in all; a failure refuses the call and keeps the previous choice). A configuration that only builds its image (`build.dockerfile`, `features`) or uses \
      Compose is refused: the repository's CI must publish one image and name it. `off: true` goes \
      back to the deployment's image. Use it when the repository's checks need tools the deployment's \
      image does not have, and say so to the person.";
@@ -101,6 +106,8 @@ pub async fn use_repository_environment(
         if let Err(e) = env.environment.set_image(&run, None).await {
             return refusal(env, e);
         }
+        // Nothing of the repository's runs in the deployment's image: its setup is forgotten.
+        *env.setups.of(&run).lock().await = RunSetup::default();
         let session = env.session(ctx).await?;
         return Ok(ToolOutput::text(format!(
             "The run's commands run in the deployment's image again: {}.",
@@ -124,6 +131,25 @@ pub async fn use_repository_environment(
         Err(e) => return refusal(env, e),
     };
 
+    // The commands are read before the pod is touched: a hook that is not a command is refused
+    // with the run as it was.
+    let commands = match found.lifecycle() {
+        Ok(commands) => commands,
+        Err(e) => return refusal(env, e),
+    };
+    let plan = Plan {
+        image: image.clone(),
+        dir: slot.path().to_owned(),
+        file: super::repository_file(&found.source),
+        commands,
+    };
+    // The run's setup is held for the whole call, so that a tool that finds the pod made again
+    // waits for this call's commands and does not run them a second time.
+    let setup = env.setups.of(&run);
+    let mut setup = setup.lock().await;
+    let previous = setup.plan.clone();
+    let previous_done = setup.done.clone();
+
     // What runs in the pod that is about to be replaced ends with it; the reason is the true one.
     let stale = super::background::stale_after(env.settings.background_sweep);
     let why = "the run's image changed (use_repository_environment); start it again if it is still needed";
@@ -135,27 +161,87 @@ pub async fn use_repository_environment(
         return refusal(env, e);
     }
     // Make it now: the pull and the start are this call's steps, and a failure is its result.
-    let session = env.session(ctx).await?;
+    let session = env.session_made(ctx).await?;
     let summary = session.describe().summary;
+    let instance = session.instance();
     // The tag is what the file asked for; the digest is what the node pulled, so the person can tell
     // which bytes ran. A node that reports none is said so, never filled in.
     let digest = session
         .image_digest()
         .unwrap_or_else(|| "not reported by the node".to_owned());
+
+    // The same plan in the same pod has had its commands run: once per pod.
+    let already = previous.as_ref() == Some(&plan) && previous_done.as_ref() == Some(&instance);
+    let lifecycle = if plan.commands.is_empty() {
+        None
+    } else if already {
+        Some("lifecycle: already run in this pod".to_owned())
+    } else {
+        match env.run_lifecycle(ctx, session.as_ref(), &plan).await {
+            Ok(ran) => Some(format!("lifecycle:\n{}", ran.lines.join("\n"))),
+            Err(Failure::Error(e)) => {
+                restore(env, &run, &mut setup, previous, previous_done, &instance).await;
+                return Err(e);
+            }
+            Err(Failure::Refused(why)) => {
+                let back = restore(env, &run, &mut setup, previous, previous_done, &instance).await;
+                return Ok(ToolOutput::error(format!(
+                    "The repository's setup failed, so the run's environment is not changed: {why}\n\
+                     The run's image choice is back to {back}; its pod is made again at the next \
+                     command. Fix the command in `{}` and call this tool again, or leave the \
+                     repository's environment alone.",
+                    plan.file
+                )));
+            }
+        }
+    };
+    setup.plan = Some(plan);
+    setup.done = Some(instance);
+
     let mut text = format!(
         "The run's commands now run in the repository's image.\nimage: {image}\ndigest: {digest}\nfile: {}\n{summary}",
         super::repository_file(&found.source)
     );
+    if let Some(lifecycle) = lifecycle {
+        text.push('\n');
+        text.push_str(&lifecycle);
+    }
     let ignored = found.ignored();
     if !ignored.is_empty() {
         text.push_str(&format!(
             "\nignored (the pod is the deployment's: its user, mounts, resources, network and \
-             runtime class do not move, and this slice runs no lifecycle command and sets no \
-             containerEnv or remoteEnv): {}",
+             runtime class do not move, this tool runs only `onCreateCommand`, `postCreateCommand` \
+             and `postStartCommand`, and it sets no containerEnv or remoteEnv yet): {}",
             ignored.join(", ")
         ));
     }
     Ok(ToolOutput::text(text))
+}
+
+/// A failed setup puts the run's choice back to what it was: the image goes back to the previous
+/// one (or the deployment's), and the plan with it. The pod of the failed image stays until the next
+/// command, which makes the old one again. Returns what the choice is now, in words.
+async fn restore(
+    env: &ToolEnv,
+    run: &str,
+    setup: &mut RunSetup,
+    previous: Option<Plan>,
+    previous_done: Option<Option<String>>,
+    instance: &Option<String>,
+) -> String {
+    let image = previous.as_ref().map(|plan| plan.image.clone());
+    if let Err(e) = env.environment.set_image(run, image.as_deref()).await {
+        tracing::warn!(run, error = %e, "cannot put the run's image back after a failed setup");
+    }
+    // The commands of the previous plan ran in the pod they ran in: that pod is still this one only
+    // when the image did not change.
+    setup.done = previous_done.filter(|done| done == instance);
+    let back = match &image {
+        Some(image) => format!("`{image}`"),
+        None => "the deployment's image".to_owned(),
+    };
+    setup.plan = previous;
+    back
 }
 
 /// A refusal the model can act on is a **result** (the file's words, the prefixes); anything else is

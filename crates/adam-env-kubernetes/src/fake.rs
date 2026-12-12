@@ -380,6 +380,9 @@ async fn answer(state: &Shared, request: Request<Body>) -> Response<Body> {
             stored.status = None;
             st.version += 1;
             stored.metadata.resource_version = Some(st.version.to_string());
+            // Every pod made gets a UID of its own, as a real apiserver gives: one pod made again
+            // under the same name is another instance.
+            stored.metadata.uid = Some(format!("uid-{}", st.version));
             st.pods.insert(name, stored.clone());
             json(StatusCode::CREATED, &serde_json::to_value(&stored).unwrap())
         }
@@ -1348,6 +1351,25 @@ mod tests {
         assert_eq!(
             crate::environment::pulled_digest(&Pod::default(), "run"),
             None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pod_made_again_is_another_instance_and_one_pod_stays_the_same() {
+        let fx = fixture(idle_settings(Duration::from_millis(30)));
+        let first = fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
+        let again = fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
+        assert!(first.instance().is_some(), "a pod has a UID");
+        assert_eq!(first.instance(), again.instance(), "the same pod");
+        fx.exec.with(|state| state.active = Some(0));
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(fx.env.reap_idle().await.unwrap(), [RUN.to_owned()]);
+        let next = fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
+        assert!(next.instance().is_some());
+        assert_ne!(
+            first.instance(),
+            next.instance(),
+            "the idle sweep's pod is gone"
         );
     }
 

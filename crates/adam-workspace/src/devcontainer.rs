@@ -18,6 +18,12 @@
 //!
 //! The file is untrusted input: it must be a regular file inside the slot, at one of the places the
 //! specification names, and not larger than [`MAX_CONFIG_BYTES`].
+//!
+//! [`Devcontainer::lifecycle`] reads the three lifecycle hooks a run pod runs (ADR 0052 decision 5,
+//! amended 2026-12-12): `onCreateCommand`, `postCreateCommand` and `postStartCommand`, in that order.
+//! It only parses them; the caller runs them, as the pod's user in the run container. The other
+//! hooks never run: `initializeCommand` is the host's, `postAttachCommand` waits for an editor that
+//! does not exist here, and `updateContentCommand` is not one of the three the owner chose.
 
 use std::fs;
 use std::io;
@@ -109,15 +115,12 @@ impl Devcontainer {
     /// The keys of the file a run pod **ignores**, in a stable order, so that the result can list
     /// them: the pod is the deployment's, and its user, mounts, resources, network and runtime class
     /// do not move (ADR 0052 decision 5). `containerEnv` and `remoteEnv` are ignored too: this coder
-    /// does not set them. The lifecycle commands are not run by this slice, so they are listed as
-    /// well.
+    /// does not set them yet. The three lifecycle hooks it runs ([`LIFECYCLE_HOOKS`]) are not
+    /// listed; the three it never runs are.
     pub fn ignored(&self) -> Vec<&'static str> {
-        const IGNORED: [&str; 22] = [
+        const IGNORED: [&str; 19] = [
             "initializeCommand",
-            "onCreateCommand",
             "updateContentCommand",
-            "postCreateCommand",
-            "postStartCommand",
             "postAttachCommand",
             "containerEnv",
             "remoteEnv",
@@ -141,6 +144,150 @@ impl Devcontainer {
             .filter(|key| self.value.get(*key).is_some())
             .collect()
     }
+}
+
+/// The lifecycle hooks a run pod runs, in the specification's order. `initializeCommand`,
+/// `updateContentCommand` and `postAttachCommand` are never run.
+pub const LIFECYCLE_HOOKS: [&str; 3] = ["onCreateCommand", "postCreateCommand", "postStartCommand"];
+
+/// How long the lifecycle commands of one pod may run, all together (ADR 0052 decision 5, amended
+/// 2026-12-12): 10 minutes. A command past it is stopped and the setup has failed.
+pub const LIFECYCLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// The most commands the three hooks may hold together.
+pub const MAX_LIFECYCLE_COMMANDS: usize = 16;
+
+/// The longest command line, or the longest joined argument list, of one lifecycle command.
+pub const MAX_LIFECYCLE_COMMAND_BYTES: usize = 8 * 1024;
+
+/// What one lifecycle command runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LifecycleProgram {
+    /// A string: a line for the shell.
+    Shell(String),
+    /// An array: a program and its arguments, run without a shell.
+    Argv(Vec<String>),
+}
+
+/// One command of a lifecycle hook.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LifecycleCommand {
+    /// The hook it belongs to, one of [`LIFECYCLE_HOOKS`].
+    pub hook: &'static str,
+    /// The name it has in an object-form hook, which runs its entries one after another in the
+    /// order of their names (the specification runs them at the same time; this coder never does).
+    pub name: Option<String>,
+    /// What it runs.
+    pub program: LifecycleProgram,
+}
+
+impl LifecycleCommand {
+    /// The command as a person reads it, for a step and a refusal.
+    pub fn shown(&self) -> String {
+        match &self.program {
+            LifecycleProgram::Shell(line) => line.clone(),
+            LifecycleProgram::Argv(argv) => argv.join(" "),
+        }
+    }
+
+    /// Where it came from, for a step and a refusal: the hook, and the entry's name when it has one.
+    pub fn label(&self) -> String {
+        match &self.name {
+            Some(name) => format!("{} `{name}`", self.hook),
+            None => self.hook.to_owned(),
+        }
+    }
+}
+
+impl Devcontainer {
+    /// The commands of the three lifecycle hooks, in the order they run: `onCreateCommand`, then
+    /// `postCreateCommand`, then `postStartCommand`. A hook that is absent or `null` holds none.
+    /// Variables (`${...}`) are not expanded: a command sees the text it wrote.
+    ///
+    /// # Errors
+    ///
+    /// [`EnvError::Refused`] in words when a hook is not a string, an array of strings or an object
+    /// of those, holds an empty or too long command or a NUL byte, or the hooks hold more than
+    /// [`MAX_LIFECYCLE_COMMANDS`] commands together.
+    pub fn lifecycle(&self) -> Result<Vec<LifecycleCommand>, EnvError> {
+        let mut commands = Vec::new();
+        for hook in LIFECYCLE_HOOKS {
+            match self.value.get(hook) {
+                None | Some(Value::Null) => {}
+                Some(Value::Object(entries)) => {
+                    let mut names: Vec<&String> = entries.keys().collect();
+                    names.sort();
+                    for name in names {
+                        commands.push(lifecycle_command(hook, Some(name), &entries[name])?);
+                    }
+                }
+                Some(value) => commands.push(lifecycle_command(hook, None, value)?),
+            }
+        }
+        if commands.len() > MAX_LIFECYCLE_COMMANDS {
+            return Err(refused(format!(
+                "the lifecycle hooks hold {} commands; the limit is {MAX_LIFECYCLE_COMMANDS}",
+                commands.len()
+            )));
+        }
+        Ok(commands)
+    }
+}
+
+/// One command of `hook`, from its string or array form.
+fn lifecycle_command(
+    hook: &'static str,
+    name: Option<&String>,
+    value: &Value,
+) -> Result<LifecycleCommand, EnvError> {
+    let at = match name {
+        Some(name) => format!("`{hook}` entry `{name}`"),
+        None => format!("`{hook}`"),
+    };
+    let program = match value {
+        Value::String(line) if !line.trim().is_empty() => LifecycleProgram::Shell(line.clone()),
+        Value::Array(words) if !words.is_empty() => {
+            let mut argv = Vec::with_capacity(words.len());
+            for word in words {
+                let Some(word) = word.as_str() else {
+                    return Err(refused(format!("{at} must be an array of strings")));
+                };
+                argv.push(word.to_owned());
+            }
+            if argv[0].is_empty() {
+                return Err(refused(format!("{at} names no program")));
+            }
+            LifecycleProgram::Argv(argv)
+        }
+        Value::String(_) | Value::Array(_) => {
+            return Err(refused(format!("{at} is empty")));
+        }
+        _ => {
+            return Err(refused(format!(
+                "{at} must be a string, an array of strings, or an object of those"
+            )));
+        }
+    };
+    let (size, nul) = match &program {
+        LifecycleProgram::Shell(line) => (line.len(), line.contains('\0')),
+        LifecycleProgram::Argv(argv) => (
+            argv.iter().map(String::len).sum::<usize>(),
+            argv.iter().any(|word| word.contains('\0')),
+        ),
+    };
+    if nul {
+        return Err(refused(format!("{at} holds a NUL byte")));
+    }
+    if size > MAX_LIFECYCLE_COMMAND_BYTES {
+        return Err(refused(format!(
+            "{at} is {size} bytes; the limit is {MAX_LIFECYCLE_COMMAND_BYTES}"
+        )));
+    }
+    Ok(LifecycleCommand {
+        hook,
+        name: name.cloned(),
+        program,
+    })
 }
 
 /// Find the configuration the specification's lookup names in `slot`.
@@ -853,13 +1000,13 @@ mod tests {
     fn the_keys_a_run_pod_ignores_are_listed() {
         let slot = slot_with(&[(
             ".devcontainer.json",
-            r#"{"image":"ghcr.io/acme/dev:1","remoteUser":"vscode","privileged":true,"mounts":[],"containerEnv":{"A":"b"},"postCreateCommand":"make","runArgs":["--init"],"updateRemoteUserUID":true,"hostRequirements":{"cpus":4}}"#,
+            r#"{"image":"ghcr.io/acme/dev:1","remoteUser":"vscode","privileged":true,"mounts":[],"containerEnv":{"A":"b"},"updateContentCommand":"make","runArgs":["--init"],"updateRemoteUserUID":true,"hostRequirements":{"cpus":4}}"#,
         )]);
         let found = read(slot.path(), None).unwrap();
         assert_eq!(
             found.ignored(),
             [
-                "postCreateCommand",
+                "updateContentCommand",
                 "containerEnv",
                 "privileged",
                 "runArgs",
@@ -871,5 +1018,108 @@ mod tests {
         );
         let plain = slot_with(&[(".devcontainer.json", r#"{"image":"ghcr.io/acme/dev:1"}"#)]);
         assert!(read(plain.path(), None).unwrap().ignored().is_empty());
+    }
+    fn lifecycle_of(content: &str) -> Result<Vec<LifecycleCommand>, EnvError> {
+        let slot = slot_with(&[(".devcontainer.json", content)]);
+        read(slot.path(), None).unwrap().lifecycle()
+    }
+
+    #[test]
+    fn the_three_hooks_run_in_the_specifications_order_whatever_the_files() {
+        let commands = lifecycle_of(
+            r#"{"image":"ghcr.io/acme/dev:1","postStartCommand":"c","onCreateCommand":["a","x y"],"postCreateCommand":"b","postAttachCommand":"never","initializeCommand":"never","updateContentCommand":"never"}"#,
+        )
+        .unwrap();
+        let shown: Vec<_> = commands.iter().map(|c| (c.hook, c.shown())).collect();
+        assert_eq!(
+            shown,
+            [
+                ("onCreateCommand", "a x y".to_owned()),
+                ("postCreateCommand", "b".to_owned()),
+                ("postStartCommand", "c".to_owned()),
+            ]
+        );
+        assert_eq!(
+            commands[0].program,
+            LifecycleProgram::Argv(vec!["a".to_owned(), "x y".to_owned()]),
+            "an array is a program and its arguments, with no shell"
+        );
+        assert_eq!(commands[1].program, LifecycleProgram::Shell("b".to_owned()));
+    }
+
+    #[test]
+    fn an_object_hook_runs_its_entries_one_after_another_by_name() {
+        let commands = lifecycle_of(
+            r#"{"image":"i","postCreateCommand":{"z":"last","a":["first"],"m":"middle"}}"#,
+        )
+        .unwrap();
+        let labels: Vec<_> = commands.iter().map(LifecycleCommand::label).collect();
+        assert_eq!(
+            labels,
+            [
+                "postCreateCommand `a`",
+                "postCreateCommand `m`",
+                "postCreateCommand `z`"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_configuration_with_no_hook_holds_no_command_and_a_null_hook_is_none() {
+        assert!(lifecycle_of(r#"{"image":"i"}"#).unwrap().is_empty());
+        assert!(
+            lifecycle_of(r#"{"image":"i","postCreateCommand":null}"#)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_hook_that_is_not_a_command_is_refused_in_words() {
+        for (content, said) in [
+            (r#"{"postCreateCommand":3}"#, "must be a string"),
+            (r#"{"postCreateCommand":""}"#, "is empty"),
+            (r#"{"postCreateCommand":"  "}"#, "is empty"),
+            (r#"{"postCreateCommand":[]}"#, "is empty"),
+            (r#"{"postCreateCommand":[1]}"#, "array of strings"),
+            (r#"{"postCreateCommand":[""]}"#, "names no program"),
+            (
+                r#"{"postStartCommand":{"a":{"b":"c"}}}"#,
+                "`postStartCommand` entry `a` must be a string",
+            ),
+            (r#"{"onCreateCommand":"a\u0000b"}"#, "NUL"),
+        ] {
+            let EnvError::Refused(reason) = lifecycle_of(content).unwrap_err() else {
+                panic!("{content}: not a refusal");
+            };
+            assert!(reason.contains(said), "{content}: {reason}");
+        }
+    }
+
+    #[test]
+    fn too_many_or_too_long_commands_are_refused() {
+        let entries: Vec<String> = (0..=MAX_LIFECYCLE_COMMANDS)
+            .map(|n| format!(r#""e{n:02}":"true""#))
+            .collect();
+        let over = format!(r#"{{"postCreateCommand":{{{}}}}}"#, entries.join(","));
+        let EnvError::Refused(reason) = lifecycle_of(&over).unwrap_err() else {
+            panic!("not a refusal");
+        };
+        assert!(reason.contains("the limit is 16"), "{reason}");
+        let long = format!(
+            r#"{{"postCreateCommand":"{}"}}"#,
+            "x".repeat(MAX_LIFECYCLE_COMMAND_BYTES + 1)
+        );
+        let EnvError::Refused(reason) = lifecycle_of(&long).unwrap_err() else {
+            panic!("not a refusal");
+        };
+        assert!(reason.contains("bytes; the limit is"), "{reason}");
+    }
+
+    #[test]
+    fn a_variable_in_a_command_is_not_expanded() {
+        let commands =
+            lifecycle_of(r#"{"image":"i","postCreateCommand":"echo ${localEnv:SECRET}"}"#).unwrap();
+        assert_eq!(commands[0].shown(), "echo ${localEnv:SECRET}");
     }
 }
