@@ -295,6 +295,76 @@ fn default_locale_is_a_well_formed_tag_or_a_startup_problem() {
     }
 }
 
+/// `PERSON_*` (ADR 0072): the mode is off unless named, a mode that reads needs the issuer, the
+/// audience and the key URL, and a malformed value stops the start naming its variable.
+#[test]
+fn the_person_settings_are_off_by_default_and_complete_or_a_startup_problem() {
+    use adam_person::PersonMode;
+
+    let none = parse(&full()).expect("valid").person;
+    assert_eq!(none.mode, PersonMode::Off);
+    assert!(!none.is_on() && !none.required && none.issuer.is_none());
+
+    let with = |mode: &'static str| {
+        let mut vars = full();
+        vars.insert("PERSON_MODE", mode);
+        vars.insert("PERSON_ISSUER", "https://orchestrator.example.test");
+        vars.insert(
+            "PERSON_AUDIENCE",
+            "https://coder.example.test/.well-known/agent-card.json",
+        );
+        vars.insert(
+            "PERSON_JWKS_URL",
+            "https://orchestrator.example.test/identity/v1/jwks.json",
+        );
+        vars
+    };
+    let optional = parse(&with("optional")).expect("valid").person;
+    assert_eq!(optional.mode, PersonMode::Optional);
+    assert!(optional.is_on() && !optional.required);
+    assert_eq!(
+        optional.issuer.as_deref(),
+        Some("https://orchestrator.example.test")
+    );
+    // `required` implies the card flag; `PERSON_REQUIRED` sets it for `optional` too.
+    assert!(parse(&with("required")).expect("valid").person.required);
+    let mut flagged = with("optional");
+    flagged.insert("PERSON_REQUIRED", "true");
+    assert!(parse(&flagged).expect("valid").person.required);
+
+    // A mode that reads and a missing setting: the problem names it.
+    for missing in ["PERSON_ISSUER", "PERSON_AUDIENCE", "PERSON_JWKS_URL"] {
+        let mut vars = with("required");
+        vars.remove(missing);
+        let problems = problems_of(&vars);
+        assert!(mentions(&problems, missing), "{missing}: {problems:?}");
+    }
+    // Malformed values, whatever the mode.
+    for (name, bad) in [
+        ("PERSON_MODE", "on"),
+        ("PERSON_MODE", "Required"),
+        ("PERSON_REQUIRED", "yes"),
+        ("PERSON_ISSUER", "orchestrator.example.test"),
+        ("PERSON_ISSUER", "https://orchestrator.example.test/"),
+        ("PERSON_ISSUER", "ftp://orchestrator.example.test"),
+        ("PERSON_ISSUER", "https://orchestrator.example.test/?a=b"),
+        ("PERSON_AUDIENCE", "not a url"),
+        ("PERSON_JWKS_URL", "file:///keys.json"),
+        (
+            "PERSON_JWKS_URL",
+            "https://user:pw@orchestrator.example.test/keys",
+        ),
+    ] {
+        let mut vars = with("optional");
+        vars.insert(name, bad);
+        assert!(mentions(&problems_of(&vars), name), "{name}={bad:?}");
+    }
+    // The flag with the mode off would promise a check nothing makes.
+    let mut vars = full();
+    vars.insert("PERSON_REQUIRED", "true");
+    assert!(mentions(&problems_of(&vars), "PERSON_REQUIRED"));
+}
+
 /// `prompt-statement/v1` is listed exactly when the model calls send the headers: through the
 /// injector (ADR 0104).
 #[test]

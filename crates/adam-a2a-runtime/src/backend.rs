@@ -288,6 +288,8 @@ pub struct RuntimeTaskBackend {
     pub(crate) schedules: Option<crate::Schedules>,
     /// The helpers of `child-sessions/v1` this agent serves, when its card lists them.
     pub(crate) child_sessions: Option<crate::ChildSessions>,
+    /// The gate of `identity/v1`, when the deployment turned it on and the card lists it.
+    pub(crate) person: Option<Arc<adam_person::PersonGate>>,
 }
 
 impl std::fmt::Debug for RuntimeTaskBackend {
@@ -316,6 +318,7 @@ impl RuntimeTaskBackend {
             commands: None,
             schedules: None,
             child_sessions: None,
+            person: None,
         }
     }
 
@@ -433,6 +436,15 @@ impl RuntimeTaskBackend {
     #[must_use]
     pub fn with_schedules(mut self, schedules: crate::Schedules) -> Self {
         self.schedules = Some(schedules);
+        self
+    }
+
+    /// Serve `identity/v1` for an agent whose card lists it (`ExtensionConfig::identity`): see
+    /// [`crate::CONTEXT_VERIFIED_PERSON`] and the `verified_person` module. A gate in mode `off`
+    /// is as no gate: no message is read for a person, and the run's context is as it was.
+    #[must_use]
+    pub fn with_person_gate(mut self, gate: Arc<adam_person::PersonGate>) -> Self {
+        self.person = Some(gate).filter(|gate| gate.is_on());
         self
     }
 
@@ -588,6 +600,7 @@ impl RuntimeTaskBackend {
         caller: &Caller,
         message: &Message,
         context_id: Option<&str>,
+        said: &crate::verified_person::Said,
     ) -> Result<Pick, BackendError> {
         let references = message.reference_task_ids.as_deref().unwrap_or_default();
         if references.is_empty() {
@@ -606,7 +619,7 @@ impl RuntimeTaskBackend {
             ..Skipped::default()
         };
         for reference in references.iter().take(MAX_REFERENCES) {
-            match self.judge(caller, reference, context_id).await? {
+            match self.judge(caller, reference, context_id, said).await? {
                 Verdict::Continue(run) => {
                     return Ok(Pick {
                         run: Some(run),
@@ -634,6 +647,7 @@ impl RuntimeTaskBackend {
         caller: &Caller,
         reference: &str,
         context_id: Option<&str>,
+        said: &crate::verified_person::Said,
     ) -> Result<Verdict, BackendError> {
         let Ok(uuid) = Uuid::parse_str(reference) else {
             return Ok(Verdict::Skip(Why::Malformed));
@@ -659,6 +673,10 @@ impl RuntimeTaskBackend {
             return Ok(Verdict::Skip(Why::Open));
         }
         match self.runtime.view(run).await {
+            // A run of another person is not continued: its conversation is theirs.
+            Ok(Some(view)) if crate::verified_person::is_another_person(&view, said) => {
+                Ok(Verdict::Skip(Why::OtherPerson))
+            }
             Ok(Some(_)) => Ok(Verdict::Continue(run)),
             Ok(None) => Ok(Verdict::Skip(Why::Unknown)),
             Err(RuntimeError::Corrupt { .. }) => {
@@ -684,12 +702,13 @@ impl RuntimeTaskBackend {
         message: &Message,
         inbound: adam_runtime::Inbound,
         context_id: Option<String>,
+        said: &crate::verified_person::Said,
     ) -> Result<Joined, BackendError> {
         let Pick {
             run: mut prior,
             skipped: mut tally,
         } = self
-            .continued_run(caller, message, context_id.as_deref())
+            .continued_run(caller, message, context_id.as_deref(), said)
             .await?;
         // Without a message id there is nothing to recognise a repeat by.
         if message.message_id.is_empty() {
@@ -810,7 +829,7 @@ impl RuntimeTaskBackend {
                     // task that just finished may be the one this message references (it was open,
                     // so it was skipped): pick again instead of starting from nothing.
                     let again = self
-                        .continued_run(caller, message, context_id.as_deref())
+                        .continued_run(caller, message, context_id.as_deref(), said)
                         .await?;
                     (prior, tally) = (again.run, again.skipped);
                 }
@@ -895,6 +914,7 @@ impl RuntimeTaskBackend {
         message: Message,
         task_id: Option<String>,
         context_id: Option<String>,
+        said: crate::verified_person::Said,
     ) -> Result<Task, BackendError> {
         // A resume is read before the inbound function, which refuses a message with no text: it
         // adds nothing, so neither a command nor a tier is read from it.
@@ -908,6 +928,9 @@ impl RuntimeTaskBackend {
                 .owned(caller, &task_id)
                 .await?
                 .ok_or_else(|| BackendError::TaskNotFound(task_id.clone()))?;
+            if crate::verified_person::is_another_person(&located.1, &said) {
+                return Err(crate::verified_person::other_person());
+            }
             return self
                 .resume(caller, located, &message, context_id.as_deref())
                 .await;
@@ -940,6 +963,9 @@ impl RuntimeTaskBackend {
         // A message that activated `locale/v1` names the interface language of this message, or
         // names none and takes an earlier one away; one that did not is read as it always was.
         vymalo::locale_into(caller, &message, &mut inbound);
+        // Who the message was verified to be sent for, or no one: the facts replace an earlier
+        // message's, and a message with no valid assertion takes them away.
+        crate::verified_person::put(&mut inbound, &said)?;
         // A message that activated `uploads/v1` says so, with its limits, in the run's context: the
         // tool that holds a file over its inline cap asks for a slot only then.
         crate::uploads::put(caller, &message, &mut inbound);
@@ -995,7 +1021,7 @@ impl RuntimeTaskBackend {
 
         let Some(task_id) = task_id else {
             let Joined { run, context, view } = self
-                .start_or_join(caller, &message, inbound, context_id)
+                .start_or_join(caller, &message, inbound, context_id, &said)
                 .await?;
             // A repeated request already read the run it found; only a start (or a delivery) is
             // read again, because it wrote.
@@ -1015,6 +1041,11 @@ impl RuntimeTaskBackend {
             .owned(caller, &task_id)
             .await?
             .ok_or_else(|| BackendError::TaskNotFound(task_id.clone()))?;
+        // A task's person never changes: a message for another person's task is refused, and
+        // nothing is delivered.
+        if crate::verified_person::is_another_person(&located.1, &said) {
+            return Err(crate::verified_person::other_person());
+        }
         self.follow_up(caller, located, inbound, &task_id, context_id)
             .await
     }
@@ -1226,6 +1257,8 @@ enum Why {
     Open,
     /// The caller's own, finished, in this context, and unreadable.
     Unreadable,
+    /// Finished, and sent for another person than the new message (`identity/v1`).
+    OtherPerson,
 }
 
 /// How many references were skipped for each reason, for the one line that says nothing could be
@@ -1239,6 +1272,7 @@ struct Skipped {
     other_context: usize,
     open: usize,
     unreadable: usize,
+    other_person: usize,
     over_limit: usize,
 }
 
@@ -1251,6 +1285,7 @@ impl Skipped {
             Why::OtherContext => &mut self.other_context,
             Why::Open => &mut self.open,
             Why::Unreadable => &mut self.unreadable,
+            Why::OtherPerson => &mut self.other_person,
         } += 1;
     }
 }
@@ -1273,6 +1308,7 @@ fn say_fresh(continued: Option<RunId>, tally: Option<&Skipped>) {
         other_context = skipped.other_context,
         open = skipped.open,
         unreadable = skipped.unreadable,
+        other_person = skipped.other_person,
         over_limit = skipped.over_limit,
         "none of the referenceTaskIds could be continued; the task starts fresh"
     );
@@ -1379,6 +1415,13 @@ impl TaskBackend for RuntimeTaskBackend {
             }
             return schedules.call(&caller, entry, context_id.as_deref()).await;
         }
+        // Who the message is sent for is settled before anything is written, and before the message
+        // is read for anything else: a bad assertion, or none when the agent needs one, is refused
+        // here, for a message to a session of the agent as for one to the agent.
+        let said = match &self.person {
+            Some(gate) => crate::verified_person::read(gate, &caller, &message).await?,
+            None => None,
+        };
         if self.child_sessions.is_some()
             && let Some(task) = self
                 .submit_child(&caller, &message, task_id.as_deref(), context_id.as_deref())
@@ -1387,7 +1430,7 @@ impl TaskBackend for RuntimeTaskBackend {
             return Ok(task);
         }
         let task = self
-            .submit_root(&caller, message, task_id, context_id)
+            .submit_root(&caller, message, task_id, context_id, said)
             .await?;
         self.with_sessions(&caller, task).await
     }

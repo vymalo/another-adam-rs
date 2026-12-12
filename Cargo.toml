@@ -66,6 +66,7 @@ adam-notify-testkit = { path = "crates/adam-notify-testkit", version = "0.33.0" 
 # feature the crate is its label sets alone; a binary that exports names `sdk` (plain `http`) or
 # `aws-lc` (`https` too).
 adam-otel = { path = "crates/adam-otel", version = "0.33.0", default-features = false } # x-release-please-version
+adam-person = { path = "crates/adam-person", version = "0.33.0" } # x-release-please-version
 adam-plugin = { path = "crates/adam-plugin", version = "0.33.0" } # x-release-please-version
 adam-plugin-testkit = { path = "crates/adam-plugin-testkit", version = "0.33.0" } # x-release-please-version
 adam-postgres = { path = "crates/adam-postgres", version = "0.33.0" } # x-release-please-version

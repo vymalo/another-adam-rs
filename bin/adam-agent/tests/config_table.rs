@@ -138,6 +138,17 @@ fn each_key_alone_in_a_file_equals_its_variable_alone() {
         ("A2A_BINDINGS", "standard"),
         ("UPLOADS_INLINE_MAX_BYTES", "1048576"),
         ("DEFAULT_LOCALE", "fr-FR"),
+        ("PERSON_MODE", "off"),
+        ("PERSON_REQUIRED", "false"),
+        ("PERSON_ISSUER", "https://orchestrator.example"),
+        (
+            "PERSON_AUDIENCE",
+            "https://agent.example/.well-known/agent-card.json",
+        ),
+        (
+            "PERSON_JWKS_URL",
+            "https://orchestrator.example/identity/v1/jwks.json",
+        ),
         ("EXPORT_PSEUDONYM_KEY", "a-key"),
     ];
     testkit::each_key_alone_equals_its_variable_alone(keys(), &base, &samples, parse_settings);

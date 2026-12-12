@@ -104,6 +104,14 @@ unless `verify.enabled`**: then the agent has no `/rpc`.
 
 A `verify` or `identity` value without `verify.enabled` is refused, and `config.extraEnv` may not set these variables when it is on.
 
+### Who the person is (`identity/v1`)
+
+The chart has no value for it yet. Set `PERSON_MODE` (`off` by default, `optional` or `required`), `PERSON_ISSUER`, `PERSON_AUDIENCE` and
+`PERSON_JWKS_URL` in `config.extraEnv`, and `PERSON_REQUIRED` if the card should say `required: true`. The coder then checks the person's
+signed assertion on each message and lists `identity/v1` on its card. Leave the mode off until the orchestrator signs for this agent.
+These are not the `identity.*` values above: those are ADR 0110's, the signed API's user. The settings are in
+[the environment reference](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#who-the-person-is-identityv1-roles-that-serve-a2a).
+
 ## Where a run's commands run
 
 The chart's default keeps every command in the coder's own pod (`RUN_ENVIRONMENT=local`). With

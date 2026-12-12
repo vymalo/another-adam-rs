@@ -278,6 +278,18 @@ otel:
   # `service.name` of every exported span's, metric's and log record's resource.
   service_name: "adam"
 
+person:
+  # the assertions' `aud`: this agent's card URL, exactly as the orchestrator calls it.
+  audience: "https://agent.example/.well-known/agent-card.json"
+  # the assertions' `iss`, exactly as the orchestrator writes it: an http(s) URL with no query, fragment or trailing slash.
+  issuer: "https://orchestrator.example"
+  # where the orchestrator's keys are, its `/identity/v1/jwks.json`
+  jwks_url: "https://orchestrator.example/identity/v1/jwks.json"
+  # whether the agent reads the person's signed assertion: `off`, `optional` or `required`
+  mode: "optional"
+  # the card entry says `required: true`, so the orchestrator sends no message it cannot give an assertion to.
+  required: false
+
 retention:
   # days a **finished** (done or failed) run is kept, with its journal, before a worker deletes it. A string: write it quoted ("90").
   days: "90"

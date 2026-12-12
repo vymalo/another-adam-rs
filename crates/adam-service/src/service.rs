@@ -233,6 +233,17 @@ impl Service {
         self
     }
 
+    /// Serve `identity/v1` ([`RuntimeTaskBackend::with_person_gate`]): every message is checked
+    /// for who it is sent for before anything is written. `None` changes nothing. The caller lists
+    /// the extension on the card.
+    #[must_use]
+    pub fn with_person_gate(mut self, gate: Option<Arc<adam_person::PersonGate>>) -> Self {
+        if let Some(gate) = gate {
+            self.backend = self.backend.with_person_gate(gate);
+        }
+        self
+    }
+
     /// Serve `child-sessions/v1` for an agent whose card lists `sessions`
     /// ([`RuntimeTaskBackend::with_child_sessions`]); `None` changes nothing. A helper that is not
     /// registered on the runtime is refused by the backend: check

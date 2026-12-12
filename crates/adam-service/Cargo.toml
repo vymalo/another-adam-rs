@@ -36,6 +36,7 @@ adam-core.workspace = true
 adam-error.workspace = true
 adam-config.workspace = true
 adam-otel.workspace = true
+adam-person.workspace = true
 opentelemetry.workspace = true
 adam-export = { workspace = true, optional = true }
 adam-hook-exec.workspace = true
@@ -70,6 +71,7 @@ adam-store-postgres = { workspace = true, optional = true }
 adam-store-sqlite = { workspace = true, optional = true }
 async-trait.workspace = true
 axum.workspace = true
+reqwest = { workspace = true, features = ["rustls"] }
 rustix = { workspace = true, features = ["process", "std"] }
 secrecy.workspace = true
 serde.workspace = true
@@ -85,6 +87,7 @@ url.workspace = true
 # The leaf's tests: a key and a certificate, and a gateway that keeps what it was sent.
 ring.workspace = true
 wiremock.workspace = true
+adam-person = { workspace = true, features = ["testkit"] }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 a2a-client-lf.workspace = true
 # `generate_signing_key_pem`, for the tests of the card-signing settings.

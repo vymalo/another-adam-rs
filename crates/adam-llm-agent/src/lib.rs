@@ -224,7 +224,7 @@ pub use conversation::{
     PER_MESSAGE_CONTEXT_KEYS, PROMPT_STATEMENT_KEY, PROTECTED_CONTEXT_KEYS, PendingQuestion,
     PendingRemote, PendingRun, PendingSession, PendingWait, REASONING_EFFORT_CONTEXT_KEY,
     RENDERER_OFFER_CONTEXT_KEY, Repeats, SESSION_TOOLS_CONTEXT_KEY, STOPPED_BY_THE_PERSON,
-    loaded_note, user_message,
+    VERIFIED_PERSON_CONTEXT_KEY, loaded_note, user_message,
 };
 pub use events::{EmitError, RecordedEvent};
 pub use files::{FILES_KEY, MAX_INBOUND_FILES};

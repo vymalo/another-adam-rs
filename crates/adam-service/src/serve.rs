@@ -550,6 +550,12 @@ pub enum ServeError {
          `Agents::agent_modes` what the folder declares"
     )]
     AgentModes,
+    /// `PERSON_MODE` is not `off` and the process cannot check a person: it has no client for the
+    /// orchestrator's keys. It stops instead of serving without the check (fail closed).
+    #[error(
+        "PERSON_MODE is on but the person keys cannot be fetched: no HTTP client could be built"
+    )]
+    PersonKeys,
     /// A listener cannot be bound: `LISTEN_ADDR`'s, or the activity listener's.
     #[error("binding {addr}")]
     Bind {
@@ -1065,8 +1071,27 @@ async fn run(
         .with_commands(commands)
         .with_agent_modes(agent_modes)
         .with_child_sessions(child_sessions.clone());
+    // `identity/v1`: a process that serves A2A and has the mode on checks who each message is sent
+    // for (ADR 0072). One that cannot check does not start, rather than serve without the check.
+    let person_gate = if role.runs_control_plane() && config.person.is_on() {
+        Some(Arc::new(
+            config.person.http_gate().ok_or(ServeError::PersonKeys)?,
+        ))
+    } else {
+        None
+    };
+    let service = service.with_person_gate(person_gate.clone());
     // The card lists the extension if and only if this process serves it.
     let mut card = card;
+    if let (Some(card), Some(_)) = (card.as_mut(), &person_gate)
+        && !card
+            .extensions
+            .iter()
+            .any(|listed| listed.uri == adam_a2a::IDENTITY_EXTENSION)
+    {
+        card.extensions
+            .push(adam_a2a::ExtensionConfig::identity(config.person.required));
+    }
     if let (Some(card), Some(locale)) = (card.as_mut(), &config.default_locale) {
         card.extensions
             .push(adam_a2a::ExtensionConfig::locale(locale));
