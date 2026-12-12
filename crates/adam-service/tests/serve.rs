@@ -1360,6 +1360,82 @@ async fn the_card_lists_locale_exactly_when_the_deployment_names_a_default_langu
     }
 }
 
+/// `PERSON_MODE` reaches the card through `serve`: the card lists `identity/v1` with the claim it asks
+/// for when the mode reads, with `required: true` when the mode is `required`, and lists nothing when
+/// the mode is off (ADR 0072).
+#[tokio::test]
+async fn the_card_lists_identity_exactly_when_the_deployment_turns_the_check_on() {
+    use a2a_client::agent_card::AgentCardResolver;
+    use adam_a2a::IDENTITY_EXTENSION;
+
+    let Some(url) = database() else { return };
+
+    for mode in [Some("required"), Some("optional"), Some("off"), None] {
+        let name = unique("serve-person");
+        let (listener, port) = listen().await;
+        let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+        let mut more: Vec<(&str, String)> = Vec::new();
+        if let Some(mode) = mode {
+            more.push(("PERSON_MODE", mode.to_owned()));
+        }
+        if matches!(mode, Some("required" | "optional")) {
+            more.push((
+                "PERSON_ISSUER",
+                "https://orchestrator.example.test".to_owned(),
+            ));
+            more.push((
+                "PERSON_AUDIENCE",
+                format!("http://{addr}/.well-known/agent-card.json"),
+            ));
+            more.push((
+                "PERSON_JWKS_URL",
+                "https://orchestrator.example.test/identity/v1/jwks.json".to_owned(),
+            ));
+        }
+        let cfg = config_with(&url, "all", port, &more);
+        let card = AgentCardConfig::new(
+            &name,
+            "A test agent.",
+            format!("http://{addr}/").parse().unwrap(),
+            "0.0.1",
+        );
+        let agents = agents(&name, &cfg);
+        let running = Running::start(listener, cfg, agents.card(card));
+        until_ok(addr, "/healthz", &running.handle).await;
+
+        let public = AgentCardResolver::new(None)
+            .resolve(&format!("http://{addr}"))
+            .await
+            .unwrap();
+        let entries: Vec<_> = public
+            .capabilities
+            .extensions
+            .iter()
+            .flatten()
+            .filter(|e| e.uri == IDENTITY_EXTENSION)
+            .collect();
+        match mode {
+            Some("required") => {
+                assert_eq!(entries.len(), 1, "{mode:?}");
+                let params = entries[0].params.as_ref().expect("params");
+                assert_eq!(params["claims"], serde_json::json!(["github"]));
+                assert_eq!(params["required"], serde_json::json!(true));
+            }
+            Some("optional") => {
+                assert_eq!(entries.len(), 1, "{mode:?}");
+                let params = entries[0].params.as_ref().expect("params");
+                assert_eq!(params["claims"], serde_json::json!(["github"]));
+                assert!(params.get("required").is_none());
+            }
+            _ => assert!(
+                entries.is_empty(),
+                "{mode:?}: the mode is off, nothing is listed"
+            ),
+        }
+        running.finish().await;
+    }
+}
+
 /// `MODEL_AUTH=injector` reaches the card through `serve`: the card lists `prompt-statement/v1`
 /// with no `params` when the model calls go through the injector, and nothing with a key (ADR 0104).
 #[tokio::test]

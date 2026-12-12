@@ -65,6 +65,9 @@ pub struct ServiceConfig {
     /// `VERIFY_REDIS_URL` and its settings, `IDENTITY_MODE` and `IDENTITY_PROMPT_AUDIENCE`, read by every role and every
     /// profile (ADR 0108 and 0110): the check of a call on `/rpc` and who the user is. Without `VERIFY_REDIS_URL`, no `/rpc`.
     pub rpc: crate::verify::RpcConfig,
+    /// `PERSON_*` (ADR 0072): whether the agent reads the person's signed assertion (`identity/v1`),
+    /// and what it trusts. Read by every role that serves A2A; mode `off` by default.
+    pub person: crate::person::PersonSettings,
 }
 
 impl std::fmt::Debug for ServiceConfig {
@@ -90,6 +93,7 @@ impl std::fmt::Debug for ServiceConfig {
             .field("file_refs", &self.file_refs)
             .field("leaf", &self.leaf)
             .field("rpc", &self.rpc)
+            .field("person", &self.person)
             .field("hooks", &self.hooks.programs().len())
             .finish()
     }
@@ -222,6 +226,7 @@ impl ServiceConfig {
                 .is_none_or(|wire| wire.trim() == "responses"),
             leaf: crate::leaf::LeafConfig::parse(lookup, problems),
             rpc: crate::verify::RpcConfig::parse(lookup, problems),
+            person: crate::person::PersonSettings::parse(lookup, problems),
         };
         // The signed API and the settings it is checked with go together (ADR 0108): naming one without the other is a mistake the
         // start refuses, not a silent absence of `/rpc`.

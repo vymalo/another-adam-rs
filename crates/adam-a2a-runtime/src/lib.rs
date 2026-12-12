@@ -55,6 +55,7 @@ mod text_stream;
 mod tier;
 mod uploads;
 mod usage;
+mod verified_person;
 mod vymalo;
 mod words;
 
@@ -89,6 +90,7 @@ pub use schedules::Schedules;
 pub use tier::CONTEXT_ACCESS_TIER;
 pub use uploads::CONTEXT_UPLOADS;
 pub use usage::MAX_TOKEN_COUNT;
+pub use verified_person::{CONTEXT_VERIFIED_PERSON, verified_person};
 pub use vymalo::{
     ANSWER_HEAD, ASK_ID_PREFIX, CONTEXT_A2UI_RENDERER, CONTEXT_LOCALE, CONTEXT_MENTIONS,
     CONTEXT_THREAD_TOOLS, CONTEXT_UI_CATALOG, CONTEXT_UI_REF, MAX_ACTION_CONTEXT_CHARS,

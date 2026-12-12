@@ -218,6 +218,17 @@ fn each_key_alone_in_a_file_equals_its_variable_alone() {
         ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel:4318"),
         ("UPLOADS_INLINE_MAX_BYTES", "1048576"),
         ("DEFAULT_LOCALE", "fr-FR"),
+        ("PERSON_MODE", "off"),
+        ("PERSON_REQUIRED", "false"),
+        ("PERSON_ISSUER", "https://orchestrator.example"),
+        (
+            "PERSON_AUDIENCE",
+            "https://agent.example/.well-known/agent-card.json",
+        ),
+        (
+            "PERSON_JWKS_URL",
+            "https://orchestrator.example/identity/v1/jwks.json",
+        ),
         ("EXPORT_PSEUDONYM_KEY", "a-key"),
         ("ADAM_STORE_WRITE_PATH", "direct"),
     ];

@@ -132,6 +132,20 @@ of the task that brings one replaces it, and every model call of the run sends i
 `Prompt-Binding`. Tests: `tests/prompt_statement.rs`. The entry and its refusals:
 [Extensions](../../docs/reference/extensions.md#the-prompt-statement-entry).
 
+## Who the person is (`identity/v1`)
+
+With `RuntimeTaskBackend::with_person_gate` (a gate of [`adam-person`](../adam-person/README.md) whose mode is not `off`), every
+message to the agent is checked for who it was sent for **before anything is written**. A message that activated the
+extension and carries a bad assertion is `invalid params`, in every mode. So is a message with no assertion when the mode is
+`required`, and one that did not activate the extension in that mode. Keys that cannot be had are `unavailable`, which a
+client retries: the backend never serves a message it could not check. The facts of a good assertion, `{"sub", "links"?}`,
+are the context key `CONTEXT_VERIFIED_PERSON` (`vymalo.verifiedPerson`, a protected key of the loop; `verified_person`
+reads it). The newest message wins, and a message with no assertion, in `optional` mode, clears it. The assertion itself
+is never stored, logged or put in a context. A message to a task of another person is refused and delivers nothing, and a
+referenced task of another person is not continued. A message to a child session is checked, and the child's run does not
+take the facts yet. With the mode `off` or no gate the run's context is as it was. Tests: `tests/identity.rs`. The entry and
+its checks: [Extensions](../../docs/reference/extensions.md#the-identity-entry).
+
 ## Schedules (`schedules/v1`)
 
 `RuntimeTaskBackend::with_schedules(Schedules::new(runtime, agent, OwnedLimits))` serves it; the card must list

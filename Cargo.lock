@@ -170,6 +170,7 @@ dependencies = [
  "adam-llm-agent",
  "adam-model",
  "adam-model-responses",
+ "adam-person",
  "adam-runtime",
  "adam-schedule",
  "adam-store-postgres",
@@ -189,6 +190,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
  "wiremock",
 ]
@@ -1194,6 +1196,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-person"
+version = "0.33.0"
+dependencies = [
+ "adam-cell",
+ "adam-core",
+ "adam-error",
+ "async-trait",
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "jiff 0.2.37",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "adam-plugin"
 version = "0.33.0"
 dependencies = [
@@ -1350,6 +1370,7 @@ dependencies = [
  "adam-model-responses",
  "adam-notify-postgres",
  "adam-otel",
+ "adam-person",
  "adam-plugin",
  "adam-postgres",
  "adam-request-verify",
@@ -1365,6 +1386,7 @@ dependencies = [
  "jiff 0.2.37",
  "opentelemetry",
  "opentelemetry_sdk",
+ "reqwest",
  "ring",
  "rustix",
  "rustls",

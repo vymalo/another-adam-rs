@@ -40,7 +40,7 @@ The other mechanisms of ADR 0098 are settings too, all off by default. `MODEL_BA
 
 `MODEL_URGENCY_DEFERRED_ORDER` (`tier-first`, the default, or `off-peak-first`) becomes `ModelConfig::urgency.deferred_order`: which of the service tier and `MODEL_PEAK_HOURS` a deferred call tries first when both are on (with `off-peak-first` a call inside the peak hours parks instead of making the tier request). Any other word is a startup problem. `adam_model::UrgencyPolicy` gains `deferred_order`: a literal needs it.
 
-`default_si_memory_dir` (`adam_service::default_si_memory_dir`) is where L1 lives when `SI_MEMORY_DIR` is unset: a `memory` folder in `$STATE_DIRECTORY`, else `$XDG_STATE_HOME/adam`, else `.adam` under the agent folder (`.adam` in the working directory with none). It is pure: both binaries call it with the process environment, and a test calls it with its own.
+`default_si_memory_dir` (`adam_service::default_si_memory_dir`) is where L1 lives when `SI_MEMORY_DIR` is unset: a `memory` folder in `$STATE_DIRECTORY`, else `$XDG_STATE_HOME/adam`, else `.adam` under the agent folder (`.adam` in the working directory with none).
 
 `parse_reviewer_model` and `reviewer_model` (`adam_service`) read `MEMORY_PROMOTION_REVIEWER_MODEL`, `_BASE_URL`, `_API_KEY` and `_WIRE`: the built-in pass's judge is a model of its own, all or nothing (never the deployment's gateway and key lent to another alias), and the deployment's model judges only when none is configured. `promotion_evidence(store, scope, settings)` (`adam_service::promotion_evidence`) builds the `Evidence` adapter the store of `MEMORY_URL` names (PostgreSQL, which creates its table, MongoDB or Redis), or `None` when none is named or it cannot be reached, so both binaries file the promotion pass's evidence in L2. `with_promotion(agents, PromotionRun { pass, schedule, audience, timeout })` (`adam_service::with_promotion`) registers the promotion run of the agent (`PromotionAgent`, ADR 0096) on its runtime and adds the `promotion` worker component that makes the open run match the cron at start. Both binaries call it when `MEMORY_PROMOTION` is not `off`.
 
@@ -124,7 +124,7 @@ repository's sources).
 | Code | Name | Root cause |
 |---|---|---|
 | 0 | | clean shutdown after a signal |
-| 78 | `EX_CONFIG` | `ConfigError`, `OpenAiConfigError`, `ServeError::NoCard`, `ServeError::ChildSessions`, `ServeError::AgentModes`, `ServeError::ActivityWithoutTokens`, or any error whose class is `Invalid` (including what a binary classifies with `exit_code_with`: a mistake in the agent's files) |
+| 78 | `EX_CONFIG` | `ConfigError`, `OpenAiConfigError`, `ServeError::NoCard`, `ServeError::ChildSessions`, `ServeError::AgentModes`, `ServeError::PersonKeys`, `ServeError::ActivityWithoutTokens`, or any error whose class is `Invalid` (including what a binary classifies with `exit_code_with`: a mistake in the agent's files) |
 | 69 | `EX_UNAVAILABLE` | a `Transient`, `RateLimited` or `Conflict` error: the store, an MCP server |
 | 71 | `EX_OSERR` | an `io::Error`, `ServeError::Bind`: a port that cannot be bound |
 | 70 | `EX_SOFTWARE` | `HostError` (a component stopped, panicked or ended while still needed), a panicked task, a `Corrupt` or `Internal` error |
@@ -141,6 +141,10 @@ from a worker not a 69.
 | `mcp` | no | `McpSettings` (brings `adam-mcp` for `McpPolicy`) |
 | `export` | no | the `export` module (brings `adam-export`) |
 | `pgmq` | no | `ADAM_STORE_WRITE_PATH=queue` (turns on `adam-store-postgres/pgmq`); the shipped binaries and the image do not enable it |
+
+## Who the person is (`PERSON_*`)
+
+`PersonSettings` reads `PERSON_*` ([reference](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#who-the-person-is-identityv1-roles-that-serve-a2a)); `serve` builds the gate over `HttpKeys` and lists `identity/v1`.
 
 ## The process's own leaf (ADR 0109)
 

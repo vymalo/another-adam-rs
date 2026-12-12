@@ -1455,6 +1455,46 @@
       },
       "type": "object"
     },
+    "person": {
+      "additionalProperties": false,
+      "properties": {
+        "audience": {
+          "description": "the assertions' `aud`: this agent's card URL, exactly as the orchestrator calls it.",
+          "type": "string",
+          "x-adam-env": "PERSON_AUDIENCE"
+        },
+        "issuer": {
+          "description": "the assertions' `iss`, exactly as the orchestrator writes it: an http(s) URL with no query, fragment or trailing slash.",
+          "type": "string",
+          "x-adam-env": "PERSON_ISSUER"
+        },
+        "jwks_url": {
+          "description": "where the orchestrator's keys are, its `/identity/v1/jwks.json`",
+          "type": "string",
+          "x-adam-env": "PERSON_JWKS_URL"
+        },
+        "mode": {
+          "default": "off",
+          "description": "whether the agent reads the person's signed assertion: `off`, `optional` or `required`",
+          "type": "string",
+          "x-adam-env": "PERSON_MODE"
+        },
+        "required": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "the card entry says `required: true`, so the orchestrator sends no message it cannot give an assertion to.",
+          "x-adam-env": "PERSON_REQUIRED"
+        }
+      },
+      "type": "object"
+    },
     "retention": {
       "additionalProperties": false,
       "properties": {

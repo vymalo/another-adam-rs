@@ -218,6 +218,15 @@ pub const CALLER_CONTEXT_KEY: &str = "vymalo.caller";
 /// a message that is no longer the newest.
 pub const LOCALE_CONTEXT_KEY: &str = "vymalo.locale";
 
+/// The context key under which a message carries **who it was verified to be sent for**
+/// (`identity/v1`, ADR 0072): `{"sub": "<pseudonym>", "links"?: {"github": {..}}}`, the facts of the
+/// assertion the front checked, never the assertion. The newest message wins, and a message with no
+/// valid assertion clears it (`null`), so a run never goes on acting as a person an earlier message
+/// named. Protected: a context too large to keep a message's keys neither loses the person nor keeps
+/// an earlier one, and a child run starts with its parent's. Not `vymalo.person`, which holds what the
+/// person said.
+pub const VERIFIED_PERSON_CONTEXT_KEY: &str = "vymalo.verifiedPerson";
+
 /// The context key a session tool writes into every round of a **copy** of its parent (`general`,
 /// ADR 0115): `true` means the round never asks the person, in any mode, because nothing shows a
 /// helper's question yet and it would park its parent for ever. A declared helper has no such key
@@ -238,7 +247,8 @@ pub const CHILD_SESSIONS_CONTEXT_KEY: &str = "vymalo.childSessions";
 /// access tier the person picked, the mode it works in, who the message was sent for, the reasoning
 /// effort it activated, and that nobody answers the run,
 /// `adam_runtime::UNATTENDED_CONTEXT_KEY`) and the **interface
-/// language** the person is speaking ([`LOCALE_CONTEXT_KEY`]). A message always sets them, even
+/// language** the person is speaking ([`LOCALE_CONTEXT_KEY`]) and **who the person is**
+/// ([`VERIFIED_PERSON_CONTEXT_KEY`]). A message always sets them, even
 /// when the rest of its context is over [`MAX_CONTEXT_BYTES`] and dropped (otherwise a large
 /// catalog next to a `plan` tier would lift the limit, or the agent would answer in a language it
 /// picked itself), and a child run starts with the ones its parent has
@@ -252,6 +262,7 @@ pub const PROTECTED_CONTEXT_KEYS: &[&str] = &[
     LOCALE_CONTEXT_KEY,
     adam_runtime::UNATTENDED_CONTEXT_KEY,
     CANNOT_ASK_CONTEXT_KEY,
+    VERIFIED_PERSON_CONTEXT_KEY,
 ];
 
 /// The context key under which a message says what its renderer offers this turn (A2UI v1.0

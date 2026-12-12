@@ -26,6 +26,18 @@ problem (exit 78). [ADR 0030](https://github.com/vymalo/another-adam-rs/blob/1b3
 | `A2A_SCHEDULES_MIN_INTERVAL_SECS` | the shortest gap between two firings of a caller's `cron`, and the shortest `after` (1 to 86400) | `60` |
 | `A2A_SCHEDULES_MAX_PROMPT_BYTES` | the most bytes of a caller's schedule prompt (1 to 1048576) | `16384` |
 
+### Who the person is (`identity/v1`, roles that serve A2A)
+
+Off by default. With the mode on, each message carries a short-lived signed assertion of who the person is. The agent checks it against the orchestrator's published keys before anything is written. The facts, not the assertion, reach the run. A bad value is a startup problem (exit 78) that names the variable. [The extension and what the agent does with it](../extensions.md#the-identity-entry).
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `PERSON_MODE` | whether the agent reads the person's signed assertion: `off`, `optional` or `required`. `off`: the card lists nothing and nothing is verified. `optional`: the card lists `identity/v1`; a message with a valid assertion names the person, one with none is served and the agent acts as no person. `required`: a message with no valid assertion is refused. A bad assertion is refused in both. Any other word is exit 78 | `off` |
+| `PERSON_REQUIRED` | the card entry says `required: true`, so the orchestrator sends no message it cannot give an assertion to. `PERSON_MODE=required` implies it. `true` or `false`; with the mode `off`, `true` is exit 78 | `false` |
+| `PERSON_ISSUER` | the assertions' `iss`, exactly as the orchestrator writes it: an http(s) URL with no query, fragment or trailing slash. Needed when the mode is not `off` | unset |
+| `PERSON_AUDIENCE` | the assertions' `aud`: this agent's card URL, exactly as the orchestrator calls it. An assertion made for another card is refused. Needed when the mode is not `off` | unset |
+| `PERSON_JWKS_URL` | where the orchestrator's keys are, its `/identity/v1/jwks.json`. They are fetched with a 5-second limit, no redirect and at most 16 KiB, kept 5 minutes and fetched again at most once every 10 seconds. Needed when the mode is not `off` | unset |
+
 ### The process's own leaf and the signature of a model call
 
 Every profile can hold a signing leaf of its own (ADR 0109): a key made in memory at start, never written to disk or to

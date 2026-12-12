@@ -33,6 +33,7 @@ The crates that limit what a run may use, configure and observe a process, exten
 | [`adam-memory-a2a`](../../crates/adam-memory-a2a/README.md) | `A2aPass`: a promotion pass whose judge is another agent that speaks A2A. It lives apart so the memory port names no A2A type. | `adam-coder`, `adam-agent` |
 | [`adam-session-link`](../../crates/adam-session-link/README.md) | The `SessionLink` port: one session sends a message to another session of the same person. It holds no key; the host injects a signer and a verifier. | `adam-runtime`, `adam-llm-agent` |
 | [`adam-questions`](../../crates/adam-questions/README.md) | The types and checks of the `questions/v1` A2A extension, with shared test vectors. Pure; builds for `wasm32-unknown-unknown`, iOS and Android. | `adam-ui`, `adam-engine` |
+| [`adam-person`](../../crates/adam-person/README.md) | The check of who a message was sent for (`identity/v1`): the signed person assertion, the cached keys it is checked against, and the gate that reads it. | `adam-a2a-runtime`, `adam-service` |
 
 ## Schedules and export
 

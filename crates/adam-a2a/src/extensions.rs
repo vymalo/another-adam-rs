@@ -1,6 +1,6 @@
 //! The A2A extensions an agent that draws on a screen declares: the URIs, and the card entries.
 //!
-//! Twenty extensions, each optional (a client that does not know one ignores it), detected by the
+//! Twenty-one extensions, each optional (a client that does not know one ignores it), detected by the
 //! client from the card it reads, and removable without breaking plain A2A:
 //!
 //! | Extension | URI | What it is |
@@ -24,6 +24,7 @@
 //! | `uploads/v1` | [`UPLOADS_EXTENSION`] | the card lists it with no `params`; a message that activates it carries the orchestrator's limits |
 //! | `promotion/v1` | [`PROMOTION_EXTENSION`] | a **delegate's** extension, not an agent's own: the card of an agent that can judge a promotion pass declares it, and a deployment's `A2aPass` (`adam-memory-a2a`) reads the card first and sends a request (`adam.promotion.request/v1`) only to a card that does; the answer is `adam.promotion.verdicts/v1` (ADR 0096) |
 //! | `prompt-statement/v1` | [`PROMPT_STATEMENT_EXTENSION`] | a message carries the person's envelope and its binding; every model call of the run carries them as headers to the gateway in front of the model (ADR 0104) |
+//! | `identity/v1` | [`IDENTITY_EXTENSION`] | a message carries a short-lived signed assertion of who the person is (a pseudonym, and the state of their GitHub link when the card asks for it); the agent checks it against the orchestrator's published keys and keeps the facts, not the assertion (ADR 0064 of the orchestration layer, ADR 0072) |
 //! | `model-pick/v1` | [`MODEL_PICK_EXTENSION`] | the card lists the model aliases the deployment offers, and an activated message names one (`model`) for its run; an alias outside the list is refused as `model_not_offered` (ADR 0064, amended 2026-11-23) |
 //! | `schedules/v1` | [`SCHEDULES_EXTENSION`] | the card lists the timetable kinds and limits; a client that activates it creates, lists and deletes schedules owned by the caller, and each firing is a task of the caller's |
 //! | `agent-mode/v1` | [`AGENT_MODE_EXTENSION`] | the card lists the primary modes the folder declares (`build`, `plan`) and the default; an activated message names one (`mode`) and it holds until another is picked; a mode outside the list is refused, and a mode only narrows (ADR 0039, decision 3) |
@@ -197,6 +198,17 @@ pub const AGENT_MODE_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions
 /// repository's side.
 pub const PROMPT_STATEMENT_EXTENSION: &str =
     "https://agents.vymalo.com/a2a/extensions/prompt-statement/v1";
+
+/// The URI of the `identity/v1` extension: a message that activates it carries, in its metadata under
+/// this URI, `{"assertion": "<compact JWS>", "expiresAt": "<UTC>"}`, a short-lived statement of who
+/// the person is, signed by the orchestrator (EdDSA, `typ` `person+jwt`) with a pseudonym that is
+/// stable for one person and one agent. The agent checks it against the keys at
+/// `{iss}/identity/v1/jwks.json` (the `adam-person` crate). The card's `params` are `{"claims":
+/// ["github"], "required"?: true}`: `claims` is what the agent asks to be told beyond the pseudonym,
+/// `required` tells the orchestrator not to send a message it cannot give an assertion to. The
+/// contract is the orchestration layer's (`docs/api/person-v1.md` of
+/// `vymalo/another-agentic-system`); ADR 0072 is this repository's side.
+pub const IDENTITY_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/identity/v1";
 
 /// The URI of the `file-refs/v1` extension: a sender names a person's file by id in a data part of
 /// [`FILE_REF_MEDIA_TYPE`] (`{fileId, mediaType, size, filename?}`), and the agent hands the id to
@@ -799,6 +811,25 @@ impl ExtensionConfig {
         extension
     }
 
+    /// The `identity/v1` extension: the agent reads the person's signed assertion from a message
+    /// that activates it (`adam-person`). The entry carries `params.claims`, `["github"]`: the agent
+    /// asks to be told the state of the person's GitHub link beside the pseudonym. `required`
+    /// puts `params.required: true`, which tells the orchestrator not to send a message it cannot
+    /// give an assertion to. Optional on the card itself (`required` of the entry stays `false`: a
+    /// client that does not know the extension is refused by the agent, by its own rule, not by the
+    /// card). Listed only by a process whose mode is not `off` (ADR 0072).
+    pub fn identity(required: bool) -> Self {
+        let mut extension = Self::new(IDENTITY_EXTENSION);
+        extension.description = Some(
+            "Reads the signed assertion of who the person is that the message carries.".into(),
+        );
+        extension.params.insert("claims".into(), json!(["github"]));
+        if required {
+            extension.params.insert("required".into(), json!(true));
+        }
+        extension
+    }
+
     /// The `prompt-statement/v1` extension: the agent carries a message's person envelope and
     /// binding on every model call of its run. Optional, no parameters. Listed only by a process
     /// that forwards them (`MODEL_AUTH=injector`, ADR 0104): a card that lists it promises the
@@ -975,6 +1006,27 @@ mod tests {
         assert_eq!(
             PROMPT_STATEMENT_EXTENSION,
             "https://agents.vymalo.com/a2a/extensions/prompt-statement/v1"
+        );
+        assert_eq!(
+            IDENTITY_EXTENSION,
+            "https://agents.vymalo.com/a2a/extensions/identity/v1"
+        );
+    }
+
+    #[test]
+    fn the_identity_entry_asks_for_the_github_claim_and_says_required_only_when_it_is() {
+        let optional = ExtensionConfig::identity(false);
+        assert_eq!(optional.uri, IDENTITY_EXTENSION);
+        assert!(!optional.required);
+        assert_eq!(
+            serde_json::Value::Object(optional.params),
+            json!({"claims": ["github"]})
+        );
+        let required = ExtensionConfig::identity(true);
+        assert!(!required.required);
+        assert_eq!(
+            serde_json::Value::Object(required.params),
+            json!({"claims": ["github"], "required": true})
         );
     }
 
