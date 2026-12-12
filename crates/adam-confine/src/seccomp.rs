@@ -47,6 +47,7 @@ const JEQ_K: u16 = 0x15;
 const JSET_K: u16 = 0x45;
 const JGE_K: u16 = 0x35;
 const RET_K: u16 = 0x06;
+const AND_K: u16 = 0x54;
 
 const OFF_NR: u32 = 0;
 const OFF_ARCH: u32 = 4;
@@ -54,6 +55,9 @@ const fn off_arg(i: u32) -> u32 {
     16 + 8 * i
 }
 
+const AF_UNIX: u32 = 1;
+const SOCK_TYPE_MASK: u32 = 0xf;
+const SOCK_DGRAM: u32 = 2;
 const AF_INET: u32 = 2;
 const AF_INET6: u32 = 10;
 const AF_NETLINK: u32 = 16;
@@ -100,6 +104,11 @@ impl Asm {
 
     fn load(&mut self, off: u32) {
         self.push(LD_W_ABS, off);
+    }
+
+    /// `acc &= mask`
+    fn and(&mut self, mask: u32) {
+        self.push(AND_K, mask);
     }
 
     fn jump(&mut self, code: u16, k: u32, jt: Label, jf: Label) {
@@ -183,6 +192,30 @@ fn deny_arg_nonzero(a: &mut Asm, n: c_long, i: u32, to: Label) {
     a.load(off_arg(i));
     a.jump(JEQ_K, 0, next, to);
     a.bind(next);
+}
+
+/// The engine process's sockets: `AF_UNIX` and nothing else (no `AF_INET`, `AF_INET6`, `AF_NETLINK`,
+/// `AF_PACKET`, `AF_VSOCK`, ...). `socketpair` is held to the same domain, which is the only one it
+/// can make anyway: the rule says so instead of relying on the kernel.
+///
+/// A datagram socket is refused too: `sendto` with an address on one reaches any path socket without
+/// a `connect`, which would make [`UnixConnect::Never`] void. The engine's channels are
+/// `SOCK_SEQPACKET` and `SOCK_STREAM`.
+fn unix_only_rule(a: &mut Asm, x: &Exits) {
+    for call in [libc::SYS_socket, libc::SYS_socketpair] {
+        let (hit, unix, next) = (a.label(), a.label(), a.label());
+        a.load(OFF_NR);
+        a.jump(JEQ_K, nr(call), hit, next);
+        a.bind(hit);
+        a.load(off_arg(0));
+        a.jump(JEQ_K, AF_UNIX, unix, x.eperm);
+        a.bind(unix);
+        // The type without its flags (`SOCK_NONBLOCK`, `SOCK_CLOEXEC`).
+        a.load(off_arg(1));
+        a.and(SOCK_TYPE_MASK);
+        a.jump(JEQ_K, SOCK_DGRAM, x.eperm, x.allow);
+        a.bind(next);
+    }
 }
 
 fn socket_rule(a: &mut Asm, x: &Exits, network: bool) {
@@ -287,6 +320,56 @@ fn ipc() -> Vec<c_long> {
 ///
 /// A description when the program cannot be assembled (it cannot happen with a correct build).
 pub fn build(options: &Options) -> Result<Vec<sock_filter>, String> {
+    assemble(
+        Sockets::Command {
+            network: options.network,
+        },
+        options.regroup,
+        options.sysv_ipc,
+    )
+}
+
+/// The filter of an engine process (a host application's embedded browser engine, confined in place):
+/// the command filter with the sockets changed to `AF_UNIX` only (a path socket, `socketpair`,
+/// `SCM_RIGHTS` over either), threads and `PROT_EXEC` mappings allowed (the deny list never touched
+/// them), and SysV and POSIX IPC denied, because there is no IPC namespace to make them private. Every
+/// other denial of the table above holds.
+///
+/// # Errors
+///
+/// A description when the program cannot be assembled (it cannot happen with a correct build).
+pub fn build_engine(connect: UnixConnect) -> Result<Vec<sock_filter>, String> {
+    assemble(Sockets::UnixOnly { connect }, true, false)
+}
+
+/// Whether an engine process may `connect` to a unix socket **by path**.
+///
+/// Landlock (ABI 8, the newest this was written against) governs files, TCP, abstract sockets and
+/// signals, but not `connect` to a path socket: with `AF_UNIX` allowed, only the user's file
+/// permissions stop an engine from reaching `/run/user/<uid>/bus`, the keyring, `docker.sock` or an
+/// agent socket. seccomp cannot read the address either. So the safe default closes `connect` whole,
+/// and the host gives the engine its channel as a descriptor (`socketpair` and `SCM_RIGHTS`, or a
+/// socket the engine itself `bind`s in the IPC directory and `accept`s on).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UnixConnect {
+    /// `connect` is refused (`EPERM`). The default; the only mode that can report `Full`.
+    #[default]
+    Never,
+    /// `connect` is allowed, to any path socket the user's file permissions reach: what a
+    /// connect-by-name channel (`ipc-channel`) needs. The sandbox then says `Partial`.
+    Anywhere,
+}
+
+/// Which sockets the filter lets a process make.
+#[derive(Clone, Copy)]
+enum Sockets {
+    /// A command's: TCP and UDP only, and only when `network`.
+    Command { network: bool },
+    /// An engine's: `AF_UNIX` only.
+    UnixOnly { connect: UnixConnect },
+}
+
+fn assemble(sockets: Sockets, regroup: bool, sysv_ipc: bool) -> Result<Vec<sock_filter>, String> {
     let mut a = Asm::default();
     let x = Exits {
         allow: a.label(),
@@ -310,7 +393,15 @@ pub fn build(options: &Options) -> Result<Vec<sock_filter>, String> {
     #[cfg(not(target_arch = "x86_64"))]
     let _ = JGE_K;
 
-    socket_rule(&mut a, &x, options.network);
+    match sockets {
+        Sockets::Command { network } => socket_rule(&mut a, &x, network),
+        Sockets::UnixOnly { connect } => {
+            unix_only_rule(&mut a, &x);
+            if connect == UnixConnect::Never {
+                deny(&mut a, libc::SYS_connect, x.eperm);
+            }
+        }
+    }
     for n in always() {
         deny(&mut a, n, x.eperm);
     }
@@ -320,11 +411,11 @@ pub fn build(options: &Options) -> Result<Vec<sock_filter>, String> {
     for request in [TIOCSTI, TIOCLINUX, TIOCCONS] {
         deny_arg_eq(&mut a, libc::SYS_ioctl, 1, request, x.eperm);
     }
-    if !options.regroup {
+    if !regroup {
         deny(&mut a, libc::SYS_setsid, x.eperm);
         deny(&mut a, libc::SYS_setpgid, x.eperm);
     }
-    if !options.sysv_ipc {
+    if !sysv_ipc {
         for n in ipc() {
             deny(&mut a, n, x.eperm);
         }
@@ -362,6 +453,7 @@ mod tests {
             match i.code {
                 LD_W_ABS => acc = load(i.k),
                 RET_K => return i.k,
+                AND_K => acc &= i.k,
                 JEQ_K | JSET_K | JGE_K => {
                     let t = match i.code {
                         JEQ_K => acc == i.k,
@@ -491,6 +583,124 @@ mod tests {
         assert_eq!(
             verdict(OFF, libc::SYS_prlimit64, [1234, 0, 0, 0, 0, 0]),
             EPERM
+        );
+    }
+
+    fn engine(n: c_long, args: [u32; 6]) -> u32 {
+        run(
+            &build_engine(UnixConnect::Never).unwrap(),
+            NATIVE_ARCH,
+            nr(n),
+            args,
+        )
+    }
+
+    #[test]
+    fn the_engine_makes_unix_sockets_and_no_other() {
+        assert_eq!(engine(libc::SYS_socket, [1, 1, 0, 0, 0, 0]), ALLOW);
+        assert_eq!(engine(libc::SYS_socketpair, [1, 1, 0, 0, 0, 0]), ALLOW);
+        // AF_INET, AF_INET6, AF_NETLINK, AF_PACKET, AF_VSOCK
+        for domain in [2, 10, 16, 17, 40] {
+            assert_eq!(
+                engine(libc::SYS_socket, [domain, 1, 0, 0, 0, 0]),
+                EPERM,
+                "{domain}"
+            );
+            assert_eq!(
+                engine(libc::SYS_socketpair, [domain, 1, 0, 0, 0, 0]),
+                EPERM,
+                "{domain}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_engine_makes_no_datagram_socket_and_connects_only_when_told() {
+        let flags = 0x8_0800;
+        for kind in [2, 2 | flags] {
+            assert_eq!(engine(libc::SYS_socket, [1, kind, 0, 0, 0, 0]), EPERM);
+            assert_eq!(engine(libc::SYS_socketpair, [1, kind, 0, 0, 0, 0]), EPERM);
+        }
+        // SOCK_STREAM and SOCK_SEQPACKET, with and without flags
+        for kind in [1, 5, 5 | flags, 1 | 0x8_0000] {
+            assert_eq!(engine(libc::SYS_socket, [1, kind, 0, 0, 0, 0]), ALLOW);
+            assert_eq!(engine(libc::SYS_socketpair, [1, kind, 0, 0, 0, 0]), ALLOW);
+        }
+        assert_eq!(engine(libc::SYS_connect, [3, 0, 0, 0, 0, 0]), EPERM);
+        let open = build_engine(UnixConnect::Anywhere).unwrap();
+        assert_eq!(
+            run(
+                &open,
+                NATIVE_ARCH,
+                nr(libc::SYS_connect),
+                [3, 0, 0, 0, 0, 0]
+            ),
+            ALLOW
+        );
+        // the other denials hold in this mode too
+        assert_eq!(run(&open, NATIVE_ARCH, nr(libc::SYS_ptrace), [0; 6]), EPERM);
+        assert_eq!(
+            run(&open, NATIVE_ARCH, nr(libc::SYS_socket), [2, 1, 0, 0, 0, 0]),
+            EPERM
+        );
+    }
+
+    #[test]
+    fn the_engine_keeps_threads_and_message_passing_and_loses_the_rest() {
+        for n in [
+            libc::SYS_futex,
+            libc::SYS_sendmsg,
+            libc::SYS_recvmsg,
+            libc::SYS_sendmmsg,
+            libc::SYS_recvmmsg,
+            libc::SYS_memfd_create,
+            libc::SYS_mprotect,
+            libc::SYS_mmap,
+            libc::SYS_epoll_wait,
+            libc::SYS_eventfd2,
+            libc::SYS_timerfd_create,
+            libc::SYS_pipe2,
+            libc::SYS_madvise,
+            libc::SYS_sched_getaffinity,
+            libc::SYS_getrandom,
+            libc::SYS_sigaltstack,
+            libc::SYS_prctl,
+        ] {
+            assert_eq!(engine(n, [0; 6]), ALLOW, "{n}");
+        }
+        // a thread: CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | ...
+        assert_eq!(
+            engine(libc::SYS_clone, [0x0003_d0f00, 0, 0, 0, 0, 0]),
+            ALLOW
+        );
+        for n in [
+            libc::SYS_ptrace,
+            libc::SYS_keyctl,
+            libc::SYS_add_key,
+            libc::SYS_mount,
+            libc::SYS_setns,
+            libc::SYS_unshare,
+            libc::SYS_bpf,
+            libc::SYS_perf_event_open,
+            libc::SYS_io_uring_setup,
+            libc::SYS_userfaultfd,
+            libc::SYS_process_vm_readv,
+            libc::SYS_process_vm_writev,
+            libc::SYS_open_by_handle_at,
+            libc::SYS_kexec_load,
+            libc::SYS_shmget,
+        ] {
+            assert_eq!(engine(n, [0; 6]), EPERM, "{n}");
+        }
+        assert_eq!(engine(libc::SYS_clone, [0x1000_0000, 0, 0, 0, 0, 0]), EPERM);
+        assert_eq!(engine(libc::SYS_clone3, [0; 6]), ENOSYS);
+        assert_eq!(engine(libc::SYS_ioctl, [0, 0x5412, 0, 0, 0, 0]), EPERM);
+        assert_eq!(engine(libc::SYS_prlimit64, [0; 6]), ALLOW);
+        assert_eq!(engine(libc::SYS_prlimit64, [7, 0, 0, 0, 0, 0]), EPERM);
+        let p = build_engine(UnixConnect::Never).unwrap();
+        assert_eq!(
+            run(&p, 0x4000_0003, nr(libc::SYS_getpid), [0; 6]),
+            KILL_PROCESS
         );
     }
 }

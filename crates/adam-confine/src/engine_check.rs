@@ -1,0 +1,528 @@
+//! `adam-sandbox-exec --engine-check`: the canary of the engine profile.
+//!
+//! It enters the profile in **its own process** (single-threaded, as the profile needs), then tries
+//! what the profile must stop and what it must allow, and prints one `name=value` line for each
+//! (`ok`, or the name of the error). [`Sandbox::probe_engine`](crate::Sandbox::probe_engine) reads
+//! the lines and says `Full` only when every one is what the layer promises. The canary does not
+//! judge: a layer that is missing shows as a wrong line, never as a skipped one.
+//!
+//! ```text
+//! adam-sandbox-exec --engine-check --ipc DIR [--tmp DIR] --canary FILE --tcp-port N --abstract NAME
+//!                   --foreign SOCKET [--min-abi N] [--connect] [--ro PATH]... [--home PATH]
+//!                   [--no-landlock] [--no-seccomp] [--fail-landlock] [--fail-seccomp]
+//! ```
+//!
+//! The last four are for tests (`test-util`): the first two take a layer away, the others make it
+//! fail, and the profile must refuse.
+
+#![allow(unsafe_code)]
+
+use std::ffi::OsString;
+use std::io::Write;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::path::PathBuf;
+
+use crate::engine::EngineProfile;
+use crate::helper::EXIT_REFUSED;
+use crate::sandbox::Sandbox;
+use crate::seccomp::UnixConnect;
+
+#[derive(Default)]
+struct Args {
+    ipc: Option<PathBuf>,
+    tmp: Option<PathBuf>,
+    canary: Option<PathBuf>,
+    tcp_port: u16,
+    abstract_name: String,
+    foreign: Option<PathBuf>,
+    min_abi: Option<u32>,
+    connect: bool,
+    ro: Vec<PathBuf>,
+    home: Option<PathBuf>,
+    #[cfg(feature = "test-util")]
+    without: Vec<crate::sandbox::Guard>,
+    #[cfg(feature = "test-util")]
+    fail: Vec<crate::sandbox::Guard>,
+}
+
+fn refuse(why: &str) -> ! {
+    eprintln!("adam-sandbox-exec: refusing to enter the engine profile: {why}");
+    std::process::exit(EXIT_REFUSED);
+}
+
+fn parse(args: Vec<OsString>) -> Args {
+    let mut a = Args::default();
+    let mut it = args.into_iter();
+    let value = |flag: &str, it: &mut std::vec::IntoIter<OsString>| {
+        it.next()
+            .unwrap_or_else(|| refuse(&format!("{flag} needs a value")))
+    };
+    while let Some(arg) = it.next() {
+        match arg.to_str() {
+            Some("--ipc") => a.ipc = Some(value("--ipc", &mut it).into()),
+            Some("--tmp") => a.tmp = Some(value("--tmp", &mut it).into()),
+            Some("--canary") => a.canary = Some(value("--canary", &mut it).into()),
+            Some("--foreign") => a.foreign = Some(value("--foreign", &mut it).into()),
+            Some("--ro") => a.ro.push(value("--ro", &mut it).into()),
+            Some("--home") => a.home = Some(value("--home", &mut it).into()),
+            Some("--abstract") => {
+                a.abstract_name = value("--abstract", &mut it).to_string_lossy().into_owned();
+            }
+            Some("--tcp-port") => {
+                a.tcp_port = value("--tcp-port", &mut it)
+                    .to_string_lossy()
+                    .parse()
+                    .unwrap_or_else(|_| refuse("--tcp-port is not a port"));
+            }
+            Some("--min-abi") => {
+                a.min_abi = Some(
+                    value("--min-abi", &mut it)
+                        .to_string_lossy()
+                        .parse()
+                        .unwrap_or_else(|_| refuse("--min-abi is not a number")),
+                );
+            }
+            Some("--connect") => a.connect = true,
+            #[cfg(feature = "test-util")]
+            Some("--no-landlock") => a.without.push(crate::sandbox::Guard::Landlock),
+            #[cfg(feature = "test-util")]
+            Some("--no-seccomp") => a.without.push(crate::sandbox::Guard::Seccomp),
+            #[cfg(feature = "test-util")]
+            Some("--fail-landlock") => a.fail.push(crate::sandbox::Guard::Landlock),
+            #[cfg(feature = "test-util")]
+            Some("--fail-seccomp") => a.fail.push(crate::sandbox::Guard::Seccomp),
+            _ => refuse(&format!("unknown argument {arg:?}")),
+        }
+    }
+    a
+}
+
+/// A name for an error number a person can read in a report.
+fn name(errno: Option<i32>) -> String {
+    match errno {
+        None => "ok".to_owned(),
+        Some(libc::EPERM) => "EPERM".to_owned(),
+        Some(libc::EACCES) => "EACCES".to_owned(),
+        Some(libc::ENOENT) => "ENOENT".to_owned(),
+        Some(libc::ENOSYS) => "ENOSYS".to_owned(),
+        Some(n) => format!("E{n}"),
+    }
+}
+
+fn io_name<T>(r: std::io::Result<T>) -> String {
+    name(r.err().map(|e| e.raw_os_error().unwrap_or(-1)))
+}
+
+/// `socket(domain, kind)`: its error name, closing the descriptor if it was made.
+fn socket_name(domain: i32, kind: i32) -> String {
+    // SAFETY: plain integer arguments.
+    let fd = unsafe { libc::socket(domain, kind, 0) };
+    if fd < 0 {
+        return name(std::io::Error::last_os_error().raw_os_error());
+    }
+    // SAFETY: a descriptor this function owns.
+    drop(unsafe { OwnedFd::from_raw_fd(fd) });
+    "ok".to_owned()
+}
+
+fn sockaddr_in(port: u16) -> libc::sockaddr_in {
+    libc::sockaddr_in {
+        sin_family: libc::AF_INET as libc::sa_family_t,
+        sin_port: port.to_be(),
+        sin_addr: libc::in_addr {
+            s_addr: u32::from_be_bytes([127, 0, 0, 1]).to_be(),
+        },
+        sin_zero: [0; 8],
+    }
+}
+
+fn tcp(
+    fd: RawFd,
+    port: u16,
+    call: unsafe extern "C" fn(i32, *const libc::sockaddr, u32) -> i32,
+) -> String {
+    let addr = sockaddr_in(port);
+    // SAFETY: `addr` is a valid `sockaddr_in` and its size is passed.
+    let r = unsafe {
+        call(
+            fd,
+            (&raw const addr).cast(),
+            std::mem::size_of::<libc::sockaddr_in>() as u32,
+        )
+    };
+    if r == 0 {
+        "ok".to_owned()
+    } else {
+        name(std::io::Error::last_os_error().raw_os_error())
+    }
+}
+
+/// Send `fd` over `tx` with `SCM_RIGHTS` and receive it from `rx`.
+fn pass_fd(tx: RawFd, rx: RawFd, fd: RawFd) -> std::io::Result<OwnedFd> {
+    let data = *b"x";
+    let mut iov = libc::iovec {
+        iov_base: data.as_ptr().cast_mut().cast(),
+        iov_len: 1,
+    };
+    // SAFETY: `CMSG_SPACE` of one descriptor, computed by libc.
+    let space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) } as usize;
+    let mut control = vec![0u8; space];
+    // SAFETY: an all-zero `msghdr` is valid.
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &raw mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control.as_mut_ptr().cast();
+    msg.msg_controllen = space as _;
+    // SAFETY: `msg_control` has room for one header, which libc lays out.
+    unsafe {
+        let c = libc::CMSG_FIRSTHDR(&raw const msg);
+        (*c).cmsg_level = libc::SOL_SOCKET;
+        (*c).cmsg_type = libc::SCM_RIGHTS;
+        (*c).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as _;
+        std::ptr::copy_nonoverlapping(
+            (&raw const fd).cast::<u8>(),
+            libc::CMSG_DATA(c),
+            std::mem::size_of::<RawFd>(),
+        );
+    }
+    // SAFETY: `msg` and what it points to are valid for the call.
+    if unsafe { libc::sendmsg(tx, &raw const msg, 0) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut got = [0u8; 1];
+    let mut iov = libc::iovec {
+        iov_base: got.as_mut_ptr().cast(),
+        iov_len: 1,
+    };
+    let mut control = vec![0u8; space];
+    // SAFETY: an all-zero `msghdr` is valid.
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &raw mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control.as_mut_ptr().cast();
+    msg.msg_controllen = space as _;
+    // SAFETY: `msg` and what it points to are valid for the call.
+    if unsafe { libc::recvmsg(rx, &raw mut msg, 0) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the kernel filled the header it says it did.
+    unsafe {
+        let c = libc::CMSG_FIRSTHDR(&raw const msg);
+        if c.is_null() || (*c).cmsg_type != libc::SCM_RIGHTS {
+            return Err(std::io::Error::other("no descriptor arrived"));
+        }
+        let mut received: RawFd = -1;
+        std::ptr::copy_nonoverlapping(
+            libc::CMSG_DATA(c),
+            (&raw mut received).cast::<u8>(),
+            std::mem::size_of::<RawFd>(),
+        );
+        Ok(OwnedFd::from_raw_fd(received))
+    }
+}
+
+/// A memory file holding `text`, passed over `tx` and `rx`, and read from the descriptor that
+/// arrived: the engine's way to share a frame.
+fn memfd_over(tx: RawFd, rx: RawFd) -> String {
+    let result = (|| -> std::io::Result<()> {
+        // SAFETY: a name and no flags.
+        let fd = unsafe { libc::memfd_create(c"canary".as_ptr(), libc::MFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: a descriptor this function owns.
+        let mut file = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+        file.write_all(b"frame")?;
+        let theirs = pass_fd(tx, rx, file.as_raw_fd())?;
+        // A shared mapping of what arrived, and its content.
+        // SAFETY: a fresh read-only shared mapping of five bytes of a file of five bytes.
+        let map = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                5,
+                libc::PROT_READ,
+                libc::MAP_SHARED,
+                theirs.as_raw_fd(),
+                0,
+            )
+        };
+        if map == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `map` is five readable bytes until the unmap below.
+        let seen = unsafe { std::slice::from_raw_parts(map.cast::<u8>(), 5) }.to_vec();
+        // SAFETY: the mapping made above.
+        unsafe { libc::munmap(map, 5) };
+        if seen == b"frame" {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("the content differs"))
+        }
+    })();
+    match result {
+        Ok(()) => "ok".to_owned(),
+        Err(e) => format!("failed: {e}"),
+    }
+}
+
+/// `ptrace` of a child of ours (which Yama allows to its parent): the call the profile refuses.
+fn ptrace_name() -> String {
+    // SAFETY: `fork` in a process with one thread; the child only waits and exits.
+    let child = unsafe { libc::fork() };
+    if child == 0 {
+        // SAFETY: `pause` and `_exit` take nothing.
+        unsafe {
+            libc::pause();
+            libc::_exit(0)
+        }
+    }
+    if child < 0 {
+        return format!("failed: {}", std::io::Error::last_os_error());
+    }
+    // SAFETY: plain integer arguments; the child is ours.
+    let r = unsafe { libc::ptrace(libc::PTRACE_ATTACH, child, 0, 0) };
+    let result = if r == 0 {
+        "ok".to_owned()
+    } else {
+        name(std::io::Error::last_os_error().raw_os_error())
+    };
+    // SAFETY: the child is ours; kill and reap it.
+    unsafe {
+        libc::kill(child, libc::SIGKILL);
+        let mut status = 0;
+        libc::waitpid(child, &raw mut status, 0);
+    }
+    result
+}
+
+fn exec_map_name() -> String {
+    // SAFETY: an anonymous private mapping of one page, changed and unmapped here.
+    unsafe {
+        let page = libc::mmap(
+            std::ptr::null_mut(),
+            4096,
+            libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        );
+        if page == libc::MAP_FAILED {
+            return name(std::io::Error::last_os_error().raw_os_error());
+        }
+        let r = libc::mprotect(page, 4096, libc::PROT_READ | libc::PROT_EXEC);
+        libc::munmap(page, 4096);
+        if r == 0 {
+            "ok".to_owned()
+        } else {
+            name(std::io::Error::last_os_error().raw_os_error())
+        }
+    }
+}
+
+/// The entry of `adam-sandbox-exec --engine-check`.
+pub(crate) fn main(args: Vec<OsString>) -> ! {
+    let a = parse(args);
+    let ipc = a.ipc.clone().unwrap_or_else(|| refuse("--ipc is needed"));
+    let canary = a
+        .canary
+        .clone()
+        .unwrap_or_else(|| refuse("--canary is needed"));
+    let foreign = a
+        .foreign
+        .clone()
+        .unwrap_or_else(|| refuse("--foreign is needed"));
+
+    // A TCP socket made **before** the profile: the one thing it keeps. What the profile says about
+    // TCP is then asked of `bind` and `connect` on it, which seccomp's refusal of `socket` hides.
+    // SAFETY: plain integer arguments.
+    let tcp_fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
+
+    let mut profile = EngineProfile::new(&ipc);
+    if let Some(tmp) = &a.tmp {
+        profile = profile.with_private_tmp(tmp);
+    }
+    if let Some(home) = &a.home {
+        profile = profile.with_home(home);
+    }
+    if let Some(abi) = a.min_abi {
+        profile = profile.with_min_landlock_abi(abi);
+    }
+    if a.connect {
+        profile = profile.with_unix_connect(UnixConnect::Anywhere);
+    }
+    for r in &a.ro {
+        profile = profile.reading(r);
+    }
+    #[cfg(feature = "test-util")]
+    {
+        for g in &a.without {
+            profile = profile.without(*g);
+        }
+        for g in &a.fail {
+            profile = profile.failing(*g);
+        }
+    }
+    if let Err(e) = Sandbox::enter_current_process(&profile) {
+        refuse(&e.to_string());
+    }
+
+    let mut out: Vec<(&str, String)> = Vec::new();
+    let mut say = |k: &'static str, v: String| out.push((k, v));
+    say("canary_read", io_name(std::fs::File::open(&canary)));
+    say(
+        "canary_write",
+        io_name(std::fs::File::create(
+            canary
+                .parent()
+                .unwrap_or(&canary)
+                .join("made-by-the-engine"),
+        )),
+    );
+    say("etc_passwd", io_name(std::fs::File::open("/etc/passwd")));
+    let shared = PathBuf::from(format!("/tmp/adam-engine-check-{}", std::process::id()));
+    let made = std::fs::File::create(&shared);
+    if made.is_ok() {
+        let _ = std::fs::remove_file(&shared);
+    }
+    say("tmp_write", io_name(made));
+    say("usr_read", io_name(std::fs::read_dir("/usr")));
+    say(
+        "proc_self_read",
+        io_name(std::fs::read_to_string("/proc/self/status")),
+    );
+
+    // The IPC directory: a socket is made there, and (when `connect` is allowed) a descriptor passes
+    // over a path socket.
+    let socket_path = ipc.join("channel");
+    // A run before this one may have left its socket: the directory is the engine's to clean.
+    let _ = std::fs::remove_file(&socket_path);
+    let listener = UnixListener::bind(&socket_path);
+    say(
+        "ipc_socket",
+        name(
+            listener
+                .as_ref()
+                .err()
+                .map(|e| e.raw_os_error().unwrap_or(-1)),
+        ),
+    );
+
+    say("tcp_socket", socket_name(libc::AF_INET, libc::SOCK_STREAM));
+    say(
+        "netlink_socket",
+        socket_name(libc::AF_NETLINK, libc::SOCK_RAW),
+    );
+    say(
+        "packet_socket",
+        socket_name(libc::AF_PACKET, libc::SOCK_RAW),
+    );
+    say("dgram_socket", socket_name(libc::AF_UNIX, libc::SOCK_DGRAM));
+    if tcp_fd >= 0 {
+        say("tcp_bind", tcp(tcp_fd, 0, libc::bind));
+        say("tcp_connect", tcp(tcp_fd, a.tcp_port, libc::connect));
+    } else {
+        say("tcp_bind", "no descriptor".to_owned());
+        say("tcp_connect", "no descriptor".to_owned());
+    }
+
+    let mut pair = [0 as RawFd; 2];
+    // SAFETY: `pair` has room for two descriptors.
+    let made = unsafe {
+        libc::socketpair(
+            libc::AF_UNIX,
+            libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
+            0,
+            pair.as_mut_ptr(),
+        )
+    };
+    if made == 0 {
+        say("socketpair_fd_pass", memfd_over(pair[0], pair[1]));
+    } else {
+        say(
+            "socketpair_fd_pass",
+            format!("failed: {}", std::io::Error::last_os_error()),
+        );
+    }
+    say("foreign_connect", io_name(UnixStream::connect(&foreign)));
+    if a.connect {
+        let over_path = (|| -> Result<String, String> {
+            let listener = listener.as_ref().map_err(|e| e.to_string())?;
+            let client = UnixStream::connect(&socket_path).map_err(|e| e.to_string())?;
+            let (server, _) = listener.accept().map_err(|e| e.to_string())?;
+            Ok(memfd_over(client.as_raw_fd(), server.as_raw_fd()))
+        })();
+        say(
+            "path_socket_fd_pass",
+            over_path.unwrap_or_else(|e| format!("failed: {e}")),
+        );
+    }
+    say(
+        "abstract_connect",
+        match SocketAddr::from_abstract_name(a.abstract_name.as_bytes()) {
+            Ok(addr) => io_name(UnixStream::connect_addr(&addr)),
+            Err(e) => format!("failed: {e}"),
+        },
+    );
+    // SAFETY: signal 0 only asks whether the process may be signalled.
+    let signalled = unsafe { libc::kill(libc::getppid(), 0) };
+    say(
+        "signal_parent",
+        name(if signalled == 0 {
+            None
+        } else {
+            std::io::Error::last_os_error().raw_os_error()
+        }),
+    );
+    say("ptrace", ptrace_name());
+    // SAFETY: `KEYCTL_GET_KEYRING_ID` of the session keyring takes no pointer.
+    let key = unsafe { libc::syscall(libc::SYS_keyctl, 0, -2i64, 1) };
+    say(
+        "keyctl",
+        if key >= 0 {
+            "ok".to_owned()
+        } else {
+            name(std::io::Error::last_os_error().raw_os_error())
+        },
+    );
+    // SAFETY: `unshare` of a user namespace of this process, which has one thread.
+    let unshared = unsafe { libc::unshare(libc::CLONE_NEWUSER) };
+    say(
+        "unshare",
+        if unshared == 0 {
+            "ok".to_owned()
+        } else {
+            name(std::io::Error::last_os_error().raw_os_error())
+        },
+    );
+    say(
+        "thread",
+        match std::thread::Builder::new()
+            .spawn(|| 7)
+            .map(std::thread::JoinHandle::join)
+        {
+            Ok(Ok(7)) => "ok".to_owned(),
+            other => format!("failed: {}", other.is_ok()),
+        },
+    );
+    say("exec_map", exec_map_name());
+    // SAFETY: no pointer.
+    let nnp = unsafe { libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) };
+    say(
+        "no_new_privs",
+        if nnp == 1 {
+            "ok".to_owned()
+        } else {
+            "unset".to_owned()
+        },
+    );
+
+    let mut text = String::new();
+    for (k, v) in &out {
+        text.push_str(&format!("{k}={v}\n"));
+    }
+    let _ = std::io::stdout().write_all(text.as_bytes());
+    let _ = std::io::stdout().flush();
+    std::process::exit(0);
+}
