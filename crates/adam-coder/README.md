@@ -57,6 +57,16 @@ coder's own trait, `RedactorFromConfig`, re-exported at the crate root.
 `postStartCommand` in the new pod. They run once per pod, in 10 minutes in all. `ToolEnv::session` runs them again for a pod
 the idle sweep made again. The code is `tools::lifecycle`, and `tests/repository_environment.rs` pins it.
 
+The file's `containerEnv` and `remoteEnv` become variables of the run pod (`Environment::set_variables`). A repository may add
+variables and may never replace one. `ToolEnv::reserved_variables` lists the names it may not set. They are the pod template's
+own, what the run environment reserves (`adam_workspace::DENIED_ENV` and `LD_*`), the secrets the checks hide
+(`HIDDEN_FROM_CHECKS`), and what the coder's children need (`NEVER_HIDDEN` and `LC_*`). One collision refuses the whole set,
+names the variable, and touches nothing. No value reaches a result, a log or an error: the result lists the names.
+
+A file that changed takes effect at the next tool call that asks for the run's session (`ToolEnv::session`). It never takes
+effect by itself. That call reads the plan again, replaces the pod and runs the commands in the new one. A refused file fails
+that call closed and leaves the pod alone.
+
 ```mermaid
 sequenceDiagram
   participant O as Orchestrator (A2A client)

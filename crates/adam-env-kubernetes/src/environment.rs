@@ -23,7 +23,8 @@ use std::time::{Duration, Instant};
 
 use adam_cell::Cell;
 use adam_workspace::{
-    EnvError, EnvProgress, EnvSession, EnvStep, EnvStepState, Environment, RunWorkspace,
+    EnvError, EnvProgress, EnvSession, EnvStep, EnvStepState, Environment, RepositoryVariables,
+    ReservedVariables, RunWorkspace,
 };
 use async_trait::async_trait;
 use futures::TryStreamExt;
@@ -37,8 +38,8 @@ use crate::cluster::{clip, env_error, is_already_exists, is_not_found};
 use crate::exec::{ClusterExec, ExitStatus, PodExec};
 use crate::mounts::WorkspaceMounts;
 use crate::names::{
-    MOUNTS_ANNOTATION, REPOSITORY_IMAGE_ANNOTATION, RUN_ID_ANNOTATION, WORKER_ANNOTATION, pod_name,
-    selector,
+    MOUNTS_ANNOTATION, REPOSITORY_ENV_DIGEST_ANNOTATION, REPOSITORY_IMAGE_ANNOTATION,
+    RUN_ID_ANNOTATION, WORKER_ANNOTATION, pod_name, selector,
 };
 use crate::session::KubeSession;
 use crate::settings::Settings;
@@ -90,6 +91,20 @@ pub(crate) struct Inner {
     /// is a run sent back to the deployment's image. The pod's annotation is the durable record;
     /// this is what this process has read or been told.
     images: Cell<HashMap<String, Option<String>>>,
+    /// The variables each run's repository set (`set_variables`, ADR 0052). Values live only here,
+    /// in memory, and in the pod's own environment: no annotation, log or error holds one.
+    variables: Cell<HashMap<String, Chosen>>,
+}
+
+/// What this process knows of the variables a run's pod must have.
+#[derive(Clone)]
+enum Chosen {
+    /// The run chose: this set, or none.
+    Set(Option<RepositoryVariables>),
+    /// A pod this process did not make holds them (a coder that restarted): the pod is the record
+    /// and is kept as it is. Its values are not known here, so a pod made again has none until the
+    /// tool is called again.
+    Adopted,
 }
 
 impl Inner {
@@ -108,6 +123,7 @@ impl Inner {
     fn forget(&self, run: &str) {
         self.forget_pod(run);
         self.images.with(|state| state.remove(run));
+        self.variables.with(|state| state.remove(run));
     }
 
     /// What this process holds of a run whose pod is gone and whose run is not (the idle sweep):
@@ -126,6 +142,15 @@ impl Inner {
     fn remember_image(&self, run: &str, image: Option<String>) {
         self.images
             .with(|state| state.insert(run.to_owned(), image));
+    }
+
+    fn wanted_variables(&self, run: &str) -> Option<Chosen> {
+        self.variables.read(|state| state.get(run).cloned())
+    }
+
+    fn remember_variables(&self, run: &str, chosen: Chosen) {
+        self.variables
+            .with(|state| state.insert(run.to_owned(), chosen));
     }
 
     /// Say that the watch of the run pod cannot be kept: the first one at `warn`, so a missing
@@ -294,6 +319,7 @@ impl KubeEnvironment {
                 locks: Cell::default(),
                 used: Cell::default(),
                 images: Cell::default(),
+                variables: Cell::default(),
             }),
         }
     }
@@ -339,6 +365,7 @@ impl KubeEnvironment {
         // The image the run chose, when this process knows it: `None` is "not read yet", and the
         // pod's annotation is then the record (a coder that restarted finds the choice there).
         let mut wanted = inner.wanted_image(run);
+        let mut wanted_variables = inner.wanted_variables(run);
         // The pod's `resourceVersion` as of the last read (or create): the watch resumes from it,
         // so it delivers the *next* change and not the state this loop already has.
         let mut resource_version: Option<String> = None;
@@ -363,18 +390,42 @@ impl KubeEnvironment {
                         inner.remember_image(run, pod_image.clone());
                         wanted = Some(pod_image.clone());
                     }
+                    let pod_variables =
+                        annotation(&pod, REPOSITORY_ENV_DIGEST_ANNOTATION).map(str::to_owned);
+                    if wanted_variables.is_none() {
+                        // As for the image: a pod this process did not make is the record.
+                        inner.remember_variables(run, Chosen::Adopted);
+                        wanted_variables = Some(Chosen::Adopted);
+                    }
+                    let variables_changed = match &wanted_variables {
+                        Some(Chosen::Set(set)) => {
+                            set.as_ref()
+                                .filter(|s| !s.is_empty())
+                                .map(RepositoryVariables::digest)
+                                != pod_variables
+                        }
+                        _ => false,
+                    };
                     let image_changed = wanted.as_ref().is_some_and(|w| *w != pod_image);
                     if pod.metadata.deletion_timestamp.is_some() {
                         reporter.running("the run's earlier pod is going away".to_owned());
                     } else if ended(&pod) {
                         reporter.running("the pod ended; making another".to_owned());
                         inner.delete(name).await?;
-                    } else if image_changed {
-                        let why = match wanted.as_ref().and_then(|w| w.as_deref()) {
-                            Some(image) => {
-                                format!("the run's image is {image}, which its pod does not run")
+                    } else if image_changed || variables_changed {
+                        let why = if image_changed {
+                            match wanted.as_ref().and_then(|w| w.as_deref()) {
+                                Some(image) => {
+                                    format!(
+                                        "the run's image is {image}, which its pod does not run"
+                                    )
+                                }
+                                None => "the run is back on the deployment's image".to_owned(),
                             }
-                            None => "the run is back on the deployment's image".to_owned(),
+                        } else {
+                            // Names would be safe to say; the values never are.
+                            "the variables the run's repository sets are not the ones its pod has"
+                                .to_owned()
                         };
                         if is_ready(&pod) {
                             self.free_to_replace(name, &why).await?;
@@ -413,7 +464,11 @@ impl KubeEnvironment {
                 None => {
                     reporter.running(format!("requesting the pod {name}"));
                     let chosen = wanted.as_ref().and_then(|w| w.as_deref());
-                    let wanted_pod = inner.template.render(
+                    let variables = match &wanted_variables {
+                        Some(Chosen::Set(set)) => set.as_ref(),
+                        _ => None,
+                    };
+                    let wanted_pod = inner.template.render_with(
                         run,
                         name,
                         Placement {
@@ -423,6 +478,7 @@ impl KubeEnvironment {
                         },
                         mounts,
                         chosen,
+                        variables,
                     );
                     match inner.pods.create(&PostParams::default(), &wanted_pod).await {
                         Ok(created) => {
@@ -439,6 +495,10 @@ impl KubeEnvironment {
                     if wanted.is_none() {
                         inner.remember_image(run, None);
                         wanted = Some(None);
+                    }
+                    if wanted_variables.is_none() {
+                        inner.remember_variables(run, Chosen::Set(None));
+                        wanted_variables = Some(Chosen::Set(None));
                     }
                 }
             }
@@ -877,6 +937,44 @@ impl Environment for KubeEnvironment {
         let _held = lock.lock().await;
         self.inner.remember_image(run, image);
         Ok(())
+    }
+
+    /// Record the variables the run's repository set (`use_repository_environment`, ADR 0052
+    /// decision 5): the next `ensure` makes the pod again when the pod that is there has other ones.
+    /// The pod's annotations record the **names** and a digest, never a value.
+    ///
+    /// The whole set is refused, naming the variable and no value, when a name is one the template
+    /// gives the run container or the coder, the secrets or the run environment reserve
+    /// ([`reserved_variables`](Environment::reserved_variables)); and when the template takes
+    /// variables from a ConfigMap, whose names this code cannot list.
+    async fn set_variables(
+        &self,
+        run: &str,
+        variables: Option<&RepositoryVariables>,
+    ) -> Result<(), EnvError> {
+        let set = variables.filter(|set| !set.is_empty());
+        if let Some(set) = set {
+            set.check(&self.inner.template.reserved_variables())?;
+            if self.inner.template.takes_variables_from_a_config_map() {
+                return Err(EnvError::Refused(
+                    "the run pod template takes variables from a ConfigMap (envFrom), whose names \
+                     this coder cannot list, so a repository's variables could replace one of them; \
+                     none was set"
+                        .to_owned(),
+                ));
+            }
+        }
+        let lock = self.inner.lock_of(run);
+        let _held = lock.lock().await;
+        self.inner
+            .remember_variables(run, Chosen::Set(set.cloned()));
+        Ok(())
+    }
+
+    /// What a repository may not set: the template's own variables and what the coder sets, with
+    /// what the run environment reserves.
+    fn reserved_variables(&self) -> ReservedVariables {
+        self.inner.template.reserved_variables()
     }
 
     /// The prefixes the deployment allows a repository image to start with

@@ -25,8 +25,9 @@ use crate::governor::Governor;
 pub use adam_workspace::login_shell;
 
 /// Secrets of this process that a project's checks must not see. A check runs
-/// repository code (build scripts, tests), which is untrusted.
-const HIDDEN_FROM_CHECKS: &[&str] = &[
+/// repository code (build scripts, tests), which is untrusted. A repository may not set a variable
+/// of one of these names for its run pod either (ADR 0052 decision 5).
+pub const HIDDEN_FROM_CHECKS: &[&str] = &[
     "GITHUB_TOKEN",
     "GITHUB_APP_PRIVATE_KEY",
     "DATABASE_URL",

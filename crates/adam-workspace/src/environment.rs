@@ -49,6 +49,7 @@ use adam_error::{Classify, ErrorClass};
 use async_trait::async_trait;
 
 use crate::run_workspace::RunWorkspace;
+use crate::variables::{RepositoryVariables, ReservedVariables};
 
 /// What to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -432,6 +433,43 @@ pub trait Environment: Send + Sync + 'static {
     fn repository_image_prefixes(&self) -> Option<&[String]> {
         None
     }
+
+    /// Set or clear the variables a repository's `devcontainer.json` asks for (`containerEnv` and
+    /// `remoteEnv`, ADR 0052 decision 5, amended 2026-12-12). They become variables of the run pod,
+    /// so every command of the run sees them; `None` (or an empty set) takes them away again.
+    ///
+    /// The default sets nothing and refuses a non-empty set: only an environment that runs a run in
+    /// a pod of its own has variables of the run's to set, so every outside implementation compiles
+    /// unchanged. An implementation **must** refuse the whole set, naming the variable and never a
+    /// value, when a name is in [`reserved_variables`](Self::reserved_variables) (fail closed), and
+    /// makes the pod again when it differs from the pod that is there, as for
+    /// [`set_image`](Self::set_image). Values never go to a log or an error.
+    ///
+    /// # Errors
+    ///
+    /// [`EnvError::Refused`] when this environment has no variables of a run's to set, or a name
+    /// collides with a reserved one.
+    async fn set_variables(
+        &self,
+        run: &str,
+        variables: Option<&RepositoryVariables>,
+    ) -> Result<(), EnvError> {
+        let _ = run;
+        match variables {
+            Some(set) if !set.is_empty() => Err(EnvError::Refused(
+                "this environment has no variables of a run's to set: only run pods do".to_owned(),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The variable names a repository may **not** set for a run: what the run environment itself
+    /// reserves ([`ReservedVariables::of_the_run_environment`]) and, for an implementation that
+    /// makes the process's environment, what it sets (a pod's template). An implementation that
+    /// wraps another one must forward this and add what it hides ([`HidingEnvironment`] does).
+    fn reserved_variables(&self) -> ReservedVariables {
+        ReservedVariables::of_the_run_environment()
+    }
 }
 
 /// A run's view of its environment.
@@ -751,7 +789,7 @@ impl EnvSession for LocalSession {
 /// does not change how a program starts, and a hidden name always wins.
 ///
 /// Everything else is the inner environment's: `describe`, `kill`, `sandbox_shape`, `release`,
-/// `held_runs`, `seal`, `set_image`, `repository_image_prefixes`.
+/// `held_runs`, `seal`, `set_image`, `repository_image_prefixes`, `set_variables`, `reserved_variables`.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -838,6 +876,18 @@ impl Environment for HookedEnvironment {
 
     fn repository_image_prefixes(&self) -> Option<&[String]> {
         self.inner.repository_image_prefixes()
+    }
+
+    async fn set_variables(
+        &self,
+        run: &str,
+        variables: Option<&RepositoryVariables>,
+    ) -> Result<(), EnvError> {
+        self.inner.set_variables(run, variables).await
+    }
+
+    fn reserved_variables(&self) -> ReservedVariables {
+        self.inner.reserved_variables()
     }
 }
 
@@ -1049,6 +1099,20 @@ impl Environment for HidingEnvironment {
 
     fn repository_image_prefixes(&self) -> Option<&[String]> {
         self.hooked.repository_image_prefixes()
+    }
+
+    async fn set_variables(
+        &self,
+        run: &str,
+        variables: Option<&RepositoryVariables>,
+    ) -> Result<(), EnvError> {
+        self.hooked.set_variables(run, variables).await
+    }
+
+    fn reserved_variables(&self) -> ReservedVariables {
+        self.hooked
+            .reserved_variables()
+            .with_names(self.hook.hidden().iter())
     }
 }
 
@@ -1298,6 +1362,27 @@ mod tests {
                 ("run-1".to_owned(), None),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn the_default_sets_no_variable_and_a_hiding_environment_reserves_what_it_hides() {
+        let set =
+            RepositoryVariables::new(BTreeMap::from([("A".to_owned(), "1".to_owned())])).unwrap();
+        assert!(Local.set_variables("run-1", None).await.is_ok());
+        assert!(
+            Local
+                .set_variables("run-1", Some(&RepositoryVariables::none()))
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            Local.set_variables("run-1", Some(&set)).await,
+            Err(EnvError::Refused(_))
+        ));
+        let env = HidingEnvironment::new(Arc::new(Local), ["MCP_SECRET"]);
+        let reserved = env.reserved_variables();
+        assert!(reserved.contains("mcp_secret") && reserved.contains("PATH"));
+        assert!(!reserved.contains("A"));
     }
 
     #[tokio::test]

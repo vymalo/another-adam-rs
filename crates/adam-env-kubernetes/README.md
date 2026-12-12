@@ -81,6 +81,16 @@ its clock. A pod that cannot be asked stays for the next sweep. `None` never swe
 The session of a pod says the pod's UID (`EnvSession::instance`). The coder reads it to learn that the sweep made the pod
 again, and runs the repository's lifecycle commands in it once more (ADR 0052).
 
+A repository's variables (`containerEnv` and `remoteEnv`, ADR 0052) are added to the `env` of the run container, after the
+template's own, when the pod is made. `Environment::set_variables` refuses the whole set when a name collides, ignoring case.
+A name collides when the template has it or the run environment reserves it. It also collides when the coder sets it for each
+command (`GIT_CONFIG_*`, and the two names `adam-exec` reads). It also refuses any set when the template takes variables from
+a ConfigMap (`envFrom`), because its names are the cluster's. The pod records the names in the `adam.vymalo.com/repository-env`
+annotation and a digest of names and values in `adam.vymalo.com/repository-env-digest`. No annotation holds a value, so
+`ensure` makes the pod again when the digest differs from the run's choice, and `kubectl describe` shows names only. The
+image annotation holds the image itself, because an image is not a secret. A restarted coder adopts the pod it finds and
+knows no values. A pod it makes later has none until the tool runs again.
+
 ## More
 
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-env-kubernetes/README.md):

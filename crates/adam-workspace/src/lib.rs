@@ -75,6 +75,7 @@ pub mod safe_fs;
 pub mod testing_sandbox;
 #[cfg(feature = "test-util")]
 pub mod testing_stdio;
+mod variables;
 mod workspace;
 mod worktree;
 
@@ -108,5 +109,8 @@ pub use git_gate::govern_git;
 pub use repo::{RepoLocation, RepoRef};
 pub use run_workspace::{Collision, CopyReport, RunWorkspace, Scratch, Slot, SlotKind, copy_into};
 pub use safe_fs::SlotDir;
+pub use variables::{
+    MAX_NAME_BYTES, MAX_VARIABLE_BYTES, MAX_VARIABLES, RepositoryVariables, ReservedVariables,
+};
 pub use workspace::Workspaces;
 pub use worktree::{BaseCheckout, ChangedFile, FileStatus, GitIdentity, MirrorLock, Worktree};
