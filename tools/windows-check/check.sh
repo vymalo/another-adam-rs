@@ -12,6 +12,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+# CI sets CARGO_TERM_COLOR=always; the error lines are matched as plain text.
+export CARGO_TERM_COLOR=never
 TARGET=x86_64-pc-windows-gnu
 PORTED='adam-owner-pipe'
 # Files of adam-git-sandbox that still use Unix-only APIs, and the slice that removes each (ADR 0114):
