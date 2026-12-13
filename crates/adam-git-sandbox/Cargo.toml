@@ -23,6 +23,12 @@ name = "adam-git"
 path = "src/bin/adam-git.rs"
 required-features = ["server"]
 
+# The processes of `tests/relay.rs` are the two binaries, which need the `server` feature.
+[[test]]
+name = "relay"
+path = "tests/relay.rs"
+required-features = ["server"]
+
 [features]
 # What the two binaries need beside the library: the allocator (`mimalloc`, a C build) and the
 # server's OTel layer (`adam_otel::init`). On by default, so `cargo build -p adam-git-sandbox` builds
@@ -53,6 +59,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# The directory check beneath a held handle, refusing reparse points (`unsafe`, for the same reason).
+adam-beneath-root.workspace = true
 # The named pipe with an owner-only DACL: the one place that needs `unsafe` (this crate forbids it).
 adam-owner-pipe.workspace = true
 # The Job Object that holds a command and what it starts (`unsafe`, for the same reason).

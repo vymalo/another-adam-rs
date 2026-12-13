@@ -128,10 +128,11 @@ A string is text when it is valid Unicode. On Unix, the rest crosses as the byte
 
 ## What a command gets
 
-* **The directory** must be the root (`GIT_SANDBOX_ROOT`) or below it, spelled with plain components (no `..`), and every component
-  is opened from the root with `O_NOFOLLOW`: a slot or a mirror that a run replaced by a link to somewhere else is refused
-  (`bad_directory`). The check is made right before the command starts, and git is given the name and not a descriptor, so a swap in the
-  moment between is not seen; what that buys a run is a place in the sandbox, which holds nothing secret.
+* **The directory** must be the root (`GIT_SANDBOX_ROOT`) or below it, spelled with plain components (no `..`). Every component
+  is opened from the root without following a link. A slot or a mirror that a run replaced by a link to somewhere else is refused
+  (`bad_directory`). The check runs right before the command starts. Git gets the name and not a descriptor, so a swap in the
+  moment between is not seen. What that buys a run is a place in the sandbox, which holds nothing secret. "Opening a directory
+  beneath the root" below says how each platform does it.
 * **The environment** is the request's, filtered by an allow-list, and a fixed `PATH` (`/usr/local/bin:/usr/bin:/bin`). Allowed:
   the locale and time zone (`LANG`, `LANGUAGE`, `LC_ALL`, `TZ`), `HOME`, the variables that say which repository git works on and who
   wrote the commit (`GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
@@ -185,8 +186,28 @@ Windows a name is not case-sensitive: `Home` is `HOME`. It is kept once, in the 
 outside ASCII is never allowed. `FIXED_PATH` on Windows is the `usr\bin` of a Git for Windows in its default place and the
 system directories.
 
-The crate checks for Windows in part. Everything checks except the directory check by descriptor, which still uses Unix-only APIs.
-`tools/windows-check/check.sh` lists it and fails when any other file uses one.
+## Opening a directory beneath the root
+
+The `cwd` module holds the volume's directory open and opens each component of a requested directory from it. One implementation per
+platform:
+
+| Target | Holds the directory as | Opens a component with | Refuses |
+|---|---|---|---|
+| Unix | a descriptor | `openat` with `O_NOFOLLOW` | a symlink |
+| Windows | a handle, by [`adam-beneath-root`](../adam-beneath-root/README.md) | `NtCreateFile` relative to the handle, without following | every reparse point: a symlink, a junction, a mount point |
+
+On Windows a path is also refused as `bad_directory` when it is relative, drive-relative (`C:work`), on a share or not below the
+root. So is a path with a component that holds `..`, a separator, a wildcard or a colon (a drive or an alternate data stream).
+So is a component that is a device name (`NUL`, `CON`, `COM1` ...) or ends in a dot or a space. The root is matched as text and case-sensitively. A client that spells the
+root in another case is refused, which fails closed. The Windows `unsafe` is in `adam-beneath-root`; this crate stays
+`forbid(unsafe_code)`.
+
+## Windows
+
+The crate checks for Windows, with its tests: `tools/windows-check/check.sh` fails when any file uses a Unix-only API. The server
+binaries (the allocator, the `SIGTERM` handler) and `tests/relay.rs` are Unix only until slice 7 of the Windows backend (#783). In
+`tests/server.rs` a test that needs a shell script, a signal or a socket file is Unix only, each with its reason. The others run on a
+Windows runner (CI job `windows-test`, `cargo test -p adam-git-sandbox --no-default-features`). Their result is *unverified* until it has run.
 
 ## More
 

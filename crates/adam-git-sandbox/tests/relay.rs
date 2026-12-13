@@ -1,4 +1,9 @@
 //! The two binaries as processes: the relay in place of git, the server's exit codes and its log.
+//!
+//! Unix only: the server binary ends on `SIGTERM` and its `main` is Unix only until slice 7 of the
+//! Windows backend (#783), the tests start shell scripts, and they signal and inspect processes
+//! with `kill` and `/proc`.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 mod common;

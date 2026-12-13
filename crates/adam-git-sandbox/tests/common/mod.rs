@@ -38,7 +38,8 @@ pub fn repository(root: &Path, name: &str) -> PathBuf {
     dir
 }
 
-/// Whether the process `pid` runs (a zombie does not).
+/// Whether the process `pid` runs (a zombie does not). Unix only: it reads `/proc`.
+#[cfg(unix)]
 pub fn alive(pid: i32) -> bool {
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
         // `pid (comm) S ...`: the state follows the last `)`.
@@ -65,6 +66,7 @@ pub fn wait_until(within: Duration, mut ready: impl FnMut() -> bool) -> bool {
 }
 
 /// The pid written in `file`, once it is there.
+#[cfg(unix)]
 pub fn pid_in(file: &Path) -> i32 {
     assert!(
         wait_until(Duration::from_secs(10), || std::fs::read_to_string(file)
@@ -79,7 +81,8 @@ pub fn pid_in(file: &Path) -> i32 {
         .unwrap()
 }
 
-/// Write an executable shell script.
+/// Write an executable shell script. Unix only: Windows runs no `#!` script.
+#[cfg(unix)]
 pub fn script(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -89,7 +92,7 @@ pub fn script(path: &Path, body: &str) {
 /// The real `git` on `PATH`.
 pub fn real_git() -> PathBuf {
     std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|dir| dir.join("git"))
+        .map(|dir| dir.join(if cfg!(windows) { "git.exe" } else { "git" }))
         .find(|candidate| candidate.is_file())
         .expect("git is on PATH")
 }

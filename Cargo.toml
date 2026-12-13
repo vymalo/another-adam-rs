@@ -24,6 +24,7 @@ adam-admission-local = { path = "crates/adam-admission-local", version = "0.33.0
 adam-admission-testkit = { path = "crates/adam-admission-testkit", version = "0.33.0" } # x-release-please-version
 adam-agent-fixture = { path = "crates/adam-agent-fixture" }
 adam-assembly = { path = "crates/adam-assembly", version = "0.33.0", default-features = false } # x-release-please-version
+adam-beneath-root = { path = "crates/adam-beneath-root", version = "0.33.0" } # x-release-please-version
 adam-budget = { path = "crates/adam-budget", version = "0.33.0" } # x-release-please-version
 adam-cell = { path = "crates/adam-cell", version = "0.33.0" } # x-release-please-version
 adam-agent-fs = { path = "crates/adam-agent-fs", version = "0.33.0" } # x-release-please-version

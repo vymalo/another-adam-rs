@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # Windows (issue #783, ADR 0114): type-check what the slices have ported for `x86_64-pc-windows-gnu`.
 #
-# - PORTED crates must check clean, with their tests.
-# - adam-git-sandbox is ported file by file (ADR 0114, slice plan in the pull request of slice 1). It still fails, but
-#   only in the files of NOT_YET. An error in any other file (the transport, the client, a new file) fails
-#   this check. Moving a file out of NOT_YET is the proof that its slice landed; never add one to it.
-# - adam-workspace and adam-engine are listed as the crates that follow; they are not checked until the sandbox
-#   compiles, because cargo stops at the first crate that fails.
+# - PORTED crates must check clean, with their tests. adam-git-sandbox is one since slice 4: every file of it has a
+#   Windows implementation, and a Unix-only API anywhere in it fails this check.
+# - adam-workspace and adam-engine follow (slices 5 to 7); they are not checked until the sandbox compiles, because
+#   cargo stops at the first crate that fails. They join PORTED when their slice lands.
 #
 # `self-test` plants a Unix-only import in the client and expects the check to fail.
 set -euo pipefail
@@ -15,46 +13,19 @@ cd "$(dirname "$0")/../.."
 # CI sets CARGO_TERM_COLOR=always; the error lines are matched as plain text.
 export CARGO_TERM_COLOR=never
 TARGET=x86_64-pc-windows-gnu
-PORTED='adam-owner-pipe adam-process-job'
-# Files of adam-git-sandbox that still use Unix-only APIs, and the slice that removes each (ADR 0114):
-#   slice 4: cwd.rs (the directory check by descriptor: handle-relative opens)
-NOT_YET='cwd'
+PORTED='adam-owner-pipe adam-process-job adam-beneath-root adam-git-sandbox'
 
 check() {
-  local pkg out status=0
+  local pkg flags
   for pkg in $PORTED; do
+    flags=''
+    # `server` builds the allocator (a C build) and the binaries, which are Unix only until slice 7: a crate that
+    # takes the library, as adam-workspace does, takes it without them.
+    [ "$pkg" = adam-git-sandbox ] && flags='--no-default-features'
     echo "windows-check: $pkg must check clean"
-    cargo check -p "$pkg" --tests --locked --target "$TARGET"
+    # shellcheck disable=SC2086
+    cargo check -p "$pkg" $flags --tests --locked --target "$TARGET"
   done
-
-  echo "windows-check: adam-git-sandbox may fail only in: ${NOT_YET//|/ }"
-  # `--color never` and the escape strip: CI's runner colours the lines even with CARGO_TERM_COLOR=never, and
-  # a coloured `path: <ESC>error[...]` line would not match the pattern below.
-  out=$(cargo check -p adam-git-sandbox --no-default-features --locked --target "$TARGET" \
-    --message-format short --color never 2>&1) || status=$?
-  out=$(sed -E $'s/\x1b\\[[0-9;]*m//g' <<<"$out")
-  # An error line is `path:line:col: error[...]`. Errors without a path (cargo, a dependency) are not allowed.
-  local errors stray
-  errors=$(grep -E ': error(\[|:)' <<<"$out" || true)
-  stray=$(grep -Ev "^crates/adam-git-sandbox/src/(${NOT_YET})\.rs:|could not compile" <<<"$errors" || true)
-  stray=$(grep -v '^$' <<<"$stray" || true)
-  if [ -n "$stray" ]; then
-    echo "windows-check: errors outside the files that are not ported yet:" >&2
-    echo "$stray" >&2
-    return 1
-  fi
-  if [ "$status" -ne 0 ] && [ -z "$errors" ]; then
-    echo "windows-check: cargo failed with no error line; the output follows" >&2
-    echo "$out" >&2
-    return 1
-  fi
-  local count
-  count=$(grep -c "^crates/adam-git-sandbox/src/.*: error" <<<"$errors" || true)
-  if [ "$status" -eq 0 ]; then
-    echo "windows-check: adam-git-sandbox checks clean: add it to PORTED and empty NOT_YET"
-  else
-    echo "windows-check: adam-git-sandbox: $count errors, all in files not ported yet"
-  fi
 }
 
 case "${1:-check}" in

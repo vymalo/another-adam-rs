@@ -1,0 +1,13 @@
+#![doc = include_str!("../README.md")]
+#![deny(unsafe_code)]
+#![warn(missing_docs)]
+
+mod component;
+mod error;
+#[cfg(windows)]
+mod windows;
+
+pub use component::check_component;
+pub use error::{ComponentError, OpenError};
+#[cfg(windows)]
+pub use windows::Dir;
