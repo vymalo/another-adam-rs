@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.36.0](https://github.com/vymalo/another-adam-rs/compare/v0.35.0...v0.36.0) (2026-12-13)
+
+
+### Features
+
+* **service:** serve the open runs of one revision on /internal/activity/revision ([#962](https://github.com/vymalo/another-adam-rs/issues/962)) ([b913f47](https://github.com/vymalo/another-adam-rs/commit/b913f4764c7d2740f1cd144978b5297eeed61f10))
+
+
+### Documentation
+
+* **roadmap:** bring the roadmap up to date with 2026-12-13 ([#964](https://github.com/vymalo/another-adam-rs/issues/964)) ([60b9284](https://github.com/vymalo/another-adam-rs/commit/60b9284361a9cdc2d41866337c424ef8dc7888d2))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-db25498 ([701891b](https://github.com/vymalo/another-adam-rs/commit/701891ba64ebcf4b1d427521f3369b1d3ddc8fd4))
+
 ## [0.35.0](https://github.com/vymalo/another-adam-rs/compare/v0.34.0...v0.35.0) (2026-12-13)
 
 
