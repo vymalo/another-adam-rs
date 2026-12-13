@@ -34,10 +34,10 @@ binary). A subagent's plugins are its parent's and then its own (ADR 0050 decisi
 an ignored key: an agent file never names a program.
 
 **Check before documenting a `plugins:` example:** does the binary you are writing about register the
-name? None of `bin/` does today (*verified 2026-11-27*: no `Plugin`, `HookSet` or `.plugin(` anywhere in
-`bin/`). So a folder served by `adam-agent` or `adam-coder` exits 78 on any entry. The only
-in-tree plugin type, `adam-plugin`'s `Audit`, is registered by a host. When a binary starts registering
-one, this page, `docs/reference/agent-files.md`, `docs/how-to/write-an-agent.md`, the
+name? The `coder` profile registers `audit` and nothing else (*verified 2026-12-13*: `AgentDef::plugin` in
+`CoderAgent::try_from_def_with_hooks`, `crates/adam-coder/src/agent.rs`; the sink is `crates/adam-coder/src/audit.rs`).
+The `chat` profile of `adam-agent` registers none (no `Plugin`, `HookSet` or `.plugin(` in `bin/adam-agent`), so a
+folder it serves exits 78 on any entry. When a binary registers another name, this page, `docs/reference/agent-files.md`, `docs/how-to/write-an-agent.md`, the
 `adam-agent-folder` skill and [`docs/reference/parity.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) row 28 all change together.
 
 ## `general`: what to check

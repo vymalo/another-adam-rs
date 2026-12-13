@@ -563,16 +563,20 @@ jobs:
           fi
           # The deployment's hook programs (ADR 0050, slice P2). dev/compose.hooks.yaml mounts
           # dev/hooks/ (a program that speaks adam-hooks/1 and answers `tool.before` with a deny for
-          # `commit_and_push`) and sets ADAM_HOOKS_FILE and HOOKS_ALLOW_PROGRAMS=true on the coder.
-          # The task is the default scripted one, so it reaches the push: the call's step must fail
-          # with the program's reason, git-server's heads must not move and mock-github must see no
-          # pull request. The App block above left the coder as an installation, so this scenario runs
-          # last and puts the default stack back afterwards (as that block does), before the resume
-          # budget recreates the coder itself.
-          docker compose -f compose.yaml -f dev/compose.hooks.yaml --profile app up -d --no-build --wait \
+          # every way to push) and sets ADAM_HOOKS_FILE and HOOKS_ALLOW_PROGRAMS=true on the coder. The
+          # coder's folder is a copy of the shipped one that lists the `audit` plugin the coder registers
+          # (dev/hooks/make-agent.sh). The task is the default scripted one, so it reaches the push: the
+          # call's step must fail with the program's reason, the audit plugin must have recorded the
+          # refusal, git-server's heads must not move and mock-github must see no pull request. The App
+          # block above left the coder as an installation, so this scenario runs last and puts the
+          # default stack back afterwards (as that block does), before the resume budget recreates the
+          # coder itself.
+          hooks_agent=$(sh dev/hooks/make-agent.sh)
+          CODER_AGENT_DIR=$hooks_agent docker compose -f compose.yaml -f dev/compose.hooks.yaml --profile app up -d --no-build --wait \
             postgres mock-openai mock-github mock-github-mcp git-server coder agent
-          sh dev/hooks-e2e.sh
+          CODER_AGENT_DIR=$hooks_agent sh dev/hooks-e2e.sh
           docker compose --profile app up -d --no-build --wait coder
+          rm -rf "$hooks_agent"
           # Resume budget (spec row A3 of docs/architecture/05-runtime.md): a fresh coder must reach
           # `/healthz` 200 and claim a waiting run under the script's ceilings. The script recreates
           # the coder (down + remove the coder-work volume + up), so it is last in this step: the

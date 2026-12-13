@@ -483,6 +483,8 @@ dependencies = [
  "adam-model",
  "adam-model-responses",
  "adam-otel",
+ "adam-plugin",
+ "adam-plugin-testkit",
  "adam-postgres",
  "adam-runtime",
  "adam-schedule",
