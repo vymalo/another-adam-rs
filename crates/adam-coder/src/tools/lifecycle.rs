@@ -73,6 +73,18 @@ pub(crate) struct Plan {
     /// The digest of the file the plan was read from: when the file's digest is another, the file
     /// changed and the plan is read again at the next tool call.
     pub(crate) digest: String,
+    /// Where the plan came from.
+    pub(crate) origin: PlanOrigin,
+}
+
+/// Where a [`Plan`] came from (ADR 0052).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlanOrigin {
+    /// The repository's own `devcontainer.json`.
+    Devcontainer,
+    /// The repository has none and opted in (`.adam/environment.json`): the deployment's `workspace`
+    /// image by digest (`RUN_POD_WORKSPACE_IMAGE`, slice 7b). It has no commands and no variables.
+    DefaultWorkspace,
 }
 
 /// One run's setup.
@@ -324,6 +336,45 @@ impl ToolEnv {
             commands,
             variables,
             digest: found.digest.clone(),
+            origin: PlanOrigin::Devcontainer,
+        })
+    }
+
+    /// The plan of a repository with no `devcontainer.json` that opted in (`opt_in`): the
+    /// deployment's `workspace` image, pinned by digest, with no command and no variable. The image
+    /// is the deployment's own, so the repository prefixes do not apply; it is checked again here
+    /// (fail closed) because the plan must never name a tag.
+    ///
+    /// # Errors
+    ///
+    /// [`EnvError::Refused`] naming `RUN_POD_WORKSPACE_IMAGE` when the deployment pins none, or what
+    /// it pins is not an image by digest.
+    pub(crate) fn default_plan(
+        &self,
+        dir: &std::path::Path,
+        opt_in: &devcontainer::WorkspaceOptIn,
+    ) -> Result<Plan, EnvError> {
+        let image = self.environment.workspace_image().ok_or_else(|| {
+            EnvError::Refused(format!(
+                "`{}` opts this repository in to the default dev container, but this deployment pins \
+                 no `workspace` image (RUN_POD_WORKSPACE_IMAGE is not set): the commands run in the \
+                 deployment's image. Ask the person who runs this deployment",
+                opt_in.source.display()
+            ))
+        })?;
+        devcontainer::check_pinned_image(image).map_err(|why| {
+            EnvError::Refused(format!(
+                "this deployment's RUN_POD_WORKSPACE_IMAGE {why}; ask the person who runs this deployment"
+            ))
+        })?;
+        Ok(Plan {
+            image: image.to_owned(),
+            dir: dir.to_owned(),
+            file: opt_in.source.to_string_lossy().into_owned(),
+            commands: Vec::new(),
+            variables: RepositoryVariables::none(),
+            digest: opt_in.digest.clone(),
+            origin: PlanOrigin::DefaultWorkspace,
         })
     }
 
@@ -440,14 +491,43 @@ impl ToolEnv {
                 old.file
             ))
         };
-        let found = match devcontainer::read(&old.dir, Some(&old.file)) {
-            Ok(found) if found.digest == old.digest => return Ok(None),
-            Ok(found) => found,
-            Err(e) => return Err(refused(env_words(&e))),
+        let plan = match old.origin {
+            PlanOrigin::Devcontainer => {
+                let found = match devcontainer::read(&old.dir, Some(&old.file)) {
+                    Ok(found) if found.digest == old.digest => return Ok(None),
+                    Ok(found) => found,
+                    Err(e) => return Err(refused(env_words(&e))),
+                };
+                self.plan_of(&old.dir, &found)
+                    .map_err(|e| refused(env_words(&e)))?
+            }
+            // The repository had no `devcontainer.json`: one that appeared now wins, and the opt-in
+            // file that changed or went is read again.
+            PlanOrigin::DefaultWorkspace => {
+                let found = devcontainer::find(&old.dir).map_err(|e| refused(env_words(&e)))?;
+                if let Some(file) = found {
+                    let file = file.to_string_lossy().into_owned();
+                    let found = devcontainer::read(&old.dir, Some(&file))
+                        .map_err(|e| refused(env_words(&e)))?;
+                    self.plan_of(&old.dir, &found)
+                        .map_err(|e| refused(env_words(&e)))?
+                } else {
+                    match devcontainer::workspace_opt_in(&old.dir) {
+                        Ok(Some(opt)) if opt.digest == old.digest => return Ok(None),
+                        Ok(Some(opt)) => self
+                            .default_plan(&old.dir, &opt)
+                            .map_err(|e| refused(env_words(&e)))?,
+                        Ok(None) => {
+                            return Err(refused(
+                                "the repository no longer opts in to the default dev container"
+                                    .to_owned(),
+                            ));
+                        }
+                        Err(e) => return Err(refused(env_words(&e))),
+                    }
+                }
+            }
         };
-        let plan = self
-            .plan_of(&old.dir, &found)
-            .map_err(|e| refused(env_words(&e)))?;
         match self.switch_to(ctx, &run, plan, &mut setup).await {
             Ok(switched) => Ok(Some(switched.session)),
             Err(SwitchFailure::Refused { why, back }) => Err(ToolError::Permanent(format!(

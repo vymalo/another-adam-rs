@@ -1540,6 +1540,8 @@ pub struct FakeEnvironment {
     /// What `repository_image_prefixes` says: `None` for an environment that is not run pods, `Some`
     /// (possibly empty) for one that is.
     pub prefixes: Option<Vec<String>>,
+    /// What `workspace_image` says (`RUN_POD_WORKSPACE_IMAGE`).
+    pub workspace: Option<String>,
 }
 
 /// The names and values a run's pod was given.
@@ -1598,12 +1600,30 @@ impl FakeEnvironment {
         )
     }
 
+    /// [`in_run_pods`](Self::in_run_pods) with a `workspace` image pinned by the deployment.
+    pub fn in_run_pods_pinned(
+        root: Option<&Path>,
+        prefixes: &[&str],
+        workspace: &str,
+    ) -> Arc<Self> {
+        let mut fake = Self::build_with(
+            root,
+            Some(prefixes.iter().map(|prefix| (*prefix).to_owned()).collect()),
+        );
+        fake.workspace = Some(workspace.to_owned());
+        Arc::new(fake)
+    }
+
     fn build(root: Option<&Path>, prefixes: Option<Vec<String>>) -> Arc<Self> {
+        Arc::new(Self::build_with(root, prefixes))
+    }
+
+    fn build_with(root: Option<&Path>, prefixes: Option<Vec<String>>) -> Self {
         let session = Arc::new(FakeSession::default());
         session
             .extra_env
             .with(|state| state.insert("FAKE_ENV".to_owned(), "fake".to_owned()));
-        Arc::new(Self {
+        Self {
             root: root.map(Path::to_path_buf),
             session,
             ensured: Cell::new(Vec::new()),
@@ -1620,7 +1640,8 @@ impl FakeEnvironment {
             variables: Cell::new(Vec::new()),
             template_names: Cell::new(vec!["TEMPLATE_PROXY".to_owned()]),
             prefixes,
-        })
+            workspace: None,
+        }
     }
 }
 
@@ -1692,6 +1713,10 @@ impl Environment for FakeEnvironment {
 
     fn repository_image_prefixes(&self) -> Option<&[String]> {
         self.prefixes.as_deref()
+    }
+
+    fn workspace_image(&self) -> Option<&str> {
+        self.workspace.as_deref()
     }
 
     async fn set_variables(

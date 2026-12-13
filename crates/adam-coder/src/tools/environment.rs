@@ -22,6 +22,13 @@
 //! tool withheld, so it keeps its image until it ends. The result names the digest the node pulled
 //! (`digest:`), read from the run container's status, or says the node reported none.
 //!
+//! A repository with **no** devcontainer configuration may opt in to the deployment's default dev
+//! container (ADR 0052 slice 7b): the file `.adam/environment.json` holds `{"workspace": true}`, and
+//! the run then gets the `workspace` image the deployment pins by digest
+//! (`RUN_POD_WORKSPACE_IMAGE`), with no lifecycle command and no variable. A repository's own
+//! `devcontainer.json` always wins; with no opt-in nothing here changes. A repository that opted in
+//! on a deployment that pins no image is refused, naming the variable.
+//!
 //! The configuration's `onCreateCommand`, `postCreateCommand` and `postStartCommand` run in the new
 //! pod, once per pod and again when the idle sweep makes the pod again (the `lifecycle` module); a
 //! failure refuses the call and puts the image choice back.
@@ -58,12 +65,22 @@ pub const USE_REPOSITORY_ENVIRONMENT: &str = "use_repository_environment";
 const USE_REPOSITORY_ENVIRONMENT_DESCRIPTION: &str = "Run this run's commands in the image the \
      repository's own devcontainer configuration names, instead of the deployment's image. Offered \
      only when the repository has a devcontainer configuration and this deployment allows repository \
-     images. It makes the run's pod now (pulling the image can take minutes) and runs the \
+     images, or when the repository has none, opted in (`.adam/environment.json`) and this deployment \
+     pins a default image (then no command runs). It makes the run's pod now (pulling the image can take minutes) and runs the \
      configuration's `onCreateCommand`, `postCreateCommand` and `postStartCommand` in it (10 minutes \
      in all; a failure refuses the call and keeps the previous choice). A configuration that only builds its image (`build.dockerfile`, `features`) or uses \
      Compose is refused: the repository's CI must publish one image and name it. `off: true` goes \
      back to the deployment's image. Use it when the repository's checks need tools the deployment's \
      image does not have, and say so to the person.";
+
+/// What the writable slots of a run offer.
+#[derive(Default)]
+struct Offers {
+    /// A slot holds a devcontainer configuration.
+    file: bool,
+    /// A slot holds none and has `.adam/environment.json`.
+    opted_in: bool,
+}
 
 /// The tool's schema, offered by [`RepositoryEnvironmentSource`].
 pub fn use_repository_environment_spec() -> ToolSpec {
@@ -131,11 +148,15 @@ pub async fn use_repository_environment(
         Ok(slot) => slot,
         Err(outcome) => return outcome,
     };
-    let found = match devcontainer::read(slot.path(), config) {
-        Ok(found) => found,
+    let chosen = match choose(slot.path(), config) {
+        Ok(chosen) => chosen,
         Err(e) => return refusal(env, e),
     };
-    let plan = match env.plan_of(slot.path(), &found) {
+    let plan = match &chosen {
+        Chosen::File(found) => env.plan_of(slot.path(), found),
+        Chosen::Default(opt_in) => env.default_plan(slot.path(), opt_in),
+    };
+    let plan = match plan {
         Ok(plan) => plan,
         Err(e) => return refusal(env, e),
     };
@@ -169,8 +190,11 @@ pub async fn use_repository_environment(
         .unwrap_or_else(|| "not reported by the node".to_owned());
 
     let mut text = format!(
-        "The run's commands now run in the repository's image.\nimage: {image}\ndigest: {digest}\nfile: {}\n{summary}",
-        super::repository_file(&found.source)
+        "The run's commands now run in {}.\nimage: {image}\ndigest: {digest}\nfile: {file}\n{summary}",
+        match chosen {
+            Chosen::File(_) => "the repository's image",
+            Chosen::Default(_) => "the deployment's default dev container (the `workspace` image)",
+        }
     );
     // The names, never the values: what the pod was given is what the repository said, and a value
     // may be a secret of the repository's own.
@@ -183,7 +207,10 @@ pub async fn use_repository_environment(
         text.push('\n');
         text.push_str(&lifecycle);
     }
-    let ignored = found.ignored();
+    let ignored = match &chosen {
+        Chosen::File(found) => found.ignored(),
+        Chosen::Default(_) => Vec::new(),
+    };
     if !ignored.is_empty() {
         text.push_str(&format!(
             "\nignored (the pod is the deployment's: its user, mounts, resources, network and \
@@ -193,6 +220,26 @@ pub async fn use_repository_environment(
         ));
     }
     Ok(ToolOutput::text(text))
+}
+
+/// What a slot offers the run: its own devcontainer configuration, or the opt-in to the default.
+enum Chosen {
+    /// The repository's `devcontainer.json`: it always wins.
+    File(devcontainer::Devcontainer),
+    /// The repository has none and opted in to the deployment's `workspace` image.
+    Default(devcontainer::WorkspaceOptIn),
+}
+
+/// The slot's configuration, or, when it has none and `config` names none, its opt-in to the default
+/// dev container. No opt-in is the same refusal as before: the slot has no configuration.
+fn choose(dir: &std::path::Path, config: Option<&str>) -> Result<Chosen, EnvError> {
+    if config.is_none()
+        && devcontainer::find(dir)?.is_none()
+        && let Some(opt_in) = devcontainer::workspace_opt_in(dir)?
+    {
+        return Ok(Chosen::Default(opt_in));
+    }
+    devcontainer::read(dir, config).map(Chosen::File)
 }
 
 /// A refusal the model can act on is a **result** (the file's words, the prefixes); anything else is
@@ -232,7 +279,7 @@ impl RepositoryEnvironmentSource {
                  run pod, so there is no run pod image to move"
                     .to_owned(),
             ),
-            Some([]) => Some(
+            Some([]) if self.env.environment.workspace_image().is_none() => Some(
                 "this deployment allows no repository image (RUN_POD_REPOSITORY_IMAGES is empty): \
                  the commands run in the deployment's image"
                     .to_owned(),
@@ -241,28 +288,60 @@ impl RepositoryEnvironmentSource {
         }
     }
 
-    /// Whether a writable slot of the root run holds a devcontainer configuration.
-    async fn has_configuration(&self, ctx: &SourceCtx) -> bool {
+    /// What the writable slots of the root run offer: whether one holds a devcontainer
+    /// configuration, and whether one has none and opted in to the default dev container (a file
+    /// that cannot be read counts, so that a call says why).
+    async fn offers(&self, ctx: &SourceCtx) -> Offers {
         let run = ctx.workspace_run_id().to_string();
+        let mut offers = Offers::default();
         let Ok(workspace) = self.env.workspaces.run(&run) else {
-            return false;
+            return offers;
         };
         let Ok(slots) = workspace.slots().await else {
-            return false;
+            return offers;
         };
-        slots
-            .iter()
-            .filter(|slot| slot.writable())
-            .any(|slot| devcontainer::find(slot.path()).ok().flatten().is_some())
+        for slot in slots.iter().filter(|slot| slot.writable()) {
+            if devcontainer::find(slot.path()).ok().flatten().is_some() {
+                offers.file = true;
+            } else if !matches!(devcontainer::workspace_opt_in(slot.path()), Ok(None)) {
+                offers.opted_in = true;
+            }
+        }
+        offers
     }
 
     /// The reason to withhold the tool, or `None` when it is offered.
     async fn withheld(&self, ctx: &SourceCtx) -> Option<String> {
-        if let Some(reason) = self.unavailable() {
-            return Some(reason);
+        // Run pods are needed whatever the slots offer; the other reasons come after them, so that an
+        // opt-in on a deployment that allows no repository image still names its own key.
+        if self.env.environment.repository_image_prefixes().is_none() {
+            return self.unavailable();
         }
-        if self.has_configuration(ctx).await {
+        let offers = self.offers(ctx).await;
+        let prefixes_allowed = self
+            .env
+            .environment
+            .repository_image_prefixes()
+            .is_some_and(|prefixes| !prefixes.is_empty());
+        let pinned = self.env.environment.workspace_image().is_some();
+        // A repository's own file needs an allowed prefix; the default dev container needs the pin.
+        if (offers.file && prefixes_allowed) || (offers.opted_in && pinned) {
             return None;
+        }
+        if offers.opted_in && !offers.file {
+            return Some(
+                "this repository opts in to the default dev container (`.adam/environment.json`), \
+                 but this deployment pins no `workspace` image (RUN_POD_WORKSPACE_IMAGE is not set): \
+                 the commands run in the deployment's image"
+                    .to_owned(),
+            );
+        }
+        if !prefixes_allowed {
+            return Some(
+                "this deployment allows no repository image (RUN_POD_REPOSITORY_IMAGES is empty): \
+                 the commands run in the deployment's image"
+                    .to_owned(),
+            );
         }
         Some(
             "no writable slot of this run has a devcontainer configuration (`.devcontainer/devcontainer.json`, \

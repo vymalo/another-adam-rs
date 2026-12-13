@@ -984,6 +984,11 @@ impl Environment for KubeEnvironment {
         Some(self.inner.settings.repository_images.as_slice())
     }
 
+    /// The image `RUN_POD_WORKSPACE_IMAGE` pins by digest, when the deployment sets one.
+    fn workspace_image(&self) -> Option<&str> {
+        self.inner.settings.workspace_image.as_deref()
+    }
+
     /// Delete the run's pod when it lacks a mount the workspace needs now (a slot added since it was
     /// made) and no command runs in it; the next `ensure` makes a new one. The files are on the volume,
     /// so only what is running in the pod is lost, and nothing is. While a command runs, or when the

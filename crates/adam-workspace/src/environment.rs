@@ -434,6 +434,16 @@ pub trait Environment: Send + Sync + 'static {
         None
     }
 
+    /// The image the deployment pins by digest as the default dev container of a repository that
+    /// opted in and has no `devcontainer.json` (`RUN_POD_WORKSPACE_IMAGE`, ADR 0052 slice 7b), as
+    /// `<name>@sha256:<digest>`. `None` when the deployment pins none, and for an environment that
+    /// has no run pod image to move. The default is `None`, so every outside implementation
+    /// compiles unchanged. It is the deployment's own value, so it is not matched against
+    /// [`repository_image_prefixes`](Self::repository_image_prefixes).
+    fn workspace_image(&self) -> Option<&str> {
+        None
+    }
+
     /// Set or clear the variables a repository's `devcontainer.json` asks for (`containerEnv` and
     /// `remoteEnv`, ADR 0052 decision 5, amended 2026-12-12). They become variables of the run pod,
     /// so every command of the run sees them; `None` (or an empty set) takes them away again.
@@ -789,7 +799,7 @@ impl EnvSession for LocalSession {
 /// does not change how a program starts, and a hidden name always wins.
 ///
 /// Everything else is the inner environment's: `describe`, `kill`, `sandbox_shape`, `release`,
-/// `held_runs`, `seal`, `set_image`, `repository_image_prefixes`, `set_variables`, `reserved_variables`.
+/// `held_runs`, `seal`, `set_image`, `repository_image_prefixes`, `workspace_image`, `set_variables`, `reserved_variables`.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -876,6 +886,10 @@ impl Environment for HookedEnvironment {
 
     fn repository_image_prefixes(&self) -> Option<&[String]> {
         self.inner.repository_image_prefixes()
+    }
+
+    fn workspace_image(&self) -> Option<&str> {
+        self.inner.workspace_image()
     }
 
     async fn set_variables(
@@ -1101,6 +1115,10 @@ impl Environment for HidingEnvironment {
         self.hooked.repository_image_prefixes()
     }
 
+    fn workspace_image(&self) -> Option<&str> {
+        self.hooked.workspace_image()
+    }
+
     async fn set_variables(
         &self,
         run: &str,
@@ -1279,6 +1297,7 @@ mod tests {
         refuses: std::sync::atomic::AtomicBool,
         images: Cell<Vec<(String, Option<String>)>>,
         prefixes: Vec<String>,
+        workspace: Option<String>,
     }
 
     #[async_trait]
@@ -1317,6 +1336,10 @@ mod tests {
         fn repository_image_prefixes(&self) -> Option<&[String]> {
             (!self.prefixes.is_empty()).then_some(self.prefixes.as_slice())
         }
+
+        fn workspace_image(&self) -> Option<&str> {
+            self.workspace.as_deref()
+        }
     }
 
     #[tokio::test]
@@ -1337,6 +1360,19 @@ mod tests {
         assert!(matches!(error, EnvError::Refused(_)), "{error}");
         assert!(error.to_string().contains("only run pods"), "{error}");
         assert_eq!(Local.repository_image_prefixes(), None);
+        assert_eq!(Local.workspace_image(), None, "the default pins none");
+    }
+
+    #[test]
+    fn the_wrappers_forward_the_workspace_image() {
+        let inner = Arc::new(Sealing {
+            workspace: Some("ghcr.io/acme/ws@sha256:aa".to_owned()),
+            ..Sealing::default()
+        });
+        let hiding = HidingEnvironment::new(inner.clone(), ["MCP_SECRET"]);
+        assert_eq!(hiding.workspace_image(), Some("ghcr.io/acme/ws@sha256:aa"));
+        let hooked = HookedEnvironment::new(inner, vec![Arc::new(HidingHook::new(["MCP_SECRET"]))]);
+        assert_eq!(hooked.workspace_image(), Some("ghcr.io/acme/ws@sha256:aa"));
     }
 
     #[tokio::test]
