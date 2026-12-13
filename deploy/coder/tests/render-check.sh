@@ -1431,6 +1431,10 @@ check "template: /work is the coder's claim, the per-pod one" tpl 'claimName: wo
 one_work_mount() { [ "$(run_pod_template | grep -c 'mountPath: /work$')" -eq 1 ] && notpl 'subPath'; }
 check "template: the workspace volume is mounted once, whole, at /work (the coder narrows that mount to the run: ADR 0041)" \
   one_work_mount
+# Issue 122: with PERSON_MODE on, the coder plans the mounts of a run pod at run time, from each slot's own mirror path
+# (git/p-<label>/<host>/<owner>/<repo>.git). The chart names no git directory, so it can never mount the shared one for a person.
+check "template: names no git directory and no mirror: the coder plans each person's mounts at run time (issue 122)" \
+  notpl '/work/git|git/|worktrees|p-<label>'
 check "template: required pod affinity to the coder pod, by hostname (a ReadWriteOnce volume is attached to one node)" \
   tpl 'requiredDuringSchedulingIgnoredDuringExecution'
 check "template: ... topologyKey kubernetes.io/hostname" tpl 'topologyKey: kubernetes.io/hostname'

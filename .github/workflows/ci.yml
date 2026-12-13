@@ -1080,6 +1080,10 @@ jobs:
   # amended 2026-11-26): the rendered run pod template carries no /cache mount, a file run A writes under /cache
   # is invisible to run B, the control (two pods on one claim) does share it, and the admission policy admits the
   # work claim and cache.allowedClaims and refuses any other claim.
+  # kind-person-mirrors.sh then proves, on the same cluster, a git mirror for each person (issue 122, ADR 0041 amendment): on
+  # a volume seeded as the coder leaves it with PERSON_MODE on, the run pods of two people on one repository, made from the
+  # chart's template with the mounts the coder plans, each list only their own person's `git/p-<label>/` mirror and none of
+  # the other's `worktrees/`, refs or objects, and a run with no verified person is refused before anything is made.
   # ADAM_TEST_REQUIRE_KUBERNETES makes the test fail instead of skipping, so a typo in the variables cannot
   # turn the job green. The runner's preinstalled `kind` is used with the node image pinned here
   # (Kubernetes v1.37.0, the chart's floor, ADR 0080; whose network plugin, kindnet, enforces NetworkPolicies:
@@ -1112,3 +1116,5 @@ jobs:
         run: sh deploy/coder/tests/kind-run-pods.sh
       - name: "No shared writable cache: two runs cannot share a poisoned file"
         run: sh deploy/coder/tests/kind-cache-isolation.sh
+      - name: "A git mirror for each person: two people on one repository see only their own"
+        run: sh deploy/coder/tests/kind-person-mirrors.sh

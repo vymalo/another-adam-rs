@@ -31,3 +31,24 @@ Rules, each held by a test in `tests/person_mirrors.rs`:
   that person's token.
 * **No new required method** on a trait. The new `WorkspaceError::NoPerson` is `Unauthenticated`; the enum is `non_exhaustive`.
 
+## In the chart (`deploy/coder`)
+
+The chart has no value for the mode: set `PERSON_MODE` in `config.extraEnv`. It has no mount of its own for a person either. The run pod
+template mounts the work volume once, whole. The coder replaces that mount when it makes the pod. The new mounts are `subPath` mounts of
+the run's directory, each slot and the git directories of each worktree. With the mode on, those git directories are under the slot's own
+`git/p-<label>/`. So a pod holds its own person's mirror and nothing of another's, and the chart's render is the same with the mode on and off.
+The admission policy checks the volume's claim and not its `subPath`s: which directories a pod gets is the coder's decision alone.
+Two checks hold this. `render-check.sh` fails if the template names a git directory or mounts the volume in parts.
+[`kind-person-mirrors.sh`](../../../deploy/coder/tests/kind-person-mirrors.sh) shows, on a cluster, two people on one repository each seeing only
+their own mirror, and a run with no verified person refused.
+
+### Storage for the chart
+
+A mirror is a full bare clone, one for each person and repository, made on that person's first run and kept. Nothing removes an idle one yet. That sweep needs the owner's answer on `mirror_idle_ttl`. So does the sweep of the old shared mirrors,
+which stay until the operator removes `git/<host>/`. To size `workspace.sharedVolume.size` (or `persistence.size`):
+
+* Add the size of each repository once for each person who works on it. Ten people on two repositories of 1 GiB each is about 20 GiB of mirrors.
+* Add the worktrees of the runs in flight (one checkout each) and the scratch the runs make.
+* While moving to the mode, add one more copy of each repository: the old shared mirrors stay until the operator removes them.
+* Watch the volume's use and grow the claim before it fills: `DiskBudget` refuses a new mirror when the root is full, and the run then fails.
+

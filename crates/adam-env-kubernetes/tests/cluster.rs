@@ -17,6 +17,9 @@
 //!   `kind-iso-a` at `/work/workspaces/kind-iso-a/r` whose directory in the mirror is the second path, a
 //!   worktree of the same mirror for the run `kind-iso-b` with a file `private.txt` in it,
 //!   `/work/meta/kind-iso-b/r.json`, and another mirror at `/work/git/example.test/p/other.git`.
+//! * optionally the `ADAM_TEST_KUBE_PERSON_*` variables, which turn on `person_mirrors_against_a_real_cluster`
+//!   (issue 122, ADR 0041 amendment): two people on one repository, each run pod mounts only its own
+//!   person's mirror. `kind-person-mirrors.sh` seeds the volume and sets them; see that scenario's header.
 //! * optionally `ADAM_TEST_KUBE_REPOSITORY_IMAGE` and `ADAM_TEST_KUBE_REPOSITORY_PREFIX`, which turn on
 //!   the repository-image scenario (ADR 0052): an image the chart's admission policy admits under the
 //!   prefix, with a marker at `/etc/adam-repository-image` that the deployment's image does not have.
@@ -46,8 +49,8 @@ use adam_workspace::testing_stdio::{
     StdioProbe, framed_stdio_until_eof, framed_stdio_until_kill, silence,
 };
 use adam_workspace::{
-    EnvError, EnvProgress, EnvSession, EnvStep, Environment, ExecId, ExecSpec, NoProgress,
-    StaticToken, Workspaces,
+    EnvError, EnvProgress, EnvSession, EnvStep, Environment, ExecId, ExecSpec, MirrorScope,
+    NoProgress, PersonLabel, RepoRef, StaticToken, WorkspaceError, Workspaces,
 };
 use k8s_openapi::api::core::v1::{
     EnvFromSource, HostPathVolumeSource, Pod, SecretEnvSource, SecretVolumeSource, SecurityContext,
@@ -1229,5 +1232,259 @@ async fn the_quota_refuses_a_pod_beyond_its_limit(c: &Cluster) {
     env.ensure(&ws, &NoProgress).await.expect("a slot again");
     for run in runs.iter().skip(1).chain(std::iter::once(&over)) {
         env.release(run).await.unwrap();
+    }
+}
+
+/// What `kind-person-mirrors.sh` seeded for one person: the pseudonym (made up, test-only), the run, the
+/// slot's directory name, the worktree's directory in the person's mirror and an unpushed commit of the
+/// person's branch.
+struct Person {
+    pseudonym: String,
+    run: &'static str,
+    slot: &'static str,
+    admin: PathBuf,
+    commit: String,
+}
+
+impl Person {
+    fn from_env(who: &str, run: &'static str, slot: &'static str) -> Option<Self> {
+        let get = |what: &str| std::env::var(format!("ADAM_TEST_KUBE_PERSON_{who}_{what}")).ok();
+        Some(Self {
+            pseudonym: get("PSEUDONYM")?,
+            run,
+            slot,
+            admin: PathBuf::from(get("ADMIN")?),
+            commit: get("COMMIT")?,
+        })
+    }
+
+    /// The mirror's path as the coder's own code names it, below the volume's root.
+    fn mirror(&self) -> PathBuf {
+        let label = PersonLabel::from_pseudonym(&self.pseudonym).expect("a made-up pseudonym");
+        let location = RepoRef::new("https://example.test/o/r", "main")
+            .locate()
+            .expect("a location");
+        PathBuf::from("/work").join(
+            location
+                .mirror_relative_in(&MirrorScope::Person(label))
+                .expect("a person's mirror"),
+        )
+    }
+}
+
+/// A pod of `person`'s run, made as `ensure` makes it, by the coder's ServiceAccount, with the mounts the
+/// run's own slot needs.
+async fn person_pod(c: &Cluster, person: &Person) {
+    let template = c.template();
+    let run_dir = PathBuf::from(format!("/work/workspaces/{}", person.run));
+    let mounts = WorkspaceMounts::plan(
+        template.workspace_path(),
+        &run_dir,
+        &[SlotMount {
+            path: run_dir.join(person.slot),
+            generation: Some("1a-0".to_owned()),
+            read_only: false,
+        }],
+        &[WorktreeDirs {
+            mirror: person.mirror(),
+            admin: person.admin.clone(),
+            generation: None,
+            read_only: false,
+        }],
+    )
+    .expect("the mounts");
+    let pod = template.render(
+        person.run,
+        &pod_name(person.run),
+        Placement {
+            namespace: &c.namespace,
+            instance: &c.instance,
+            worker: &c.worker,
+        },
+        &mounts,
+        None,
+    );
+    let pods = c.pods();
+    let _ = pods
+        .delete(&pod_name(person.run), &DeleteParams::default())
+        .await;
+    c.wait_for("an earlier pod to be gone", 60, async || {
+        c.gone(person.run).await
+    })
+    .await;
+    pods.create(&PostParams::default(), &pod)
+        .await
+        .expect("the policy admits the pod with its person's mounts");
+    c.wait_for("the pod to be ready", 240, async || {
+        pods.get_opt(&pod_name(person.run))
+            .await
+            .unwrap()
+            .and_then(|p| p.status)
+            .and_then(|s| s.conditions)
+            .is_some_and(|conditions| {
+                conditions
+                    .iter()
+                    .any(|cond| cond.type_ == "Ready" && cond.status == "True")
+            })
+    })
+    .await;
+}
+
+/// Two people on one repository (issue 122, ADR 0041): each run pod lists only its own person's mirror, and
+/// nothing of the other's `worktrees/`, refs or objects; and a run with no verified person is refused before
+/// anything is made. Needs the volume `kind-person-mirrors.sh` seeds: see that script.
+#[tokio::test]
+async fn person_mirrors_against_a_real_cluster() {
+    let Some(cluster) = cluster().await else {
+        return;
+    };
+    let (Some(ada), Some(bob)) = (
+        Person::from_env("A", "kind-person-a", "ada-r"),
+        Person::from_env("B", "kind-person-b", "bob-r"),
+    ) else {
+        eprintln!("skipped the person-mirror scenario: ADAM_TEST_KUBE_PERSON_* are not set");
+        return;
+    };
+    eprintln!("--- two people on one repository");
+    let (mirror_a, mirror_b) = (ada.mirror(), bob.mirror());
+    assert_ne!(mirror_a, mirror_b, "two people have two mirrors");
+    for mirror in [&mirror_a, &mirror_b] {
+        assert!(
+            mirror.starts_with("/work/git/p-"),
+            "a person's mirror is under git/p-<label>: {mirror:?}"
+        );
+    }
+    person_pod(&cluster, &ada).await;
+    person_pod(&cluster, &bob).await;
+
+    for (me, other) in [(&ada, &bob), (&bob, &ada)] {
+        let mine = me.mirror();
+        let theirs = other.mirror();
+        let label = |p: &Path| {
+            p.strip_prefix("/work/git")
+                .unwrap()
+                .components()
+                .next()
+                .unwrap()
+                .as_os_str()
+                .to_string_lossy()
+                .into_owned()
+        };
+        let sh = async |script: &str| {
+            let script = format!("export HOME=/tmp GIT_CONFIG_GLOBAL=/dev/null; {script}");
+            cluster.exec_in(me.run, &["sh", "-c", &script]).await
+        };
+        let (code, out) = sh("ls /work/git").await;
+        assert_eq!(
+            (code, out.as_str()),
+            (0, format!("{}\n", label(&mine)).as_str()),
+            "{}: only its own person's directory under git/",
+            me.run
+        );
+        let (code, out) = sh(&format!("ls {}/worktrees", mine.display())).await;
+        let name = me.admin.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            (code, out.as_str()),
+            (0, format!("{name}\n").as_str()),
+            "{}: its mirror's worktrees/ lists only its own slot",
+            me.run
+        );
+        let (code, out) = sh("ls /work/workspaces").await;
+        assert_eq!(
+            (code, out.as_str()),
+            (0, format!("{}\n", me.run).as_str()),
+            "no other run"
+        );
+        // Nothing of the other person: not their directory, mirror, worktree directory, files or meta.
+        let other_name = other
+            .admin
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        for hidden in [
+            theirs.parent().unwrap().to_string_lossy().into_owned(),
+            format!("/work/git/{}", label(&theirs)),
+            format!("{}/worktrees/{other_name}", mine.display()),
+            format!("/work/workspaces/{}", other.run),
+            "/work/meta".to_owned(),
+        ] {
+            let (code, out) = sh(&format!("test -e {hidden} || cat {hidden}")).await;
+            assert_ne!(code, 0, "{}: {hidden} is visible: {out}", me.run);
+        }
+        // The other person's unpushed branch and commit are in no ref or object of this mirror.
+        let (code, out) = sh(&format!(
+            "git --git-dir={} for-each-ref --format='%(refname)'",
+            mine.display()
+        ))
+        .await;
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.contains(&format!("refs/heads/agent/{}", me.run)),
+            "its own branch: {out}"
+        );
+        assert!(
+            !out.contains(other.run),
+            "{}: a ref of the other person's run: {out}",
+            me.run
+        );
+        let (code, out) = sh(&format!(
+            "git --git-dir={} cat-file -e {}^{{commit}} 2>&1",
+            mine.display(),
+            other.commit
+        ))
+        .await;
+        assert_ne!(
+            code, 0,
+            "{}: the other person's unpushed commit is in its mirror: {out}",
+            me.run
+        );
+        let (code, out) = sh(&format!(
+            "git --git-dir={} cat-file -e {}^{{commit}}",
+            mine.display(),
+            me.commit
+        ))
+        .await;
+        assert_eq!(
+            code, 0,
+            "its own commit is in its mirror (the control): {out}"
+        );
+        // The mirror stays read-only here too.
+        let (code, out) = sh(&format!("mkdir {}/worktrees/new", mine.display())).await;
+        assert_ne!(code, 0, "{}: wrote its mirror: {out}", me.run);
+    }
+
+    // A run with no verified person is refused before any directory is made (the coder makes a run's pod only
+    // from a workspace it could open, so no pod follows).
+    let root = tempfile::tempdir().unwrap();
+    let people = Workspaces::new(
+        root.path().to_owned(),
+        Arc::new(StaticToken::new("unused-in-these-tests")),
+    )
+    .with_person_mirrors();
+    let refused = people
+        .for_person(None)
+        .default_branch("https://example.test/o/r")
+        .await;
+    assert!(
+        matches!(refused, Err(WorkspaceError::NoPerson)),
+        "no verified person: {refused:?}"
+    );
+    assert!(
+        std::fs::read_dir(root.path()).unwrap().next().is_none(),
+        "a refused run made a directory"
+    );
+
+    for person in [&ada, &bob] {
+        cluster
+            .pods()
+            .delete(&pod_name(person.run), &DeleteParams::default())
+            .await
+            .unwrap();
+        cluster
+            .wait_for("the pod to be gone", 60, async || {
+                cluster.gone(person.run).await
+            })
+            .await;
     }
 }
