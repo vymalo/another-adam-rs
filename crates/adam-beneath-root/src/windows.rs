@@ -194,18 +194,21 @@ mod tests {
 
     use super::*;
 
-    /// A junction `link` to `target`, made with `mklink /J` (it needs no privilege).
+    /// A junction `link` to `target`, made with `mklink /J` (it needs no privilege). `cmd` reads a
+    /// `/` in an argument as a switch, so the paths are given with `\` only.
     fn junction(target: &Path, link: &Path) {
+        let backslashed = |p: &Path| p.to_string_lossy().replace('/', "\\");
         let status = Command::new("cmd")
             .args(["/C", "mklink", "/J"])
-            .arg(link)
-            .arg(target)
+            .arg(backslashed(link))
+            .arg(backslashed(target))
             .output()
             .expect("cmd runs");
         assert!(
             status.status.success(),
-            "mklink /J: {}",
-            String::from_utf8_lossy(&status.stdout)
+            "mklink /J: {} {}",
+            String::from_utf8_lossy(&status.stdout),
+            String::from_utf8_lossy(&status.stderr)
         );
     }
 
