@@ -7,7 +7,6 @@
 
 use std::fmt;
 use std::io;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -35,18 +34,33 @@ pub trait FreeSpace: Send + Sync + 'static {
     fn probe(&self, path: &Path) -> io::Result<DiskSpace>;
 }
 
-/// The file system's own answer (`statvfs`).
+/// The file system's own answer: `statvfs` on Unix, `GetDiskFreeSpaceExW` on Windows (the free
+/// space of the calling user, quota taken off).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HostDisk;
 
 impl FreeSpace for HostDisk {
     fn probe(&self, path: &Path) -> io::Result<DiskSpace> {
-        let stat = rustix::fs::statvfs(path).map_err(io::Error::from)?;
-        Ok(DiskSpace {
-            free: stat.f_bavail.saturating_mul(stat.f_frsize),
-            total: stat.f_blocks.saturating_mul(stat.f_frsize),
-        })
+        host_space(path)
     }
+}
+
+#[cfg(unix)]
+fn host_space(path: &Path) -> io::Result<DiskSpace> {
+    let stat = rustix::fs::statvfs(path).map_err(io::Error::from)?;
+    Ok(DiskSpace {
+        free: stat.f_bavail.saturating_mul(stat.f_frsize),
+        total: stat.f_blocks.saturating_mul(stat.f_frsize),
+    })
+}
+
+#[cfg(windows)]
+fn host_space(path: &Path) -> io::Result<DiskSpace> {
+    let space = adam_beneath_root::volume_space(path)?;
+    Ok(DiskSpace {
+        free: space.free,
+        total: space.total,
+    })
 }
 
 /// How much disk workspaces and the cache may take, and how much of the disk stays free.
@@ -133,7 +147,8 @@ fn nearest_existing(path: &Path) -> PathBuf {
         .to_path_buf()
 }
 
-/// The bytes `root` takes on disk (allocated blocks, so a sparse file counts what it holds). A link
+/// The bytes `root` takes on disk (allocated blocks on Unix, the allocation size on Windows, so a
+/// sparse file counts what it holds). A link
 /// is counted as itself and never followed; a hard link is counted once per name, which can only
 /// overcount, the safe side for a budget. Entries that vanish or cannot be read meanwhile (another
 /// run is working) are skipped.
@@ -151,11 +166,26 @@ fn tree_size(root: &Path) -> u64 {
             if meta.is_dir() {
                 dirs.push(entry.path());
             } else {
-                total = total.saturating_add(meta.blocks().saturating_mul(512));
+                total = total.saturating_add(allocated(&entry, &meta));
             }
         }
     }
     total
+}
+
+/// What one entry takes on disk, as its own metadata says (a link is the link, not its target).
+#[cfg(unix)]
+fn allocated(_entry: &std::fs::DirEntry, meta: &std::fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt as _;
+    meta.blocks().saturating_mul(512)
+}
+
+/// What one entry takes on disk: its allocation size, read from the entry's own handle (a link is
+/// measured as itself). When that cannot be read (access denied), the length is counted, which
+/// can only overcount: the safe side for a budget.
+#[cfg(windows)]
+fn allocated(entry: &std::fs::DirEntry, meta: &std::fs::Metadata) -> u64 {
+    adam_beneath_root::allocated_size(&entry.path()).unwrap_or_else(|_| meta.len())
 }
 
 /// What [`Workspaces::sweep_finished`](crate::Workspaces::sweep_finished) did.
@@ -165,4 +195,41 @@ pub struct Sweep {
     pub removed: Vec<String>,
     /// Runs whose workspace was kept: it holds unpushed work, or it could not be checked.
     pub kept: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tree_counts_what_its_files_take_and_a_missing_one_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(tree_size(&tmp.path().join("missing")), 0);
+        std::fs::create_dir(tmp.path().join("sub")).unwrap();
+        std::fs::write(tmp.path().join("sub/file"), vec![1u8; 10_000]).unwrap();
+        assert!(tree_size(tmp.path()) > 0);
+    }
+
+    #[test]
+    fn the_host_disk_reads_the_space_of_an_existing_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let space = HostDisk.probe(tmp.path()).unwrap();
+        assert!(space.total > 0 && space.free <= space.total, "{space:?}");
+        assert_eq!(
+            HostDisk
+                .probe(&tmp.path().join("missing"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn the_nearest_existing_ancestor_of_a_new_root_is_its_parent() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(
+            nearest_existing(&tmp.path().join("a/b")),
+            tmp.path().to_path_buf()
+        );
+    }
 }

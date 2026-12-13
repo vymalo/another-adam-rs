@@ -4,7 +4,6 @@ use adam_cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::io;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -167,22 +166,41 @@ pub(crate) struct SlotStamp {
     legacy: Option<Stamp>,
 }
 
-/// A path's modification time and inode, as `stat` gives them.
+/// A path's modification time and the identity of what it names: the inode on Unix, the file id
+/// on Windows.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stamp {
-    mtime: i64,
-    nanos: i64,
-    ino: u64,
+    mtime: Option<std::time::SystemTime>,
+    id: Identity,
 }
 
+/// What names an object on its volume, as `stat` (Unix) or the file id (Windows) says.
+#[cfg(unix)]
+type Identity = u64;
+/// A volume without file ids gives `None` here, and a stamp then rests on the time alone.
+#[cfg(windows)]
+type Identity = Option<adam_beneath_root::FileId>;
+
 impl Stamp {
-    fn of(meta: &std::fs::Metadata) -> Self {
-        Self {
-            mtime: meta.mtime(),
-            nanos: meta.mtime_nsec(),
-            ino: meta.ino(),
-        }
+    /// The stamp of `path` (a link is followed), or `None` when it cannot be read.
+    fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self {
+            mtime: meta.modified().ok(),
+            id: identity(path, &meta),
+        })
     }
+}
+
+#[cfg(unix)]
+fn identity(_path: &Path, meta: &std::fs::Metadata) -> Identity {
+    use std::os::unix::fs::MetadataExt as _;
+    meta.ino()
+}
+
+#[cfg(windows)]
+fn identity(path: &Path, _meta: &std::fs::Metadata) -> Identity {
+    adam_beneath_root::file_id_at(path).ok()
 }
 
 /// Held while a mirror is being changed: the in-process lock, then the file lock. Fields drop
@@ -1409,10 +1427,10 @@ impl Inner {
     /// What the metadata of `run`'s slots looks like now: [`SlotStamp`].
     pub(crate) async fn slots_stamp(&self, run: &str) -> SlotStamp {
         let stamp = |path: PathBuf| async move {
-            match tokio::fs::metadata(&path).await {
-                Ok(meta) => Some(Stamp::of(&meta)),
-                Err(_) => None,
-            }
+            tokio::task::spawn_blocking(move || Stamp::of(&path))
+                .await
+                .ok()
+                .flatten()
         };
         SlotStamp {
             slots: stamp(self.slot_meta_dir(run)).await,
@@ -2748,6 +2766,18 @@ pub(crate) async fn remove_dir_if_exists(path: &Path) -> WorkspaceResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stamp_is_equal_for_one_path_and_differs_for_two_directories_and_is_none_when_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        assert!(Stamp::of(&a).unwrap() == Stamp::of(&a).unwrap());
+        // Two directories are two objects, so the identity differs even when the time is the same.
+        assert!(Stamp::of(&a).unwrap() != Stamp::of(&b).unwrap());
+        assert!(Stamp::of(&tmp.path().join("missing")).is_none());
+    }
 
     #[test]
     fn run_ids_are_validated() {

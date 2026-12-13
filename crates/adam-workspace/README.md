@@ -136,8 +136,16 @@ ADR 0114 slice 5). The walk, the resolution of links and `SlotDir` itself are sh
 | `set_private` and `make_private` | mode `0700` | `Unsupported`: a directory keeps its inherited ACL |
 | `SlotDir::is_still_here` compares | the device and the inode | the volume's file id |
 
-On Windows the crate does not compile yet: `disk.rs` and `workspace.rs` (slice 6) and a few more files
-(slice 7) still use Unix-only APIs. `tools/windows-check/check.sh` lists them and fails on any other file.
+Slice 6 ports the disk budget and the metadata stamp, through `adam-beneath-root`:
+
+| | Unix | Windows |
+|---|---|---|
+| The free space (`HostDisk`) | `statvfs` | `GetDiskFreeSpaceExW`: the free space of the calling user, quota taken off |
+| What a file takes (`DiskBudget`) | allocated blocks (`MetadataExt::blocks`) | the allocation size of the file's own handle; the length when that cannot be read (it can only overcount) |
+| A listing's cache stamp | modification time and inode | modification time and file id (`FileIdInfo`); on a volume without file ids, the time alone |
+
+On Windows the crate does not compile yet: a few files (slice 7: `environment.rs`, `run_workspace.rs`,
+`testing_sandbox.rs`, `testing_stdio.rs`) still use Unix-only APIs. `tools/windows-check/check.sh` lists them and fails on any other file.
 The Windows tests of the slot directory are in the module, and run when the crate compiles. The ones of the
 opens beneath a handle run now, in `adam-beneath-root`.
 

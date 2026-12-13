@@ -10,6 +10,7 @@
 
 mod change;
 mod list;
+mod volume;
 
 pub use list::Entry;
 
@@ -44,6 +45,7 @@ use crate::{ComponentError, OpenError, check_component};
 
 pub use change::FileId;
 pub use change::file_id;
+pub use volume::{VolumeSpace, allocated_size, file_id_at, volume_space};
 
 /// What a directory handle is opened for: listing it, reading its attributes, and waiting on it.
 const ACCESS: u32 = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
@@ -853,6 +855,62 @@ mod tests {
         assert_eq!(
             file_id(root.as_file()).expect("an id"),
             file_id(&root.try_clone().expect("a clone").file).expect("an id")
+        );
+    }
+
+    #[test]
+    fn a_volume_says_what_it_holds_and_a_missing_path_is_an_error() {
+        let (tmp, _root) = volume();
+        let space = volume_space(tmp.path()).expect("the volume is read");
+        assert!(space.total > 0 && space.free <= space.total, "{space:?}");
+        // A trailing backslash is the same directory.
+        let again = volume_space(&tmp.path().join("work\\")).expect("the volume is read");
+        assert_eq!(space.total, again.total);
+        assert_eq!(
+            volume_space(&tmp.path().join("missing"))
+                .expect_err("a missing path")
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn a_file_takes_what_the_volume_allocates_and_a_link_is_measured_itself() {
+        let (tmp, _root) = volume();
+        let big = tmp.path().join("work/big");
+        std::fs::write(&big, vec![1u8; 100_000]).expect("a file");
+        // At least what was written (rounded up to clusters on a volume that does not compress).
+        assert!(allocated_size(&big).expect("a size") >= 100_000);
+        assert_eq!(
+            allocated_size(&tmp.path().join("work/missing"))
+                .expect_err("a missing path")
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+        // A junction to a directory is measured as the link, and does not read the directory.
+        junction(&tmp.path().join("elsewhere"), &tmp.path().join("work/link"));
+        std::fs::write(
+            tmp.path().join("elsewhere/inside/blob"),
+            vec![1u8; 1_000_000],
+        )
+        .expect("a file");
+        assert!(allocated_size(&tmp.path().join("work/link")).expect("a size") < 1_000_000);
+    }
+
+    #[test]
+    fn a_path_has_the_id_of_its_handle_and_a_link_is_followed() {
+        let (tmp, root) = writable();
+        write_new(&root, "one", "x");
+        let by_handle =
+            file_id(&root.open_entry(OsStr::new("one"), false).expect("opens")).expect("an id");
+        assert_eq!(
+            file_id_at(&tmp.path().join("work/one")).expect("an id"),
+            by_handle
+        );
+        junction(&tmp.path().join("work"), &tmp.path().join("elsewhere/back"));
+        assert_eq!(
+            file_id_at(&tmp.path().join("elsewhere/back")).expect("an id"),
+            file_id(root.as_file()).expect("an id")
         );
     }
 }
