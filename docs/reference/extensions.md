@@ -11,11 +11,11 @@ rest of the server looks from outside: [The A2A server](a2a-server.md). The deci
 
 ## The table
 
-Twenty-two URIs, one row each. **Listed** says when the card carries the URI, for the coder (`adam-coder`) and for a
+Twenty-three URIs, one row each. **Listed** says when the card carries the URI, for the coder (`adam-coder`) and for a
 folder agent (`adam-agent`). **Served** says whether anything in adam acts on it once a client activates it. **Contract**
 is the page on [the system's site](https://vymalo.github.io/another-agentic-system/api/extensions), where the
-orchestration layer writes what a client sends and reads. The system's pages were checked to exist on its `main` on
-2026-11-26 (*verified*, the files of its `docs/api`).
+orchestration layer writes what a client sends and reads. The pages exist on its `main` (*verified* 2026-11-26, the
+files of its `docs/api`).
 
 | Extension | URI | Listed on the coder's card | Listed on a folder agent's card | Served | Contract |
 |---|---|---|---|---|---|
@@ -42,6 +42,7 @@ orchestration layer writes what a client sends and reads. The system's pages wer
 | File references | `https://agents.vymalo.com/a2a/extensions/file-refs/v1` | when the model wire is `responses` (the default) | never needed: it needs no activation | yes: a data part of `application/vnd.vymalo.file-ref+json` becomes a file part of the message; a malformed one refuses it. The card also lists the file types in `defaultInputModes` | [`file-refs-v1`](https://vymalo.github.io/another-agentic-system/api/file-refs-v1) |
 | Uploads | `https://agents.vymalo.com/a2a/extensions/uploads/v1` | always | always | yes: the coder's `share_file`, a folder agent's `share_text` (opt-in in `tools:`) and the files of a `files: true` MCP result go by reference over the inline threshold | [`uploads-v1`](https://vymalo.github.io/another-agentic-system/api/uploads-v1) |
 | Promotion | `https://agents.vymalo.com/a2a/extensions/promotion/v1` | never: it is the **delegate's** to declare, a judge of the promotion pass | never | yes, on the client side: `A2aPass` (`adam-memory-a2a`) reads the delegate's card and sends nothing without it; the sample delegate in `dev/promotion-delegate` declares it and answers (`dev/promotion-e2e.sh` runs one pass against it); no shipped agent serves it | no contract page yet; adam's side is [ADR 0096](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md) |
+| Revision activity | `https://agents.vymalo.com/a2a/extensions/revision-activity/v1` | never: an HTTP route, not a card entry | never | yes: `GET /internal/activity/revision` on the activity route's listener, same bearer; epochs and the open runs this build can step, counts only | no contract page; see [ADR 0083](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0083-the-activity-route-has-a-listener-and-tokens-of-its-own.md) |
 
 ## The questions entry
 

@@ -51,7 +51,7 @@ Both reach the same handler, so a call gives the same result on every binding.
 | `GET /.well-known/agent-card.json` | JSON | unchanged | unchanged; the signed binding is named by a URI |
 | `GET /.well-known/jwks.json`, `GET /openapi.json`, `GET /docs/`, `/.well-known/api-catalog` | JSON or HTML | unchanged | unchanged |
 | `GET /healthz`, `GET /readyz` | text | unchanged | unchanged |
-| `GET /internal/activity`, its own listener | JSON answer, bearer | none: only first-party callers | a CBOR answer when `Accept` asks for it |
+| `GET /internal/activity` and `GET /internal/activity/revision`, its own listener | JSON answer, bearer | none: only first-party callers | a CBOR answer when `Accept` asks for it |
 | The egress proxy | a TCP tunnel | unchanged | unchanged: not an API |
 
 ## What an adam agent sends
