@@ -8,14 +8,22 @@
 //! ends by EOF, and 1 s for the case that ends by a kill.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+// Unix only, every test but the last: the probe finds a process by `/proc/<pid>/environ`, which Windows does not
+// have, and the commands are POSIX shell. On Windows the probe says `Unsupported` (the test at the end).
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+use adam_workspace::LocalSession;
+use adam_workspace::testing_stdio::{StdioProbe, Step};
+#[cfg(unix)]
 use adam_workspace::testing_stdio::{
-    StdioProbe, Step, framed_stdio_until_eof, framed_stdio_until_kill,
-    processes_carrying_until_found, processes_carrying_until_gone, silence,
+    framed_stdio_until_eof, framed_stdio_until_kill, processes_carrying_until_found,
+    processes_carrying_until_gone, silence,
 };
-use adam_workspace::{EnvSession, ExecSpec, LocalSession};
+#[cfg(unix)]
+use adam_workspace::{EnvSession, ExecSpec};
 
+#[cfg(unix)]
 /// A marker unique to this test and this run: another test's process must never match it.
 fn marker(what: &str) -> String {
     format!(
@@ -27,6 +35,7 @@ fn marker(what: &str) -> String {
     )
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn local_stdin_stays_open_through_a_silence_and_eof_ends_the_process() {
     let dir = tempfile::tempdir().unwrap();
@@ -36,6 +45,7 @@ async fn local_stdin_stays_open_through_a_silence_and_eof_ends_the_process() {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn local_kill_leaves_nothing_of_the_process() {
     let dir = tempfile::tempdir().unwrap();
@@ -45,6 +55,7 @@ async fn local_kill_leaves_nothing_of_the_process() {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn the_probe_sees_a_live_local_process_and_stops_seeing_it_after_the_kill() {
     let dir = tempfile::tempdir().unwrap();
@@ -69,6 +80,7 @@ async fn the_probe_sees_a_live_local_process_and_stops_seeing_it_after_the_kill(
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn polling_finds_a_process_that_appears_after_a_delay() {
     let dir = tempfile::tempdir().unwrap();
@@ -89,6 +101,7 @@ async fn polling_finds_a_process_that_appears_after_a_delay() {
     child.kill().await.unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn polling_until_gone_returns_as_soon_as_the_process_is_gone() {
     let dir = tempfile::tempdir().unwrap();
@@ -114,6 +127,7 @@ async fn polling_until_gone_returns_as_soon_as_the_process_is_gone() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_probe_that_cannot_see_the_live_process_is_the_probe_step() {
     let dir = tempfile::tempdir().unwrap();
@@ -129,4 +143,29 @@ async fn a_probe_that_cannot_see_the_live_process_is_the_probe_step() {
         assert_eq!(e.step, Step::Probe, "{e}");
         assert!(e.to_string().contains("would prove nothing"), "{e}");
     }
+}
+
+/// Windows has no `/proc/<pid>/environ`, and reading another process's memory needs `unsafe`: the probe
+/// refuses at the start, with its own step, and starts nothing.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_probe_is_unsupported_on_windows_and_starts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let probe = StdioProbe::new(dir.path());
+    for result in [
+        adam_workspace::testing_stdio::framed_stdio_until_kill(&LocalSession, &probe).await,
+        adam_workspace::testing_stdio::framed_stdio_until_eof(&LocalSession, &probe).await,
+    ] {
+        let e = result.expect_err("the probe is unsupported");
+        assert_eq!(e.step, Step::Unsupported, "{e}");
+    }
+    let e = adam_workspace::testing_stdio::processes_carrying(
+        &LocalSession,
+        dir.path(),
+        "any-marker",
+        std::time::Duration::from_secs(5),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.step, Step::Unsupported, "{e}");
 }

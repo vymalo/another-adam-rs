@@ -27,6 +27,10 @@ pub const GIT_INHERITED_ENV: &[&str] = &[
     "TMPDIR",
     "TMP",
     "TEMP",
+    // Windows: without it a program cannot load the system libraries it needs, sockets included, and git
+    // cannot reach a remote. It names the system directory and is no secret.
+    #[cfg(windows)]
+    "SystemRoot",
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "CURL_CA_BUNDLE",

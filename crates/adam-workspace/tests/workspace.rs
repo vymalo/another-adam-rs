@@ -3664,7 +3664,15 @@ async fn the_worktrees_git_directory_is_recorded_by_the_coder_and_each_run_has_i
         assert_eq!(dir.parent().unwrap(), env.mirror().join("worktrees"));
         // What git wrote in the `.git` file is the same directory.
         let text = std::fs::read_to_string(slot.path().join(".git")).unwrap();
+        #[cfg(unix)]
         assert_eq!(text.trim(), format!("gitdir: {}", dir.display()));
+        // Git writes the long name with `/`, and the workspace's root may be spelled with a short name
+        // (`RUNNER~1`): the same directory, by what the system resolves.
+        #[cfg(windows)]
+        assert_eq!(
+            std::fs::canonicalize(text.trim().strip_prefix("gitdir: ").unwrap()).unwrap(),
+            std::fs::canonicalize(dir).unwrap()
+        );
         // The pin is that directory, the mirror and the slot.
         let pin = slot.git_pin().unwrap();
         assert_eq!(pin.git_dir(), dir);
@@ -4956,7 +4964,11 @@ async fn a_scratch_projects_dot_git_that_is_a_link_or_a_file_is_refused_and_noth
     );
     assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
 
+    // A link to a directory is removed with `remove_dir` on Windows.
+    #[cfg(unix)]
     std::fs::remove_file(&dot_git).unwrap();
+    #[cfg(windows)]
+    std::fs::remove_dir(&dot_git).unwrap();
     std::fs::write(&dot_git, "gitdir: /somewhere\n").unwrap();
     let refused = run.add_scratch("fib", &me()).await.unwrap_err();
     assert!(

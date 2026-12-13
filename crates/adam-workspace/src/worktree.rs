@@ -752,7 +752,7 @@ impl Worktree {
         if let Ok(meta) = tokio::fs::symlink_metadata(&base_dir).await
             && !meta.is_dir()
         {
-            tokio::fs::remove_file(&base_dir).await.map_err(|e| {
+            crate::safe_fs::remove_link(&base_dir).await.map_err(|e| {
                 WorkspaceError::io("cannot remove a link in the run's workspace", e)
             })?;
             return forget().await;
@@ -760,13 +760,15 @@ impl Worktree {
         if let Ok(meta) = tokio::fs::symlink_metadata(&checkout.path).await
             && !meta.is_dir()
         {
-            tokio::fs::remove_file(&checkout.path).await.map_err(|e| {
-                WorkspaceError::io("cannot remove a link in the run's workspace", e)
-            })?;
+            crate::safe_fs::remove_link(&checkout.path)
+                .await
+                .map_err(|e| {
+                    WorkspaceError::io("cannot remove a link in the run's workspace", e)
+                })?;
             return forget().await;
         }
         for link in &checkout.links {
-            let _ = tokio::fs::remove_file(link).await;
+            let _ = crate::safe_fs::remove_link(link).await;
         }
         if tokio::fs::symlink_metadata(&checkout.path).await.is_ok() {
             let _ = self
@@ -806,7 +808,7 @@ async fn make_plain_directory(path: &Path) -> WorkspaceResult<()> {
         if meta.is_dir() {
             return Ok(());
         }
-        tokio::fs::remove_file(path)
+        crate::safe_fs::remove_link(path)
             .await
             .map_err(|e| WorkspaceError::io(format!("cannot remove {}", path.display()), e))?;
     }

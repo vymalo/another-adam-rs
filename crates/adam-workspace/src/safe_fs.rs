@@ -193,6 +193,25 @@ pub fn read_regular_text_blocking(path: &Path, max: u64) -> io::Result<String> {
     read_regular_file_blocking(path, max).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// Remove the link, or the file, at `path`; never what a link leads to. A symbolic link to a directory is
+/// removed like a file on Unix, and with `remove_dir` on Windows (`remove_file` is refused for it there).
+///
+/// # Errors
+///
+/// The errors of the removal.
+pub(crate) async fn remove_link(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt as _;
+        if let Ok(meta) = tokio::fs::symlink_metadata(path).await
+            && meta.file_type().is_symlink_dir()
+        {
+            return tokio::fs::remove_dir(path).await;
+        }
+    }
+    tokio::fs::remove_file(path).await
+}
+
 /// Whether `path` is a directory itself, not a link to one (`lstat`).
 pub async fn is_real_directory(path: &Path) -> bool {
     matches!(tokio::fs::symlink_metadata(path).await, Ok(meta) if meta.is_dir())
