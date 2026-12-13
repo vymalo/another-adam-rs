@@ -149,6 +149,12 @@ naming it. Every model call also carries the person's `Prompt-User-Signature` an
 ([the calls](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#the-persons-signature)).
 `tests/config_table.rs` proves the refusal on every role (`a_retired_signing_setting_is_refused_on_every_role`).
 
+## A mirror for each person
+
+With `PERSON_MODE` `optional` or `required`, `ToolEnv::workspaces_for(ctx)` gives each verified person their own git mirrors
+(`git/p-<label>/...`). A run with no verified person gets a permanent error and no mirror: no fallback to the shared one. With
+`off` nothing changes. See [the page](../../.agents/docs/reference/person-mirrors.md). Tests: `tests/person_mirrors.rs`.
+
 ## Errors
 
 The library errors it composes are classified (see

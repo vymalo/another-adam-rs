@@ -1,7 +1,7 @@
 //! `prepare_workspace { repo_url, base_branch?, branch? }`.
 
 use adam::prelude::*;
-use adam_workspace::{RepoRef, WorkspaceError};
+use adam_workspace::{RepoRef, WorkspaceError, Workspaces};
 
 use super::named::{key_of_argument, listed};
 use super::notes::RunNotes;
@@ -64,6 +64,11 @@ pub async fn prepare_workspace(
     // (ADR 0045 slice 7).
     let run = ctx.root_run_id().to_string();
     let workspace_run = ctx.workspace_run_id().to_string();
+    // The person's mirrors, or a refusal: no mirror is made for a run whose person is not known.
+    let mine = match env.workspaces_for(ctx) {
+        Ok(mine) => mine,
+        Err(e) => return Err(e),
+    };
     let continuing = branch.as_deref().and_then(non_empty);
     // An argument the workspace cannot read (not a URL or an absolute path) is its error to
     // report, below; every other one must be a repository of the person's. This comes **before**
@@ -125,7 +130,7 @@ pub async fn prepare_workspace(
         }
     }
     let repo = RepoRef::new(url, base);
-    let workspace = match env.workspaces.run(&workspace_run) {
+    let workspace = match mine.run(&workspace_run) {
         // The conversation is the thread's: the slot records it, so the thread's next task adopts
         // the worktree and its branch instead of making new ones (ADR 0073).
         Ok(workspace) => workspace.with_conversation(ctx.conversation_id()),
@@ -146,7 +151,7 @@ pub async fn prepare_workspace(
             // A branch that does not exist in a repository with no branch at all: the repository is
             // new, which is a start, not a failure.
             if matches!(e, adam_workspace::WorkspaceError::NotFound(_))
-                && let Some(empty) = empty_repository(&env, url).await
+                && let Some(empty) = empty_repository(&mine, url).await
             {
                 return Ok(empty);
             }
@@ -237,17 +242,18 @@ pub async fn prepare_workspace(
 /// The branch to start from when the model gave none: the one this run's workspace already uses
 /// for `url` (a repeated call needs no network), else the remote's default branch.
 async fn default_base(env: &ToolEnv, ctx: &ToolCtx, url: &str) -> Result<String, Outcome> {
-    if let Ok(workspace) = env.workspaces.run(&ctx.workspace_run_id().to_string())
+    let mine = env.workspaces_for(ctx).map_err(Err)?;
+    if let Ok(workspace) = mine.run(&ctx.workspace_run_id().to_string())
         && let Ok(Some(slot)) = workspace.slot_for(&RepoRef::new(url, "HEAD")).await
         && let Some(existing) = slot.worktree()
     {
         return Ok(existing.repo().base_branch.clone());
     }
-    match env.workspaces.default_branch(url).await {
+    match mine.default_branch(url).await {
         Ok(base) => Ok(base),
         Err(e) => {
             if matches!(e, WorkspaceError::NoDefaultBranch(_))
-                && let Some(empty) = empty_repository(env, url).await
+                && let Some(empty) = empty_repository(&mine, url).await
             {
                 return Err(Ok(empty));
             }
@@ -266,8 +272,8 @@ async fn default_base(env: &ToolEnv, ctx: &ToolCtx, url: &str) -> Result<String,
 /// There is no branch to check out, so no worktree is made, and the model is told the way on
 /// (a scratch project, then `publish_scratch`, which gives the repository its first commit). `None`
 /// when the repository is not empty, or the remote cannot say (the caller reports its own error).
-async fn empty_repository(env: &ToolEnv, url: &str) -> Option<ToolOutput> {
-    match env.workspaces.remote_is_empty(url).await {
+async fn empty_repository(workspaces: &Workspaces, url: &str) -> Option<ToolOutput> {
+    match workspaces.remote_is_empty(url).await {
         Ok(true) => Some(ToolOutput::text(format!(
             "{url} is empty: it has no commits and no branch yet, so there is nothing to check out \
              and no worktree was made. That is how a new repository starts, not an error: do not \

@@ -38,6 +38,14 @@ pub enum WorkspaceError {
     #[error("{0} has no default branch (is the repository empty?)")]
     NoDefaultBranch(String),
 
+    /// The deployment keeps a mirror for each person and the handle has no verified person
+    /// ([`MirrorScope::NoPerson`](crate::MirrorScope)). Nothing is made, opened or fetched, and
+    /// there is no fallback to a shared mirror. Class `Unauthenticated`; the text names no one.
+    #[error(
+        "no verified person: this deployment keeps a git mirror for each person, and none is known for this run"
+    )]
+    NoPerson,
+
     /// The request was understood but refused: bad input, a validation error
     /// from the code host (HTTP 422), a rejected push.
     #[error("invalid request: {0}")]
@@ -131,7 +139,7 @@ pub enum WorkspaceError {
 impl Classify for WorkspaceError {
     fn class(&self) -> ErrorClass {
         match self {
-            Self::Auth(_) => ErrorClass::Unauthenticated,
+            Self::Auth(_) | Self::NoPerson => ErrorClass::Unauthenticated,
             Self::NotFound(_) | Self::NoDefaultBranch(_) => ErrorClass::NotFound,
             Self::Invalid(_) => ErrorClass::Invalid,
             Self::Transient { .. } => ErrorClass::Transient,
@@ -183,7 +191,7 @@ mod tests {
     /// Exhaustive: a new variant forces a class decision here.
     fn expected(e: &WorkspaceError) -> ErrorClass {
         match e {
-            WorkspaceError::Auth(_) => ErrorClass::Unauthenticated,
+            WorkspaceError::Auth(_) | WorkspaceError::NoPerson => ErrorClass::Unauthenticated,
             WorkspaceError::NotFound(_) => ErrorClass::NotFound,
             WorkspaceError::NoDefaultBranch(_) => ErrorClass::NotFound,
             WorkspaceError::Invalid(_) => ErrorClass::Invalid,
@@ -228,6 +236,7 @@ mod tests {
                 free: 0,
                 reserve: 0,
             },
+            WorkspaceError::NoPerson,
         ]
     }
 

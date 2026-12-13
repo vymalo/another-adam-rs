@@ -75,6 +75,7 @@ async fn build_agent(
     hooks: &adam_service::HooksSettings,
     agent_dir: Option<&std::path::Path>,
     signing: Option<adam_service::Signing>,
+    person_mirrors: bool,
 ) -> anyhow::Result<(
     CoderAgent,
     Janitor,
@@ -125,6 +126,14 @@ async fn build_agent(
     // are registered with the redactor as they are handed out, so it is shared with them.
     let (workspaces, creds) =
         workspaces_for(worker, &redactor).context("building the GitHub credentials")?;
+    // A deployment that verifies people (`PERSON_MODE` is not `off`) keeps a mirror for each person
+    // (ADR 0041, the amendment on decision 3): a run with no verified person gets none.
+    let workspaces = if person_mirrors {
+        tracing::info!("git mirrors are kept for each verified person");
+        workspaces.with_person_mirrors()
+    } else {
+        workspaces
+    };
     let code_host: DynCodeHost = Arc::new(
         GitHub::new(creds.clone())
             .context("building the GitHub client")?
@@ -663,6 +672,7 @@ pub async fn serve(
                 &config.service.hooks,
                 config.agent_dir.as_deref(),
                 signing.clone(),
+                config.service.person.is_on(),
             )
             .await?;
             // The prompts of the MCP servers the deployment adds (`ADAM_EXTRA_MCP_FILE`) are

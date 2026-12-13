@@ -68,6 +68,7 @@ mod git;
 mod git_env;
 mod git_gate;
 mod mirror_config;
+mod person;
 mod repo;
 mod run_workspace;
 pub mod safe_fs;
@@ -106,6 +107,7 @@ pub use git::{
 };
 pub use git_env::{GIT_INHERITED_ENV, confine_git_env};
 pub use git_gate::govern_git;
+pub use person::{MirrorScope, PersonLabel};
 pub use repo::{RepoLocation, RepoRef};
 pub use run_workspace::{Collision, CopyReport, RunWorkspace, Scratch, Slot, SlotKind, copy_into};
 pub use safe_fs::SlotDir;

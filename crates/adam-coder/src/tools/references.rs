@@ -458,7 +458,10 @@ pub(super) async fn at_prepare(
         .values()
         .flat_map(|n| n.references.iter().map(|r| r.name.clone()))
         .collect();
-    let workspace = env.workspaces.run(&run).map_err(|e| workspace_error(&e))?;
+    let workspace = env
+        .workspaces_for(ctx)?
+        .run(&run)
+        .map_err(|e| workspace_error(&e))?;
     let dirs: Vec<String> = workspace
         .slots()
         .await
@@ -843,13 +846,14 @@ pub(super) async fn check_out(
         }
     };
     let workspace = env
-        .workspaces
+        .workspaces_for(ctx)
+        .map_err(Err)?
         .run(&run)
         .map_err(|e| Err(workspace_error(&e)))?;
     let pinned = notes.reference_commits.get(&def.name).cloned();
     let base = match def.branch.clone() {
         Some(base) => base,
-        None => match env.workspaces.default_branch(&def.url).await {
+        None => match workspace.workspaces().default_branch(&def.url).await {
             Ok(base) => base,
             Err(e) => {
                 return Err(
