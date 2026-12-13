@@ -17,10 +17,9 @@ export CARGO_TERM_COLOR=never
 TARGET=x86_64-pc-windows-gnu
 PORTED='adam-owner-pipe'
 # Files of adam-git-sandbox that still use Unix-only APIs, and the slice that removes each (ADR 0114):
-#   slice 2: config.rs environment.rs protocol.rs subcommand.rs (OS strings as bytes, file modes)
 #   slice 3: server.rs (process group and signal: a Job Object)
 #   slice 4: cwd.rs (the directory check by descriptor: handle-relative opens)
-NOT_YET='config|cwd|environment|protocol|server|subcommand'
+NOT_YET='cwd|server'
 
 check() {
   local pkg out status=0

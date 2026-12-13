@@ -25,12 +25,13 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+
+use crate::os_string::{self, NotUnicode};
 
 /// The version of the protocol a [`Request`] names; a server speaks this one only.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -68,6 +69,10 @@ pub enum ProtocolError {
     /// A payload that is not what its kind says.
     #[error("malformed {0} frame")]
     Malformed(&'static str),
+    /// A string of the request is not valid Unicode, and this platform carries only valid Unicode
+    /// on the wire (Windows). Nothing was sent.
+    #[error("a string of the request is not valid Unicode, which this platform needs to send it")]
+    NotUnicode,
 }
 
 impl adam_error::Classify for ProtocolError {
@@ -77,6 +82,8 @@ impl adam_error::Classify for ProtocolError {
             Self::TooLarge(_) | Self::UnexpectedKind(_) | Self::Malformed(_) => {
                 adam_error::ErrorClass::Corrupt
             }
+            // The caller's input cannot be sent as it is, and the same input never can.
+            Self::NotUnicode => adam_error::ErrorClass::Invalid,
         }
     }
 }
@@ -114,13 +121,15 @@ enum WireRepr {
     },
 }
 
-impl From<WireStr> for WireRepr {
-    fn from(value: WireStr) -> Self {
+impl TryFrom<WireStr> for WireRepr {
+    type Error = NotUnicode;
+
+    fn try_from(value: WireStr) -> Result<Self, Self::Error> {
         match value.0.into_string() {
-            Ok(text) => Self::Text(text),
-            Err(raw) => Self::Bytes {
-                bytes: STANDARD.encode(raw.as_bytes()),
-            },
+            Ok(text) => Ok(Self::Text(text)),
+            Err(raw) => Ok(Self::Bytes {
+                bytes: STANDARD.encode(os_string::into_raw_bytes(raw)?),
+            }),
         }
     }
 }
@@ -131,17 +140,23 @@ impl TryFrom<WireRepr> for WireStr {
     fn try_from(value: WireRepr) -> Result<Self, Self::Error> {
         match value {
             WireRepr::Text(text) => Ok(Self(OsString::from(text))),
-            WireRepr::Bytes { bytes } => STANDARD
-                .decode(bytes)
-                .map(|raw| Self(OsString::from_vec(raw)))
-                .map_err(|_| "not base64".to_owned()),
+            WireRepr::Bytes { bytes } => {
+                let raw = STANDARD
+                    .decode(bytes)
+                    .map_err(|_| "not base64".to_owned())?;
+                os_string::from_raw_bytes(raw)
+                    .map(Self)
+                    .map_err(|e| e.to_string())
+            }
         }
     }
 }
 
 impl Serialize for WireStr {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        WireRepr::from(self.clone()).serialize(serializer)
+        WireRepr::try_from(self.clone())
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
     }
 }
 
@@ -294,9 +309,11 @@ pub enum ServerFrame {
     Refused(Refusal),
 }
 
-fn json<T: Serialize>(value: &T) -> Vec<u8> {
-    // These types hold strings and numbers only: serialising them cannot fail.
-    serde_json::to_vec(value).unwrap_or_default()
+/// The JSON of a frame. These types hold strings and numbers only, so the one way to fail is a
+/// [`WireStr`] this platform cannot carry ([`ProtocolError::NotUnicode`]): the frame is not sent,
+/// never sent empty or with the string changed.
+fn json<T: Serialize>(value: &T) -> Result<Vec<u8>, ProtocolError> {
+    serde_json::to_vec(value).map_err(|_| ProtocolError::NotUnicode)
 }
 
 fn parse<T: for<'de> Deserialize<'de>>(
@@ -363,13 +380,14 @@ async fn read_frame<R: AsyncRead + Unpin>(
 /// # Errors
 ///
 /// [`ProtocolError::Io`] when the connection fails, [`ProtocolError::TooLarge`] for a payload over
-/// [`MAX_PAYLOAD`].
+/// [`MAX_PAYLOAD`], [`ProtocolError::NotUnicode`] for a request that holds a string this platform
+/// cannot carry (nothing is written).
 pub async fn write_client_frame<W: AsyncWrite + Unpin>(
     writer: &mut W,
     frame: &ClientFrame,
 ) -> Result<(), ProtocolError> {
     match frame {
-        ClientFrame::Request(request) => write_frame(writer, KIND_REQUEST, &json(request)).await,
+        ClientFrame::Request(request) => write_frame(writer, KIND_REQUEST, &json(request)?).await,
         ClientFrame::Stdin(bytes) => write_frame(writer, KIND_STDIN, bytes).await,
         ClientFrame::StdinEnd => write_frame(writer, KIND_STDIN_END, &[]).await,
     }
@@ -408,8 +426,8 @@ pub async fn write_server_frame<W: AsyncWrite + Unpin>(
     match frame {
         ServerFrame::Stdout(bytes) => write_frame(writer, KIND_STDOUT, bytes).await,
         ServerFrame::Stderr(bytes) => write_frame(writer, KIND_STDERR, bytes).await,
-        ServerFrame::Exit(exit) => write_frame(writer, KIND_EXIT, &json(exit)).await,
-        ServerFrame::Refused(refusal) => write_frame(writer, KIND_REFUSED, &json(refusal)).await,
+        ServerFrame::Exit(exit) => write_frame(writer, KIND_EXIT, &json(exit)?).await,
+        ServerFrame::Refused(refusal) => write_frame(writer, KIND_REFUSED, &json(refusal)?).await,
     }
 }
 
@@ -507,8 +525,57 @@ mod tests {
         assert_eq!(json["env"][0]["value"], "/work/git/x.git");
     }
 
+    /// The bytes of a request, as a client writes them. A wire value: the same on every platform for
+    /// what is valid Unicode, and on Unix for the rest. Changing this test is changing the wire.
+    #[tokio::test]
+    async fn the_request_frame_is_these_bytes() {
+        let request = Request::new(
+            ["status", "--porcelain"],
+            "/work",
+            [("GIT_DIR", "/work/git/x.git")],
+        );
+        let mut wire = Vec::new();
+        write_client_frame(&mut wire, &ClientFrame::Request(request))
+            .await
+            .unwrap();
+        let json = br#"{"v":1,"argv":["status","--porcelain"],"cwd":"/work","env":[{"name":"GIT_DIR","value":"/work/git/x.git"}]}"#;
+        let mut want = vec![KIND_REQUEST];
+        want.extend_from_slice(&u32::try_from(json.len()).unwrap().to_be_bytes());
+        want.extend_from_slice(json);
+        assert_eq!(wire, want);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_request_frame_of_bytes_that_are_not_utf8_is_these_bytes() {
+        use std::os::unix::ffi::OsStringExt as _;
+
+        let raw = OsString::from_vec(vec![b'a', 0xff, 0xfe, b'z']);
+        let request = Request::new(
+            [OsString::from("add"), raw.clone()],
+            OsString::from_vec(vec![b'/', 0x80]),
+            [("TZ", raw.clone())],
+        );
+        let mut wire = Vec::new();
+        write_client_frame(&mut wire, &ClientFrame::Request(request))
+            .await
+            .unwrap();
+        // base64 of 61 ff fe 7a and of 2f 80, pinned by hand, not by the encoder.
+        let json = br#"{"v":1,"argv":["add",{"b64":"Yf/+eg=="}],"cwd":{"b64":"L4A="},"env":[{"name":"TZ","value":{"b64":"Yf/+eg=="}}]}"#;
+        assert_eq!(&wire[5..], json.as_slice());
+        let Some(ClientFrame::Request(back)) =
+            read_client_frame(&mut wire.as_slice()).await.unwrap()
+        else {
+            panic!("a request")
+        };
+        assert_eq!(back.argv[1].as_os_str(), raw.as_os_str());
+    }
+
+    #[cfg(unix)]
     #[test]
     fn what_is_not_utf8_crosses_as_base64_and_comes_back_the_same() {
+        use std::os::unix::ffi::OsStringExt as _;
+
         let raw = OsString::from_vec(vec![b'a', 0xff, 0xfe, b'z']);
         let request = Request::new([raw.clone()], "/work", Vec::<(String, OsString)>::new());
         let json = serde_json::to_value(&request).unwrap();
@@ -518,6 +585,40 @@ mod tests {
         );
         let back: Request = serde_json::from_value(json).unwrap();
         assert_eq!(back.argv[0].as_os_str(), raw.as_os_str());
+    }
+
+    /// What a Windows end does with the `b64` form, as a pure rule: UTF-8 only.
+    #[test]
+    fn unicode_bytes_in_the_b64_form_are_the_same_string() {
+        let json = serde_json::json!({"v":1,"argv":[{"b64": STANDARD.encode("é".as_bytes())}],"cwd":"/w","env":[]});
+        let back: Request = serde_json::from_value(json).unwrap();
+        assert_eq!(back.argv[0].as_os_str(), "é");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_refuses_bytes_that_are_not_unicode_on_the_wire() {
+        let json = serde_json::json!({"v":1,"argv":[{"b64": STANDARD.encode([b'a', 0xff])}],"cwd":"/w","env":[]});
+        assert!(serde_json::from_value::<Request>(json).is_err());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_does_not_send_a_name_with_an_unpaired_surrogate() {
+        use std::os::windows::ffi::OsStringExt as _;
+
+        let raw = OsString::from_wide(&[u16::from(b'a'), 0xD800]);
+        let request = Request::new([raw], "/work", Vec::<(String, OsString)>::new());
+        let mut wire = Vec::new();
+        let error = write_client_frame(&mut wire, &ClientFrame::Request(request))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ProtocolError::NotUnicode), "{error}");
+        assert!(wire.is_empty(), "nothing is written");
+        assert_eq!(
+            adam_error::Classify::class(&error),
+            adam_error::ErrorClass::Invalid
+        );
     }
 
     #[test]

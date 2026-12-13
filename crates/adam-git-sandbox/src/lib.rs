@@ -7,6 +7,7 @@ pub mod config;
 pub mod cwd;
 pub mod environment;
 mod error;
+mod os_string;
 pub mod protocol;
 mod server;
 pub mod subcommand;

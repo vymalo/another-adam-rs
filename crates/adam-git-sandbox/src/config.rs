@@ -4,14 +4,13 @@
 //! |---|---|---|
 //! | `GIT_SANDBOX_LISTEN` | the Unix socket to listen on: an absolute path, made with mode `0600` | required |
 //! | `GIT_SANDBOX_ROOT` | the work volume: an absolute path of an existing directory; commands run in a directory below it and nowhere else | required |
-//! | `GIT_SANDBOX_GIT` | the `git` to run: an absolute path of an executable file | the first `git` on `PATH`, found once at startup |
+//! | `GIT_SANDBOX_GIT` | the `git` to run: an absolute path of an executable file (Unix: an execute bit; Windows: `.exe` or `.com`, never a script) | the first `git` on `PATH`, found once at startup |
 //! | `GIT_SANDBOX_MAX_COMMANDS` | commands run at once (1 to 4096); the next waits | `64` |
 //! | `RUST_LOG` | log filter; JSON logs on stdout | `info` |
 //!
 //! Every problem is reported at once.
 
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use adam_error::{Classify, ErrorClass};
@@ -163,22 +162,56 @@ pub fn socket_from_env(value: Option<OsString>) -> Result<Option<PathBuf>, Strin
     }
 }
 
+/// Whether `path` is a file the operating system would run. Unix: a file with an execute bit.
+#[cfg(unix)]
 fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+
     std::fs::metadata(path)
         .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
+
+/// Whether `path` is a file the operating system would run. Windows has no execute bit: a file
+/// runs by its extension. Only `.exe` and `.com` are accepted ([`is_windows_program_name`]).
+#[cfg(windows)]
+fn is_executable_file(path: &Path) -> bool {
+    is_windows_program_name(path) && std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+/// Whether the name of `path` is that of a Windows program: an `.exe` or `.com` file, in any case.
+///
+/// A `.bat` or `.cmd` file is refused on purpose. Windows runs it through `cmd.exe`, which reads
+/// the arguments of the command line again as its own syntax, so an argument of a request could
+/// run another command. There is no mode to read here, so this is the check that stands for the
+/// execute bit, and a name that cannot be judged is not accepted. Pure, so that it is tested on
+/// every target.
+#[cfg(any(windows, test))]
+fn is_windows_program_name(path: &Path) -> bool {
+    path.extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("com"))
+}
+
+/// The file name of the program the server runs, when it looks `git` up on `PATH`.
+#[cfg(unix)]
+const GIT_PROGRAM: &str = "git";
+/// The file name of the program the server runs, when it looks `git` up on `PATH`.
+#[cfg(windows)]
+const GIT_PROGRAM: &str = "git.exe";
 
 /// The first `git` in the directories of `path` that is an executable file.
 fn find_on_path(path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     std::env::split_paths(path?)
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("git"))
+        .map(|dir| dir.join(GIT_PROGRAM))
         .find(|candidate| is_executable_file(candidate))
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt as _;
 
     use super::*;
 
@@ -256,6 +289,25 @@ mod tests {
     }
 
     #[test]
+    fn on_windows_a_program_is_an_exe_or_a_com_and_never_a_script() {
+        for ok in ["C:\\git\\git.exe", "git.EXE", "x.Com"] {
+            assert!(is_windows_program_name(Path::new(ok)), "{ok}");
+        }
+        for bad in [
+            "git",
+            "git.bat",
+            "git.CMD",
+            "git.exe.txt",
+            "git.ps1",
+            "git.",
+            ".exe",
+        ] {
+            assert!(!is_windows_program_name(Path::new(bad)), "{bad}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn the_git_is_the_one_named_or_the_first_on_the_path() {
         let tmp = tempfile::tempdir().unwrap();
         let fake = tmp.path().join("git");
@@ -289,6 +341,32 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_the_git_is_an_exe_found_on_the_path_and_a_script_is_not_a_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().display().to_string();
+        let fake = tmp.path().join("git.exe");
+        std::fs::write(&fake, "MZ").unwrap();
+        let found = read(&[
+            ("GIT_SANDBOX_LISTEN", "C:\\s"),
+            ("GIT_SANDBOX_ROOT", &root),
+            ("PATH", &root),
+        ])
+        .unwrap();
+        assert_eq!(found.git, fake);
+        let script = tmp.path().join("git.cmd");
+        std::fs::write(&script, "@echo off").unwrap();
+        let error = read(&[
+            ("GIT_SANDBOX_LISTEN", "C:\\s"),
+            ("GIT_SANDBOX_ROOT", &root),
+            ("GIT_SANDBOX_GIT", script.to_str().unwrap()),
+        ])
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("is not an executable file"), "{error}");
     }
 
     #[test]
