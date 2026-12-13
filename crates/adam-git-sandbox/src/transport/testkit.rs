@@ -16,6 +16,34 @@ use super::{Listener, Transport};
 /// How long a case waits for a step that should be immediate.
 const STEP: Duration = Duration::from_secs(20);
 
+/// How long to let the runtime run between two tries while an address is being given up.
+const SETTLE: Duration = Duration::from_millis(10);
+
+/// Bind `address` for a case that follows one that gave it up (by `close` or by dropping the
+/// listener, and by dropping its streams).
+///
+/// The contract of `close` is that the address is given up **once the runtime has run**, not in the
+/// same turn: Windows keeps a pipe instance until the reactor has processed the completion of the
+/// operation that was cancelled when its handle was dropped, and `bind` is synchronous, so it
+/// cannot wait for that. So this lets the runtime run and tries again, for at most [`STEP`], and
+/// panics with the last error. It is the only place that retries: a bind that must fail, as in case
+/// 5, calls `T::bind` once, and a transport that never gives the address up still fails here.
+async fn rebind<T: Transport>(address: &Path, case: &str) -> T::Listener {
+    let deadline = tokio::time::Instant::now() + STEP;
+    loop {
+        match T::bind(address) {
+            Ok(listener) => return listener,
+            Err(e) => {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "{case}: the address was not given up within {STEP:?}: {e}"
+                );
+                tokio::time::sleep(SETTLE).await;
+            }
+        }
+    }
+}
+
 async fn step<T>(what: &str, future: impl Future<Output = T>) -> T {
     match tokio::time::timeout(STEP, future).await {
         Ok(value) => value,
@@ -34,6 +62,13 @@ async fn step<T>(what: &str, future: impl Future<Output = T>) -> T {
 /// 5. an address that is answered on cannot be bound again, and the first server is not harmed;
 /// 6. `close` gives the address up: `connect` fails, and a new `bind` works;
 /// 7. a listener that is dropped without `close` leaves an address that a new `bind` takes over.
+///
+/// "Gives the address up" means **once the runtime has run**, not in the same turn as `close` or
+/// the drop of the last stream. A transport may hold the address until its reactor has processed
+/// what the drop cancelled (a Windows pipe does), and `bind` is synchronous. So a case that binds
+/// an address the previous case gave up lets the runtime run and tries again, for at most
+/// `STEP` (`rebind`); case 6 polls `connect` until it is refused, then binds once. The bind of
+/// case 5 that must fail is a single try.
 ///
 /// # Panics
 ///
@@ -110,7 +145,7 @@ async fn bytes_both_ways<T: Transport>(address: &Path) {
 }
 
 async fn end_of_file_both_ways<T: Transport>(address: &Path) {
-    let mut listener = T::bind(address).expect("case 3: bind");
+    let mut listener = rebind::<T>(address, "case 3: bind").await;
     for client_closes in [true, false] {
         let (accepted, connected) = tokio::join!(
             step("accept", listener.accept()),
@@ -142,7 +177,7 @@ async fn end_of_file_both_ways<T: Transport>(address: &Path) {
 
 async fn clients_at_once<T: Transport>(address: &Path) {
     const CLIENTS: u8 = 8;
-    let mut listener = T::bind(address).expect("case 4: bind");
+    let mut listener = rebind::<T>(address, "case 4: bind").await;
     let mut clients = Vec::new();
     for id in 0..CLIENTS {
         let address = address.to_path_buf();
@@ -186,7 +221,7 @@ async fn clients_at_once<T: Transport>(address: &Path) {
 }
 
 async fn taken_address<T: Transport>(address: &Path) {
-    let mut first = T::bind(address).expect("case 5: bind");
+    let mut first = rebind::<T>(address, "case 5: bind").await;
     assert!(
         T::bind(address).is_err(),
         "case 5: an address that is answered on was bound a second time"
@@ -201,17 +236,29 @@ async fn taken_address<T: Transport>(address: &Path) {
 }
 
 async fn close_gives_the_address_up<T: Transport>(address: &Path) {
-    let mut listener = T::bind(address).expect("case 6: bind");
+    let mut listener = rebind::<T>(address, "case 6: bind").await;
     listener.close();
-    let stream = step("connect after close", T::connect(address)).await;
-    assert!(stream.is_err(), "case 6: connect worked after close");
-    let mut again = T::bind(address).expect("case 6: bind after close");
+    // Once the runtime has run, nothing answers: poll until `connect` is refused.
+    let deadline = tokio::time::Instant::now() + STEP;
+    loop {
+        let stream = step("connect after close", T::connect(address)).await;
+        if stream.is_err() {
+            break;
+        }
+        drop(stream);
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "case 6: connect still worked {STEP:?} after close"
+        );
+        tokio::time::sleep(SETTLE).await;
+    }
+    let mut again = T::bind(address).expect("case 6: bind after close, once connect is refused");
     again.close();
 }
 
 async fn a_dropped_listener_is_taken_over<T: Transport>(address: &Path) {
-    let listener = T::bind(address).expect("case 7: bind");
+    let listener = rebind::<T>(address, "case 7: bind").await;
     drop(listener);
-    let mut again = T::bind(address).expect("case 7: bind over a dead server");
+    let mut again = rebind::<T>(address, "case 7: bind over a dead server").await;
     again.close();
 }
