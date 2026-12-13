@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.34.0](https://github.com/vymalo/another-adam-rs/compare/v0.33.0...v0.34.0) (2026-12-13)
+
+
+### Features
+
+* **coder:** a repository's containerEnv and remoteEnv are run pod variables (ADR 0052) ([#945](https://github.com/vymalo/another-adam-rs/issues/945)) ([d38a115](https://github.com/vymalo/another-adam-rs/commit/d38a115329d9f4aa7e893dedbe882feb08e7d1a3))
+* **coder:** the pinned workspace image is the default dev container of an opted-in repository (ADR 0052) ([#946](https://github.com/vymalo/another-adam-rs/issues/946)) ([88298a6](https://github.com/vymalo/another-adam-rs/commit/88298a60c98722e90a72007d29730c47862b5a0e))
+* **coder:** use_repository_environment runs the lifecycle commands (ADR 0052) ([#944](https://github.com/vymalo/another-adam-rs/issues/944)) ([30bcf08](https://github.com/vymalo/another-adam-rs/commit/30bcf08958d8fe9e7382ca8fa202b5026f8880ec))
+* **confine:** an engine-process profile that confines the calling process ([#937](https://github.com/vymalo/another-adam-rs/issues/937)) ([59a0d7b](https://github.com/vymalo/another-adam-rs/commit/59a0d7b894660ce3cd0bf96a2aaf8ddb17c4f408))
+* **git-sandbox:** a Job Object holds a command on Windows (slice 3 of [#783](https://github.com/vymalo/another-adam-rs/issues/783)) ([#948](https://github.com/vymalo/another-adam-rs/issues/948)) ([907e5c1](https://github.com/vymalo/another-adam-rs/commit/907e5c14b9d91b0b7dd91973b181dcbd14e57d73))
+* **git-sandbox:** open the directory beneath a root on Windows (slice 4 of [#783](https://github.com/vymalo/another-adam-rs/issues/783)) ([#949](https://github.com/vymalo/another-adam-rs/issues/949)) ([2a4b00e](https://github.com/vymalo/another-adam-rs/commit/2a4b00e2b198d3582e1e19bd4b02aaab9d1e3042))
+* **git-sandbox:** OS strings on the wire and the executable check on Windows (slice 2 of [#783](https://github.com/vymalo/another-adam-rs/issues/783)) ([#947](https://github.com/vymalo/another-adam-rs/issues/947)) ([b88697d](https://github.com/vymalo/another-adam-rs/commit/b88697d33c27f0ae810c5375eacd1776c1273487))
+* **git-sandbox:** the transport is a trait, with a Unix socket and a Windows named pipe ([#943](https://github.com/vymalo/another-adam-rs/issues/943)) ([1a8b167](https://github.com/vymalo/another-adam-rs/commit/1a8b1676bca56801f934884613793e19f8876447))
+* **person:** the coder verifies the person's signed assertion (identity/v1) ([#940](https://github.com/vymalo/another-adam-rs/issues/940)) ([996e858](https://github.com/vymalo/another-adam-rs/commit/996e858af2a500106115ed1ff55e2a90c4b2a417)), closes [#121](https://github.com/vymalo/another-adam-rs/issues/121)
+* **runtime:** a call's usage says how big the tool list it sent was ([#938](https://github.com/vymalo/another-adam-rs/issues/938)) ([6e355d5](https://github.com/vymalo/another-adam-rs/commit/6e355d5eb8dfeda698dd54fb61f96cc3d46c8f29))
+* **workspace:** adam-workspace compiles and runs its tests on Windows (slice 7 of [#783](https://github.com/vymalo/another-adam-rs/issues/783)) ([#952](https://github.com/vymalo/another-adam-rs/issues/952)) ([b34b62b](https://github.com/vymalo/another-adam-rs/commit/b34b62b301b195ea47fb249b7ba3b645b7573efb))
+* **workspace:** the disk budget and the listing stamp run on Windows (slice 6 of [#783](https://github.com/vymalo/another-adam-rs/issues/783)) ([#951](https://github.com/vymalo/another-adam-rs/issues/951)) ([26f5b9a](https://github.com/vymalo/another-adam-rs/commit/26f5b9aa83ca7fb29516fa4c81517cd0a50fd180))
+* **workspace:** the slot directory opens beneath a handle on Windows (slice 5 of [#783](https://github.com/vymalo/another-adam-rs/issues/783)) ([#950](https://github.com/vymalo/another-adam-rs/issues/950)) ([c393b12](https://github.com/vymalo/another-adam-rs/commit/c393b1224cf7f48b89ca527f4b38f75e2d08ceca))
+
+
+### Bug Fixes
+
+* **confine:** a read grant inside a home folder is allowed; the home folder itself is not ([#941](https://github.com/vymalo/another-adam-rs/issues/941)) ([9458922](https://github.com/vymalo/another-adam-rs/commit/94589229dba00490a7dba527ee939b12ec8e657c))
+* rustdoc, the musl agent image and the confine test on main ([#942](https://github.com/vymalo/another-adam-rs/issues/942)) ([af82966](https://github.com/vymalo/another-adam-rs/commit/af8296684972bc288dec9c0dcd1bfc970bcee75e))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-26f5b9a ([b98ef13](https://github.com/vymalo/another-adam-rs/commit/b98ef13f27503a6d318e1cfac9a78444cb8e068c))
+* **deploy:** bump coder to sha-2a4b00e ([a58813d](https://github.com/vymalo/another-adam-rs/commit/a58813d316ac0763373230903b40d9fcea842093))
+* **deploy:** bump coder to sha-30bcf08 ([507a4d1](https://github.com/vymalo/another-adam-rs/commit/507a4d13a627ded8b940b251e4f20f1ef3bb5f43))
+* **deploy:** bump coder to sha-6e355d5 ([95afd15](https://github.com/vymalo/another-adam-rs/commit/95afd154389c5bd29a9affccc6a3cced453165ce))
+* **deploy:** bump coder to sha-88298a6 ([ffb52ef](https://github.com/vymalo/another-adam-rs/commit/ffb52efc9cee31a2a4bacee36528f1410f20f156))
+* **deploy:** bump coder to sha-907e5c1 ([ee0b1d0](https://github.com/vymalo/another-adam-rs/commit/ee0b1d0693344a9c0948b0570178995a190e7dc3))
+* **deploy:** bump coder to sha-9fffe1e ([1854931](https://github.com/vymalo/another-adam-rs/commit/1854931a081b9bc925a2c5a4d11dba039ae55286))
+* **deploy:** bump coder to sha-af82966 ([87fe7de](https://github.com/vymalo/another-adam-rs/commit/87fe7de0c939335a7641bb5d605dc18b34a45ae1))
+* **deploy:** bump coder to sha-c393b12 ([b447a1d](https://github.com/vymalo/another-adam-rs/commit/b447a1dc6a75d2766afbf0ad8bbabc9ac88e4a98))
+* **deploy:** bump coder to sha-d38a115 ([5b1c9cc](https://github.com/vymalo/another-adam-rs/commit/5b1c9cc2146b69f157f92840772c2b7a9f0224e1))
+
 ## [0.33.0](https://github.com/vymalo/another-adam-rs/compare/v0.32.0...v0.33.0) (2026-12-12)
 
 
