@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.35.0](https://github.com/vymalo/another-adam-rs/compare/v0.34.0...v0.35.0) (2026-12-13)
+
+
+### Features
+
+* **coder:** a kind scenario and storage guidance for per-person git mirrors ([#122](https://github.com/vymalo/another-adam-rs/issues/122), slice 2) ([#961](https://github.com/vymalo/another-adam-rs/issues/961)) ([db25498](https://github.com/vymalo/another-adam-rs/commit/db254980c4fe9a0c0dbee4058a659168fa066069))
+* **coder:** redo or resume the repository setup after a coder restart (ADR 0052) ([#956](https://github.com/vymalo/another-adam-rs/issues/956)) ([96624d7](https://github.com/vymalo/another-adam-rs/commit/96624d741f276648b8b68fbcfeaa0a2b6670a8fc))
+* **deploy:** render runPods.workspaceImage and admit it in the run-pod policy ([#955](https://github.com/vymalo/another-adam-rs/issues/955)) ([e231ca9](https://github.com/vymalo/another-adam-rs/commit/e231ca97886e725850f4d9d166e6235fcf850781))
+* **hooks:** the coder registers the audit plugin and a dev program vetoes every push (ADR 0050) ([#958](https://github.com/vymalo/another-adam-rs/issues/958)) ([807b26e](https://github.com/vymalo/another-adam-rs/commit/807b26e5fa25d03576b487a582a037910f2b2daf))
+* **workspace:** a git mirror for each verified person ([#122](https://github.com/vymalo/another-adam-rs/issues/122)) ([#960](https://github.com/vymalo/another-adam-rs/issues/960)) ([4720dc3](https://github.com/vymalo/another-adam-rs/commit/4720dc3aa0dd42f616cf0bc5a7de4b5522e441bf))
+
+
+### Bug Fixes
+
+* **dev-stack:** the coder's last answer spans 1500 ms, not the 1000 ms its test requires ([#953](https://github.com/vymalo/another-adam-rs/issues/953)) ([e615a81](https://github.com/vymalo/another-adam-rs/commit/e615a81ec3d68fe355ed865bdb29fdb4207db40e))
+* **workspace:** a Windows listing never misses a change; refuse a drive-only file URL ([#959](https://github.com/vymalo/another-adam-rs/issues/959)) ([e97587f](https://github.com/vymalo/another-adam-rs/commit/e97587f1b93f481f7341b9cfafe83268406d5092))
+
+
+### Tests
+
+* **a2a:** hold the tasks the conformance test means to hold ([#957](https://github.com/vymalo/another-adam-rs/issues/957)) ([c68ad82](https://github.com/vymalo/another-adam-rs/commit/c68ad828946005d1c04e7ffa19167999a7d25adb))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-4720dc3 ([0aa91b6](https://github.com/vymalo/another-adam-rs/commit/0aa91b666b893aa21033562b4c8a4598084196c4))
+* **deploy:** bump coder to sha-807b26e ([70cde66](https://github.com/vymalo/another-adam-rs/commit/70cde66fe2affddbd831fdfa95ed3401803afa84))
+* **deploy:** bump coder to sha-c68ad82 ([fadc757](https://github.com/vymalo/another-adam-rs/commit/fadc75761686c848ae52c76da28fdc0580596108))
+* **deploy:** bump coder to sha-e231ca9 ([7d3b640](https://github.com/vymalo/another-adam-rs/commit/7d3b6402cf116825bb4014971f65a786ae24d8bb))
+* **deploy:** bump coder to sha-e360f71 ([9f85dc1](https://github.com/vymalo/another-adam-rs/commit/9f85dc1445d28bb00c2d7242a8040e04ca50c331))
+* **deploy:** bump coder to sha-e615a81 ([6cc6542](https://github.com/vymalo/another-adam-rs/commit/6cc6542ed5f4d56b42a24c13281110c58b3017c2))
+* **deploy:** bump coder to sha-e97587f ([5b77d56](https://github.com/vymalo/another-adam-rs/commit/5b77d5673c36ee05ec85ee34af26fd0ef2a311e6))
+
 ## [0.34.0](https://github.com/vymalo/another-adam-rs/compare/v0.33.0...v0.34.0) (2026-12-13)
 
 
