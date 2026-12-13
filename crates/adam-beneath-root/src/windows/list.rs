@@ -4,18 +4,17 @@ use std::ffi::OsString;
 use std::io;
 use std::mem::offset_of;
 use std::os::windows::ffi::OsStringExt as _;
-use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle, RawHandle};
+use std::os::windows::io::AsRawHandle as _;
 use std::ptr::{addr_of, null, null_mut};
 use std::slice;
 
 use windows_sys::Wdk::Storage::FileSystem::{
     FILE_DIRECTORY_INFORMATION, FileDirectoryInformation, NtQueryDirectoryFile,
 };
-use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, STATUS_NO_MORE_FILES};
-use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, ReOpenFile};
+use windows_sys::Win32::Foundation::{HANDLE, STATUS_NO_MORE_FILES};
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
-use super::{ACCESS, Dir, SHARE, status_error};
+use super::{Dir, status_error};
 
 /// `STATUS_NO_SUCH_FILE`: the first query of a directory found no entry.
 const STATUS_NO_SUCH_FILE: i32 = 0xC000_000F_u32 as i32;
@@ -40,28 +39,17 @@ impl Dir {
     /// The entries of this directory (`.` and `..` left out), in the order the volume gives them:
     /// the first `max` of them, and whether there were more (`max` of `usize::MAX` reads all).
     ///
-    /// The directory is read through a new handle of it (`ReOpenFile`), so two listings at once do
+    /// The directory is read through a new handle of it (an empty name relative to the handle), so two listings at once do
     /// not share a position. Nothing is looked up by path.
     ///
     /// # Errors
     ///
     /// When the directory cannot be reopened or read.
     pub fn read_dir(&self, max: usize) -> io::Result<(Vec<Entry>, bool)> {
-        // SAFETY: the handle is open for as long as `self` is. The call returns a new handle or
-        // `INVALID_HANDLE_VALUE`, and takes no pointer.
-        let raw = unsafe {
-            ReOpenFile(
-                self.file.as_raw_handle() as HANDLE,
-                ACCESS,
-                SHARE,
-                FILE_FLAG_BACKUP_SEMANTICS,
-            )
-        };
-        if raw == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `raw` is a handle that this process owns and nothing else closes.
-        let reopened = unsafe { OwnedHandle::from_raw_handle(raw as RawHandle) };
+        let reopened = self.reopen().map_err(|e| match e {
+            crate::OpenError::System(e) => e,
+            other => io::Error::other(other),
+        })?;
 
         let mut entries = Vec::new();
         let mut buffer = vec![0u64; BUFFER_UNITS];

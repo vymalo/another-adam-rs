@@ -224,7 +224,19 @@ impl Dir {
                 options: windows_sys::Wdk::Storage::FileSystem::FILE_NON_DIRECTORY_FILE | OPTIONS,
             },
         };
-        let file = self.open_raw(name, request)?;
+        let file = match self.open_raw(name, request) {
+            // The system says "access denied" for a create over a link or a directory that is
+            // there. Whatever the cause, a name that is there is what the caller must be told.
+            Err(OpenError::System(e))
+                if mode == FileMode::CreateNew && e.kind() != io::ErrorKind::AlreadyExists =>
+            {
+                return Err(match self.open_entry(name, false) {
+                    Ok(_) => OpenError::System(io::ErrorKind::AlreadyExists.into()),
+                    Err(_) => OpenError::System(e),
+                });
+            }
+            opened => opened?,
+        };
         let attributes = attributes(&file)?;
         if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(OpenError::ReparsePoint);
@@ -267,7 +279,24 @@ impl Dir {
         check_component(name)?;
         let name = name.to_str().ok_or(ComponentError::NotUnicode)?;
         let wide: Vec<u16> = name.encode_utf16().collect();
-        // `check_component` bounds the name to 255 units, so twice that fits a `u16`.
+        self.nt_open(&wide, request)
+    }
+
+    /// This directory opened again, as a handle of its own (an empty name relative to the handle).
+    fn reopen(&self) -> Result<File, OpenError> {
+        self.nt_open(
+            &[],
+            Request {
+                access: ACCESS,
+                disposition: FILE_OPEN,
+                options: FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+            },
+        )
+    }
+
+    /// `NtCreateFile` of the name `wide`, relative to this directory.
+    fn nt_open(&self, wide: &[u16], request: Request) -> Result<File, OpenError> {
+        // The callers bound the name to 255 units, so twice that fits a `u16`.
         let bytes = u16::try_from(wide.len() * 2).map_err(|_| ComponentError::TooLong)?;
         let object_name = UNICODE_STRING {
             Length: bytes,
