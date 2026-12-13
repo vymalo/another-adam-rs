@@ -13,9 +13,9 @@ One route pattern is one endpoint; a procedure counts once.
 | Standard bindings: JSON-RPC (1) and HTTP+JSON (11) | 12 | standard, opt-in by `A2A_BINDINGS` |
 | Discovery and docs: card, key set, OpenAPI, docs (2), API catalogue | 6 | standards-bound |
 | Probes: `/healthz`, `/readyz` | 2 | standards-bound |
-| `/internal/activity` | 1 | **a JSON answer to a first-party caller** |
+| `/internal/activity`, `/internal/activity/revision` | 2 | **a JSON answer to a first-party caller** |
 | Egress proxy | 1 | a tunnel, not an API |
-| **Total** | **33** | |
+| **Total** | **34** | |
 
 | Client calls | Count | Status today |
 |---|---|---|
@@ -38,7 +38,7 @@ One route pattern is one endpoint; a procedure counts once.
 | Docs and OpenAPI | `crates/adam-a2a/src/docs.rs:107-115`, `crates/adam-a2a/src/openapi.rs` | JSON, HTML |
 | API catalogue | `crates/adam-a2a/src/catalog.rs:524` | linkset JSON |
 | Probes | `crates/adam-a2a/src/server.rs:192`; `crates/adam-service/src/leaf.rs:263` | text |
-| Activity | `crates/adam-service/src/activity.rs:38`, `:72` | **JSON** |
+| Activity | `crates/adam-service/src/activity.rs` (`router`: both routes) | **JSON** |
 | Signed client | `crates/adam-a2a/src/signed.rs` (`MESSAGE_MAX` 4 KiB, `STREAM_CHUNK` 16 KiB, `BODY_MAX` 16 MiB; whole body encoded in memory) | compliant |
 | Remote subagent | `crates/adam-assembly/src/remote.rs:436-438` | **standard A2A, JSON, bearer** |
 | Promotion delegate | `crates/adam-memory-a2a/src/delegate.rs:320-347` | **standard A2A, JSON, bearer** |

@@ -188,6 +188,17 @@ pub const MODEL_PICK_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions
 /// `vymalo/another-agentic-system`, ANR-979).
 pub const AGENT_MODE_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/agent-mode/v1";
 
+/// The URI of the `revision-activity/v1` extension: **not a card entry and nothing a message
+/// activates**. It names the answer of `GET /internal/activity/revision`, served where
+/// `GET /internal/activity` is, behind the same bearer: `{"extension": "<this URI>", "replayEpoch",
+/// "minReplayEpoch", "openRuns"}`, where `openRuns` counts the open runs that started on an epoch
+/// this workload replays, read from the run store, and is **absent** when the store cannot say. A
+/// platform that retires an old revision reads it, and keeps the revision on any answer that is not
+/// a number of zero. The answer carries counts and epochs only (ADR 0083, amended by the draft ADR of
+/// the pull request that added it).
+pub const REVISION_ACTIVITY_EXTENSION: &str =
+    "https://agents.vymalo.com/a2a/extensions/revision-activity/v1";
+
 /// The URI of the `prompt-statement/v1` extension (proposed): a message that activates it carries,
 /// in its metadata under this URI, `{"user": "<envelope>", "binding": "<binding>"}`: the person's
 /// `COSE_Sign1` envelope and the base64url CBOR preimage of its payload `p`, both required. The

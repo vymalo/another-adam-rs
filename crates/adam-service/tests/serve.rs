@@ -487,9 +487,29 @@ async fn the_activity_route_needs_the_bearer_and_reports_an_idle_store() {
         "the range is the agent's (0..=0 here), and `openRuns` is absent: this store does not \
          project a run's epoch yet, which is unknown, not empty"
     );
+    // The revision answer (`revision-activity/v1`) sits behind the same bearer, and this store
+    // cannot project epochs, so it has the range and no `openRuns`.
+    for token in [None, Some("wrong"), Some(ACTIVITY_TOKEN)] {
+        assert_eq!(
+            get_with(addr, REVISION_PATH, token).await.map(|r| r.0),
+            Some(401),
+            "{token:?} on the A2A listener"
+        );
+    }
+    let (status, body) = get_with(addr, REVISION_PATH, Some("serve-test-token"))
+        .await
+        .expect("an answer");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(body.trim()).expect("a JSON body"),
+        serde_json::json!({ "extension": REVISION_EXTENSION, "replayEpoch": 0, "minReplayEpoch": 0 }),
+    );
     running.finish().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const REVISION_PATH: &str = "/internal/activity/revision";
+const REVISION_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/revision-activity/v1";
 
 const ACTIVITY_TOKEN: &str = "serve-activity-only-token";
 
@@ -545,6 +565,22 @@ async fn the_activity_listener_answers_its_own_token_and_that_route_only() {
             "{token:?} on the activity listener"
         );
     }
+    // The revision answer is on this listener too, with the activity token only.
+    let (status, body) = get_with(own, REVISION_PATH, Some(ACTIVITY_TOKEN))
+        .await
+        .expect("an answer");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(body.trim()).expect("a JSON body"),
+        serde_json::json!({ "extension": REVISION_EXTENSION, "replayEpoch": 0, "minReplayEpoch": 0 }),
+    );
+    for token in [None, Some("wrong"), Some("serve-test-token")] {
+        assert_eq!(
+            get_with(own, REVISION_PATH, token).await.map(|r| r.0),
+            Some(401),
+            "{token:?} on the revision route of the activity listener"
+        );
+    }
     // That route only: nothing of A2A, no probe, with its token or without.
     for path in [
         "/healthz",
@@ -582,6 +618,20 @@ async fn the_activity_listener_answers_its_own_token_and_that_route_only() {
             .map(|r| r.0),
         Some(404),
         "with a listener of its own, the route is not on the A2A port"
+    );
+    assert_eq!(
+        get_with(addr, REVISION_PATH, Some("serve-test-token"))
+            .await
+            .map(|r| r.0),
+        Some(404),
+        "nor is the revision route"
+    );
+    assert_eq!(
+        get_with(addr, REVISION_PATH, Some(ACTIVITY_TOKEN))
+            .await
+            .map(|r| r.0),
+        Some(401),
+        "and the activity token is no A2A token for it"
     );
     assert_eq!(
         status_of(addr, "/.well-known/agent-card.json").await,
