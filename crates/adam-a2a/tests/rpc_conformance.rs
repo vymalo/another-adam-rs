@@ -35,6 +35,11 @@ async fn started(setup: Setup) -> (TestServer, schema::client::Client) {
     (server, client)
 }
 
+/// A message the in-memory backend holds at `working` until it is released or cancelled (`InMemoryBackend` marker
+/// `[hold]`). Without the brackets the text is an ordinary one: the task runs on to `completed` by itself, in
+/// three steps of 15 ms, and what a stream or a snapshot of it shows depends on the clock.
+const HOLD: &str = "[hold]";
+
 /// The bearer subject of `TOKEN` and `OTHER_TOKEN`: the REST client's person, which the orchestrator stamps for `/rpc`.
 const PERSON: &str = "token-0";
 const OTHER_PERSON: &str = "token-1";
@@ -139,7 +144,7 @@ async fn send_get_list_and_cancel_give_the_same_result_on_both_bindings() {
     assert!(!listed.next_page_token.is_empty());
 
     // CancelTask: a task that is held is cancelled, and the answer is the task as the other binding reads it.
-    let held = task_of(rest.send_message(&send("hold", None)).await.unwrap());
+    let held = task_of(rest.send_message(&send(HOLD, None)).await.unwrap());
     let request = CancelTaskRequest {
         id: held.id.clone(),
         metadata: None,
@@ -182,7 +187,7 @@ async fn the_streams_give_the_same_events_on_both_bindings() {
     assert_eq!(by_rpc.first().map(String::as_str), Some("task:Submitted"));
 
     // SubscribeToTask on a task that is held: the first event is the snapshot, the same in both.
-    let held = task_of(rest.send_message(&send("hold", None)).await.unwrap());
+    let held = task_of(rest.send_message(&send(HOLD, None)).await.unwrap());
     wait_for_state(&rest, &held.id, TaskState::Working).await;
     let request = SubscribeToTaskRequest {
         id: held.id.clone(),
@@ -199,6 +204,13 @@ async fn the_streams_give_the_same_events_on_both_bindings() {
         .unwrap();
     let first_by_rpc: StreamResponse = sdk(&stream.recv().await.unwrap().unwrap());
     assert_eq!(first_by_rpc, first_by_rest);
+    // A2A 1.0 section 3.1.6: the first event is the task as it is at the time of subscription. The task is held, so
+    // that is `working` with no artifact, at whatever time each binding subscribes.
+    let StreamResponse::Task(snapshot) = &first_by_rest else {
+        panic!("the first event is not a task: {first_by_rest:?}");
+    };
+    assert_eq!(snapshot.status.state, TaskState::Working);
+    assert_eq!(snapshot.artifacts, None);
     // The task is the caller's to stop.
     rest.cancel_task(&CancelTaskRequest {
         id: held.id,
@@ -219,7 +231,7 @@ async fn the_push_configs_give_the_same_result_on_both_bindings() {
     })
     .await;
     let (rest, _) = server.rest_client(Some(TOKEN)).await;
-    let held = task_of(rest.send_message(&send("hold", None)).await.unwrap());
+    let held = task_of(rest.send_message(&send(HOLD, None)).await.unwrap());
 
     let config = |id: &str| a2a::TaskPushNotificationConfig {
         url: hook.url(),
