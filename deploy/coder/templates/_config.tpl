@@ -173,6 +173,7 @@ RUN_POD_NAMESPACE run_pod.namespace s
 RUN_POD_READY_TIMEOUT_SECS run_pod.ready_timeout_secs i
 RUN_POD_REPOSITORY_IMAGES run_pod.repository_images l
 RUN_POD_TEMPLATE_FILE run_pod.template_file s
+RUN_POD_WORKSPACE_IMAGE run_pod.workspace_image s
 RUN_POD_WAIT_SECS run_pod.wait_secs i
 RUN_RETENTION_DAYS retention.days s
 RUN_RETENTION_SWEEP_SECS retention.sweep_secs i
