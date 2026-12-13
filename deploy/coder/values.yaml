@@ -587,6 +587,10 @@ workspace:
   # The volume behind shared and affinity (ignored by "" and isolated). Set storageClass to a
   # class that supports ReadWriteMany, or existingClaim to use a claim you manage (then the
   # chart creates none, and size, storageClass and accessModes are unused).
+  # Size: with PERSON_MODE on (issue 122) each person has a mirror of each repository they work on, so the
+  # volume grows with people x repositories (a mirror is a full bare clone, and nothing removes an idle one yet).
+  # Start from: (the size of each repository) x (the people who work on it), plus the worktrees of the runs in
+  # flight, plus room to grow; watch the volume and grow it before it fills.
   sharedVolume:
     existingClaim: ""
     storageClass: ""
@@ -598,6 +602,7 @@ workspace:
 # artifact, and a restarted run finds its worktree again. This is the per-pod volume
 # (StatefulSet volumeClaimTemplates) used with workspace.placement "" and isolated; shared and
 # affinity use workspace.sharedVolume instead.
+# With PERSON_MODE on (issue 122) size it by people x repositories: see workspace.sharedVolume above.
 persistence:
   size: 20Gi
   storageClass: longhorn

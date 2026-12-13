@@ -155,7 +155,9 @@ The pod every run pod is made from: a Pod, as YAML, with no name, namespace or o
 namespace, the labels app.kubernetes.io/managed-by, app.kubernetes.io/instance and adam.vymalo.com/run, and the
 annotations adam.vymalo.com/run-id, adam.vymalo.com/worker and adam.vymalo.com/workspace-mounts) and replaces the run
 container's one mount of the workspace volume (the volume `work` at the coder's WORKSPACE_ROOT, whole) by the mounts of the
-run's own directory and of the git directories its worktrees need (ADR 0041), so that a run pod sees no other run. The
+run's own directory and of the git directories its worktrees need (ADR 0041), so that a run pod sees no other run. With
+PERSON_MODE on (issue 122) the mirror in those mounts is the person's own, `git/p-<label>/<host>/<owner>/<repo>.git`, from
+the slot's own record: the chart names no git directory and has no `subPath` of its own to keep right. The
 coder refuses to start when the run container does not mount a volume at WORKSPACE_ROOT once and whole. Read by the coder at
 startup (RUN_POD_TEMPLATE_FILE).
 */}}

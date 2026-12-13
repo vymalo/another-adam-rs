@@ -107,10 +107,12 @@ A `verify` or `identity` value without `verify.enabled` is refused, and `config.
 ### Who the person is (`identity/v1`)
 
 The chart has no value for it yet. Set `PERSON_MODE` (`off` by default, `optional` or `required`), `PERSON_ISSUER`, `PERSON_AUDIENCE` and
-`PERSON_JWKS_URL` in `config.extraEnv`, and `PERSON_REQUIRED` if the card should say `required: true`. The coder then checks the person's
-signed assertion on each message and lists `identity/v1` on its card. Leave the mode off until the orchestrator signs for this agent.
-These are not the `identity.*` values above: those are ADR 0110's, the signed API's user. The settings are in
+`PERSON_JWKS_URL` in `config.extraEnv`, and `PERSON_REQUIRED` for `required: true` on the card. Leave the mode off until the orchestrator
+signs for this agent. These are not the `identity.*` values above (ADR 0110's). The settings are in
 [the environment reference](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#who-the-person-is-identityv1-roles-that-serve-a2a).
+
+**A mirror for each person.** With the mode on, a run pod mounts only its own person's mirror, `git/p-<label>/<host>/<owner>/<repo>.git`.
+The coder plans the mounts, so the chart needs no value. **The volume grows with people times repositories**: [size it](../../.agents/docs/reference/person-mirrors.md#storage-for-the-chart).
 
 ## Where a run's commands run
 
