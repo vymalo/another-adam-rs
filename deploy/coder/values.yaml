@@ -673,6 +673,15 @@ runPods:
   # is the control that holds whatever the coder says.
   repositoryImages:
     allowedPrefixes: []
+  # The `workspace` image a repository gets as its run pod when it has no `devcontainer.json` and opted in with
+  # `.adam/environment.json` (ADR 0052, slice 7b; the tool `use_repository_environment`). One full reference
+  # pinned by digest, `<name>@sha256:<64 lower-case hex digits>`: a tag is refused when the chart renders. The
+  # deployer takes the digest from the registry (and runs `cosign verify` on it); the chart ships none. It is
+  # the deployment's own value, so `repositoryImages.allowedPrefixes` does not apply to it. Set, the chart
+  # renders it into the coder (RUN_POD_WORKSPACE_IMAGE) and the admission policy admits exactly this reference
+  # for the run container, and no other digest or tag of the same repository. Empty (the default): the coder
+  # refuses an opt-in, nothing is rendered and the admission policy is what it was.
+  workspaceImage: ""
   # The container of the template the commands run in (RUN_POD_CONTAINER).
   container: run
   # What a run pod may use. The memory limit is the 2Gi the owner approved on 2026-10-05; it is also what the quota

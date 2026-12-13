@@ -123,6 +123,15 @@ removed the container engine this chart never turned on; a deployment that still
 `DEVCONTAINER_RUNTIME` has it ignored with a warning, and `DEVCONTAINER_RUNTIME=podman` stops the coder
 (exit 78).
 
+A repository with no `devcontainer.json` can opt into the `workspace` image with `.adam/environment.json`, `{"workspace": true}`.
+The deployment decides which image that is. Set `runPods.workspaceImage` to one reference pinned by digest,
+`<name>@sha256:<64 lower-case hex digits>`. The chart refuses a tag, and ships no digest: take it from the registry and run
+`cosign verify` on it. The chart gives it to the coder as `RUN_POD_WORKSPACE_IMAGE` and adds it to the admission policy for the `run`
+container alone. The policy admits exactly that reference. Another digest or tag of the same repository is refused, and so is any
+init container that names it. `runPods.repositoryImages.allowedPrefixes` does not apply to this image. Left empty (the default),
+the render and the policy are what they were, and the coder refuses an opt-in by naming the variable. `config.extraEnv` may not set
+`RUN_POD_WORKSPACE_IMAGE` while the value is set.
+
 ## Secrets
 
 | Env | AWS property (default) | Rendered for |

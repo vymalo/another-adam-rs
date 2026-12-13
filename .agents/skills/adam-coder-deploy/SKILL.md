@@ -200,6 +200,9 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      A repository may bring its own `devcontainer.json`: with `runPods.repositoryImages.allowedPrefixes` (empty by
      default) the coder offers `use_repository_environment` and the policy admits an image under a prefix for the `run`
      container alone (ADR 0052, `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md`).
+     `runPods.workspaceImage` (empty by default) is one `<name>@sha256:<64 hex>` reference. A repository with
+     `.adam/environment.json` `{"workspace": true}` and no `devcontainer.json` gets that image. The policy admits exactly
+     that reference for the `run` container alone. The chart refuses a tag (ADR 0052, slice 7c).
    * The deployment's hook programs are a chart value (ADR 0050, slice P3): `config.hooks.configMap` names an
      existing ConfigMap with the hooks file (`config.hooks.file`) and its programs, mounted read-only at
      `/etc/adam/hooks` with mode 0555, and `config.hooks.allowPrograms: true` is the switch (the chart refuses one

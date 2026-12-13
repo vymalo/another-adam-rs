@@ -286,3 +286,12 @@ policy admits for the run container alone. Empty: nothing is rendered.
 {{- end -}}
 {{- join "," ($prefixes | uniq) -}}
 {{- end -}}
+
+{{/*
+The `workspace` image a repository without a `devcontainer.json` may opt into (`runPods.workspaceImage`, ADR 0052
+slice 7b and 7c), trimmed: the coder's RUN_POD_WORKSPACE_IMAGE, and the one exact reference the admission policy
+admits for the run container beside the template's. Empty: nothing is rendered.
+*/}}
+{{- define "coder.runPodWorkspaceImage" -}}
+{{- trim (toString (default "" .Values.runPods.workspaceImage)) -}}
+{{- end -}}
