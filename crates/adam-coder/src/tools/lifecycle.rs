@@ -375,7 +375,7 @@ impl ToolEnv {
     /// again after a restart: a failure is logged, not returned.
     async fn record_best_effort(&self, run: &str, record: Option<(&Plan, SetupState)>, what: &str) {
         if let Err(e) = self.record_setup(run, record).await {
-            tracing::warn!(run, error = %e, "cannot record that {what}; after a restart the setup runs again");
+            tracing::warn!(run, what, error = %e, "cannot record the setup state; after a restart the setup runs again");
         }
     }
 
