@@ -144,10 +144,21 @@ Slice 6 ports the disk budget and the metadata stamp, through `adam-beneath-root
 | What a file takes (`DiskBudget`) | allocated blocks (`MetadataExt::blocks`) | the allocation size of the file's own handle; the length when that cannot be read (it can only overcount) |
 | A listing's cache stamp | modification time and inode | modification time and file id (`FileIdInfo`); on a volume without file ids, the time alone |
 
-On Windows the crate does not compile yet: a few files (slice 7: `environment.rs`, `run_workspace.rs`,
-`testing_sandbox.rs`, `testing_stdio.rs`) still use Unix-only APIs. `tools/windows-check/check.sh` lists them and fails on any other file.
-The Windows tests of the slot directory are in the module, and run when the crate compiles. The ones of the
-opens beneath a handle run now, in `adam-beneath-root`.
+Slice 7 ports the rest. The crate compiles on Windows and its tests run there (CI job `windows-test`,
+`tools/windows-check/test.sh`). `tools/windows-check/check.sh` fails on a Unix-only API in any file:
+
+| | Unix | Windows |
+|---|---|---|
+| `login_shell` finds `bash` (else `sh`) as | a file with an execute bit on `PATH` | a file `bash.exe` on `PATH`, not the one in the system directory (the launcher of the Windows Subsystem for Linux) |
+| `copy_into` copies a file's permission bits | all of them | the read-only attribute (the slot directory shows no write bit for a read-only file) |
+| `copy_into` copies a symbolic link | as a link, when it stays inside the project | `WorkspaceError::Unsupported`, class `Unsupported`: the slot directory does not read a link |
+| `add_base_checkout` links the slot's ignored files into the base | symbolic links | not at all: the base is whole as git sees it, without the installed dependencies |
+| Reading a small file (`commondir`, `gitdir`) | `O_NOFOLLOW` and `O_NONBLOCK` | `FILE_FLAG_OPEN_REPARSE_POINT`, and a reparse point on the opened handle is refused |
+| `testing_sandbox::GitSandboxServer` listens on | a socket file in the test's directory | a named pipe, and the server is the `adam-git-sandbox.exe` that the test builds |
+| `testing_stdio`: the probe that finds a process by its marker | `/proc/<pid>/environ` | `Step::Unsupported`: Windows has no such file, and reading another process's memory needs `unsafe` |
+
+A Unix-only test says why. It reads `/proc`, plants a named pipe in a directory, copies a link to `/etc/passwd`, or
+checks the execute bit.
 
 ## Errors
 
@@ -163,6 +174,7 @@ opens beneath a handle run now, in `adam-beneath-root`.
 | `RateLimited { retry_after }` | `RateLimited` |
 | `Conflict` (the run id is bound to another repository; a slot name is taken; the remote is not empty; the host refused a merge by its own rules) | `Rejected` |
 | `Corrupt` | `Corrupt` |
+| `Unsupported` (the platform cannot do it: on Windows, copying a symbolic link into a repository) | `Unsupported` |
 | `Git`, `Http`, `Io` | `Internal` |
 
 `EnvError` implements `Classify` too: `Unavailable`, `Lost` and `Timeout` are `Transient` (worth another try), `Config`,

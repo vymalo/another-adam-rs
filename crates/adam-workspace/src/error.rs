@@ -91,6 +91,12 @@ pub enum WorkspaceError {
         reserve: u64,
     },
 
+    /// The platform cannot do what was asked, and no retry or change of input helps: on Windows,
+    /// copying a symbolic link into a repository (the slot directory does not read a link there). Class
+    /// `Unsupported`; the text says what.
+    #[error("not supported on this platform: {0}")]
+    Unsupported(String),
+
     /// `git` exited unsuccessfully and the failure fits no other category.
     #[error("git {command} failed ({status}): {message}")]
     Git {
@@ -132,6 +138,7 @@ impl Classify for WorkspaceError {
             Self::RateLimited { .. } => ErrorClass::RateLimited,
             Self::Conflict(_) | Self::DiskFull { .. } => ErrorClass::Rejected,
             Self::Corrupt(_) => ErrorClass::Corrupt,
+            Self::Unsupported(_) => ErrorClass::Unsupported,
             Self::Git { .. } | Self::Http { .. } | Self::Io { .. } => ErrorClass::Internal,
         }
     }
@@ -185,6 +192,7 @@ mod tests {
             WorkspaceError::Conflict(_) => ErrorClass::Rejected,
             WorkspaceError::DiskFull { .. } => ErrorClass::Rejected,
             WorkspaceError::Corrupt(_) => ErrorClass::Corrupt,
+            WorkspaceError::Unsupported(_) => ErrorClass::Unsupported,
             WorkspaceError::Git { .. } => ErrorClass::Internal,
             WorkspaceError::Http { .. } => ErrorClass::Internal,
             WorkspaceError::Io { .. } => ErrorClass::Internal,
@@ -202,6 +210,7 @@ mod tests {
             },
             WorkspaceError::Conflict("x".into()),
             WorkspaceError::Corrupt("x".into()),
+            WorkspaceError::Unsupported("x".into()),
             WorkspaceError::Git {
                 command: "fetch".into(),
                 status: "exit status 128".into(),

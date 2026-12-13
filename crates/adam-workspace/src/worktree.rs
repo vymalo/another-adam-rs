@@ -711,13 +711,12 @@ impl Worktree {
                     WorkspaceError::io(format!("cannot make {}", parent.display()), e)
                 })?;
             }
-            #[cfg(unix)]
-            tokio::fs::symlink(&from, &to)
+            if link_ignored_entry(&from, &to)
                 .await
-                .map_err(|e| WorkspaceError::io(format!("cannot link {}", to.display()), e))?;
-            #[cfg(not(unix))]
-            let _ = from;
-            checkout.links.push(to);
+                .map_err(|e| WorkspaceError::io(format!("cannot link {}", to.display()), e))?
+            {
+                checkout.links.push(to);
+            }
         }
         Ok(())
     }
@@ -753,7 +752,7 @@ impl Worktree {
         if let Ok(meta) = tokio::fs::symlink_metadata(&base_dir).await
             && !meta.is_dir()
         {
-            tokio::fs::remove_file(&base_dir).await.map_err(|e| {
+            crate::safe_fs::remove_link(&base_dir).await.map_err(|e| {
                 WorkspaceError::io("cannot remove a link in the run's workspace", e)
             })?;
             return forget().await;
@@ -761,13 +760,15 @@ impl Worktree {
         if let Ok(meta) = tokio::fs::symlink_metadata(&checkout.path).await
             && !meta.is_dir()
         {
-            tokio::fs::remove_file(&checkout.path).await.map_err(|e| {
-                WorkspaceError::io("cannot remove a link in the run's workspace", e)
-            })?;
+            crate::safe_fs::remove_link(&checkout.path)
+                .await
+                .map_err(|e| {
+                    WorkspaceError::io("cannot remove a link in the run's workspace", e)
+                })?;
             return forget().await;
         }
         for link in &checkout.links {
-            let _ = tokio::fs::remove_file(link).await;
+            let _ = crate::safe_fs::remove_link(link).await;
         }
         if tokio::fs::symlink_metadata(&checkout.path).await.is_ok() {
             let _ = self
@@ -783,6 +784,23 @@ impl Worktree {
     }
 }
 
+/// Make `to` a symbolic link to `from`. Whether a link was made.
+#[cfg(unix)]
+async fn link_ignored_entry(from: &Path, to: &Path) -> std::io::Result<bool> {
+    tokio::fs::symlink(from, to).await?;
+    Ok(true)
+}
+
+/// No link is made on Windows, and the base checkout does not hold what git ignores in the slot (the
+/// installed dependencies). A symbolic link needs a privilege that a user does not have by default, and a
+/// junction (which needs none) is made by an API that this crate does not use, since it forbids `unsafe`.
+/// The checkout is whole as git sees it; what a check needs of the ignored files it installs itself.
+#[cfg(windows)]
+#[allow(clippy::unused_async)]
+async fn link_ignored_entry(_from: &Path, _to: &Path) -> std::io::Result<bool> {
+    Ok(false)
+}
+
 /// `path` as a directory of its own: made when it is not there, and a link or a file in its place
 /// is removed first.
 async fn make_plain_directory(path: &Path) -> WorkspaceResult<()> {
@@ -790,7 +808,7 @@ async fn make_plain_directory(path: &Path) -> WorkspaceResult<()> {
         if meta.is_dir() {
             return Ok(());
         }
-        tokio::fs::remove_file(path)
+        crate::safe_fs::remove_link(path)
             .await
             .map_err(|e| WorkspaceError::io(format!("cannot remove {}", path.display()), e))?;
     }

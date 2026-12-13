@@ -695,18 +695,79 @@ fn added_env_problem(name: &str) -> Option<&'static str> {
 /// Debian's `/etc/profile` resets it. Found once, on `PATH`.
 pub fn login_shell() -> &'static str {
     static SHELL: OnceCell<&'static str> = OnceCell::const_new();
-    adam_cell::get_or_init(&SHELL, || if on_path("bash") { "bash" } else { "sh" })
+    adam_cell::get_or_init(&SHELL, pick_shell)
+}
+
+/// `bash` when `PATH` has one, else `sh`, by the name: the system finds it when the command starts.
+#[cfg(unix)]
+fn pick_shell() -> &'static str {
+    if on_path("bash") { "bash" } else { "sh" }
+}
+
+/// The path of the first `bash.exe` of `PATH` (else of `sh.exe`), and `sh` when there is none. A bare name is
+/// not used: Windows looks a name up in its system directory before `PATH`, where `bash` is the launcher
+/// of the Windows Subsystem for Linux that this lookup skipped. The text is kept for the life of the process.
+#[cfg(windows)]
+fn pick_shell() -> &'static str {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for name in ["bash", "sh"] {
+        if let Some(found) = program_in(&path, name) {
+            return Box::leak(found.to_string_lossy().into_owned().into_boxed_str());
+        }
+    }
+    "sh"
 }
 
 /// Whether an executable file called `name` is in a directory of `PATH`.
+#[cfg(any(unix, test))]
 fn on_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| on_path_in(&path, name))
+}
+
+/// [`on_path`] over the given `PATH` value. On Unix a file is executable when a mode bit says so.
+#[cfg(unix)]
+fn on_path_in(path: &std::ffi::OsStr, name: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|dir| {
-            std::fs::metadata(dir.join(name))
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
+    std::env::split_paths(path).any(|dir| {
+        std::fs::metadata(dir.join(name))
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     })
+}
+
+/// [`on_path`] over the given `PATH` value. Windows has no mode bits: a program is a file `<name>.exe`.
+/// The launcher of the Windows Subsystem for Linux that lives in the system directory is not taken for a
+/// shell of ours: `bash.exe` there runs a command in a Linux distribution, which has a file system of its own.
+#[cfg(all(windows, test))]
+fn on_path_in(path: &std::ffi::OsStr, name: &str) -> bool {
+    program_in(path, name).is_some()
+}
+
+/// The first file `<name>.exe` in a directory of `path` that is not the system directory.
+#[cfg(windows)]
+fn program_in(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
+    let program = format!("{name}.exe");
+    let system = std::env::var_os("SystemRoot").map(PathBuf::from);
+    std::env::split_paths(path)
+        .filter(|dir| !is_system_directory(dir, system.as_deref()))
+        .map(|dir| dir.join(&program))
+        .find(|candidate| std::fs::metadata(candidate).is_ok_and(|m| m.is_file()))
+}
+
+/// Whether `dir` is `<system root>\System32` or `<system root>\SysNative` (case does not matter on Windows).
+#[cfg(windows)]
+fn is_system_directory(dir: &std::path::Path, system_root: Option<&std::path::Path>) -> bool {
+    let Some(root) = system_root else {
+        return false;
+    };
+    let lower = |p: &std::path::Path| {
+        p.to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_lowercase()
+    };
+    let dir = lower(dir);
+    ["System32", "SysNative"]
+        .iter()
+        .any(|name| dir == lower(&root.join(name)))
 }
 
 /// The caller's own container as an [`Environment`]: nothing is made, nothing is held.
@@ -1160,9 +1221,62 @@ mod tests {
 
     #[test]
     fn the_shell_is_bash_where_there_is_one_and_sh_otherwise() {
+        #[cfg(unix)]
         assert_eq!(login_shell() == "bash", on_path("bash"));
+        // On Windows the shell is a path, and only a `bash.exe` of `PATH` (not the system's) makes it a bash.
+        #[cfg(windows)]
+        assert_eq!(
+            login_shell().to_ascii_lowercase().ends_with("bash.exe"),
+            on_path("bash")
+        );
+        // Every Unix has `sh`; a Windows runner has one only where Git's tools are on `PATH`.
+        #[cfg(unix)]
         assert!(on_path("sh"));
         assert!(!on_path("no-such-program-anywhere"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_on_windows_is_a_file_called_name_exe_in_a_directory_of_path() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("tool.exe"), b"").unwrap();
+        std::fs::write(dir.path().join("script"), b"").unwrap();
+        std::fs::create_dir(dir.path().join("folder.exe")).unwrap();
+        let path = std::env::join_paths([dir.path()]).unwrap();
+        assert!(on_path_in(&path, "tool"));
+        assert!(!on_path_in(&path, "script"), "no extension: not a program");
+        assert!(!on_path_in(&path, "folder"), "a directory is not a program");
+        assert!(!on_path_in(&path, "missing"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_launcher_of_the_linux_subsystem_in_the_system_directory_is_not_a_shell() {
+        let root = std::path::Path::new(r"C:\Windows");
+        for system in [
+            r"C:\Windows\System32",
+            r"c:\WINDOWS\system32\",
+            r"C:\Windows\SysNative",
+        ] {
+            assert!(is_system_directory(
+                std::path::Path::new(system),
+                Some(root)
+            ));
+        }
+        for other in [
+            r"C:\Program Files\Git\bin",
+            r"C:\Windows",
+            r"C:\Windows\System32\x",
+        ] {
+            assert!(!is_system_directory(
+                std::path::Path::new(other),
+                Some(root)
+            ));
+        }
+        assert!(!is_system_directory(
+            std::path::Path::new(r"C:\Windows\System32"),
+            None
+        ));
     }
 
     #[test]
@@ -1265,6 +1379,8 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout), "yes|unset");
     }
 
+    // Unix only: it runs `/usr/bin/env`. Starting from nothing is `env_clear` of std, which Windows has too.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_prepared_command_can_start_from_nothing() {
         let dir = tempfile::tempdir().unwrap();

@@ -1837,6 +1837,35 @@ fn plan_one(source: &SlotDir, dest: &SlotDir, base: &Path, rel: &Path) -> io::Re
     })
 }
 
+/// The error of a step of a copy. `Unsupported` is the platform's own answer (on Windows, a symbolic link
+/// is not read), so it is a class of its own and not an internal error.
+fn copy_error(what: &str, e: io::Error) -> WorkspaceError {
+    if e.kind() == io::ErrorKind::Unsupported {
+        WorkspaceError::Unsupported(format!("{what}: {e}"))
+    } else {
+        WorkspaceError::io(what.to_owned(), e)
+    }
+}
+
+/// Give the copy the permission bits of the original: all of them, the executable bit with them.
+#[cfg(unix)]
+fn copy_permissions(to: &std::fs::File, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    to.set_permissions(std::fs::Permissions::from_mode(mode))
+}
+
+/// Give the copy what Windows has of the permission bits: the read-only attribute. The slot directory shows no
+/// write bit for a read-only file, and no other bit means anything on Windows.
+#[cfg(windows)]
+fn copy_permissions(to: &std::fs::File, mode: u32) -> io::Result<()> {
+    if mode & 0o222 != 0 {
+        return Ok(());
+    }
+    let mut permissions = to.metadata()?.permissions();
+    permissions.set_readonly(true);
+    to.set_permissions(permissions)
+}
+
 fn copy_files(
     source: &SlotDir,
     dest: &SlotDir,
@@ -1844,14 +1873,12 @@ fn copy_files(
     files: &[PathBuf],
     overwrite: bool,
 ) -> WorkspaceResult<CopyReport> {
-    use std::os::unix::fs::PermissionsExt as _;
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let io_err = |what: &str, e: io::Error| WorkspaceError::io(what.to_owned(), e);
     let mut report = CopyReport::default();
     let mut to_write: Vec<(&PathBuf, Source)> = Vec::new();
     for rel in files {
         match plan_one(source, dest, base, rel)
-            .map_err(|e| io_err("cannot look at a file to copy", e))?
+            .map_err(|e| copy_error("cannot look at a file to copy", e))?
         {
             Step::Copy(how) => to_write.push((rel, how)),
             Step::Unchanged => report.unchanged.push(rel.clone()),
@@ -1875,7 +1902,7 @@ fn copy_files(
         // Made one directory at a time, relative to the worktree's directory: nothing on the way
         // may be a link (the plan said so, and a command may have made one since).
         let dir = dest.walk(&parent, true).map_err(|e| {
-            io_err(
+            copy_error(
                 "cannot create a directory of the repository",
                 match e {
                     WalkError::Io(e) => e,
@@ -1897,14 +1924,14 @@ fn copy_files(
                     let mut to = dir.create_new(&tmp)?;
                     io::copy(&mut from, &mut to)?;
                     // The permission bits stay: the executable bit with them.
-                    to.set_permissions(std::fs::Permissions::from_mode(meta.permissions()))?;
+                    copy_permissions(&to, meta.permissions())?;
                 }
             }
             dir.rename(&tmp, name)
         })();
         if let Err(e) = made {
             let _ = dir.unlink(&tmp);
-            return Err(io_err("cannot copy a file", e));
+            return Err(copy_error("cannot copy a file", e));
         }
         report.copied.push(rel.clone());
     }

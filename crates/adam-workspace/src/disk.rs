@@ -185,7 +185,7 @@ fn allocated(_entry: &std::fs::DirEntry, meta: &std::fs::Metadata) -> u64 {
 /// can only overcount: the safe side for a budget.
 #[cfg(windows)]
 fn allocated(entry: &std::fs::DirEntry, meta: &std::fs::Metadata) -> u64 {
-    adam_beneath_root::allocated_size(&entry.path()).unwrap_or_else(|_| meta.len())
+    adam_beneath_root::allocated_size(&entry.path()).unwrap_or(meta.len())
 }
 
 /// What [`Workspaces::sweep_finished`](crate::Workspaces::sweep_finished) did.

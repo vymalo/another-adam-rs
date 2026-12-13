@@ -83,7 +83,7 @@ struct Request {
 #[derive(Debug)]
 pub struct Dir {
     file: File,
-    /// The final path of the directory (`\\?\C:\...`), as the system resolves it.
+    /// The final path of the directory (`\\?\C:\...`), as the system resolved it when it was opened.
     path: PathBuf,
     /// What the handle was opened for, and so what its children are opened for.
     access: u32,
@@ -345,10 +345,16 @@ impl Dir {
     }
 
     /// The final path of `file`, which must be exactly one component below this directory's.
+    ///
+    /// The directory's path is read from its handle now, not taken from the one it had when it was
+    /// opened: a run can rename a directory that is held, and the handle follows it (as does what
+    /// is opened relative to it). Comparing with the old path would refuse everything done in a
+    /// directory that was moved, though it is the very directory that was opened.
     fn beneath(&self, file: &File) -> Result<PathBuf, OpenError> {
         let path = final_path(file).map_err(OpenError::System)?;
-        if path.components().count() != self.path.components().count() + 1
-            || !path.starts_with(&self.path)
+        let directory = final_path(&self.file).map_err(OpenError::System)?;
+        if path.components().count() != directory.components().count() + 1
+            || !path.starts_with(&directory)
         {
             return Err(OpenError::Outside);
         }
@@ -454,6 +460,22 @@ mod tests {
         assert!(b.final_path().ends_with("a\\b"));
         // The name is matched without regard to case, as the volume does.
         root.open_child(OsStr::new("A")).expect("A opens");
+    }
+
+    #[test]
+    fn a_held_directory_that_was_renamed_still_opens_its_children() {
+        let (tmp, root) = volume();
+        let a = root.open_child(OsStr::new("a")).expect("a opens");
+        std::fs::rename(tmp.path().join("work/a"), tmp.path().join("work/a.away"))
+            .expect("a is moved while it is held");
+        // The handle follows the directory: its child is where the handle is, not where the path was.
+        let b = a
+            .open_child(OsStr::new("b"))
+            .expect("b opens in the moved directory");
+        assert!(b.final_path().ends_with("a.away\\b"));
+        junction(&tmp.path().join("elsewhere"), &tmp.path().join("work/a"));
+        a.open_child(OsStr::new("b"))
+            .expect("a junction at the old name changes nothing");
     }
 
     #[test]

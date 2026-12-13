@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 use adam_cell::Cell;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,12 +16,53 @@ use adam_workspace::{
 use base64::Engine as _;
 use tempfile::TempDir;
 
+/// The null device, as the platform spells it: where the tests send the global git configuration.
+#[cfg(unix)]
+const DEV_NULL: &str = "/dev/null";
+#[cfg(windows)]
+const DEV_NULL: &str = "NUL";
+
+/// A symbolic link `link` that reads `target` (the text a link holds: relative to the link's directory,
+/// or absolute). On Windows the kind of link follows what `target` is, and making one needs the
+/// symlink privilege, which a CI runner has; nothing in the code under test needs it.
+#[cfg(unix)]
+fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+/// See the Unix twin.
+#[cfg(windows)]
+fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
+    let (target, link) = (target.as_ref(), link.as_ref());
+    let resolved = link
+        .parent()
+        .map_or_else(|| target.to_path_buf(), |parent| parent.join(target));
+    if resolved.is_dir() {
+        std::os::windows::fs::symlink_dir(target, link)
+    } else {
+        std::os::windows::fs::symlink_file(target, link)
+    }
+}
+
+/// What tells one file from another, as the platform has it: the inode on Unix, the file id on
+/// Windows. Two names of one file, or one name read twice, give equal values.
+#[cfg(unix)]
+fn identity(path: &Path) -> u64 {
+    std::fs::metadata(path).unwrap().ino()
+}
+
+/// See the Unix twin.
+#[cfg(windows)]
+fn identity(path: &Path) -> adam_beneath_root::FileId {
+    adam_beneath_root::file_id_at(path).unwrap()
+}
+
 /// Run git hermetically; panic with its stderr on failure.
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .current_dir(dir)
         .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", DEV_NULL)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_AUTHOR_NAME", "Seed")
@@ -445,10 +487,7 @@ async fn a_mirror_with_configuration_the_workspace_did_not_write_is_put_back_bef
     let secret = "VALUE-THAT-MUST-NOT-BE-NAMED";
     let config_of = |mirror: &Path| {
         let path = mirror.join("config");
-        (
-            std::fs::read(&path).unwrap(),
-            std::fs::metadata(&path).unwrap().ino(),
-        )
+        (std::fs::read(&path).unwrap(), identity(&path))
     };
     assert_only_the_workspaces_entries(&mirror, &remote);
     logs.take();
@@ -766,7 +805,7 @@ async fn a_mirror_whose_files_are_not_the_files_git_makes_is_refused() {
         let kept = std::fs::read(&path).ok();
         let _ = std::fs::remove_file(&path);
         match plant {
-            Plant::Link => std::os::unix::fs::symlink(&elsewhere, &path).unwrap(),
+            Plant::Link => symlink(&elsewhere, &path).unwrap(),
             Plant::Directory => std::fs::create_dir(&path).unwrap(),
             Plant::File => std::fs::write(&path, "../elsewhere\n").unwrap(),
             Plant::Oversized => std::fs::write(&path, "# padding\n".repeat(120_000)).unwrap(),
@@ -2751,11 +2790,15 @@ async fn the_base_can_be_checked_out_beside_the_slot_and_removed() {
         "the base's files, not the run's"
     );
     assert!(!checkout.path().join("new.txt").exists());
+    // Linked in on Unix; on Windows no link is made (see `link_ignored_entry`) and the base has none of it.
+    #[cfg(unix)]
     assert_eq!(
         std::fs::read_to_string(checkout.path().join("node_modules/dep/index.js")).unwrap(),
         "dep\n",
         "the installed dependencies are the slot's"
     );
+    #[cfg(windows)]
+    assert!(!checkout.path().join("node_modules").exists());
     assert_eq!(git(checkout.path(), &["rev-parse", "HEAD"]), base);
     assert_eq!(
         git(checkout.path(), &["rev-parse", "--abbrev-ref", "HEAD"]),
@@ -3009,45 +3052,55 @@ fn paths(files: &[PathBuf]) -> Vec<String> {
 
 #[tokio::test]
 async fn copy_into_puts_the_projects_files_in_the_repository() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let (scratch, wt) = scratch_and_worktree(tmp.path()).await;
     put(scratch.path(), "fib.sh", "echo 0 1 1 2 3 5 8\n");
     put(scratch.path(), "docs/notes.md", "notes\n");
     put(scratch.path(), ".gitignore", "*.log\n");
     put(scratch.path(), "run.log", "ignored\n");
-    std::fs::set_permissions(
-        scratch.path().join("fib.sh"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
-    std::os::unix::fs::symlink("notes.md", scratch.path().join("docs/latest")).unwrap();
+    // The executable bit and a link that stays inside are Unix: Windows has no mode bits, and its slot
+    // directory does not read a link (see `copy_into_says_unsupported_for_a_link_on_windows`).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(
+            scratch.path().join("fib.sh"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        symlink("notes.md", scratch.path().join("docs/latest")).unwrap();
+    }
 
     let report = copy_into(&scratch, &wt, ".", false).await.unwrap();
     assert!(report.collisions.is_empty(), "{report:?}");
-    assert_eq!(
-        paths(&report.copied),
-        [".gitignore", "docs/latest", "docs/notes.md", "fib.sh"]
-    );
+    let mut expected = vec![".gitignore", "docs/notes.md", "fib.sh"];
+    if cfg!(unix) {
+        expected.insert(1, "docs/latest");
+    }
+    assert_eq!(paths(&report.copied), expected);
     assert!(report.unchanged.is_empty());
     assert_eq!(
         std::fs::read_to_string(wt.path().join("docs/notes.md")).unwrap(),
         "notes\n"
     );
-    assert_eq!(
-        std::fs::metadata(wt.path().join("fib.sh"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o755,
-        "the executable bit stays"
-    );
-    assert_eq!(
-        std::fs::read_link(wt.path().join("docs/latest")).unwrap(),
-        PathBuf::from("notes.md"),
-        "a symbolic link that stays inside is kept as a link"
-    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            std::fs::metadata(wt.path().join("fib.sh"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755,
+            "the executable bit stays"
+        );
+        assert_eq!(
+            std::fs::read_link(wt.path().join("docs/latest")).unwrap(),
+            PathBuf::from("notes.md"),
+            "a symbolic link that stays inside is kept as a link"
+        );
+    }
     assert!(
         !wt.path().join("run.log").exists(),
         "ignored files stay behind"
@@ -3073,7 +3126,24 @@ async fn copy_into_puts_the_projects_files_in_the_repository() {
         again.copied.is_empty() && again.collisions.is_empty(),
         "{again:?}"
     );
-    assert_eq!(again.unchanged.len(), 4);
+    assert_eq!(again.unchanged.len(), expected.len());
+}
+
+/// A project that holds a symbolic link cannot be copied on Windows: the slot directory does not read a
+/// link there (`Dir::read_link` is `Unsupported`), and the answer is the class `Unsupported`, with nothing
+/// copied.
+#[cfg(windows)]
+#[tokio::test]
+async fn copy_into_says_unsupported_for_a_link_on_windows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (scratch, wt) = scratch_and_worktree(tmp.path()).await;
+    put(scratch.path(), "ok.txt", "ok\n");
+    put(scratch.path(), "notes.md", "notes\n");
+    symlink("notes.md", scratch.path().join("latest")).unwrap();
+    let error = copy_into(&scratch, &wt, ".", false).await.unwrap_err();
+    assert!(matches!(error, WorkspaceError::Unsupported(_)), "{error:?}");
+    assert_eq!(error.class(), adam_error::ErrorClass::Unsupported);
+    assert!(!wt.path().join("ok.txt").exists(), "nothing was copied");
 }
 
 #[tokio::test]
@@ -3133,7 +3203,7 @@ async fn copy_into_is_all_or_nothing_and_overwrite_replaces_files_only() {
     std::fs::remove_file(scratch.path().join("docs")).unwrap();
 
     let outside = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(outside.path(), wt.path().join("linked")).unwrap();
+    symlink(outside.path(), wt.path().join("linked")).unwrap();
     put(scratch.path(), "linked/inside.txt", "x\n");
     let report = copy_into(&scratch, &wt, ".", true).await.unwrap();
     assert_eq!(report.collisions.len(), 1, "{report:?}");
@@ -3145,14 +3215,17 @@ async fn copy_into_is_all_or_nothing_and_overwrite_replaces_files_only() {
     assert!(!outside.path().join("inside.txt").exists());
 }
 
+// Unix only: the links lead to `/etc/passwd`, and the slot directory reads a link on Unix alone. The same
+// project on Windows is `copy_into_says_unsupported_for_a_link_on_windows`.
+#[cfg(unix)]
 #[tokio::test]
 async fn copy_into_refuses_a_link_that_leaves_the_project_and_a_destination_that_leaves_the_repository()
  {
     let tmp = tempfile::tempdir().unwrap();
     let (scratch, wt) = scratch_and_worktree(tmp.path()).await;
     put(scratch.path(), "ok.txt", "ok\n");
-    std::os::unix::fs::symlink("../../etc/passwd", scratch.path().join("up")).unwrap();
-    std::os::unix::fs::symlink("/etc/passwd", scratch.path().join("abs")).unwrap();
+    symlink("../../etc/passwd", scratch.path().join("up")).unwrap();
+    symlink("/etc/passwd", scratch.path().join("abs")).unwrap();
     let report = copy_into(&scratch, &wt, ".", false).await.unwrap();
     assert!(report.copied.is_empty(), "all or nothing: {report:?}");
     let refused: Vec<_> = report
@@ -3438,6 +3511,12 @@ async fn two_workspaces_on_one_root_add_slots_without_clashing() {
 // The coder's git works where its own metadata says, not where files a run writes say (ADR 0041)
 // ---------------------------------------------------------------------------------------------
 
+/// `path` as a POSIX shell reads it: git runs a configured command with its own `sh`, on Windows too, where
+/// a backslash would be an escape.
+fn shell_path(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
 /// A program that records that it ran (`<dir>/markers/<its first argument>`) and then behaves as a
 /// `filter.*.clean` (copies stdin to stdout) or a `core.fsmonitor` (fails, which git tolerates)
 /// would. Configured in a repository the run controls, it stands for any command a run can make the
@@ -3455,18 +3534,21 @@ impl Planted {
             &script,
             format!(
                 "#!/bin/sh\necho \"$1\" > {}/markers/\"$1\"\ncat\n",
-                dir.display()
+                shell_path(&dir)
             ),
         )
         .unwrap();
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         Self { dir }
     }
 
     /// `<spy> <name>`: the command a configuration key names.
     fn command(&self, name: &str) -> String {
-        format!("{} {name}", self.dir.join("spy.sh").display())
+        format!("{} {name}", shell_path(&self.dir.join("spy.sh")))
     }
 
     /// The names of the markers left since the last call, sorted; they are cleared.
@@ -3542,8 +3624,8 @@ async fn the_coders_git_works_on(slot: &adam_workspace::Slot) {
 fn git_as_discovered(slot: &adam_workspace::Slot) {
     Command::new("git")
         .current_dir(slot.path())
-        .args(["-c", "core.hooksPath=/dev/null", "add", "-A"])
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["-c", &format!("core.hooksPath={DEV_NULL}"), "add", "-A"])
+        .env("GIT_CONFIG_GLOBAL", DEV_NULL)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();
@@ -3582,7 +3664,15 @@ async fn the_worktrees_git_directory_is_recorded_by_the_coder_and_each_run_has_i
         assert_eq!(dir.parent().unwrap(), env.mirror().join("worktrees"));
         // What git wrote in the `.git` file is the same directory.
         let text = std::fs::read_to_string(slot.path().join(".git")).unwrap();
+        #[cfg(unix)]
         assert_eq!(text.trim(), format!("gitdir: {}", dir.display()));
+        // Git writes the long name with `/`, and the workspace's root may be spelled with a short name
+        // (`RUNNER~1`): the same directory, by what the system resolves.
+        #[cfg(windows)]
+        assert_eq!(
+            std::fs::canonicalize(text.trim().strip_prefix("gitdir: ").unwrap()).unwrap(),
+            std::fs::canonicalize(dir).unwrap()
+        );
         // The pin is that directory, the mirror and the slot.
         let pin = slot.git_pin().unwrap();
         assert_eq!(pin.git_dir(), dir);
@@ -4007,7 +4097,7 @@ fn victim(env: &Env, name: &str) -> PathBuf {
 
 fn symlink_over(target: &Path, link: &Path) {
     let _ = std::fs::remove_file(link);
-    std::os::unix::fs::symlink(target, link).unwrap();
+    symlink(target, link).unwrap();
 }
 
 #[tokio::test]
@@ -4049,6 +4139,9 @@ async fn a_commondir_that_is_a_link_is_refused_and_nothing_is_written_through_it
     the_coders_git_works_on(&slot).await;
 }
 
+// Unix only: a named pipe is a file of the directory (`mkfifo`) that blocks an open until a writer
+// comes. A Windows pipe has a name of its own and is not a file of a directory, so a run cannot plant one.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_commondir_that_is_a_pipe_is_refused_and_does_not_hang_the_coder() {
     let env = Env::new();
@@ -4166,7 +4259,7 @@ async fn a_slot_that_is_a_link_to_another_runs_slot_is_not_a_slot() {
     // A's commands move A's slot away and put a link to B's in its place. (B's directory is not
     // in A's pod, but the coder sees the whole volume.)
     std::fs::rename(a.path(), a.path().with_extension("away")).unwrap();
-    std::os::unix::fs::symlink(b.path(), a.path()).unwrap();
+    symlink(b.path(), a.path()).unwrap();
 
     let again = Workspaces::new(env.root.clone(), Arc::new(StaticToken::new(TOKEN)));
     let run = again.run("run-aaaaaaaa-1").unwrap();
@@ -4217,7 +4310,7 @@ fn away_of(slot: &Path) -> PathBuf {
 /// put a link to another directory at its name.
 fn swap_for_a_link(slot: &Path, other: &Path) {
     std::fs::rename(slot, away_of(slot)).unwrap();
-    std::os::unix::fs::symlink(other, slot).unwrap();
+    symlink(other, slot).unwrap();
 }
 
 /// … or a directory of the same name, which is not a link.
@@ -4301,7 +4394,7 @@ async fn copy_into_does_not_copy_a_source_file_swapped_for_a_link_after_the_plan
         move |at, _| {
             if at == "copy-source" {
                 std::fs::remove_file(source.join("fib.sh")).unwrap();
-                std::os::unix::fs::symlink(&secret, source.join("fib.sh")).unwrap();
+                symlink(&secret, source.join("fib.sh")).unwrap();
             }
         }
     });
@@ -4376,7 +4469,7 @@ async fn a_file_behind_a_link_in_the_project_is_not_one_of_its_files() {
     let other = tmp.path().join("another-runs-project");
     put(&other, "notes.md", "theirs\n");
     std::fs::remove_dir_all(scratch.path().join("docs")).unwrap();
-    std::os::unix::fs::symlink(&other, scratch.path().join("docs")).unwrap();
+    symlink(&other, scratch.path().join("docs")).unwrap();
     let files = paths(&scratch.files().await.unwrap());
     assert!(
         !files.iter().any(|f| f == "docs/notes.md"),
@@ -4644,7 +4737,7 @@ async fn removing_a_run_whose_slot_became_a_link_does_not_remove_what_the_link_l
     let a_admin = a.worktree().unwrap().git_dir().unwrap().to_owned();
     std::fs::write(a_admin.join("gitdir"), "/nowhere/.git\n").unwrap();
     std::fs::rename(a.path(), a.path().with_extension("away")).unwrap();
-    std::os::unix::fs::symlink(b.path(), a.path()).unwrap();
+    symlink(b.path(), a.path()).unwrap();
 
     env.ws.remove("run-aaaaaaaa-1").await.unwrap();
     assert!(
@@ -4676,7 +4769,7 @@ async fn a_base_checkout_directory_that_is_a_link_is_replaced_and_never_followed
     // A's `.adam-base` leads into B's workspace, where a directory is called like A's slot.
     let run_dir = slot.path().parent().unwrap().to_owned();
     let lure = other.path().parent().unwrap().to_owned();
-    std::os::unix::fs::symlink(&lure, run_dir.join(".adam-base")).unwrap();
+    symlink(&lure, run_dir.join(".adam-base")).unwrap();
     std::fs::create_dir_all(lure.join(slot.dir())).unwrap();
     std::fs::write(lure.join(slot.dir()).join("precious"), "p\n").unwrap();
 
@@ -4702,7 +4795,7 @@ async fn a_base_checkout_directory_that_is_a_link_is_replaced_and_never_followed
 
     // Now the checkout itself is replaced by a link to B's slot: removing it removes the link.
     std::fs::remove_dir_all(base.path()).unwrap();
-    std::os::unix::fs::symlink(other.path(), base.path()).unwrap();
+    symlink(other.path(), base.path()).unwrap();
     wt.remove_base_checkout(&base).await.unwrap();
     assert!(
         other.path().join("README.md").is_file(),
@@ -4732,10 +4825,12 @@ async fn a_planted_reflog_link_is_not_appended_to() {
     // A link in place of the directory is as bad.
     std::fs::remove_file(logs.join("HEAD")).unwrap();
     std::fs::rename(&logs, logs.with_extension("moved")).unwrap();
-    std::os::unix::fs::symlink(env._tmp.path(), &logs).unwrap();
+    symlink(env._tmp.path(), &logs).unwrap();
     assert!(wt.status().await.is_err());
 }
 
+// Unix only, for the reason of `a_commondir_that_is_a_pipe_is_refused_and_does_not_hang_the_coder`.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_gitdir_file_that_is_a_pipe_does_not_hang_the_coder() {
     let env = Env::new();
@@ -4828,7 +4923,7 @@ async fn a_scratch_directory_that_is_a_link_is_not_made_into_a_repository_where_
     let elsewhere = tmp.path().join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
     std::fs::rename(first.path(), first.path().with_extension("away")).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, first.path()).unwrap();
+    symlink(&elsewhere, first.path()).unwrap();
 
     let refused = run.add_scratch("fib", &me()).await.unwrap_err();
     assert!(matches!(refused, WorkspaceError::Corrupt(_)), "{refused}");
@@ -4844,7 +4939,7 @@ async fn a_scratch_directory_that_is_a_link_is_not_made_into_a_repository_where_
     // The same for a project that is not there yet: its name is a link planted before it was added.
     let planted = run.path().join("notes");
     std::fs::create_dir_all(run.path()).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, &planted).unwrap();
+    symlink(&elsewhere, &planted).unwrap();
     let refused = run.add_scratch("notes", &me()).await.unwrap_err();
     assert!(matches!(refused, WorkspaceError::Conflict(_)), "{refused}");
     assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
@@ -4861,7 +4956,7 @@ async fn a_scratch_projects_dot_git_that_is_a_link_or_a_file_is_refused_and_noth
 
     let dot_git = slot.path().join(".git");
     std::fs::rename(&dot_git, slot.path().join("git.away")).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, &dot_git).unwrap();
+    symlink(&elsewhere, &dot_git).unwrap();
     let refused = run.add_scratch("fib", &me()).await.unwrap_err();
     assert!(
         refused.to_string().contains("not a directory of its own"),
@@ -4869,7 +4964,11 @@ async fn a_scratch_projects_dot_git_that_is_a_link_or_a_file_is_refused_and_noth
     );
     assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
 
+    // A link to a directory is removed with `remove_dir` on Windows.
+    #[cfg(unix)]
     std::fs::remove_file(&dot_git).unwrap();
+    #[cfg(windows)]
+    std::fs::remove_dir(&dot_git).unwrap();
     std::fs::write(&dot_git, "gitdir: /somewhere\n").unwrap();
     let refused = run.add_scratch("fib", &me()).await.unwrap_err();
     assert!(
@@ -5169,7 +5268,7 @@ async fn a_reference_is_a_detached_checkout_with_no_branch_of_its_own() {
     let head = Command::new("git")
         .current_dir(wt.path())
         .args(["symbolic-ref", "-q", "HEAD"])
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", DEV_NULL)
         .output()
         .unwrap();
     assert!(!head.status.success(), "HEAD is detached");

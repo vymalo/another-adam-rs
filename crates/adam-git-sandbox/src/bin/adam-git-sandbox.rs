@@ -1,7 +1,7 @@
 //! `adam-git-sandbox`: the server that runs the coder's local `git` where no secret is readable.
 //!
-//! Configuration is read from the environment, see [`adam_git_sandbox::config`]. SIGTERM (and
-//! Ctrl-C) stop it: the commands that still run are killed, the socket is removed.
+//! Configuration is read from the environment, see [`adam_git_sandbox::config`]. SIGTERM (Ctrl-Break on
+//! Windows) and Ctrl-C stop it: the commands that still run are killed, the socket is removed.
 
 use std::future::Future;
 use std::process::ExitCode;
@@ -57,6 +57,7 @@ fn fail(e: &SandboxError) -> ExitCode {
 ///
 /// The handler is installed when this function is called, not when the future is first polled:
 /// a SIGTERM before the first poll must not kill the process by default action.
+#[cfg(unix)]
 fn shutdown_signal() -> impl Future<Output = ()> + Send {
     let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate());
     async move {
@@ -69,6 +70,27 @@ fn shutdown_signal() -> impl Future<Output = ()> + Send {
             }
             Err(e) => {
                 tracing::warn!(error = %e, "cannot install the SIGTERM handler; Ctrl-C only");
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+}
+
+/// Resolves on Ctrl-C or Ctrl-Break. Windows has no SIGTERM: a process that is stopped by its parent is
+/// ended by the system, and the Job Object of each command ends the commands with it.
+#[cfg(windows)]
+fn shutdown_signal() -> impl Future<Output = ()> + Send {
+    let break_ = tokio::signal::windows::ctrl_break();
+    async move {
+        match break_ {
+            Ok(mut break_) => {
+                tokio::select! {
+                    _ = break_.recv() => {}
+                    _ = tokio::signal::ctrl_c() => {}
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot install the Ctrl-Break handler; Ctrl-C only");
                 let _ = tokio::signal::ctrl_c().await;
             }
         }

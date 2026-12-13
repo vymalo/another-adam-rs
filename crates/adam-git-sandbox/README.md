@@ -205,9 +205,11 @@ root in another case is refused, which fails closed. The Windows `unsafe` is in 
 ## Windows
 
 The crate checks for Windows, with its tests: `tools/windows-check/check.sh` fails when any file uses a Unix-only API. The server
-binaries (the allocator, the `SIGTERM` handler) and `tests/relay.rs` are Unix only until slice 7 of the Windows backend (#783). In
-`tests/server.rs` a test that needs a shell script, a signal or a socket file is Unix only, each with its reason. The others run on a
-Windows runner (CI job `windows-test`, `cargo test -p adam-git-sandbox --no-default-features`). Their result is *unverified* until it has run.
+binary (`adam-git-sandbox`) builds on Windows since slice 7 of the Windows backend (#783). It stops on Ctrl-C or Ctrl-Break, as
+Windows has no SIGTERM, and each command ends with its Job Object. `adam-workspace` builds it for its own tests (`testing_sandbox`).
+`tests/relay.rs`, which runs the two binaries with a shell, stays Unix only. In `tests/server.rs` a test that needs a shell
+script, a signal or a socket file is Unix only, each with its reason. The others run on a Windows runner (CI job `windows-test`,
+`cargo test -p adam-git-sandbox --no-default-features`). Their result stays *unverified* until the job has run.
 
 ## More
 

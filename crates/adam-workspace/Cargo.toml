@@ -21,10 +21,6 @@ adam-git-sandbox.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 jsonc-parser.workspace = true
-libc.workspace = true
-# `openat2` and the `*at` calls, as safe functions: a slot is opened once and used by descriptor
-# (`safe_fs::SlotDir`). Already in the tree through `tempfile`.
-rustix = { workspace = true, features = ["fs", "std"] }
 secrecy.workspace = true
 serde.workspace = true
 sha2.workspace = true
@@ -34,6 +30,13 @@ thiserror.workspace = true
 tokio = { workspace = true }
 tracing.workspace = true
 url.workspace = true
+
+# Unix only: `O_NOFOLLOW` and `ELOOP` for a link (`safe_fs`), and `openat2` and the `*at` calls, as safe
+# functions: a slot is opened once and used by descriptor (`safe_fs::SlotDir`), and `statvfs` for the free
+# space. Already in the tree through `tempfile`. Windows has its own in `adam-beneath-root`.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+rustix = { workspace = true, features = ["fs", "std"] }
 
 # The Windows directory: opens beneath a held handle, refusing reparse points (it holds the `unsafe`, so this
 # crate stays free of it).
