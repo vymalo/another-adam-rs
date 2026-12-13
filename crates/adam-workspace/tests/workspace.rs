@@ -5523,3 +5523,29 @@ async fn a_reference_made_again_comes_back_at_the_commit_it_was_read_at() {
             .exists()
     );
 }
+
+/// The race of `a_metadata_file_moved_behind_the_handle_is_read_again`, run until it would show:
+/// on `windows-latest` the listing after the rename back was stale in 69 of 200 rounds when the
+/// stamp was the directory's own (2026-12-13). The renames are as close as the test makes them,
+/// which is the point. Windows only: on Unix the directory's time is finer and the test is the
+/// one above.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_metadata_file_moved_away_and_back_is_seen_every_time() {
+    for round in 0..200 {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = workspaces(tmp.path());
+        let run = ws.run(RUN).unwrap();
+        run.add_scratch("fib", &me()).await.unwrap();
+        assert_eq!(run.slots().await.unwrap().len(), 1, "round {round}");
+        let meta = scratch_meta_path(&tmp.path().join("root"), RUN, "fib");
+        let moved = meta.with_extension("away");
+        std::fs::rename(&meta, &moved).unwrap();
+        assert!(
+            run.slots().await.unwrap().is_empty(),
+            "round {round}: a removal"
+        );
+        std::fs::rename(&moved, &meta).unwrap();
+        assert_eq!(run.slots().await.unwrap().len(), 1, "round {round}: an add");
+    }
+}

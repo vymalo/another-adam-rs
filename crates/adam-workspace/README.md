@@ -142,7 +142,7 @@ Slice 6 ports the disk budget and the metadata stamp, through `adam-beneath-root
 |---|---|---|
 | The free space (`HostDisk`) | `statvfs` | `GetDiskFreeSpaceExW`: the free space of the calling user, quota taken off |
 | What a file takes (`DiskBudget`) | allocated blocks (`MetadataExt::blocks`) | the allocation size of the file's own handle; the length when that cannot be read (it can only overcount) |
-| A listing's cache stamp | modification time and inode | modification time and file id (`FileIdInfo`); on a volume without file ids, the time alone |
+| A listing's cache stamp | the metadata directory's time and inode | each slot file's name, length, time and file id (`FileIdInfo`); the directory's own time ticks too slowly to tell two renames apart. A file with no readable id (FAT) means no cache |
 
 Slice 7 ports the rest. The crate compiles on Windows and its tests run there (CI job `windows-test`,
 `tools/windows-check/test.sh`). `tools/windows-check/check.sh` fails on a Unix-only API in any file:

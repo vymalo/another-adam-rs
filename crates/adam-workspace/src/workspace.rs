@@ -154,53 +154,123 @@ struct CachedSlots {
     slots: Vec<Slot>,
 }
 
-/// What a run's metadata looked like when its slots were listed: the directory of slot files
+/// What a run's metadata looked like when its slots were listed: the slot files in the directory
 /// (`<root>/meta/<run>`) and the legacy file beside it (`<root>/meta/<run>.json`).
 ///
 /// `Inner::write_meta_at` writes a temporary file and renames it into place, so an add, a removal
-/// or an update moves the directory's mtime and inode — in this process or in another one on the
-/// same root. A listing whose stamp differs is read again.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// or an update changes the metadata, in this process or in another one on the same root. A
+/// listing whose stamp differs is read again. What the stamp is made of differs by platform (see
+/// [`DirStamp`]).
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct SlotStamp {
-    slots: Option<Stamp>,
+    slots: DirStamp,
     legacy: Option<Stamp>,
 }
 
-/// A path's modification time and the identity of what it names: the inode on Unix, the file id
-/// on Windows.
+/// The slot files of a run. On Unix, the directory's own [`Stamp`]: a change of an entry moves its
+/// mtime, and an add or a removal through a rename also its inode.
+#[cfg(unix)]
+type DirStamp = Option<Stamp>;
+
+/// The slot files of a run. On Windows, one [`Stamp`] for **each entry**, by name, and not the
+/// directory's own. The directory's last-write time comes from the system clock, which ticks about
+/// every 15.6 ms (a rename away and a rename back inside one tick leave the same time), and the
+/// directory's file id never changes, so two different listings could have the same stamp: the
+/// cause of a stale listing in `a_metadata_file_moved_behind_the_handle_is_read_again`. A name that
+/// is gone, or one that is new, always differs.
+#[cfg(windows)]
+type DirStamp = Vec<(std::ffi::OsString, Stamp)>;
+
+/// A path's modification time and the identity of what it names: the inode on Unix.
+#[cfg(unix)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stamp {
     mtime: Option<std::time::SystemTime>,
-    id: Identity,
+    id: u64,
 }
 
-/// What names an object on its volume, as `stat` (Unix) or the file id (Windows) says.
-#[cfg(unix)]
-type Identity = u64;
-/// A volume without file ids gives `None` here, and a stamp then rests on the time alone.
+/// A file's length, modification time and file id (a link is followed, as `stat` does).
 #[cfg(windows)]
-type Identity = Option<adam_beneath_root::FileId>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    len: u64,
+    mtime: Option<std::time::SystemTime>,
+    id: adam_beneath_root::FileId,
+}
 
-impl Stamp {
-    /// The stamp of `path` (a link is followed), or `None` when it cannot be read.
-    fn of(path: &Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
+impl SlotStamp {
+    /// The stamp of the metadata of a run. Unix always vouches for it (a path that cannot be read
+    /// stamps as missing, as before).
+    #[cfg(unix)]
+    fn of(slots: &Path, legacy: &Path) -> Option<Self> {
         Some(Self {
-            mtime: meta.modified().ok(),
-            id: identity(path, &meta),
+            slots: Stamp::of(slots),
+            legacy: Stamp::of(legacy),
+        })
+    }
+
+    /// The stamp of the metadata of a run, or `None` when it cannot vouch for it: a name it cannot
+    /// read or give a file id (a volume without file ids, an entry that went while it looked, a
+    /// refused access). The listing is then read and not kept, so it fails closed.
+    #[cfg(windows)]
+    fn of(slots: &Path, legacy: &Path) -> Option<Self> {
+        Some(Self {
+            slots: Stamp::of_entries(slots)?,
+            legacy: match Stamp::of(legacy) {
+                Ok(stamp) => Some(stamp),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                Err(_) => return None,
+            },
         })
     }
 }
 
 #[cfg(unix)]
-fn identity(_path: &Path, meta: &std::fs::Metadata) -> Identity {
-    use std::os::unix::fs::MetadataExt as _;
-    meta.ino()
+impl Stamp {
+    /// The stamp of `path` (a link is followed), or `None` when it cannot be read.
+    fn of(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self {
+            mtime: meta.modified().ok(),
+            id: meta.ino(),
+        })
+    }
 }
 
 #[cfg(windows)]
-fn identity(path: &Path, _meta: &std::fs::Metadata) -> Identity {
-    adam_beneath_root::file_id_at(path).ok()
+impl Stamp {
+    /// The stamp of the file at `path` (a link is followed).
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be read, or its volume gives no file id.
+    fn of(path: &Path) -> io::Result<Self> {
+        let meta = std::fs::metadata(path)?;
+        Ok(Self {
+            len: meta.len(),
+            mtime: meta.modified().ok(),
+            id: adam_beneath_root::file_id_at(path)?,
+        })
+    }
+
+    /// The stamp of every entry of the directory `dir`, by name. A directory that is not there has
+    /// none. `None` when one cannot be stamped: the directory could not be listed, or an entry
+    /// went or could not be read between the listing and its stamp.
+    fn of_entries(dir: &Path) -> Option<Vec<(std::ffi::OsString, Self)>> {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Some(Vec::new()),
+            Err(_) => return None,
+        };
+        let mut stamps = Vec::new();
+        for entry in entries {
+            let entry = entry.ok()?;
+            stamps.push((entry.file_name(), Self::of(&entry.path()).ok()?));
+        }
+        stamps.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(stamps)
+    }
 }
 
 /// Held while a mirror is being changed: the in-process lock, then the file lock. Fields drop
@@ -1424,18 +1494,14 @@ impl Inner {
         })
     }
 
-    /// What the metadata of `run`'s slots looks like now: [`SlotStamp`].
-    pub(crate) async fn slots_stamp(&self, run: &str) -> SlotStamp {
-        let stamp = |path: PathBuf| async move {
-            tokio::task::spawn_blocking(move || Stamp::of(&path))
-                .await
-                .ok()
-                .flatten()
-        };
-        SlotStamp {
-            slots: stamp(self.slot_meta_dir(run)).await,
-            legacy: stamp(self.meta_path(run)).await,
-        }
+    /// What the metadata of `run`'s slots looks like now: [`SlotStamp`], or `None` when it cannot
+    /// be stamped (the listing is then read and not kept).
+    pub(crate) async fn slots_stamp(&self, run: &str) -> Option<SlotStamp> {
+        let (slots, legacy) = (self.slot_meta_dir(run), self.meta_path(run));
+        tokio::task::spawn_blocking(move || SlotStamp::of(&slots, &legacy))
+            .await
+            .ok()
+            .flatten()
     }
 
     /// The token a listing of the slots must still be current to be kept: [`Self::cache_slots`].
@@ -2767,6 +2833,7 @@ pub(crate) async fn remove_dir_if_exists(path: &Path) -> WorkspaceResult<()> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_stamp_is_equal_for_one_path_and_differs_for_two_directories_and_is_none_when_missing() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2777,6 +2844,51 @@ mod tests {
         // Two directories are two objects, so the identity differs even when the time is the same.
         assert!(Stamp::of(&a).unwrap() != Stamp::of(&b).unwrap());
         assert!(Stamp::of(&tmp.path().join("missing")).is_none());
+    }
+
+    /// The stamp of the slot files in `dir` and no legacy file.
+    fn stamp_of(dir: &Path) -> Option<SlotStamp> {
+        SlotStamp::of(dir, &dir.with_extension("json"))
+    }
+
+    #[test]
+    fn a_slot_stamp_is_equal_while_nothing_changes_and_a_missing_directory_has_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("run");
+        // A directory that is not there lists no slot, as an empty one does.
+        assert!(stamp_of(&dir).unwrap() == stamp_of(&dir).unwrap());
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("a.json"), "{}").unwrap();
+        std::fs::write(dir.join("b.json"), "{}").unwrap();
+        assert!(stamp_of(&dir).unwrap() == stamp_of(&dir).unwrap());
+    }
+
+    /// The race behind `a_metadata_file_moved_behind_the_handle_is_read_again` failing on
+    /// `windows-latest`: a file renamed away and back in a loop, with nothing between the renames.
+    /// Every state must stamp differently from the one before it, however close the renames are in
+    /// time (the directory's own last-write time does not tell, it is the same inside a clock tick).
+    #[cfg(windows)]
+    #[test]
+    fn a_slot_stamp_tells_every_rename_apart_however_close_they_are() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("run");
+        std::fs::create_dir(&dir).unwrap();
+        let (here, away) = (dir.join("a.json"), dir.join("a.away"));
+        std::fs::write(&here, "{}").unwrap();
+        let empty = stamp_of(&dir.join("none")).unwrap();
+        let mut last = stamp_of(&dir).unwrap();
+        assert!(last != empty, "an add");
+        for round in 0..500 {
+            std::fs::rename(&here, &away).unwrap();
+            let gone = stamp_of(&dir).unwrap();
+            assert!(gone != last, "round {round}: a rename away");
+            std::fs::rename(&away, &here).unwrap();
+            let back = stamp_of(&dir).unwrap();
+            assert!(back != gone, "round {round}: a rename back");
+            last = back;
+        }
+        std::fs::remove_file(&here).unwrap();
+        assert!(stamp_of(&dir).unwrap() != last, "a removal");
     }
 
     #[test]
