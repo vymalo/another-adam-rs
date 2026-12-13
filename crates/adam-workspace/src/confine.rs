@@ -510,26 +510,56 @@ impl Confine for SpyConfine {
             SpyHost::NotASandbox => None,
             SpyHost::Refuse(why) => Some(Err(ConfineError::Unavailable(why.clone()))),
             SpyHost::Wrap(mark) => {
-                let mut wrapped = Command::new("/bin/sh");
-                wrapped.arg("-c").arg(format!(
-                    "echo \"wrapped ${{GIT_OPTIONAL_LOCKS:-unset}}\" >> '{}'; exec \"$0\" \"$@\"",
-                    mark.display()
-                ));
-                wrapped.arg(std_cmd.get_program());
-                wrapped.args(std_cmd.get_args());
-                wrapped.env_clear();
-                for (k, v) in std_cmd.get_envs() {
-                    if let Some(v) = v {
-                        wrapped.env(k, v);
-                    }
-                }
-                if let Some(dir) = std_cmd.get_current_dir() {
-                    wrapped.current_dir(dir);
-                }
-                *cmd = wrapped;
+                wrap(cmd, mark);
                 Some(Ok(Confined::unconfined()))
             }
         }
+    }
+}
+
+/// What `SpyHost::Wrap` does to a command: the command runs behind a shell that appends a line, naming
+/// `GIT_OPTIONAL_LOCKS` of the command's environment, to `mark` and then `exec`s it.
+#[cfg(all(unix, any(test, feature = "test-util")))]
+fn wrap(cmd: &mut Command, mark: &std::path::Path) {
+    let std_cmd = cmd.as_std();
+    let mut wrapped = Command::new("/bin/sh");
+    wrapped.arg("-c").arg(format!(
+        "echo \"wrapped ${{GIT_OPTIONAL_LOCKS:-unset}}\" >> '{}'; exec \"$0\" \"$@\"",
+        mark.display()
+    ));
+    wrapped.arg(std_cmd.get_program());
+    wrapped.args(std_cmd.get_args());
+    wrapped.env_clear();
+    for (k, v) in std_cmd.get_envs() {
+        if let Some(v) = v {
+            wrapped.env(k, v);
+        }
+    }
+    if let Some(dir) = std_cmd.get_current_dir() {
+        wrapped.current_dir(dir);
+    }
+    *cmd = wrapped;
+}
+
+/// The same line is appended to `mark`, by this process and when the command is confined: Windows has no
+/// `/bin/sh` to stand in front of the command, and the line says the same (the variable of the command's own
+/// environment, `unset` when it has none or an empty one).
+#[cfg(all(windows, any(test, feature = "test-util")))]
+fn wrap(cmd: &mut Command, mark: &std::path::Path) {
+    use std::io::Write as _;
+    let locks = cmd
+        .as_std()
+        .get_envs()
+        .find(|(k, _)| *k == "GIT_OPTIONAL_LOCKS")
+        .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "unset".to_owned());
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(mark)
+    {
+        let _ = writeln!(file, "wrapped {locks}");
     }
 }
 

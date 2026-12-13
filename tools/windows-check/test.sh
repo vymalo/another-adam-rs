@@ -15,4 +15,5 @@ cd "$(dirname "$0")/../.."
 
 cargo test -p adam-owner-pipe -p adam-process-job -p adam-beneath-root --locked
 cargo test -p adam-git-sandbox --no-default-features --locked
-cargo test -p adam-workspace --locked
+# `--no-fail-fast`: one failing suite must not hide the others.
+cargo test -p adam-workspace --locked --no-fail-fast

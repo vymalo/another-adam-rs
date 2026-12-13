@@ -695,10 +695,31 @@ fn added_env_problem(name: &str) -> Option<&'static str> {
 /// Debian's `/etc/profile` resets it. Found once, on `PATH`.
 pub fn login_shell() -> &'static str {
     static SHELL: OnceCell<&'static str> = OnceCell::const_new();
-    adam_cell::get_or_init(&SHELL, || if on_path("bash") { "bash" } else { "sh" })
+    adam_cell::get_or_init(&SHELL, pick_shell)
+}
+
+/// `bash` when `PATH` has one, else `sh`, by the name: the system finds it when the command starts.
+#[cfg(unix)]
+fn pick_shell() -> &'static str {
+    if on_path("bash") { "bash" } else { "sh" }
+}
+
+/// The path of the first `bash.exe` of `PATH` (else of `sh.exe`), and `sh` when there is none. A bare name is
+/// not used: Windows looks a name up in its system directory before `PATH`, where `bash` is the launcher
+/// of the Windows Subsystem for Linux that this lookup skipped. The text is kept for the life of the process.
+#[cfg(windows)]
+fn pick_shell() -> &'static str {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for name in ["bash", "sh"] {
+        if let Some(found) = program_in(&path, name) {
+            return Box::leak(found.to_string_lossy().into_owned().into_boxed_str());
+        }
+    }
+    "sh"
 }
 
 /// Whether an executable file called `name` is in a directory of `PATH`.
+#[cfg(any(unix, test))]
 fn on_path(name: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|path| on_path_in(&path, name))
 }
@@ -716,14 +737,20 @@ fn on_path_in(path: &std::ffi::OsStr, name: &str) -> bool {
 /// [`on_path`] over the given `PATH` value. Windows has no mode bits: a program is a file `<name>.exe`.
 /// The launcher of the Windows Subsystem for Linux that lives in the system directory is not taken for a
 /// shell of ours: `bash.exe` there runs a command in a Linux distribution, which has a file system of its own.
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 fn on_path_in(path: &std::ffi::OsStr, name: &str) -> bool {
+    program_in(path, name).is_some()
+}
+
+/// The first file `<name>.exe` in a directory of `path` that is not the system directory.
+#[cfg(windows)]
+fn program_in(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
     let program = format!("{name}.exe");
     let system = std::env::var_os("SystemRoot").map(PathBuf::from);
-    std::env::split_paths(path).any(|dir| {
-        !is_system_directory(&dir, system.as_deref())
-            && std::fs::metadata(dir.join(&program)).is_ok_and(|m| m.is_file())
-    })
+    std::env::split_paths(path)
+        .filter(|dir| !is_system_directory(dir, system.as_deref()))
+        .map(|dir| dir.join(&program))
+        .find(|candidate| std::fs::metadata(candidate).is_ok_and(|m| m.is_file()))
 }
 
 /// Whether `dir` is `<system root>\System32` or `<system root>\SysNative` (case does not matter on Windows).
@@ -1194,7 +1221,14 @@ mod tests {
 
     #[test]
     fn the_shell_is_bash_where_there_is_one_and_sh_otherwise() {
+        #[cfg(unix)]
         assert_eq!(login_shell() == "bash", on_path("bash"));
+        // On Windows the shell is a path, and only a `bash.exe` of `PATH` (not the system's) makes it a bash.
+        #[cfg(windows)]
+        assert_eq!(
+            login_shell().to_ascii_lowercase().ends_with("bash.exe"),
+            on_path("bash")
+        );
         // Every Unix has `sh`; a Windows runner has one only where Git's tools are on `PATH`.
         #[cfg(unix)]
         assert!(on_path("sh"));
@@ -1345,6 +1379,8 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout), "yes|unset");
     }
 
+    // Unix only: it runs `/usr/bin/env`. Starting from nothing is `env_clear` of std, which Windows has too.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_prepared_command_can_start_from_nothing() {
         let dir = tempfile::tempdir().unwrap();

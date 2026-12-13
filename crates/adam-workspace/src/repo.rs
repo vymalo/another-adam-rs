@@ -137,6 +137,11 @@ impl RepoLocation {
                 })
             }
             "file" => {
+                // A host other than `localhost` is a share (`file://server/share`) on Windows, and no local path. Only a local
+                // path is a repository: the check is before `to_file_path`, which panics on some hosts there.
+                if !matches!(url.host_str(), None | Some("" | "localhost")) {
+                    return Err(invalid("file url is not a local path"));
+                }
                 let path = url
                     .to_file_path()
                     .map_err(|()| invalid("file url is not a local path"))?;
@@ -339,6 +344,20 @@ mod tests {
         }
     }
 
+    /// Absolute paths of a local remote, and the `file://` URL of the first, as the platform spells them.
+    #[cfg(unix)]
+    const A_REMOTE: &str = "/tmp/a/remote.git";
+    #[cfg(unix)]
+    const B_REMOTE: &str = "/tmp/b/remote.git";
+    #[cfg(unix)]
+    const A_REMOTE_URL: &str = "file:///tmp/a/remote.git";
+    #[cfg(windows)]
+    const A_REMOTE: &str = r"C:\tmp\a\remote.git";
+    #[cfg(windows)]
+    const B_REMOTE: &str = r"C:\tmp\b\remote.git";
+    #[cfg(windows)]
+    const A_REMOTE_URL: &str = "file:///C:/tmp/a/remote.git";
+
     #[test]
     fn host_entries_match_by_name_or_name_and_port() {
         let l = loc("https://GitHub.com/o/r.git").unwrap();
@@ -352,7 +371,7 @@ mod tests {
         assert!(p.matches_host("127.0.0.1"));
         assert!(p.matches_host("127.0.0.1:8080"));
         assert!(!p.matches_host("127.0.0.1:8081"));
-        assert!(!loc("/tmp/a/remote.git").unwrap().matches_host("local"));
+        assert!(!loc(A_REMOTE).unwrap().matches_host("local"));
     }
 
     #[test]
@@ -371,9 +390,9 @@ mod tests {
 
     #[test]
     fn local_paths_get_a_stable_distinct_owner() {
-        let a = loc("/tmp/a/remote.git").unwrap();
-        let b = loc("/tmp/b/remote.git").unwrap();
-        let a2 = loc("file:///tmp/a/remote.git").unwrap();
+        let a = loc(A_REMOTE).unwrap();
+        let b = loc(B_REMOTE).unwrap();
+        let a2 = loc(A_REMOTE_URL).unwrap();
         assert_eq!(a.host, "local");
         assert_eq!(a.name, "remote");
         assert_ne!(a.owner, b.owner);

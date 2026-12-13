@@ -65,6 +65,12 @@ mod tests {
 
     use super::*;
 
+    /// Where the global git configuration is sent: the null device of the platform.
+    #[cfg(unix)]
+    const DEV_NULL: &str = "/dev/null";
+    #[cfg(windows)]
+    const DEV_NULL: &str = "NUL";
+
     /// A bare-bones repository whose configuration makes `git add` run a filter that writes the
     /// environment it sees to `out`: what repository code can do to the coder's own git.
     fn repo_with_filter(dir: &Path, out: &Path) {
@@ -72,7 +78,7 @@ mod tests {
             let ok = std::process::Command::new("git")
                 .args(args)
                 .current_dir(dir)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_GLOBAL", DEV_NULL)
                 .status()
                 .unwrap()
                 .success();
@@ -82,7 +88,11 @@ mod tests {
         run(&[
             "config",
             "filter.spy.clean",
-            &format!("sh -c 'env > {}; cat'", out.display()),
+            // `/` in the path: git runs the command with its own `sh`, on Windows too, where `\` would escape.
+            &format!(
+                "sh -c 'env > {}; cat'",
+                out.display().to_string().replace('\\', "/")
+            ),
         ]);
         std::fs::write(dir.join(".gitattributes"), "*.txt filter=spy\n").unwrap();
         std::fs::write(dir.join("a.txt"), "content\n").unwrap();
@@ -104,7 +114,7 @@ mod tests {
         let status = Command::new("git")
             .args(["add", "-A"])
             .current_dir(&repo)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", DEV_NULL)
             .status()
             .await
             .unwrap();
@@ -121,7 +131,7 @@ mod tests {
         let status = cmd
             .args(["add", "-A"])
             .current_dir(&repo)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", DEV_NULL)
             .status()
             .await
             .unwrap();
