@@ -109,8 +109,8 @@ connection. The request:
 }
 ```
 
-`argv` is what follows `git`. The server puts its own `git` in front of it, **whatever the request says**: an argument that looks like
-a program, a shell or another git is an argument. A string that is not UTF-8 crosses as `{"b64": "..."}`; see "Strings that are not Unicode" below. Unknown fields are refused,
+`argv` is what follows `git`. The server puts its own `git` in front of it, **whatever the request says**.
+An argument that looks like a program, a shell or another git is an argument. A string that is not UTF-8 crosses as `{"b64": "..."}`; see "Strings that are not Unicode" below. Unknown fields are refused,
 and so is any `v` but `1`. `reason` is one of `bad_request`, `unsupported_version`, `no_arguments`, `bad_directory`, `spawn_failed`,
 `shutting_down`; the message names no argument and no value of the environment.
 
