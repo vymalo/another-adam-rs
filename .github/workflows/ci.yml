@@ -267,8 +267,9 @@ jobs:
       - run: cargo check -p adam-questions --locked --target ${{ matrix.target }}
 
   # Windows (issue #783, ADR 0114): the crates a slice has ported type-check for `x86_64-pc-windows-gnu`, with their
-  # tests (adam-git-sandbox since slice 4). Checked, not linked: a Linux runner and the
-  # target's std. The self-test plants a Unix-only import in the client and expects the check to fail.
+  # tests (adam-git-sandbox since slice 4), and adam-workspace except the files of slices 6 and 7 (its slot directory
+  # since slice 5). Checked, not linked: a Linux runner and the target's std. The self-test plants a Unix-only import in
+  # the sandbox's client and in the workspace's Windows slot directory and expects the check to fail for each.
   windows-check:
     runs-on: ubuntu-latest
     needs: changes
@@ -285,7 +286,11 @@ jobs:
 
   # The Windows tests of the owner-only named pipe, of the Job Object, of the open beneath a root and of the git
   # sandbox run on a Windows runner: the DACL, the first-instance flag; a child tree that dies with its job; a
-  # junction or a symlink that is refused; the sandbox's suites (the ones that need a shell are Unix only).
+  # junction or a symlink that is refused, a file made once (create-new) and replaced while open, a directory made,
+  # listed and removed beneath a handle; the sandbox's suites (the ones that need a shell are Unix only).
+  # adam-workspace is not run here yet: its crate does not compile on Windows until slices 6 and 7 (disk.rs,
+  # workspace.rs and the rest). Its slot directory sits on adam-beneath-root, whose tests above are what it relies on,
+  # and `windows-check` type-checks it.
   windows-test:
     runs-on: windows-latest
     needs: changes

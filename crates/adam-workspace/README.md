@@ -118,6 +118,29 @@ stateDiagram-v2
   compiling until it removes its override, and a caller uses `set_image` or makes the run's environment again through
   `release` and the next `ensure`.
 
+## A slot's directory on each platform
+
+`safe_fs::SlotDir` opens a slot's directory once and holds it. Everything the coder does in the slot is
+relative to that held directory. A run cannot lead it elsewhere by renaming or replacing a name.
+Each platform has its own implementation of the held directory (`safe_fs/slot_dir/unix.rs` and `windows.rs`,
+ADR 0114 slice 5). The walk, the resolution of links and `SlotDir` itself are shared.
+
+| | Unix | Windows |
+|---|---|---|
+| A directory is held as | a descriptor | a handle, through [`adam-beneath-root`](../adam-beneath-root/README.md) (it holds the `unsafe`) |
+| A name is opened with | `openat2` with `RESOLVE_BENEATH`, or `openat` and `O_NOFOLLOW` | `NtCreateFile` relative to the handle, without following a reparse point |
+| Refused | a symlink at any component | a symlink, a junction or a mount point at any component; `..`, a drive, a stream and a device name |
+| A file is made with | `O_EXCL` | `FILE_CREATE`; a name that is there, a link included, is `AlreadyExists` |
+| A file is replaced by | a new file and `renameat` | a new file and `FileRenameInfoEx` with POSIX semantics (NTFS) |
+| A link that stays inside the slot | followed on a read | refused: `read_link` and `symlink` are `Unsupported` |
+| `set_private` and `make_private` | mode `0700` | `Unsupported`: a directory keeps its inherited ACL |
+| `SlotDir::is_still_here` compares | the device and the inode | the volume's file id |
+
+On Windows the crate does not compile yet: `disk.rs` and `workspace.rs` (slice 6) and a few more files
+(slice 7) still use Unix-only APIs. `tools/windows-check/check.sh` lists them and fails on any other file.
+The Windows tests of the slot directory are in the module, and run when the crate compiles. The ones of the
+opens beneath a handle run now, in `adam-beneath-root`.
+
 ## Errors
 
 `WorkspaceError` implements `adam_error::Classify` (see

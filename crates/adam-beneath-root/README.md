@@ -1,17 +1,16 @@
 # adam-beneath-root
 
-Opens a directory **beneath a directory that is already held**, on Windows, one component at a time. It refuses every reparse
-point (a symlink, a junction, a mount point) at each step.
+Opens, makes, renames and removes names **beneath a directory that is already held**, on Windows, one component at a time.
+It refuses every reparse point (a symlink, a junction, a mount point) at each step.
 
 On Unix [`adam-git-sandbox`](../adam-git-sandbox/README.md) does this with `openat` and `O_NOFOLLOW` (its `cwd` module, through
 `rustix`, which needs no `unsafe` in the caller). Windows has no `O_NOFOLLOW`. The equal is `NtCreateFile` with a
-`RootDirectory` handle and `FILE_OPEN_REPARSE_POINT`. This crate holds the one call that needs `unsafe` for it, so
-`adam-git-sandbox` stays `forbid(unsafe_code)`.
+`RootDirectory` handle and `FILE_OPEN_REPARSE_POINT`. This crate holds the calls that need `unsafe` for it, so
+`adam-git-sandbox` and `adam-workspace` stay free of it.
 
 It is a crate of its own, not a module of [`adam-owner-pipe`](../adam-owner-pipe/README.md) or
 [`adam-process-job`](../adam-process-job/README.md). It is a third subject (paths, not pipes or processes) with other Windows
-features and another review. `adam-workspace` takes it in a later slice of the Windows backend, and should not link a pipe or a
-job to do so.
+features and another review. `adam-workspace` takes it for the slot directory (slice 5) and does not link a pipe or a job to do so.
 
 ## What an open does
 
@@ -35,13 +34,35 @@ replacing the directory.
 The check ends when the open does. A command that is later given the path as text opens it again, and a swap between the two is
 not seen. The same holds on Unix. What the check buys is that the place was a plain directory of the volume a moment before.
 
+## What else a held directory does
+
+Slice 5 adds what `adam-workspace`'s slot directory needs. Each call names one plain component (`check_component`) and is
+relative to the held handle. None follows a reparse point.
+
+| Call | What it does |
+|---|---|
+| `Dir::open_file(name, FileMode::Read)` | opens a file that is there; a reparse point is `ReparsePoint`, a directory is `NotFile` |
+| `Dir::open_file(name, FileMode::CreateNew)` | `FILE_CREATE`: a name that is there, a link included, fails with `AlreadyExists` and nothing is written |
+| `Dir::open_entry(name, read)` | opens whatever the name is, a link as itself, for its attributes (`attributes_of`) |
+| `Dir::create_dir(name)` | makes a directory (`FILE_CREATE`) |
+| `Dir::rename(from, to)` | `FileRenameInfoEx` with `REPLACE_IF_EXISTS` and `POSIX_SEMANTICS`, relative to the handle; an open file at `to` is replaced |
+| `Dir::remove_file(name)`, `Dir::remove_dir(name)` | `FileDispositionInfoEx` with `POSIX_SEMANTICS`; a link goes by `remove_file`, and `remove_dir` refuses it |
+| `Dir::read_dir(max)` | `NtQueryDirectoryFile` on a handle of its own (`ReOpenFile`): names, attributes, sizes and times, links as they are |
+| `file_id(file)` | the volume serial number and file id (`FileIdInfo`): what the Unix device and inode are |
+| `Dir::open_root_writable(path)` | a root that is also opened for adding files and directories; its children are too |
+
+A rename and a delete with POSIX semantics need an NTFS volume. Every handle is opened with `FILE_SHARE_DELETE`, so an open
+file does not stop either. A failed `NT` call is told as the Win32 error it maps to (`RtlNtStatusToDosError`), so `NotFound`
+and `AlreadyExists` are the kinds they are elsewhere.
+
 ## What is checked where
 
 | Check | Runs on |
 |---|---|
 | `check_component`: the names above | every target (unit tests in `src/component.rs`) |
-| The crate type-checks for Windows | CI, `tools/windows-check/check.sh` (through `adam-git-sandbox`) |
-| A plain subdirectory opens; a junction or a symlink is refused at the end and on the way; a directory swapped for a junction is refused; `..`, a drive, a stream and a device name are refused; a file and a missing name are not directories | a Windows runner only (tests in `src/windows.rs`, CI job `windows-test`). *Unverified*: not run yet |
+| The crate type-checks for Windows | CI, `tools/windows-check/check.sh` (also through `adam-git-sandbox` and `adam-workspace`) |
+| A plain subdirectory opens; a junction or a symlink is refused at the end and on the way; a directory swapped for a junction is refused; `..`, a drive, a stream and a device name are refused; a file and a missing name are not directories | a Windows runner only (tests in `src/windows.rs`, CI job `windows-test`) |
+| A file is made and read back; create-new refuses a name that is there and a link in the way; a file name that leaves the directory is refused; a rename replaces an open file; a link is renamed and removed itself; a directory is made, listed and removed; two names of a file have one id | the same job. *Unverified* until it has run |
 
 Facts about Windows here come from the Microsoft documentation of `NtCreateFile`, `FILE_OPEN_REPARSE_POINT`,
 `GetFinalPathNameByHandleW` and the naming of files. They are *verified* by reading on 2026-12-13, not by a run.
