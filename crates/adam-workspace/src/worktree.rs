@@ -179,7 +179,8 @@ impl Worktree {
         &self.root
     }
 
-    /// The shared bare mirror this worktree is linked to: `<root>/git/<host>/<owner>/<repo>.git`.
+    /// The bare mirror this worktree is linked to: `<root>/git/<host>/<owner>/<repo>.git`, or the
+    /// person's `<root>/git/p-<label>/<host>/<owner>/<repo>.git` ([`MirrorScope`](crate::MirrorScope)).
     /// The worktree's `.git` file points into it, so a process that is to run `git` in the
     /// worktree (an environment other than the caller's own) must be able to read it.
     pub fn mirror(&self) -> &Path {

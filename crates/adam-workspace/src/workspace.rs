@@ -16,6 +16,7 @@ use crate::disk::{DiskBudget, Sweep};
 use crate::error::{WorkspaceError, WorkspaceResult};
 use crate::git::{Auth, GitCmd, GitOutput, GitSandbox};
 use crate::mirror_config;
+use crate::person::{MirrorScope, PersonLabel};
 use crate::repo::{RepoLocation, RepoRef, fnv1a};
 use crate::run_workspace::{RunWorkspace, Slot};
 use crate::safe_fs::{self, SlotDir};
@@ -48,7 +49,8 @@ const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// # Layout
 ///
 /// ```text
-/// <root>/git/<host>/<owner>/<repo>.git   bare mirror, shared by every run
+/// <root>/git/<host>/<owner>/<repo>.git   bare mirror, shared by every run (deployments that do not verify people)
+/// <root>/git/p-<label>/<host>/<owner>/<repo>.git   bare mirror of one person (`PERSON_MODE` on; see `PersonLabel`)
 /// <root>/workspaces/<run>/<dir>/         a slot: a worktree on agent/<run-short-id>, or a scratch project
 /// <root>/workspaces/<run>.lock           the run's lock, beside its directory (see Concurrency)
 /// <root>/meta/<run>/<dir>.json           the slot's metadata (version 2; no secrets)
@@ -115,6 +117,8 @@ const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 #[derive(Clone)]
 pub struct Workspaces {
     pub(crate) inner: Arc<Inner>,
+    /// Whose mirrors this handle makes and opens ([`MirrorScope`]).
+    pub(crate) scope: MirrorScope,
 }
 
 pub(crate) struct Inner {
@@ -388,6 +392,20 @@ pub(crate) struct Meta {
     /// written before it existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) admin_gen: Option<String>,
+    /// The person whose mirror holds the slot's worktree: the directory name of their
+    /// [`PersonLabel`], `p-` and 43 characters (never the pseudonym). Absent when the slot is in
+    /// the shared mirror: every slot made before mirrors for each person, and every slot of a
+    /// deployment that does not verify people. It is the record of where the worktree is; a
+    /// handle of another person does not open the slot, whatever the repository's address says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) person: Option<String>,
+}
+
+impl Meta {
+    /// The scope of the mirror the slot's worktree is in.
+    pub(crate) fn mirror_scope(&self) -> WorkspaceResult<MirrorScope> {
+        MirrorScope::from_meta(self.person.as_deref())
+    }
 }
 
 /// The metadata of a scratch slot (version 2).
@@ -473,6 +491,8 @@ struct SlotFile {
     #[serde(default)]
     admin_gen: Option<String>,
     #[serde(default)]
+    person: Option<String>,
+    #[serde(default)]
     published_to: Option<String>,
     #[serde(default)]
     conversation: Option<String>,
@@ -514,6 +534,7 @@ impl SlotFile {
             kind: self.kind,
             admin: self.admin,
             admin_gen: self.admin_gen,
+            person: self.person,
         };
         Ok(if meta.kind.as_deref() == Some(REFERENCE_KIND) {
             SlotMeta::Reference(meta)
@@ -574,6 +595,46 @@ impl Workspaces {
                 #[cfg(test)]
                 slot_reads: AtomicU64::new(0),
             }),
+            scope: MirrorScope::Shared,
+        }
+    }
+
+    /// Keep a mirror for each person (ADR 0041, the amendment on decision 3): a handle with no
+    /// person ([`for_person`](Self::for_person) with `None`) makes and opens **no** mirror
+    /// ([`WorkspaceError::NoPerson`]), instead of using the shared one. Call it when the
+    /// deployment verifies people (`PERSON_MODE` is not `off`), right after [`Workspaces::new`].
+    /// What was made before stays where it is: see [`RunWorkspace`] on slots of another scope.
+    #[must_use]
+    pub fn with_person_mirrors(self) -> Self {
+        Self {
+            inner: self.inner,
+            scope: MirrorScope::NoPerson,
+        }
+    }
+
+    /// Whether the deployment keeps a mirror for each person ([`with_person_mirrors`](Self::with_person_mirrors)).
+    pub fn keeps_person_mirrors(&self) -> bool {
+        !matches!(self.scope, MirrorScope::Shared)
+    }
+
+    /// The same workspaces, for `person`: its new slots and mirrors are the person's, at
+    /// `git/p-<label>/...`. With `None`, the handle is the one of **no person**, which makes and
+    /// opens no mirror (fail closed). Call it on the deployment's handle, once for each message.
+    ///
+    /// A deployment that does not keep a mirror for each person
+    /// ([`with_person_mirrors`](Self::with_person_mirrors) was not called) has people nowhere: the
+    /// shared handle comes back whatever `person` says, so a pseudonym that arrives in a place it
+    /// should not (the mode is `off`) chooses nothing.
+    #[must_use]
+    pub fn for_person(&self, person: Option<&PersonLabel>) -> Self {
+        let scope = match (&self.scope, person) {
+            (MirrorScope::Shared, _) => MirrorScope::Shared,
+            (_, Some(label)) => MirrorScope::Person(label.clone()),
+            (_, None) => MirrorScope::NoPerson,
+        };
+        Self {
+            inner: Arc::clone(&self.inner),
+            scope,
         }
     }
 
@@ -642,6 +703,7 @@ impl Workspaces {
                 #[cfg(test)]
                 slot_reads: AtomicU64::new(0),
             }),
+            scope: self.scope,
         }
     }
 
@@ -678,6 +740,7 @@ impl Workspaces {
                 #[cfg(test)]
                 slot_reads: AtomicU64::new(0),
             }),
+            scope: self.scope,
         }
     }
 
@@ -702,6 +765,7 @@ impl Workspaces {
                 #[cfg(test)]
                 slot_reads: AtomicU64::new(0),
             }),
+            scope: self.scope,
         }
     }
 
@@ -864,7 +928,17 @@ impl Workspaces {
                 .validate_continued(existing, &repo.base_branch)
                 .await?;
         }
-        let mirror = self.inner.root.join(loc.mirror_relative());
+        // The mirror is the handle's person's, and a slot that exists is opened only by a handle of
+        // the scope it was made in: it is looked at **before** the mirror's directories are made,
+        // so that a refusal leaves the disk as it was.
+        let mirror = self.inner.root.join(loc.mirror_relative_in(&self.scope)?);
+        if let Some(recorded) = self
+            .inner
+            .read_meta_at(&target.meta_path, run, target.meta_version())
+            .await?
+        {
+            check_same_scope(&recorded, &self.scope)?;
+        }
         let path = &target.path;
 
         // **Before the lock**, because taking it makes the mirror's directories (`<root>/git/...`):
@@ -885,6 +959,7 @@ impl Workspaces {
             .read_meta_at(&target.meta_path, run, target.meta_version())
             .await?;
         if let Some(m) = &meta {
+            check_same_scope(m, &self.scope)?;
             if m.url != repo.url {
                 return Err(WorkspaceError::Conflict(format!(
                     "run {run} is already bound to {}, not {}",
@@ -1014,6 +1089,7 @@ impl Workspaces {
                         }),
                         admin: None,
                         admin_gen: None,
+                        person: self.scope.to_meta()?,
                     },
                     true,
                 )
@@ -1081,7 +1157,7 @@ impl Workspaces {
         let repo = RepoRef::new(repo_url, "HEAD");
         let loc = repo.locate()?;
         self.inner.policy.check(&loc)?;
-        let mirror = self.inner.root.join(loc.mirror_relative());
+        let mirror = self.inner.root.join(loc.mirror_relative_in(&self.scope)?);
         let _guard = self.inner.lock_mirror(&mirror).await?;
         self.inner.ensure_mirror(&repo, &loc, &mirror).await?;
         let auth = self.inner.authorize(&repo, &loc).await?;
@@ -1188,7 +1264,7 @@ impl Workspaces {
     async fn remote_refs(&self, repo: &RepoRef) -> WorkspaceResult<Vec<String>> {
         let loc = repo.locate()?;
         self.inner.policy.check(&loc)?;
-        let mirror = self.inner.root.join(loc.mirror_relative());
+        let mirror = self.inner.root.join(loc.mirror_relative_in(&self.scope)?);
         let _guard = self.inner.lock_mirror(&mirror).await?;
         self.inner.ensure_mirror(repo, &loc, &mirror).await?;
         let auth = self.inner.authorize(repo, &loc).await?;
@@ -1235,7 +1311,7 @@ impl Workspaces {
         let loc = repo.locate()?;
         self.inner.policy.check(&loc)?;
         self.inner.validate_base(&repo.base_branch).await?;
-        let mirror = self.inner.root.join(loc.mirror_relative());
+        let mirror = self.inner.root.join(loc.mirror_relative_in(&self.scope)?);
         let _guard = self.inner.lock_mirror(&mirror).await?;
         self.inner.ensure_mirror(repo, &loc, &mirror).await?;
         let url = loc.remote_url(&repo.url);
@@ -1348,6 +1424,19 @@ impl Workspaces {
             tokio::time::sleep(delay.min(left)).await;
             delay = (delay * 2).min(Duration::from_secs(2));
         }
+    }
+}
+
+/// Refuse a slot that was made in another mirror scope than the handle's: its worktree is in a
+/// mirror this handle must not open (a legacy slot in the shared mirror, or another person's). The
+/// text names neither person.
+pub(crate) fn check_same_scope(meta: &Meta, scope: &MirrorScope) -> WorkspaceResult<()> {
+    if &meta.mirror_scope()? == scope {
+        Ok(())
+    } else {
+        Err(WorkspaceError::Conflict(
+            "this workspace's worktree is in a git mirror of another scope than the one this run works in".to_owned(),
+        ))
     }
 }
 
@@ -1617,7 +1706,9 @@ impl Inner {
             return Ok(None);
         };
         let loc = RepoRef::new(&meta.url, &meta.base_branch).locate()?;
-        let mirror = self.root.join(loc.mirror_relative());
+        let mirror = self
+            .root
+            .join(loc.mirror_relative_in(&meta.mirror_scope()?)?);
         let path = self.worktree_path(run);
         match self.valid_worktree(&path, &mirror).await {
             Some(root) => Ok(Some(
@@ -2645,7 +2736,8 @@ impl Inner {
         Ok(())
     }
 
-    /// Every mirror under the root: `<root>/git/<host>/<owner>/<name>.git`, as plain directories.
+    /// Every mirror under the root, as plain directories: `<root>/git/<host>/<owner>/<name>.git`, and
+    /// the person's `<root>/git/p-<label>/<host>/<owner>/<name>.git`.
     async fn mirrors(&self) -> Vec<PathBuf> {
         async fn subdirs(dir: &Path) -> Vec<PathBuf> {
             let mut found = Vec::new();
@@ -2658,15 +2750,32 @@ impl Inner {
             }
             found
         }
-        let mut level = vec![self.root.join("git")];
-        for _ in 0..3 {
-            let mut next = Vec::new();
-            for dir in &level {
-                next.extend(subdirs(dir).await);
+        async fn below(start: Vec<PathBuf>, levels: usize) -> Vec<PathBuf> {
+            let mut level = start;
+            for _ in 0..levels {
+                let mut next = Vec::new();
+                for dir in &level {
+                    next.extend(subdirs(dir).await);
+                }
+                level = next;
             }
-            level = next;
+            level
         }
-        level
+        let git = self.root.join("git");
+        let mut found = below(vec![git.clone()], 3).await;
+        // A directory of a person is told by its name (`p-` and 43 characters); a host is never
+        // named so ([`RepoLocation`] refuses it).
+        let people: Vec<PathBuf> = subdirs(&git)
+            .await
+            .into_iter()
+            .filter(|dir| {
+                dir.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| PersonLabel::parse_dir(name).is_some())
+            })
+            .collect();
+        found.extend(below(people, 3).await);
+        found
             .into_iter()
             .filter(|dir| dir.extension().is_some_and(|ext| ext == "git"))
             .collect()
@@ -2710,7 +2819,9 @@ impl Inner {
             return remove_dir_if_exists(&path).await;
         };
         let loc = RepoRef::new(&meta.url, &meta.base_branch).locate()?;
-        let mirror = self.root.join(loc.mirror_relative());
+        let mirror = self
+            .root
+            .join(loc.mirror_relative_in(&meta.mirror_scope()?)?);
         let below = self.root.join("worktrees");
         self.remove_worktree_dir(&path, &mirror, &below, Some((run, &slot_name(&loc.name))))
             .await?;

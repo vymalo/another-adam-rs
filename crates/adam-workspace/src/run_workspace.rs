@@ -406,6 +406,12 @@ impl RunWorkspace {
         self.conversation.as_deref()
     }
 
+    /// The workspaces this handle works in: the same mirrors as its slots, for the calls that are
+    /// not about a slot (`ls-remote` of a repository the run has not got yet).
+    pub fn workspaces(&self) -> Workspaces {
+        self.ws.clone()
+    }
+
     /// The run.
     pub fn run(&self) -> &str {
         &self.run
@@ -437,7 +443,9 @@ impl RunWorkspace {
                     return Ok(None);
                 };
                 let loc = RepoRef::new(&m.url, &m.base_branch).locate()?;
-                let mirror = inner.root().join(loc.mirror_relative());
+                let mirror = inner
+                    .root()
+                    .join(loc.mirror_relative_in(&m.mirror_scope()?)?);
                 let meta_path = inner.slot_meta_path(&self.run, &dir);
                 let worktree = inner.open_worktree(m, &dir, root, mirror, &meta_path).await;
                 Ok(Some(Slot {
@@ -458,7 +466,9 @@ impl RunWorkspace {
                     return Ok(None);
                 };
                 let loc = RepoRef::new(&m.url, &m.base_branch).locate()?;
-                let mirror = inner.root().join(loc.mirror_relative());
+                let mirror = inner
+                    .root()
+                    .join(loc.mirror_relative_in(&m.mirror_scope()?)?);
                 let meta_path = inner.slot_meta_path(&self.run, &dir);
                 let worktree = inner.open_worktree(m, &dir, root, mirror, &meta_path).await;
                 Ok(Some(Slot {
@@ -509,7 +519,9 @@ impl RunWorkspace {
             return Ok(None);
         };
         let dir = slot_name(&loc.name);
-        let mirror = inner.root().join(loc.mirror_relative());
+        let mirror = inner
+            .root()
+            .join(loc.mirror_relative_in(&meta.mirror_scope()?)?);
         let meta_path = inner.meta_path(&self.run);
         let worktree = inner
             .open_worktree(&meta, &dir, root, mirror, &meta_path)
@@ -665,14 +677,15 @@ impl RunWorkspace {
     ///
     /// As [`slots`](Self::slots); [`WorkspaceError::Invalid`] for a url that cannot be read.
     pub async fn slot_for(&self, repo: &RepoRef) -> WorkspaceResult<Option<Slot>> {
-        let wanted = repo.locate()?.mirror_relative();
-        // A reference is not the run's repository: it is found by its name.
+        let wanted = self
+            .inner()
+            .root()
+            .join(repo.locate()?.mirror_relative_in(&self.ws.scope)?);
+        // A reference is not the run's repository: it is found by its name. A slot in the mirror of
+        // another scope is not this handle's slot (a legacy slot in the shared mirror, for a person).
         Ok(self.slots().await?.into_iter().find(|slot| {
-            slot.worktree().is_some_and(|wt| {
-                wt.repo()
-                    .locate()
-                    .is_ok_and(|loc| loc.mirror_relative() == wanted)
-            })
+            slot.worktree()
+                .is_some_and(|wt| wt.mirror() == wanted.as_path())
         }))
     }
 
@@ -724,15 +737,11 @@ impl RunWorkspace {
         let _run = inner.lock_path(&self.path).await?;
         let metas = inner.read_slot_metas(&self.run).await?;
         let legacy = inner.read_meta(&self.run).await?;
-        let wanted = loc.mirror_relative();
-        let same = |url: &str| {
-            RepoRef::new(url, "HEAD")
-                .locate()
-                .is_ok_and(|l| l.mirror_relative() == wanted)
-        };
+        let wanted = loc.mirror_relative_in(&self.ws.scope)?;
+        let same = |m: &Meta| same_repository(m, &wanted);
 
         // The repository the run already has: its own spelling, so the worktree finds its meta.
-        if let Some(meta) = legacy.as_ref().filter(|m| same(&m.url)) {
+        if let Some(meta) = legacy.as_ref().filter(|m| same(m)) {
             let known = RepoRef::new(&meta.url, repo.base_branch.clone());
             let target = inner.legacy_target(&self.run, &loc);
             let wt = self
@@ -748,7 +757,7 @@ impl RunWorkspace {
             return Ok(repository_slot(wt, 0));
         }
         if let Some(meta) = metas.iter().find_map(|m| match m {
-            SlotMeta::Repo(m) if same(&m.url) => Some(m),
+            SlotMeta::Repo(m) if same(m) => Some(m),
             _ => None,
         }) {
             let known = RepoRef::new(&meta.url, repo.base_branch.clone());
@@ -831,16 +840,12 @@ impl RunWorkspace {
         let _run = inner.lock_path(&self.path).await?;
         let metas = inner.read_slot_metas(&self.run).await?;
         let legacy = inner.read_meta(&self.run).await?;
-        let wanted = loc.mirror_relative();
-        let same = |url: &str| {
-            RepoRef::new(url, "HEAD")
-                .locate()
-                .is_ok_and(|l| l.mirror_relative() == wanted)
-        };
-        if legacy.as_ref().is_some_and(|m| same(&m.url))
+        let wanted = loc.mirror_relative_in(&self.ws.scope)?;
+        let same = |m: &Meta| same_repository(m, &wanted);
+        if legacy.as_ref().is_some_and(same)
             || metas
                 .iter()
-                .any(|m| matches!(m, SlotMeta::Repo(m) if same(&m.url)))
+                .any(|m| matches!(m, SlotMeta::Repo(m) if same(m)))
         {
             return Err(WorkspaceError::Conflict(format!(
                 "{} is a repository this run works on: read it in its own slot",
@@ -851,7 +856,7 @@ impl RunWorkspace {
         // The spelling of the url the reference was made with: its metadata finds it again.
         let mut spelled = repo.clone();
         let (target, seq) = match known {
-            Some(SlotMeta::Reference(m)) if same(&m.url) => {
+            Some(SlotMeta::Reference(m)) if same(m) => {
                 let seq = m.seq.unwrap_or(0);
                 spelled = RepoRef::new(&m.url, repo.base_branch.clone());
                 (inner.reference_target(&self.run, name, seq, commit), seq)
@@ -1114,7 +1119,7 @@ impl RunWorkspace {
         loc: &RepoLocation,
     ) -> WorkspaceResult<bool> {
         let inner = self.inner();
-        let wanted = loc.mirror_relative();
+        let wanted = loc.mirror_relative_in(&self.ws.scope)?;
         for run in self.ws.runs().await? {
             if run == self.run {
                 continue;
@@ -1202,7 +1207,9 @@ impl RunWorkspace {
             return Ok(false);
         }
         let repo = RepoRef::new(&meta.url, &meta.base_branch);
-        let mirror = inner.root().join(repo.locate()?.mirror_relative());
+        let mirror = inner
+            .root()
+            .join(repo.locate()?.mirror_relative_in(&meta.mirror_scope()?)?);
         if !exists(&mirror.join("HEAD")).await? || !names_worktree(&mirror, admin, &source).await {
             return Ok(false);
         }
@@ -1374,7 +1381,9 @@ impl RunWorkspace {
                             let path = inner.slot_path(&self.run, &dir);
                             match RepoRef::new(&m.url, &m.base_branch).locate() {
                                 Ok(loc) => {
-                                    let mirror = inner.root().join(loc.mirror_relative());
+                                    let mirror = inner
+                                        .root()
+                                        .join(loc.mirror_relative_in(&m.mirror_scope()?)?);
                                     inner
                                         .remove_worktree_dir(
                                             &path,
@@ -1423,12 +1432,14 @@ impl RunWorkspace {
     }
 }
 
-/// Whether the repository a slot's metadata names is the one mirrored at `wanted` (a slot's url,
-/// whatever its spelling and base branch).
+/// Whether the repository a slot's metadata names is the one mirrored at `wanted`, a path that
+/// holds the scope too (a slot's url, whatever its spelling and base branch; a slot of another
+/// person's mirror, or of the shared one, is never the same).
 fn same_repository(meta: &Meta, wanted: &Path) -> bool {
     RepoRef::new(&meta.url, "HEAD")
         .locate()
-        .is_ok_and(|loc| loc.mirror_relative().as_path() == wanted)
+        .and_then(|loc| loc.mirror_relative_in(&meta.mirror_scope()?))
+        .is_ok_and(|path| path.as_path() == wanted)
 }
 
 /// The slot of a worktree that was just made or found.

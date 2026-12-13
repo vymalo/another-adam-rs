@@ -118,6 +118,10 @@ stateDiagram-v2
   compiling until it removes its override, and a caller uses `set_image` or makes the run's environment again through
   `release` and the next `ensure`.
 
+## A mirror for each person
+
+With `PERSON_MODE` on, a mirror is one person's: `git/p-<label>/...` ([the page](../../.agents/docs/reference/person-mirrors.md)).
+
 ## A slot's directory on each platform
 
 `safe_fs::SlotDir` opens a slot's directory once and holds it. Everything the coder does in the slot is
@@ -167,7 +171,7 @@ checks the execute bit.
 
 | Variant | Class |
 |---|---|
-| `Auth` | `Unauthenticated` |
+| `Auth`, `NoPerson` | `Unauthenticated` |
 | `NotFound`, `NoDefaultBranch` | `NotFound` |
 | `Invalid` | `Invalid` |
 | `Transient { message, source }` | `Transient` |

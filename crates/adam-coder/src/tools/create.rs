@@ -205,6 +205,8 @@ pub async fn create_repository(
     );
 
     let run = ctx.root_run_id().to_string();
+    // No repository is created for a run whose person is not known: its mirror could not be named.
+    let mine = env.workspaces_for(ctx)?;
     let notes = env.notes.load(&run).await.map_err(|e| notes_error(&e))?;
     // A call that comes again after the repository was made is the same answer.
     if let Some(done) = notes
@@ -355,8 +357,7 @@ pub async fn create_repository(
     };
     remember(&env, &run, &record).await?;
 
-    match env
-        .workspaces
+    match mine
         .wait_reachable(&record.clone_url, REACHABLE_WITHIN)
         .await
     {

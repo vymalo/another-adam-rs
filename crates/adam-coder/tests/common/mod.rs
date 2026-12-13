@@ -887,6 +887,15 @@ impl Fixture {
         self
     }
 
+    /// The same fixture for a deployment that verifies people (`PERSON_MODE` is not `off`): its
+    /// workspaces keep a mirror for each person, and a run with no verified person gets none.
+    #[must_use]
+    pub fn keeping_a_mirror_for_each_person(mut self) -> Self {
+        let env = Arc::get_mut(&mut self.env).expect("the tools are not shared yet");
+        env.workspaces = env.workspaces.clone().with_person_mirrors();
+        self
+    }
+
     /// The same fixture whose agent and deployment declare `references` (read and never written).
     #[must_use]
     pub fn referencing(mut self, references: Vec<adam::agent_fs::ReferenceDef>) -> Self {

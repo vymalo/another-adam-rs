@@ -2238,6 +2238,56 @@ mod tests {
         );
     }
 
+    /// ADR 0041, the amendment on decision 3 (issue 122): with a mirror for each person, the pod of a
+    /// run mounts its own person's mirror and nothing under another person's directory of `git/`.
+    #[tokio::test]
+    async fn a_pod_mounts_the_mirror_of_its_own_person_and_nothing_of_another() {
+        use adam_workspace::PersonLabel;
+        let fx = fixture(settings());
+        let people = fx.workspaces.clone().with_person_mirrors();
+        let ada =
+            PersonLabel::from_pseudonym("ada_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").unwrap();
+        let bob =
+            PersonLabel::from_pseudonym("bob-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB").unwrap();
+        let (ws, other) = (
+            people.for_person(Some(&ada)).run(RUN).unwrap(),
+            people.for_person(Some(&bob)).run(OTHER).unwrap(),
+        );
+        let mine = ws.add_repository(&fx.remote("app")).await.unwrap();
+        let theirs = other.add_repository(&fx.remote("app")).await.unwrap();
+        let my_mirror = mine.worktree().unwrap().mirror().to_owned();
+        let their_mirror = theirs.worktree().unwrap().mirror().to_owned();
+        assert_ne!(my_mirror, their_mirror);
+        // The person's directory of `git/`: what is above the host in each mirror's path.
+        let person_dir = |mirror: &Path| mirror.ancestors().nth(3).unwrap().to_owned();
+        let their_dir = person_dir(&their_mirror);
+        assert!(
+            their_dir
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("p-")
+        );
+
+        fx.env.ensure(&ws, &Steps::default()).await.unwrap();
+        let mounts = fx.work_mounts(&pod_name(RUN));
+        assert!(
+            mounts
+                .iter()
+                .any(|(path, _, _)| Path::new(path) == my_mirror),
+            "the pod mounts its person's mirror: {mounts:?}"
+        );
+        assert!(
+            !mounts
+                .iter()
+                .any(|(path, _, _)| Path::new(path).starts_with(&their_dir)),
+            "nothing of the other person's directory is mounted: {mounts:?}"
+        );
+        // And no mount is `git/` itself, which would hold every person's directory.
+        let git = my_mirror.ancestors().nth(4).unwrap().to_owned();
+        assert!(!mounts.iter().any(|(path, _, _)| Path::new(path) == git));
+    }
+
     #[tokio::test]
     async fn a_slot_whose_directory_in_the_mirror_cannot_be_told_gets_no_git_mounts_and_the_run_goes_on()
      {

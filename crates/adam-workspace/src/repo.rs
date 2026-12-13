@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::error::{WorkspaceError, WorkspaceResult};
+use crate::person::{MirrorScope, PersonLabel};
 
 /// A repository to work on and the branch new work is based on.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -139,6 +140,12 @@ impl RepoLocation {
                     ),
                     None => (host.clone(), format!("{}://{host}/", url.scheme())),
                 };
+                // A host directory shaped like a person's label would be read as one by the sweep.
+                if PersonLabel::parse_dir(&host_dir).is_some() {
+                    return Err(invalid(
+                        "repository host is named like a person's mirror directory",
+                    ));
+                }
                 let owner = path_component(owner)?;
                 let name = path_component(name)?;
                 let canonical = format!("{scope}{owner}/{name}.git");
@@ -202,6 +209,23 @@ impl RepoLocation {
             .join(&self.host)
             .join(&self.owner)
             .join(format!("{}.git", self.name))
+    }
+
+    /// The mirror's path in `scope`, relative to the workspace root: `git/<host>/<owner>/<name>.git`
+    /// for [`MirrorScope::Shared`], `git/p-<label>/<host>/<owner>/<name>.git` for a person.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError::NoPerson`] for [`MirrorScope::NoPerson`]: there is no path to fall back to.
+    pub fn mirror_relative_in(&self, scope: &MirrorScope) -> WorkspaceResult<PathBuf> {
+        let mut path = PathBuf::from("git");
+        if let Some(person) = scope.dir()? {
+            path.push(person);
+        }
+        Ok(path
+            .join(&self.host)
+            .join(&self.owner)
+            .join(format!("{}.git", self.name)))
     }
 
     /// Whether the remote is a filesystem path rather than an http(s) server.

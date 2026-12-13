@@ -203,7 +203,7 @@ pub async fn publish_scratch(
     }
 
     let workspace = env
-        .workspaces
+        .workspaces_for(ctx)?
         .run(&workspace_run)
         .map_err(|e| workspace_error(&e))?
         // The conversation is the thread's: a repository slot this publishes into records it, so
@@ -458,7 +458,7 @@ async fn find_or_make_slot(
         Err(e) => return Err(Err(workspace_error(&e))),
     }
     ctx.emit_progress(format!("looking at {url}")).await;
-    let empty = match env.workspaces.remote_is_empty(url).await {
+    let empty = match workspace.workspaces().remote_is_empty(url).await {
         Ok(empty) => empty,
         Err(e @ (WorkspaceError::Invalid(_) | WorkspaceError::NotFound(_))) => {
             return Err(said(e));
@@ -468,7 +468,7 @@ async fn find_or_make_slot(
     let base = match (base, empty) {
         (Some(base), _) => base.to_owned(),
         (None, true) => DEFAULT_BASE.to_owned(),
-        (None, false) => match env.workspaces.default_branch(url).await {
+        (None, false) => match workspace.workspaces().default_branch(url).await {
             Ok(base) => base,
             Err(e) => {
                 return match super::prepare::default_branch_refusal(
@@ -491,8 +491,8 @@ async fn find_or_make_slot(
         }
         ctx.emit_progress(format!("giving {url} its first commit on {base}"))
             .await;
-        match env
-            .workspaces
+        match workspace
+            .workspaces()
             .initialize_empty(&repo, &env.settings.identity)
             .await
         {

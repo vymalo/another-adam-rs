@@ -48,6 +48,15 @@ environment.spawn_reaper();
 // environment.ensure(&run_workspace, &progress).await? gives the session of the run.
 ```
 
+## A mirror for each person
+
+With `PERSON_MODE` on, a slot's mirror is the person's, `git/p-<label>/<host>/<owner>/<repo>.git`
+([`adam-workspace`](../adam-workspace/README.md#a-mirror-for-each-person)). The mounts follow the path of the slot's own mirror.
+A pod therefore mounts that mirror and the worktree directories of its own slots, and nothing under another person's
+`git/p-<label>/`. No mount comes from a repository's address.
+Test: `a_pod_mounts_the_mirror_of_its_own_person_and_nothing_of_another`. What the chart mounts is the next change (the
+volume's `subPath` of each mount, and the kind scenario).
+
 ## Processes
 
 `prepare(spec)` returns a `PreparedCommand` whose program is `adam-kube-exec` (`Settings::exec_client`) with the arguments

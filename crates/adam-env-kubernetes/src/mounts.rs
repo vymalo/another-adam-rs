@@ -12,6 +12,9 @@
 //! | `git/<host>/<owner>/<repo>.git/worktrees/<name>` for each worktree slot | read-write, on top | the worktree's own `HEAD` and `index`, which `git status` refreshes |
 //! | `.../worktrees/<name>/HEAD`, `commondir`, `gitdir` and `logs` | **read-only**, on top of that | the branch the coder's `git` resets and commits (`HEAD`), what it follows into the mirror (`commondir`), what ties the directory to its slot (`gitdir`), and the reflog it appends to (`logs/HEAD`) |
 //!
+//! With a mirror for each person (`PERSON_MODE` on) the mirror is `git/p-<label>/<host>/<owner>/<repo>.git`, and the mounts
+//! are the same with that path: the pod holds its own person's mirror and nothing of another person's directory of `git/`.
+//!
 //! Nothing of `meta/`, of another run, or of another repository's mirror is in the pod, and the mirror is
 //! never writable from it: its `config`, `hooks/` and refs are read by the coder's own `git` in every run's
 //! worktree, and a run that could write them would run code in the coder.
