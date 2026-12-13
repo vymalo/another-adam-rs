@@ -6,7 +6,6 @@
 //! looks like one.
 
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStrExt as _;
 
 use crate::protocol::WireStr;
 
@@ -30,14 +29,15 @@ const TAKES_VALUE: &[&str] = &[
 pub fn subcommand(argv: &[WireStr]) -> String {
     let mut words = argv.iter().map(|a| a.as_os_str());
     while let Some(word) = words.next() {
-        let bytes = word.as_bytes();
-        if bytes.first() == Some(&b'-') {
-            if TAKES_VALUE.iter().any(|o| o.as_bytes() == bytes) {
+        // Lossy keeps the first character when it is ASCII, and an option is ASCII: a word that is not
+        // Unicode never equals one.
+        let name = word.to_string_lossy();
+        if name.starts_with('-') {
+            if TAKES_VALUE.contains(&&*name) {
                 words.next();
             }
             continue;
         }
-        let name = word.to_string_lossy();
         let plain = !name.is_empty()
             && name.chars().count() <= MAX_LEN
             && name

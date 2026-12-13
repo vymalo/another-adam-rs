@@ -109,10 +109,22 @@ connection. The request:
 }
 ```
 
-`argv` is what follows `git`; the server puts its own `git` in front of it, **whatever the request says** (an argument that looks like
-a program, a shell or another git is an argument). A string that is not UTF-8 crosses as `{"b64": "..."}`. Unknown fields are refused,
+`argv` is what follows `git`. The server puts its own `git` in front of it, **whatever the request says**.
+An argument that looks like a program, a shell or another git is an argument. A string that is not UTF-8 crosses as `{"b64": "..."}`; see "Strings that are not Unicode" below. Unknown fields are refused,
 and so is any `v` but `1`. `reason` is one of `bad_request`, `unsupported_version`, `no_arguments`, `bad_directory`, `spawn_failed`,
 `shutting_down`; the message names no argument and no value of the environment.
+
+### Strings that are not Unicode
+
+A string is text when it is valid Unicode. On Unix, the rest crosses as the bytes the system holds, unchanged
+(`{"b64": "..."}`). On Windows, a string is UTF-16 and has no such bytes, so the sandbox carries valid Unicode only:
+
+* A Windows client with a string that holds an unpaired surrogate sends nothing and fails with
+  `ProtocolError::NotUnicode` (class `Invalid`: the same input never works).
+* A Windows server that reads a `b64` form whose bytes are not UTF-8 refuses the request as `bad_request`. A Unix client's
+  non-UTF-8 argument therefore does not run on a Windows server. It is refused, never changed into another string.
+* `GIT_SANDBOX_GIT` is an executable file. On Unix that is an execute bit; on Windows there is no mode, so it is a file named
+  `*.exe` or `*.com`. A `.bat` or `.cmd` file is refused, because `cmd.exe` would read the arguments again as its own syntax.
 
 ## What a command gets
 

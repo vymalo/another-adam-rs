@@ -11,7 +11,8 @@
 //! because it does not trust its client.
 
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStrExt as _;
+
+use crate::os_string;
 
 /// The `PATH` every command gets, whatever the request says: what a filter or an alias needs
 /// (`sh`, `cat`, `env`) and git's own directory, and nothing a client or a repository chose.
@@ -68,8 +69,9 @@ pub const ALLOWED: &[&str] = &[
 
 /// Whether a command may be given a variable called `name`.
 pub fn is_allowed(name: &OsStr) -> bool {
-    let bytes = name.as_bytes();
-    ALLOWED.iter().any(|allowed| allowed.as_bytes() == bytes)
+    // Lossy is exact here: every allowed name is ASCII, and a name that is not Unicode never equals one.
+    let name = name.to_string_lossy();
+    ALLOWED.iter().any(|allowed| *allowed == name)
 }
 
 /// The pairs of `offered` the command may have, once each (the last value of a name wins), and the
@@ -81,11 +83,12 @@ where
 {
     let mut kept: Vec<(OsString, OsString)> = Vec::new();
     for (name, value) in offered {
-        let bytes = name.as_bytes();
-        if bytes.is_empty()
-            || bytes.contains(&b'=')
-            || bytes.contains(&0)
-            || value.as_bytes().contains(&0)
+        // Lossy keeps ASCII (`=`, NUL) and the length class (empty) of the name as they are.
+        let text = name.to_string_lossy();
+        if text.is_empty()
+            || text.contains('=')
+            || text.contains('\0')
+            || os_string::contains_nul(&value)
             || !is_allowed(&name)
         {
             continue;

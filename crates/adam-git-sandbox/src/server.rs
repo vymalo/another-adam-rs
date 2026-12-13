@@ -182,7 +182,7 @@ async fn plan(ctx: &Context, request: &Request) -> Result<Plan, Refusal> {
         .iter()
         .map(|a| a.as_os_str().to_owned())
         .collect();
-    let has_nul = |s: &std::ffi::OsStr| std::os::unix::ffi::OsStrExt::as_bytes(s).contains(&0);
+    let has_nul = |s: &std::ffi::OsStr| crate::os_string::contains_nul(s);
     if argv.iter().any(|a| has_nul(a)) || has_nul(request.cwd.as_os_str()) {
         return Err(refusal(
             RefusalReason::BadRequest,
