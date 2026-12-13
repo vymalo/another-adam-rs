@@ -15,11 +15,10 @@ cd "$(dirname "$0")/../.."
 # CI sets CARGO_TERM_COLOR=always; the error lines are matched as plain text.
 export CARGO_TERM_COLOR=never
 TARGET=x86_64-pc-windows-gnu
-PORTED='adam-owner-pipe'
+PORTED='adam-owner-pipe adam-process-job'
 # Files of adam-git-sandbox that still use Unix-only APIs, and the slice that removes each (ADR 0114):
-#   slice 3: server.rs (process group and signal: a Job Object)
 #   slice 4: cwd.rs (the directory check by descriptor: handle-relative opens)
-NOT_YET='cwd|server'
+NOT_YET='cwd'
 
 check() {
   local pkg out status=0

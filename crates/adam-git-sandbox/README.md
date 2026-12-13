@@ -164,9 +164,29 @@ each side sees the other's end of file. Clients at once get streams of their own
 the address up, and a dead server's address is taken over. The Unix transport runs the suite on every build. The Windows one runs
 it on a Windows runner only: its behaviour is *unverified* until then.
 
-The crate checks for Windows in part. The transport and the client do. Five files still use Unix-only APIs: OS strings as bytes and
-file modes, the process group and its signal, and the directory check by descriptor. `tools/windows-check/check.sh` lists them and
-fails when any other file uses one.
+## Holding a command and what it starts
+
+A command never outlives its connection, so the server must be able to end git and everything git started. That is one module,
+`containment`, with one implementation per target.
+
+| Target | The command runs in | Ending it | The exit frame says |
+|---|---|---|---|
+| Unix | a process group of its own | `SIGKILL` to the group | the code, or the signal |
+| Windows | a Job Object, made by [`adam-process-job`](../adam-process-job/README.md) | `TerminateJobObject`; or closing the job, which Windows does when the server dies | the code. There is no signal: `signal` is empty |
+
+On Windows the process is made suspended, put in the job, and only then resumed, so nothing it starts is outside the job. The
+job allows no breakaway and its handle is not inheritable. Closing the job ends every process in it, so a server that is killed
+leaves no command behind. A Unix group has no equal of that last guarantee.
+
+## The environment of a command
+
+The server gives a command only the names of an allow-list, and its own `PATH` (`FIXED_PATH`). On Unix a name is exact. On
+Windows a name is not case-sensitive: `Home` is `HOME`. It is kept once, in the spelling of the list. A name with a letter
+outside ASCII is never allowed. `FIXED_PATH` on Windows is the `usr\bin` of a Git for Windows in its default place and the
+system directories.
+
+The crate checks for Windows in part. Everything checks except the directory check by descriptor, which still uses Unix-only APIs.
+`tools/windows-check/check.sh` lists it and fails when any other file uses one.
 
 ## More
 
