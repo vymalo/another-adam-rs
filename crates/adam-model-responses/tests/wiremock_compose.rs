@@ -760,6 +760,7 @@ async fn the_create_repo_script_publishes_to_the_new_repository_and_stops_when_t
 
 /// A script's answer is written over about two seconds, not all at once: a screen that shows words as
 /// they come has something to show (and a test that reads the pieces has more than one to read).
+/// The mapping is built so the text deltas span chunks 0 to 6 of 8 (1500 ms), well over the bound.
 #[tokio::test]
 async fn the_coders_last_answer_arrives_over_time() {
     let Some(root) = mock_url() else {
@@ -795,7 +796,59 @@ async fn the_coders_last_answer_arrives_over_time() {
     assert!(arrivals.len() >= 6, "{} text deltas", arrivals.len());
     let (first, last) = (arrivals[0], *arrivals.last().expect("an arrival"));
     assert!(
-        last.saturating_sub(first) >= Duration::from_millis(1000),
+        last.saturating_sub(first) >= LAST_ANSWER_MIN_SPREAD,
         "the words come over time, not at once: {first:?} to {last:?}"
+    );
+}
+
+/// What the last answer must span, first to last text delta, as the test above measures it.
+const LAST_ANSWER_MIN_SPREAD: Duration = Duration::from_millis(1000);
+
+/// The spread the mapping of that answer is built for, worked out from its file with no mock running.
+///
+/// WireMock's `chunkedDribbleDelay` cuts the body into `numberOfChunks` pieces of equal bytes (the
+/// last one takes the rest) and sends one every `totalDuration / numberOfChunks`. A client reads
+/// an event once the chunk that ends it has come, so the spread is the number of chunks between
+/// the one that ends the first text delta and the one that ends the last, times that step. Bytes,
+/// not words, set it: the text deltas must fill most of the body, or the jitter of a runner
+/// (a millisecond or two a chunk) is enough to fall under the bound when the design sits on it.
+#[test]
+fn the_coders_last_answer_is_built_to_span_more_than_the_bound() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../dev/wiremock/mock-openai/mappings/coder-script-stream.json");
+    let file = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let file: serde_json::Value = serde_json::from_str(&file).expect("the mappings are JSON");
+    let mapping = file["mappings"]
+        .as_array()
+        .expect("mappings")
+        .iter()
+        .find(|m| m["name"] == "coder script 5: final answer (stream)")
+        .expect("the mapping of the coder's last answer");
+    let response = &mapping["response"];
+    let body = response["body"].as_str().expect("a body");
+    let dribble = &response["chunkedDribbleDelay"];
+    let chunks = usize::try_from(dribble["numberOfChunks"].as_u64().expect("numberOfChunks"))
+        .expect("a count");
+    let step_ms = dribble["totalDuration"].as_u64().expect("totalDuration") / chunks as u64;
+    let chunk_bytes = body.len() / chunks;
+    // The chunk that ends each text delta (an event ends at a blank line).
+    let ends: Vec<usize> = body
+        .match_indices("event: response.output_text.delta\n")
+        .map(|(at, _)| {
+            let end = at
+                + body[at..]
+                    .find("\n\n")
+                    .expect("an event ends with a blank line")
+                + 2;
+            ((end - 1) / chunk_bytes).min(chunks - 1)
+        })
+        .collect();
+    assert!(ends.len() >= 6, "{} text deltas", ends.len());
+    let spread = (ends[ends.len() - 1] - ends[0]) as u64 * step_ms;
+    let want = LAST_ANSWER_MIN_SPREAD.as_millis() as u64 * 5 / 4;
+    assert!(
+        spread >= want,
+        "the answer is built to span {spread} ms (chunks {ends:?} of {chunks}, {step_ms} ms apart), \
+         and the test needs the bound with a quarter to spare ({want} ms)"
     );
 }
