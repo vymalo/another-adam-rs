@@ -61,6 +61,10 @@ namespace=${NAMESPACE:-coder-ns}
 kind_name=${KIND_NAME:-kind}
 cni_may_ignore=${ADAM_TEST_CNI_MAY_IGNORE_POLICIES:-}
 image=adam-run-test
+# The pin of `runPods.workspaceImage` (ADR 0052, slice 7c): a placeholder digest of the local image's name, never pulled (the
+# policy checks below are server-side dry runs, which start nothing), and a second digest of the same name that is not the pin.
+workspace_pin=$image@sha256:$(printf 'a%.0s' $(seq 64))
+workspace_other=$image@sha256:$(printf 'b%.0s' $(seq 64))
 tag=ci
 secret_key=ci-model-key
 # The release is `coder`: the proxy is <release>-egress (the chart's coder.egressProxyName).
@@ -152,6 +156,7 @@ helm template coder deploy/coder --namespace "$namespace" \
   --set runPods.image.repository="$image" --set runPods.image.tag="$tag" --set runPods.image.digest= \
   --set runPods.image.pullPolicy=IfNotPresent \
   --set 'runPods.repositoryImages.allowedPrefixes={adam-run-test:}' \
+  --set "runPods.workspaceImage=$workspace_pin" \
   --set workspace.placement=shared --set workspace.sharedVolume.existingClaim=work-test \
   --set runPods.quota.pods=4 \
   > "$work/all.yaml"
@@ -361,6 +366,42 @@ PY2
 secret_refused "a secretKeyRef in an env variable" env
 secret_refused "an envFrom of a Secret" envfrom
 secret_refused "a Secret volume" volume
+
+# The workspace image (ADR 0052, slice 7c): the policy admits the run container's image when it is exactly the pin of
+# `runPods.workspaceImage`, and refuses any other image there that no prefix admits, among them another digest of the same name.
+# Each pod is the chart's own with the image of one container changed, asked of the API server with a server-side dry run
+# as the coder's ServiceAccount: nothing is pulled or started.
+say "the workspace image: the policy admits the pin for the run container, and no other digest or container"
+image_pod() { # image_pod <out> <container: run|tools> <image>
+  python3 - "$work/run-pod.yaml" "$1" "$2" "$3" <<'PY3'
+import re, sys
+t = open(sys.argv[1]).read().replace("name: egress-check", "name: image-check", 1)
+dst, container, image = sys.argv[2:5]
+pat = re.compile(r'(?m)^(\s*- name: %s\n\s*image: )\S+$' % re.escape(container))
+if len(pat.findall(t)) != 1:
+    sys.exit("the template has no single container %s with an image" % container)
+open(dst, "w").write(pat.sub(lambda m: m.group(1) + '"' + image + '"', t, 1))
+PY3
+}
+image_admitted() { # image_admitted <what> <container> <image>
+  image_pod "$work/image-pod.yaml" "$2" "$3"
+  kubectl --kubeconfig "$work/kubeconfig" create --dry-run=server -n "$namespace" -f "$work/image-pod.yaml" >/dev/null 2>"$work/image-err" \
+    || die "$1: refused, and it must be admitted: $(tail -c 300 "$work/image-err")"
+  printf 'ok: %s is admitted\n' "$1"
+}
+image_refused() { # image_refused <what> <container> <image>
+  image_pod "$work/image-pod.yaml" "$2" "$3"
+  if kubectl --kubeconfig "$work/kubeconfig" create --dry-run=server -n "$namespace" -f "$work/image-pod.yaml" >/dev/null 2>"$work/image-err"; then
+    die "$1: the pod was ADMITTED"
+  fi
+  case $(cat "$work/image-err") in
+    *"uses only the images the chart allows"*) printf 'ok: %s is refused by the policy\n' "$1" ;;
+    *) die "$1: refused, but not by the image rule of the admission policy: $(tail -c 300 "$work/image-err")" ;;
+  esac
+}
+image_admitted "the run container with the pinned workspace image" run "$workspace_pin"
+image_refused "the run container with another digest of the pinned image's name" run "$workspace_other"
+image_refused "the init container with the pinned workspace image (the run container alone may have it)" tools "$workspace_pin"
 
 # A listener that no policy selects, and a client that no policy selects: the control that the pod network works. The
 # listener is adam-egress itself on 8080 (GET /healthz answers 200 ok), which is a real server on a port nothing allows.

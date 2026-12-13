@@ -689,6 +689,11 @@ serves A2A reads them, so both lists below include it. Nothing is rendered while
 - name: RUN_POD_REPOSITORY_IMAGES
   value: {{ . | quote }}
 {{- end }}
+{{- with include "coder.runPodWorkspaceImage" . }}
+{{- /* ADR 0052, slice 7b: the workspace image a repository that opted in gets, pinned by digest. */}}
+- name: RUN_POD_WORKSPACE_IMAGE
+  value: {{ . | quote }}
+{{- end }}
 {{- /* The git sandbox container below: the coder's git commands that carry no credential run there, and are never run here instead. */}}
 - name: GIT_SANDBOX_SOCKET
   value: {{ include "coder.gitSandboxSocket" . | quote }}

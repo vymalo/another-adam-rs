@@ -1504,6 +1504,60 @@ check "repository images: config.extraEnv may not set RUN_POD_REPOSITORY_IMAGES 
   fails helm_rp --set 'runPods.repositoryImages.allowedPrefixes={ghcr.io/acme/}' \
     --set-string config.extraEnv.RUN_POD_REPOSITORY_IMAGES=x
 
+# The workspace image (ADR 0052, slices 7b and 7c): `runPods.workspaceImage`, empty by default. Empty, nothing of it
+# renders and the admission policy is byte-for-byte what it was (the golden says so). Set, it is one reference by digest:
+# the coder is told it, and the policy admits exactly that reference for the run container, never a prefix and never
+# another digest or tag of the same repository. The digest below is a placeholder: 64 times `a`.
+ws_digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ws_image=registry.example/team/workspace@$ws_digest
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
+check "workspace image: off by default, nothing of it renders" lacks 'RUN_POD_WORKSPACE_IMAGE|workspace_image|workspaceImage|pinned workspace image'
+helm_rp > "$out"
+check "workspace image: run pods on and no value, nothing of it renders" lacks 'RUN_POD_WORKSPACE_IMAGE|workspace_image|pinned workspace image'
+check "workspace image: ... and the run-pods render is unchanged" cmp -s "$out" "$rp_golden"
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set runPods.enabled=false \
+  --set "runPods.workspaceImage=$ws_image" > "$out"
+check "workspace image: run pods off renders nothing of it, even with a value" \
+  lacks 'RUN_POD_WORKSPACE_IMAGE|workspace_image|pinned workspace image'
+
+helm_rp --set "runPods.workspaceImage=$ws_image" > "$out"
+check "workspace image: RUN_POD_WORKSPACE_IMAGE is the value" \
+  [ "$(doc StatefulSet | env_value RUN_POD_WORKSPACE_IMAGE)" = "$ws_image" ]
+check "workspace image: ... rendered once" count 'name: RUN_POD_WORKSPACE_IMAGE' 1
+check "workspace image: the policy admits that reference for the run container alone" \
+  policy_has coder-coder-ns-run-pods "(c.name == 'run' && (c.image == '$ws_image'))"
+check "workspace image: ... as an exact match, never a prefix (no startsWith without a repository prefix)" \
+  fails policy_has coder-coder-ns-run-pods "startsWith"
+check "workspace image: ... and another digest of the same repository is not in the policy" \
+  fails policy_has coder-coder-ns-run-pods "registry.example/team/workspace@sha256:bbbb"
+check "workspace image: the exact list is unchanged, so the init containers keep it" \
+  policy_has coder-coder-ns-run-pods "c.image in ['ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-ff349ed@sha256:c659c6c6f04de5c47b311662a924a1a8117f2f8e0c0e44c88f470946dedae77a', 'ghcr.io/vymalo/another-adam-rs/coder:sha-abc1234']"
+check "workspace image: ... and the image is not in the exact list" \
+  fails policy_has coder-coder-ns-run-pods "'$ws_image'] "
+check "workspace image: the template (the run pod the coder starts from) does not name it" notpl 'registry.example/team/workspace'
+helm_rp --set "runPods.workspaceImage=$ws_image" --set 'runPods.repositoryImages.allowedPrefixes={ghcr.io/acme/}' > "$out"
+check "workspace image: beside a repository prefix, both are admitted for the run container" \
+  policy_has coder-coder-ns-run-pods "(c.name == 'run' && (c.image == '$ws_image' || c.image.startsWith('ghcr.io/acme/')))"
+helm_rp --set "runPods.workspaceImage=  $ws_image  " > "$out"
+check "workspace image: white space around the value is trimmed" \
+  [ "$(doc StatefulSet | env_value RUN_POD_WORKSPACE_IMAGE)" = "$ws_image" ]
+helm_rp --set config.role=control-plane --set "runPods.workspaceImage=$ws_image" > "$out"
+check "workspace image: a control plane gets none of it" lacks 'RUN_POD_WORKSPACE_IMAGE|workspace_image'
+helm_rp --set topology=split --set "runPods.workspaceImage=$ws_image" > "$out"
+check "workspace image: split, the worker has it" dhas StatefulSet 'name: RUN_POD_WORKSPACE_IMAGE'
+check "workspace image: split, the front has none" dlacks Deployment 'RUN_POD_WORKSPACE_IMAGE|workspace_image'
+for bad in 'registry.example/team/workspace:1.0' "registry.example/team/workspace:1.0@$ws_digest" \
+  'registry.example/team/workspace@sha256:abc' "$ws_image@x" "registry.example/team/workspace@SHA256:${ws_digest#sha256:}" \
+  "registry.example/team/workspace@sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" \
+  "registry.example/\${TEAM}/workspace@$ws_digest" "registry.example/team/work space@$ws_digest" \
+  "registry.example//workspace@$ws_digest" "@$ws_digest" "registry.example/team/@$ws_digest" 'registry.example/team/workspace'; do
+  check "workspace image: $bad is refused (a tag can move)" fails helm_rp --set-string "runPods.workspaceImage=$bad"
+done
+check "workspace image: a registry port is not a tag" \
+  helm_rp --set "runPods.workspaceImage=registry.example:5000/team/workspace@$ws_digest"
+check "workspace image: config.extraEnv may not set RUN_POD_WORKSPACE_IMAGE with a value" \
+  fails helm_rp --set "runPods.workspaceImage=$ws_image" --set-string config.extraEnv.RUN_POD_WORKSPACE_IMAGE=x
+
 # The git sandbox (ADR 0041, open decision 6; issue #118): the container of the coder pod in which the coder's local git
 # runs, because git runs what a repository's configuration names and a run controls some repositories. What makes it a
 # sandbox is what it does not have, so these checks are about absence: no Secret, no variable of a secret, no service-account

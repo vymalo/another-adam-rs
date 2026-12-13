@@ -695,6 +695,20 @@ from service.yaml, which every render contains, so they always run.
 {{- if and (include "coder.runPodRepositoryImages" .) (hasKey .Values.config.extraEnv "RUN_POD_REPOSITORY_IMAGES") -}}
 {{- fail "config.extraEnv sets RUN_POD_REPOSITORY_IMAGES while runPods.repositoryImages.allowedPrefixes is set: the chart renders it from the value, into the coder and the admission policy" -}}
 {{- end -}}
+{{- /* ADR 0052, slice 7b and 7c: the workspace image is `<name>@sha256:<64 lower-case hex digits>`, the shape the coder checks at startup. */ -}}
+{{- $workspaceImage := default "" $rp.workspaceImage -}}
+{{- if not (kindIs "string" $workspaceImage) -}}
+{{- fail (printf "runPods.workspaceImage must be a string, got %q" (toString $workspaceImage)) -}}
+{{- end -}}
+{{- with include "coder.runPodWorkspaceImage" . -}}
+{{- $name := regexReplaceAll "@sha256:[0-9a-f]{64}$" . "" -}}
+{{- if or (eq $name .) (not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._/:-]*$" $name)) (hasSuffix "/" $name) (hasSuffix ":" $name) (contains "//" $name) (contains ":" (last (splitList "/" $name))) -}}
+{{- fail (printf "runPods.workspaceImage %q is not an image pinned by digest: use <name>@sha256:<64 lower-case hex digits>, with no tag, no second @, no white space and no ${...} variable (a tag can move, a digest cannot)" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (include "coder.runPodWorkspaceImage" .) (hasKey .Values.config.extraEnv "RUN_POD_WORKSPACE_IMAGE") -}}
+{{- fail "config.extraEnv sets RUN_POD_WORKSPACE_IMAGE while runPods.workspaceImage is set: the chart renders it from the value, into the coder and the admission policy" -}}
+{{- end -}}
 {{- if not (get (get $rp.resources "limits" | default dict) "memory") -}}
 {{- fail "runPods.resources.limits.memory is required: the quota counts it, and a pod without a memory limit is refused by it" -}}
 {{- end -}}
