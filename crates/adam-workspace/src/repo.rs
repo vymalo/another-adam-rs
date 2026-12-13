@@ -77,6 +77,25 @@ fn authority_has_at(raw: &str) -> bool {
         .is_some_and(|authority| authority.contains('@'))
 }
 
+/// Whether `Url::to_file_path` can turn this `file` URL into an absolute path. It must be asked
+/// before the call, because `url` 2.5.9 `debug_assert!`s that the path it built is absolute and
+/// panics when it is not (`file://A:?` is the path `/A:`, a drive with nothing after it, which on
+/// Windows is `A:` and relative to the drive's current directory). A drive needs a segment after
+/// it (`file:///A:/` is `A:\`). Unix paths from a URL always start at the root, so the shape is
+/// only refused on Windows.
+fn file_url_has_an_absolute_path(url: &Url) -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    drive_has_a_segment_after_it(url.path())
+}
+
+/// The Windows rule of [`file_url_has_an_absolute_path`], on the URL's path (`/A:/x`), whatever
+/// the platform, so it is tested everywhere.
+fn drive_has_a_segment_after_it(path: &str) -> bool {
+    path.strip_prefix('/').unwrap_or(path).contains('/')
+}
+
 impl RepoLocation {
     fn parse(raw: &str) -> WorkspaceResult<Self> {
         let raw = raw.trim();
@@ -140,6 +159,9 @@ impl RepoLocation {
                 // A host other than `localhost` is a share (`file://server/share`) on Windows, and no local path. Only a local
                 // path is a repository: the check is before `to_file_path`, which panics on some hosts there.
                 if !matches!(url.host_str(), None | Some("" | "localhost")) {
+                    return Err(invalid("file url is not a local path"));
+                }
+                if !file_url_has_an_absolute_path(&url) {
                     return Err(invalid("file url is not a local path"));
                 }
                 let path = url
@@ -290,6 +312,30 @@ mod tests {
 
     fn loc(url: &str) -> WorkspaceResult<RepoLocation> {
         RepoRef::new(url, "main").locate()
+    }
+
+    /// Found by `prop_parse_accepts_only_safe_locations` on `windows-latest` (2026-12-13): `url`
+    /// 2.5.9 panics in `to_file_path` for it, so it must be refused before the call.
+    #[test]
+    fn a_file_url_that_is_only_a_drive_is_refused_and_does_not_panic() {
+        assert!(!drive_has_a_segment_after_it("/A:"));
+        assert!(!drive_has_a_segment_after_it("/a%3A"));
+        assert!(drive_has_a_segment_after_it("/A:/"));
+        assert!(drive_has_a_segment_after_it("/A:/work/repo.git"));
+        let url = Url::parse("file://A:?").unwrap();
+        assert_eq!(
+            url.path(),
+            "/A:",
+            "the URL parser gives the path of the input"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_url_of_a_drive_and_a_path_is_still_a_repository() {
+        assert!(loc("file:///C:/work/repo.git").is_ok());
+        assert!(matches!(loc("file://A:?"), Err(WorkspaceError::Invalid(_))));
+        assert!(loc("file://A:").is_err());
     }
 
     #[test]
