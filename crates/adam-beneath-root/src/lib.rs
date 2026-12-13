@@ -10,4 +10,4 @@ mod windows;
 pub use component::check_component;
 pub use error::{ComponentError, OpenError};
 #[cfg(windows)]
-pub use windows::Dir;
+pub use windows::{Dir, Entry, FileId, FileMode, attributes_of, file_id};

@@ -1576,6 +1576,7 @@ name = "adam-workspace"
 version = "0.33.0"
 dependencies = [
  "adam-admission-local",
+ "adam-beneath-root",
  "adam-budget",
  "adam-cell",
  "adam-error",

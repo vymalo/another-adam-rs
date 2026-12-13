@@ -25,152 +25,55 @@
 //!   written to a name nobody chose (`O_EXCL`) and renamed over its target (`renameat`), all in the
 //!   directory descriptor of the parent.
 //!
+//! # One implementation per platform
+//!
+//! This module holds what the platforms share: [`SlotDir`], the walk and the resolution of links. The
+//! directory itself, [`Dir`], and what its calls refuse are in `unix.rs` and `windows.rs`
+//! (ADR 0114, slice 5). Nothing hides Unix code behind a stub.
+//!
+//! | Target | Holds a directory as | Opens a name with | Refuses |
+//! |---|---|---|---|
+//! | Unix | a descriptor | `openat2` with `RESOLVE_BENEATH`, or `openat` and `O_NOFOLLOW` | a symlink |
+//! | Windows | a handle (`adam-beneath-root`) | `NtCreateFile` relative to it, without following | every reparse point, `..`, a drive, a stream, a device name |
+//!
+//! On Windows a link is never followed, not even one that stays inside the slot: reading refuses it as
+//! writing does ([`Dir::read_link`] and [`Dir::symlink`] say `Unsupported`). A file is replaced by
+//! `FileRenameInfoEx` with POSIX semantics, which replaces an open file as `renameat` does.
+//!
 //! # What this does not cover
+//!
 //!
 //! `git` finds its work tree by name inside its own process, whatever descriptor the coder holds,
 //! so a slot that is swapped while `git` starts is not protected here: [`SlotDir::is_still_here`] is
 //! a tripwire that narrows the window and does not close it. What closes it is that the slot's
 //! directory cannot be renamed at all in the run's pod (a mount point).
 
-use adam_cell::OnceCell;
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(unix)]
+use unix as platform;
+#[cfg(windows)]
+use windows as platform;
+
+pub use platform::{Backend, Dir, Meta};
+
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
 use std::ops::Deref;
-use std::os::fd::OwnedFd;
-use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, RawMode, Stat};
-use rustix::io::Errno;
 
 use super::race;
 
 /// The most links one resolution follows before it gives up (Linux's own limit).
 const MAX_LINKS: usize = 40;
-
-/// How [`SlotDir`] opens a path below the slot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Backend {
-    /// `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`: the kernel
-    /// refuses a link on the way, in one call (Linux 5.6 or later).
-    Kernel,
-    /// One component at a time, each opened relative to the one before with `O_NOFOLLOW`: the same
-    /// refusals, in more calls, where the kernel has no `openat2`.
-    Walk,
-}
-
-impl Backend {
-    /// The backend this system supports, probed once.
-    pub fn detect() -> Self {
-        static DETECTED: OnceCell<Backend> = OnceCell::const_new();
-        *adam_cell::get_or_init(&DETECTED, || {
-            if kernel_has_openat2() {
-                Backend::Kernel
-            } else {
-                Backend::Walk
-            }
-        })
-    }
-}
-
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn no_links() -> rustix::fs::ResolveFlags {
-    use rustix::fs::ResolveFlags;
-    ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS
-}
-
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn kernel_has_openat2() -> bool {
-    rustix::fs::openat2(
-        CWD,
-        ".",
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-        no_links(),
-    )
-    .is_ok()
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn kernel_has_openat2() -> bool {
-    false
-}
-
-/// What a name below a slot is, from `fstat` or `lstat`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Meta {
-    mode: RawMode,
-    size: u64,
-    mtime: i64,
-}
-
-impl Meta {
-    fn of(stat: &Stat) -> Self {
-        Self {
-            mode: stat.st_mode,
-            size: u64::try_from(stat.st_size).unwrap_or(0),
-            #[allow(clippy::useless_conversion)]
-            mtime: i64::from(stat.st_mtime),
-        }
-    }
-
-    fn kind(self) -> FileType {
-        FileType::from_raw_mode(self.mode)
-    }
-
-    /// A directory.
-    pub fn is_dir(self) -> bool {
-        self.kind() == FileType::Directory
-    }
-
-    /// A regular file.
-    pub fn is_file(self) -> bool {
-        self.kind() == FileType::RegularFile
-    }
-
-    /// A symbolic link (only `lstat` says so: an open file is never one).
-    pub fn is_symlink(self) -> bool {
-        self.kind() == FileType::Symlink
-    }
-
-    /// The size in bytes.
-    pub fn size(self) -> u64 {
-        self.size
-    }
-
-    /// The time of the last modification, in whole seconds since the epoch.
-    pub fn mtime_secs(self) -> i64 {
-        self.mtime
-    }
-
-    /// The permission bits (`0o7777`).
-    #[allow(clippy::useless_conversion)]
-    pub fn permissions(self) -> u32 {
-        u32::from(self.mode & 0o7777)
-    }
-}
-
-fn is(e: &io::Error, errno: Errno) -> bool {
-    e.raw_os_error() == Some(errno.raw_os_error())
-}
-
-/// `name` is one plain component: not empty, not `.` or `..`, no `/`.
-fn single(name: &OsStr) -> io::Result<&OsStr> {
-    let bytes = name.as_bytes();
-    if bytes.is_empty() || bytes == b"." || bytes == b".." || bytes.contains(&b'/') {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{name:?} is not the name of one entry of a directory"),
-        ));
-    }
-    Ok(name)
-}
 
 /// The normal components of `rel`, which is a path below a slot: no root, no `..` (a `.` is
 /// dropped).
@@ -208,317 +111,11 @@ fn too_long(what: &Path, max: u64) -> io::Error {
     )
 }
 
-/// An open directory. Every name is one plain component of it, and nothing is followed: the
-/// operations are the `*at` calls on the descriptor.
-#[derive(Debug)]
-pub struct Dir {
-    fd: OwnedFd,
-}
-
 impl Dir {
-    /// Another descriptor of the same directory.
-    ///
-    /// # Errors
-    ///
-    /// `dup` failing.
-    pub fn try_clone(&self) -> io::Result<Dir> {
-        Ok(Dir {
-            fd: self.fd.try_clone()?,
-        })
-    }
-
-    /// What `name` is, without following it (`lstat`).
-    ///
-    /// # Errors
-    ///
-    /// [`io::ErrorKind::NotFound`] when there is nothing of that name; `InvalidInput` when `name` is
-    /// not one plain component.
-    pub fn lstat(&self, name: &OsStr) -> io::Result<Meta> {
-        let stat = rustix::fs::statat(&self.fd, single(name)?, AtFlags::SYMLINK_NOFOLLOW)?;
-        Ok(Meta::of(&stat))
-    }
-
-    /// The entries of this directory (`.` and `..` left out) with what each is, without following
-    /// any, **sorted by the bytes of the name**: the order does not depend on the file system. An
-    /// entry that goes away while the directory is read is left out.
-    ///
-    /// The directory is read through a new open file description of this descriptor, so two
-    /// listings at once do not share a position.
-    ///
-    /// # Errors
-    ///
-    /// The errors of `openat`, `getdents` and `lstat`.
-    pub fn entries(&self) -> io::Result<Vec<(OsString, Meta)>> {
-        self.read_entries(usize::MAX).map(|(entries, _)| entries)
-    }
-
-    /// Like [`entries`](Self::entries), but stops reading after `max + 1` entries: the first
-    /// `max` that the directory yields (sorted by name among themselves, which are not
-    /// necessarily the `max` smallest names of the directory) and whether there were more. A
-    /// directory of a million names costs `max + 1` `lstat`s, not a million.
-    ///
-    /// # Errors
-    ///
-    /// The errors of `openat`, `getdents` and `lstat`.
-    pub fn entries_capped(&self, max: usize) -> io::Result<(Vec<(OsString, Meta)>, bool)> {
-        self.read_entries(max)
-    }
-
-    fn read_entries(&self, max: usize) -> io::Result<(Vec<(OsString, Meta)>, bool)> {
-        let fd = rustix::fs::openat(
-            &self.fd,
-            ".",
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
-        let mut out = Vec::new();
-        let mut more = false;
-        for entry in rustix::fs::Dir::read_from(&fd)? {
-            let entry = entry?;
-            let name = entry.file_name().to_bytes();
-            if name == b"." || name == b".." {
-                continue;
-            }
-            if out.len() >= max {
-                more = true;
-                break;
-            }
-            let name = OsString::from_vec(name.to_vec());
-            match self.lstat(&name) {
-                Ok(meta) => out.push((name, meta)),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
-        }
-        out.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-        Ok((out, more))
-    }
-
-    /// The directory `name` of this one, opened as [`open_dir`](Self::open_dir) does, with the
-    /// kernel's refusal of links (`openat2`) when `backend` is [`Backend::Kernel`].
-    fn open_dir_using(&self, name: &OsStr, backend: Backend) -> io::Result<Dir> {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        if backend == Backend::Kernel {
-            let name = single(name)?;
-            match rustix::fs::openat2(
-                &self.fd,
-                name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-                no_links(),
-            ) {
-                Err(Errno::NOSYS) => {}
-                done => {
-                    return done
-                        .map(|fd| Dir { fd })
-                        .map_err(|e| self.classified(name, e.into()));
-                }
-            }
-        }
-        let _ = backend;
-        self.open_dir(name)
-    }
-
-    /// `err` of opening `name`, with the cause told: `O_NOFOLLOW` with `O_DIRECTORY` says
-    /// `ENOTDIR` for a link, and a caller wants to tell a link from a file.
-    fn classified(&self, name: &OsStr, err: io::Error) -> io::Error {
-        if is(&err, Errno::LOOP) || is(&err, Errno::NOTDIR) {
-            return match self.lstat(name) {
-                Ok(meta) if meta.is_symlink() => Errno::LOOP.into(),
-                Ok(_) => Errno::NOTDIR.into(),
-                Err(_) => err,
-            };
-        }
-        err
-    }
-
-    /// Open the directory `name` of this one. A link is `ELOOP`, a file `ENOTDIR`.
-    ///
-    /// # Errors
-    ///
-    /// The errors of `openat`.
-    pub fn open_dir(&self, name: &OsStr) -> io::Result<Dir> {
-        let name = single(name)?;
-        let fd = rustix::fs::openat(
-            &self.fd,
-            name,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|e| self.classified(name, e.into()))?;
-        Ok(Dir { fd })
-    }
-
-    /// `name` with `oflags` (and `O_NOFOLLOW`): a link is `ELOOP`.
-    fn open_name(&self, name: &OsStr, oflags: OFlags, mode: Mode) -> io::Result<OwnedFd> {
-        let name = single(name)?;
-        rustix::fs::openat(
-            &self.fd,
-            name,
-            oflags | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            mode,
-        )
-        .map_err(|e| self.classified(name, e.into()))
-    }
-
-    /// Open the regular file `name` for reading, and what it is. Not through a link, not a pipe
-    /// (opened without waiting for a writer, and refused after `fstat`), a device or a directory.
-    ///
-    /// # Errors
-    ///
-    /// `InvalidInput` ("not a regular file") for anything but a regular file; the errors of `open`.
-    pub fn open_regular(&self, name: &OsStr) -> io::Result<(File, Meta)> {
-        let fd = self
-            .open_name(
-                name,
-                OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY,
-                Mode::empty(),
-            )
-            .map_err(|e| {
-                if is(&e, Errno::LOOP) || is(&e, Errno::NXIO) {
-                    not_regular(Path::new(name))
-                } else {
-                    e
-                }
-            })?;
-        let file = File::from(fd);
-        let meta = Meta::of(&rustix::fs::fstat(&file)?);
-        if !meta.is_file() {
-            return Err(not_regular(Path::new(name)));
-        }
-        Ok((file, meta))
-    }
-
-    /// Make the file `name`, which must not exist (`O_EXCL`: a link there is not followed, it is
-    /// in the way), for writing. Mode `0666` less the umask.
-    ///
-    /// # Errors
-    ///
-    /// The errors of `open`; `AlreadyExists` when there is something of that name.
-    pub fn create_new(&self, name: &OsStr) -> io::Result<File> {
-        self.open_name(
-            name,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
-            Mode::from_raw_mode(0o666),
-        )
-        .map(File::from)
-    }
-
-    /// Make the directory `name` (mode `0777` less the umask).
-    ///
-    /// # Errors
-    ///
-    /// The errors of `mkdirat`.
-    pub fn mkdir(&self, name: &OsStr) -> io::Result<()> {
-        rustix::fs::mkdirat(&self.fd, single(name)?, Mode::from_raw_mode(0o777))?;
-        Ok(())
-    }
-
-    /// Make this directory private to its user: mode `0700` (`fchmod` on the descriptor held, so a
-    /// link swapped in meanwhile is not followed).
-    ///
-    /// # Errors
-    ///
-    /// The errors of `fchmod`.
-    pub fn set_private(&self) -> io::Result<()> {
-        rustix::fs::fchmod(&self.fd, Mode::from_raw_mode(0o700))?;
-        Ok(())
-    }
-
-    /// Rename `from` to `to`, both in this directory, replacing what is at `to` (a link is replaced,
-    /// not followed).
-    ///
-    /// # Errors
-    ///
-    /// The errors of `renameat`.
-    pub fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
-        rustix::fs::renameat(&self.fd, single(from)?, &self.fd, single(to)?)?;
-        Ok(())
-    }
-
-    /// Remove the file or the link `name`; a link is removed and not what it leads to.
-    ///
-    /// # Errors
-    ///
-    /// The errors of `unlinkat`.
-    pub fn unlink(&self, name: &OsStr) -> io::Result<()> {
-        rustix::fs::unlinkat(&self.fd, single(name)?, AtFlags::empty())?;
-        Ok(())
-    }
-
-    /// Remove the empty directory `name` of this one (`unlinkat` with `AT_REMOVEDIR`; a link is not
-    /// a directory and is refused).
-    ///
-    /// # Errors
-    ///
-    /// The errors of `unlinkat`.
-    pub fn rmdir(&self, name: &OsStr) -> io::Result<()> {
-        rustix::fs::unlinkat(&self.fd, single(name)?, AtFlags::REMOVEDIR)?;
-        Ok(())
-    }
-
-    /// Make the directory `name` of this one private to its user (`0700`), without following a link
-    /// (a link is refused, not chmodded). For a caller that must read a directory that something made
-    /// unreadable.
-    ///
-    /// Linux has no `fchmodat` that refuses a link (`AT_SYMLINK_NOFOLLOW` is `EOPNOTSUPP` there) and
-    /// `fchmod` refuses an `O_PATH` descriptor. So the directory is held by such a descriptor, which
-    /// needs no permission on it, and changed through `/proc/self/fd`, which names what the
-    /// descriptor holds whatever is renamed into its place meanwhile.
-    ///
-    /// # Errors
-    ///
-    /// `ENOTDIR` for a file, `ELOOP` for a link, and the errors of `openat` and `chmod` (no `/proc`
-    /// among them).
-    pub fn make_private(&self, name: &OsStr) -> io::Result<()> {
-        let name = single(name)?;
-        let mode = Mode::from_raw_mode(0o700);
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        {
-            use std::os::fd::AsRawFd as _;
-            let held = rustix::fs::openat(
-                &self.fd,
-                name,
-                OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(|e| self.classified(name, e.into()))?;
-            if !rustix::fs::fstat(&held).is_ok_and(|stat| {
-                rustix::fs::FileType::from_raw_mode(stat.st_mode) == rustix::fs::FileType::Directory
-            }) {
-                return Err(Errno::NOTDIR.into());
-            }
-            rustix::fs::chmod(format!("/proc/self/fd/{}", held.as_raw_fd()), mode)?;
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        rustix::fs::chmodat(&self.fd, name, mode, AtFlags::SYMLINK_NOFOLLOW)?;
-        Ok(())
-    }
-
-    /// Make the link `name` to `target`.
-    ///
-    /// # Errors
-    ///
-    /// The errors of `symlinkat`.
-    pub fn symlink(&self, target: &Path, name: &OsStr) -> io::Result<()> {
-        rustix::fs::symlinkat(target, &self.fd, single(name)?)?;
-        Ok(())
-    }
-
-    /// Where the link `name` points.
-    ///
-    /// # Errors
-    ///
-    /// The errors of `readlinkat`.
-    pub fn read_link(&self, name: &OsStr) -> io::Result<PathBuf> {
-        let target = rustix::fs::readlinkat(&self.fd, single(name)?, Vec::new())?;
-        Ok(PathBuf::from(OsString::from_vec(target.into_bytes())))
-    }
-
     /// A new file in this directory under a name nobody chose (`O_EXCL`): the file and its name.
     fn create_temp(&self, prefix: &str) -> io::Result<(File, OsString)> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let mut last = io::Error::from(Errno::EXIST);
+        let mut last = platform::exists_error();
         for _ in 0..32 {
             let nanos = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -545,11 +142,11 @@ impl Dir {
     ///
     /// The errors of making, writing and renaming the file.
     pub fn replace_file(&self, name: &OsStr, content: &[u8]) -> io::Result<()> {
-        let name = single(name)?;
+        let name = platform::single(name)?;
         let (mut tmp, tmp_name) = self.create_temp(".adam-replace-")?;
         let done = (|| -> io::Result<()> {
             tmp.write_all(content)?;
-            rustix::fs::fchmod(&tmp, Mode::from_raw_mode(0o644))?;
+            platform::prepare_replacement(&tmp)?;
             drop(tmp);
             self.rename(&tmp_name, name)
         })();
@@ -605,8 +202,7 @@ pub enum BeneathError {
 pub struct SlotDir {
     dir: Dir,
     path: PathBuf,
-    dev: u64,
-    ino: u64,
+    identity: platform::Identity,
     backend: Backend,
 }
 
@@ -622,24 +218,18 @@ impl fmt::Debug for SlotDir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SlotDir")
             .field("path", &self.path)
-            .field("inode", &(self.dev, self.ino))
+            .field("inode", &self.identity)
             .finish_non_exhaustive()
     }
 }
 
 impl PartialEq for SlotDir {
     fn eq(&self, other: &Self) -> bool {
-        self.path == other.path && self.dev == other.dev && self.ino == other.ino
+        self.path == other.path && self.identity == other.identity
     }
 }
 
 impl Eq for SlotDir {}
-
-/// The device and the inode of a `stat`, whatever their types are here.
-#[allow(clippy::unnecessary_cast)]
-fn identity(stat: &Stat) -> (u64, u64) {
-    (stat.st_dev as u64, stat.st_ino as u64)
-}
 
 impl SlotDir {
     /// Open the directory at `path`, which must be a directory itself and not a link. The
@@ -683,27 +273,11 @@ impl SlotDir {
         } else {
             parent
         };
-        let above = Dir {
-            fd: rustix::fs::openat(
-                CWD,
-                parent,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-                Mode::empty(),
-            )?,
-        };
-        let held = above.open_dir_using(name, backend).map_err(|e| {
-            if is(&e, Errno::LOOP) || is(&e, Errno::NOTDIR) {
-                plain()
-            } else {
-                e
-            }
-        })?;
-        let (dev, ino) = identity(&rustix::fs::fstat(&held.fd)?);
+        let (held, identity) = platform::open_slot(parent, name, backend, &plain)?;
         Ok(Self {
             dir: held,
             path: path.to_owned(),
-            dev,
-            ino,
+            identity,
             backend,
         })
     }
@@ -748,56 +322,7 @@ impl SlotDir {
     /// A **tripwire**, for the callers that can only use the slot by name (`git`): it narrows the
     /// time in which a swap goes unseen and does not close it.
     pub fn is_still_here(&self) -> bool {
-        let Ok(held) = rustix::fs::fstat(&self.dir.fd) else {
-            return false;
-        };
-        let Ok(named) = rustix::fs::statat(CWD, self.path.as_path(), AtFlags::SYMLINK_NOFOLLOW)
-        else {
-            return false;
-        };
-        identity(&held) == (self.dev, self.ino)
-            && identity(&named) == (self.dev, self.ino)
-            && Meta::of(&named).is_dir()
-    }
-
-    /// Open `rel` below the slot with `oflags`, refusing a link anywhere on the way (the last
-    /// component included).
-    fn open_below(&self, rel: &Path, oflags: OFlags, mode: Mode) -> io::Result<OwnedFd> {
-        // Plain components only, whatever the backend: `..` is refused here and not left to the
-        // kernel to refuse in its own words.
-        let parts = components_of(rel)?;
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        if self.backend == Backend::Kernel {
-            let path: PathBuf = if parts.is_empty() {
-                PathBuf::from(".")
-            } else {
-                parts.iter().collect()
-            };
-            match rustix::fs::openat2(
-                &self.dir.fd,
-                path.as_path(),
-                oflags | OFlags::CLOEXEC,
-                mode,
-                no_links(),
-            ) {
-                // A kernel that lost the call since the probe: walk.
-                Err(Errno::NOSYS) => {}
-                done => return done.map_err(Into::into),
-            }
-        }
-        let Some((last, above)) = parts.split_last() else {
-            return Ok(rustix::fs::openat(
-                &self.dir.fd,
-                ".",
-                oflags | OFlags::CLOEXEC,
-                mode,
-            )?);
-        };
-        let mut at = self.dir.try_clone()?;
-        for name in above {
-            at = at.open_dir(name)?;
-        }
-        at.open_name(last, oflags, mode)
+        platform::still_here(&self.dir, &self.path, self.identity)
     }
 
     /// The directory at `rel` below the slot, which must be there and have no link on the way
@@ -808,9 +333,7 @@ impl SlotDir {
     /// `ELOOP` for a link, `ENOTDIR` for a file, `NotFound`; `InvalidInput` for a `rel` that is not
     /// below the slot.
     pub fn dir_below(&self, rel: &Path) -> io::Result<Dir> {
-        Ok(Dir {
-            fd: self.open_below(rel, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?,
-        })
+        platform::open_dir_below(&self.dir, self.backend, rel)
     }
 
     /// The parent directory of `rel` and its last component.
@@ -833,7 +356,7 @@ impl SlotDir {
     /// As [`dir_below`](Self::dir_below).
     pub fn lstat_below(&self, rel: &Path) -> io::Result<Meta> {
         if components_of(rel)?.is_empty() {
-            return Ok(Meta::of(&rustix::fs::fstat(&self.dir.fd)?));
+            return self.dir.meta();
         }
         let (parent, name) = self.parent_of(rel)?;
         parent.lstat(name)
@@ -856,25 +379,7 @@ impl SlotDir {
     ///
     /// As [`Dir::open_regular`], and as [`dir_below`](Self::dir_below).
     pub fn open_regular_below(&self, rel: &Path) -> io::Result<(File, Meta)> {
-        let fd = self
-            .open_below(
-                rel,
-                OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY,
-                Mode::empty(),
-            )
-            .map_err(|e| {
-                if is(&e, Errno::LOOP) || is(&e, Errno::NXIO) {
-                    not_regular(&self.path.join(rel))
-                } else {
-                    e
-                }
-            })?;
-        let file = File::from(fd);
-        let meta = Meta::of(&rustix::fs::fstat(&file)?);
-        if !meta.is_file() {
-            return Err(not_regular(&self.path.join(rel)));
-        }
-        Ok((file, meta))
+        platform::open_regular_below(&self.dir, self.backend, rel, &self.path)
     }
 
     /// The bytes of the regular file `rel`, at most `max` of them
@@ -930,7 +435,7 @@ impl SlotDir {
         for (i, name) in components_of(rel)?.into_iter().enumerate() {
             at = match at.open_dir(name) {
                 Ok(next) => next,
-                Err(e) if is(&e, Errno::NOENT) => {
+                Err(e) if platform::is_missing(&e) => {
                     if !create {
                         return Err(WalkError::Missing(i));
                     }
@@ -1013,7 +518,7 @@ impl SlotDir {
             } else {
                 // Only the last component may be something other than a directory.
                 if !queue.is_empty() {
-                    return Err(io::Error::from(Errno::NOTDIR).into());
+                    return Err(platform::not_a_directory().into());
                 }
                 names.push(token);
             }
@@ -1036,29 +541,20 @@ impl SlotDir {
     ) -> Result<(File, Meta), BeneathError> {
         let resolved: PathBuf = self.resolve_inside(rel, avoid)?.iter().collect();
         race::checkpoint(&self.path, "read");
-        let fd = self
-            .open_below(
-                &resolved,
-                OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY,
-                Mode::empty(),
-            )
-            .map_err(|e| {
-                if is(&e, Errno::LOOP) {
-                    BeneathError::Changed
-                } else {
-                    e.into()
-                }
-            })?;
-        let file = File::from(fd);
-        let meta = Meta::of(&rustix::fs::fstat(&file).map_err(io::Error::from)?);
-        Ok((file, meta))
+        platform::open_following_below(&self.dir, self.backend, &resolved).map_err(|e| {
+            if platform::is_link(&e) {
+                BeneathError::Changed
+            } else {
+                e.into()
+            }
+        })
     }
 }
 
 fn walk_error(at: usize, e: io::Error) -> WalkError {
-    if is(&e, Errno::LOOP) {
+    if platform::is_link(&e) {
         WalkError::Link(at)
-    } else if is(&e, Errno::NOTDIR) {
+    } else if platform::is_not_directory(&e) {
         WalkError::NotDirectory(at)
     } else {
         WalkError::Io(e)
@@ -1066,8 +562,11 @@ fn walk_error(at: usize, e: io::Error) -> WalkError {
 }
 
 #[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::os::unix::fs::symlink;
+
+    use rustix::io::Errno;
 
     use super::*;
 

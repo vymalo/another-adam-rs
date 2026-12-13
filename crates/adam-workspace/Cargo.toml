@@ -35,6 +35,11 @@ tokio = { workspace = true }
 tracing.workspace = true
 url.workspace = true
 
+# The Windows directory: opens beneath a held handle, refusing reparse points (it holds the `unsafe`, so this
+# crate stays free of it).
+[target.'cfg(windows)'.dependencies]
+adam-beneath-root.workspace = true
+
 [dev-dependencies]
 adam-admission-local.workspace = true
 proptest.workspace = true

@@ -42,6 +42,9 @@ pub enum OpenError {
     /// The object is not a directory.
     #[error("the object is not a directory")]
     NotDirectory,
+    /// The object is a directory, where a file is wanted.
+    #[error("the object is a directory, not a file")]
+    NotFile,
     /// The opened object's final path is not one level below the directory it was opened from.
     #[error("the opened object is not directly below the directory it was opened from")]
     Outside,
