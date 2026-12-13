@@ -126,9 +126,11 @@ Rules worth knowing:
   * A name nobody registered stops startup (exit 78).
   * A subagent runs its parent's plugins and then its own.
   * An option whose name looks like a secret is refused.
-  * **No shipped binary registers one yet** (*verified 2026-11-27*), so `plugins:` in a folder `adam-agent` or
-    `adam-coder` serves is exit 78. The audit plugin (`adam-plugin`'s `Audit`, one JSON line per observed event) needs a host that registers it.
-    So does any hook you write
+  * **The `coder` profile registers one: `audit`** (*verified 2026-12-13*, `crates/adam-coder/src/audit.rs`). It is an observer.
+    It writes one JSON line per observed event to the process's log (target `adam_audit`). It never allows, refuses or rewrites a call.
+    List it as `plugins: [audit]`. It records what a hook program refused, as a `tool.denied` line with the program's reason.
+  * The `chat` profile registers none, so `plugins:` in a folder it serves is exit 78.
+    Any hook you write needs a host that registers it
     ([the key](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#file-formats), [the plugin API](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md)).
 * **Edits apply at the next start.** The folder is read once; restart, no rebuild.
 

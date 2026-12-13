@@ -371,6 +371,10 @@ impl CoderAgent {
             Some(found) => def.run_skills(found.clone()),
             None => def,
         };
+        // The compiled plugins a folder's `plugins:` may name (ADR 0050, slice H6a): the audit
+        // observer, which only a folder that lists it runs. A name nobody registered is still an
+        // invalid configuration (exit 78).
+        let def = def.plugin(crate::audit::NAME, crate::audit::plugin());
         let bound = def
             .var("max_check_cycles", env.settings.max_check_cycles)
             .bind(tools.into_iter().collect::<ToolSet>())?;

@@ -69,3 +69,15 @@ and `HooksSettings::hook_set_for` starts the programs that apply to the agent, b
 assembly (`BoundDef::hooks`), so the root and every subagent run it first, and a program that cannot start is exit
 78 (`dev/hooks-e2e.sh` is the stack-level proof). The chart's `config.hooks.*` values (a ConfigMap mounted read-only at `/etc/adam/hooks`, and the switch) are **P3**, built 2026-12-10 (`deploy/coder/tests/render-check.sh` holds the checks). Actions are **H1d**: a reply
 that asks for one is refused with `Unsupported`, never dropped.
+
+## The proof of ADR 0050 (2026-12-13)
+
+* **A shipped binary registers a plugin.** The `coder` profile of `adam-agent` registers `audit` through `AgentDef::plugin`,
+  the path every host uses (`crates/adam-coder/src/agent.rs`, sink in `crates/adam-coder/src/audit.rs`). A folder that lists
+  `plugins: [audit]` gets one log line per observed event, target `adam_audit`. A folder that does not list it runs none.
+* **A program vetoes every push on the dev stack.** `dev/hooks/no-git-push.sh` refuses `commit_and_push`, `publish_scratch`
+  and a `run_command` or `run` that names `git` and `push`. `crates/adam-coder/tests/dev_hooks.rs` decides each shape through
+  the real adapter. `dev/hooks-e2e.sh` runs the stack. The step of the push fails with the program's reason. Nothing reaches
+  git-server. The `audit` line of the same call is a `tool.denied` with that reason.
+* **Fail closed.** A program that cannot start is exit 78. One that dies or is late makes its deciding points `Transient`
+  (`crates/adam-hook-exec/tests/exec.rs`). The plugin is an observer, so losing it never allows a call and never stops one.

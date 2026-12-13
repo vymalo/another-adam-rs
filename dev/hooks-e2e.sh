@@ -7,8 +7,11 @@
 #
 # Start the stack with the hook override first: `dev/hooks/hooks.json` declares the program
 # `dev/hooks/no-git-push.sh` (mounted at /etc/adam/hooks), `ADAM_HOOKS_FILE` names it and
-# `HOOKS_ALLOW_PROGRAMS=true` lets the coder run it.
+# `HOOKS_ALLOW_PROGRAMS=true` lets the coder run it. The coder's folder lists the `audit` plugin the
+# coder registers (`plugins: [audit]`, ADR 0050): `dev/hooks/make-agent.sh` makes that folder, a copy of
+# the shipped one, and prints where.
 #
+#   CODER_AGENT_DIR=$(sh dev/hooks/make-agent.sh) \
 #   docker compose -f compose.yaml -f dev/compose.hooks.yaml --profile app up -d --build --wait \
 #     postgres mock-openai mock-github mock-github-mcp git-server coder
 #
@@ -18,6 +21,9 @@
 #   * the step `tool:coder-call-4` ended `failed` and its output carries the program's reason
 #     (`dev/hooks/no-git-push.sh`): the call was denied before it ran, not failed by git or the
 #     checks. The request activates `steps/v1`, so the step is read as the report, not only as a line;
+#   * the plugin the coder registered recorded the refusal: the coder's log has the `audit` line of
+#     that call, a `tool.denied` with the program's reason and no `tool.completed` (ADR 0050: the
+#     plugin is an observer, so this shows what the guard did, and the guard is the program);
 #   * `commit_and_push` never ran: git-server's heads of `local/sandbox` are the ones it had before
 #     the task (a push would add one), and mock-github saw no `POST /repos/local/sandbox/pulls`.
 # A stack started without the override fails the first check, and the message says how to start it.
@@ -31,8 +37,9 @@
 #   MOCK_GITHUB_URL  http://127.0.0.1:${MOCK_GITHUB_PORT:-8082}   its request journal
 #   REPO_BASE_URL    http://git-server:8080   where the coder (inside the compose network) finds git-server
 #   TIMEOUT          300   seconds to wait for the task to stop
+#   AUDIT_LOGS       the command that prints the coder's log (default: `docker compose ... logs coder`)
 #
-# Needs curl, jq and git. The owner's rule exempts the dev compose stacks from the heavy-job rule:
+# Needs curl, jq and git, and `docker compose` for the coder's log (or AUDIT_LOGS). The owner's rule exempts the dev compose stacks from the heavy-job rule:
 # this runs the stack this machine already has.
 set -eu
 
@@ -48,6 +55,7 @@ github=${github%/}
 repo_base=${REPO_BASE_URL:-http://git-server:8080}
 repo_base=${repo_base%/}
 timeout=${TIMEOUT:-300}
+audit_logs=${AUDIT_LOGS:-docker compose -f compose.yaml -f dev/compose.hooks.yaml --profile app logs --no-color --no-log-prefix coder}
 
 repo=local/sandbox
 repo_url=$repo_base/$repo.git
@@ -56,7 +64,7 @@ steps_ext=https://agents.vymalo.com/a2a/extensions/steps/v1
 # The scripted call of `commit_and_push` (dev/wiremock/mock-openai/mappings/coder-script.json).
 push_call='coder-call-4'
 # The words `dev/hooks/no-git-push.sh` answers with: the denial is this, not a git or check failure.
-reason="the deployment's hook program denies commit_and_push"
+reason="the deployment's hook program denies a push"
 
 fail=0
 ok() { echo "ok   $1"; }
@@ -130,6 +138,31 @@ else
       bad "the step's output does not carry the denial '$reason': ${text:-<none>}"
       ;;
   esac
+fi
+
+# --- the plugin the coder registered recorded the refusal --------------------------
+# The `audit` plugin writes one JSON line per event to the coder's log, target `adam_audit`. The log
+# is text or JSON, so the backslashes of a JSON-in-JSON line are dropped before the words are sought.
+# A coder whose folder lists no `audit` writes no line at all: the message says how to start it.
+if logs=$(sh -c "$audit_logs" 2>/dev/null); then
+  audit=$(printf '%s\n' "$logs" | tr -d '\134' | grep -F 'adam_audit' || true)
+  denied=$(printf '%s\n' "$audit" | grep -F '"name":"tool.denied"' | grep -F "\"call_id\":\"$push_call\"" | tail -n 1 || true)
+  if [ -z "$audit" ]; then
+    bad "the coder's log has no audit line: its folder must list the plugin (CODER_AGENT_DIR=\$(sh dev/hooks/make-agent.sh))"
+  elif [ -z "$denied" ]; then
+    bad "the audit lines have no tool.denied of $push_call"
+  else
+    ok "the audit plugin recorded the refusal of $push_call (tool.denied)"
+    case $denied in
+      *"$reason"*) ok "and it carries the program's reason" ;;
+      *) bad "the tool.denied line does not carry the reason '$reason': $denied" ;;
+    esac
+  fi
+  # The call never completed or ran: its step failed, and the plugin saw no completion of it.
+  completed=$(printf '%s\n' "$audit" | grep -F '"name":"tool.completed"' | grep -F "\"call_id\":\"$push_call\"" || true)
+  if [ -z "$completed" ]; then ok "the audit plugin saw no tool.completed of $push_call"; else bad "the audit plugin saw $push_call complete"; fi
+else
+  bad "cannot read the coder's log with: $audit_logs (set AUDIT_LOGS to a command that prints it)"
 fi
 
 # --- nothing was pushed or opened -------------------------------------------------

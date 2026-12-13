@@ -112,6 +112,28 @@ sequenceDiagram
   R-->>O: artifacts (checks, branch, pull_request) then completed
 ```
 
+## Plugins
+
+The coder registers one compiled plugin, `audit` (`src/audit.rs`, ADR 0050 slices H6a and H6b), through
+`AgentDef::plugin` in `CoderAgent::try_from_def_with_hooks`, the path every host uses. A folder lists it as
+`plugins: [audit]`; a folder that does not runs no audit, and any other name is `Error::UnknownPlugin`, exit 78.
+
+* **What it does.** It is `adam_plugin::Audit` over `audit::LogSink`. Each observed event is one JSON line in the process's
+  log. The target is `adam_audit` (`audit::TARGET`), the message is the static `audit event`, and the line is the field `line`.
+  The field `truncated` is `true` when a line past 256 KiB was cut. The events are the bounded, scrubbed ones the loop built.
+* **What it does not do.** It is an observer. It never allows, refuses or rewrites a call, so losing it neither lets a call
+  through nor stops one. What it records is what a guard did: a call a hook program of `ADAM_HOOKS_FILE` refused is a
+  `tool.denied` line with the program's reason.
+* **No variable.** The sink is the log, so there is no new key; `RUST_LOG` decides whether `info` lines reach it.
+* **Tests.** `src/audit.rs` covers the sink. A line is one record however writes are cut. A line over the bound is cut and
+  says so. The plugin decides nothing. `tests/plugins.rs` has `a_folder_may_list_the_audit_plugin`,
+  `a_folder_that_lists_no_plugin_runs_none`, `a_name_nobody_registered_is_an_invalid_configuration` and
+  `the_audit_line_of_a_refused_push_names_the_tool_and_the_reason`. `dev/hooks-e2e.sh` runs it on the dev stack.
+* **The dev stack's veto.** `tests/dev_hooks.rs` runs `dev/hooks/no-git-push.sh`, the program of `ADAM_HOOKS_FILE` on the
+  dev stack, through the real adapter (`adam_service::HooksSettings`). Every way to push (`commit_and_push`,
+  `publish_scratch`, a `run_command` or `run` that names `git` and `push`) gets a refusal with a reason. Other calls go on.
+  The arguments of a call cannot steer the program. A program that is not there does not start the process.
+
 ## Images
 
 With `MODEL_INPUT_MODALITIES=text,image` (off by default) `read_file` of a PNG, JPEG, GIF or WebP answers `` `shot.png` is an image (image/png, 120.0 KiB, 800×600), shown to you after this result `` and the picture follows in the history; an SVG is text and a file that is not one of the four is read as before. An image over a limit, or a source (`workspace`) the deployment does not send, is a line (or the binary notice) and never an error. The bytes are `<WORKSPACE_ROOT>/images/<scope>/<sha256>.<ext>` per conversation (`FileImages`, `src/images.rs`: private, no link followed, 64 MiB a scope, **the hash checked on the first read of a file in a process**: a file changed after that is not re-read, the checked bytes are sent), never in the journal or the state after the first step; keeping an image replaces a file planted under its name that would be refused at load (the check and the write are made one at a time in a process, so two worker processes on one volume may each overshoot a scope by one image, as for kept output); the run that keeps images in a scope notes itself in it (`owner`), and the janitor sweeps scopes on their own: one whose conversation has an open run stays whatever `SCRATCH_IDLE_DAYS` is (`0` included), an idle one goes with or without a workspace, and one nobody can place goes after 30 days (`IMAGE_SCOPE_BACKSTOP`). `without_untrusted` drops the lines the system adds about a picture, a file or a link (`is_system_line`), so they name no repository and answer no form. `Sweep` gains the field `images`. **An image is not scrubbed** ([Secrets](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#secrets)). Tests: `read_file_of_a_png_is_an_image_for_a_seeing_model`, `a_rewritten_image_file_is_refused_by_its_hash`, `file_images_conformance`, `images_go_with_an_idle_conversation`.
