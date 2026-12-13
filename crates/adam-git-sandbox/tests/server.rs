@@ -4,16 +4,32 @@
 
 mod common;
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use adam_error::{Classify, ErrorClass};
-use adam_git_sandbox::{
-    Client, ClientError, Config, Request, SandboxError, Server, protocol::RefusalReason,
-};
-use common::{alive, git, pid_in, real_git, repository, script, wait_until};
+use adam_git_sandbox::{Client, ClientError, Config, Request, Server, protocol::RefusalReason};
+use common::{git, real_git, repository};
 use tokio::sync::oneshot;
+#[cfg(unix)]
+use {
+    adam_git_sandbox::SandboxError,
+    common::{alive, pid_in, script, wait_until},
+    std::os::unix::fs::PermissionsExt as _,
+    std::time::Duration,
+};
+
+/// The address a server in `dir` listens on: a socket file on Unix, a pipe of its own on Windows.
+fn address(dir: &Path, name: &str) -> PathBuf {
+    #[cfg(unix)]
+    return dir.join(format!("{name}.sock"));
+    #[cfg(windows)]
+    return PathBuf::from(format!(
+        r"\\.\pipe\adam-git-sandbox-test-{name}-{}",
+        dir.file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or("x")
+    ));
+}
 
 /// A server on a socket in a temporary directory, serving in the background.
 struct Running {
@@ -34,7 +50,7 @@ impl Running {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("work");
         std::fs::create_dir_all(&root).unwrap();
-        let socket = tmp.path().join("git.sock");
+        let socket = address(tmp.path(), "git");
         let config = Config {
             listen: socket.clone(),
             root: root.clone(),
@@ -143,6 +159,8 @@ async fn a_large_output_and_a_large_input_cross_whole() {
     fx.stop().await;
 }
 
+// Unix only: the stand-in git is a shell script, and Windows runs no `#!` script.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_command_is_always_the_servers_git() {
     let tmp = tempfile::tempdir().unwrap();
@@ -177,34 +195,9 @@ async fn the_command_is_always_the_servers_git() {
     fx.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_directory_outside_the_root_or_not_plain_is_refused_and_nothing_runs() {
-    let tmp = tempfile::tempdir().unwrap();
-    let marker = tmp.path().join("ran");
-    let stub = tmp.path().join("stub-git");
-    script(&stub, &format!("touch {}", marker.display()));
-    let fx = Running::with(stub, 4).await;
-    let elsewhere = fx.tmp.path().join("elsewhere");
-    std::fs::create_dir_all(elsewhere.join("inside")).unwrap();
-    std::fs::create_dir_all(fx.root.join("slot")).unwrap();
-    std::fs::write(fx.root.join("file"), "x").unwrap();
-    std::os::unix::fs::symlink(&elsewhere, fx.root.join("link")).unwrap();
-    std::os::unix::fs::symlink(fx.root.join("slot"), fx.root.join("alias")).unwrap();
-
-    let cases: Vec<PathBuf> = vec![
-        PathBuf::from("/"),
-        PathBuf::from("/etc"),
-        fx.tmp.path().to_owned(),
-        fx.root.join(".."),
-        fx.root.join("slot/../.."),
-        fx.root.join("link"),
-        fx.root.join("link/inside"),
-        fx.root.join("alias"),
-        fx.root.join("file"),
-        fx.root.join("missing"),
-        PathBuf::from("relative/dir"),
-    ];
-    for cwd in cases {
+/// Every one of `cwds` is refused as a bad directory, with the class of an invalid request.
+async fn assert_all_refused(fx: &Running, cwds: Vec<PathBuf>) {
+    for cwd in cwds {
         let error = fx
             .client
             .output(fx.request(&cwd, &["status"]), &[])
@@ -223,6 +216,42 @@ async fn a_directory_outside_the_root_or_not_plain_is_refused_and_nothing_runs()
             cwd.display()
         );
     }
+}
+
+// Unix only: the stand-in git is a shell script that leaves a marker. The same refusals run on
+// Windows in the test below, with the real git.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_directory_outside_the_root_or_not_plain_is_refused_and_nothing_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("ran");
+    let stub = tmp.path().join("stub-git");
+    script(&stub, &format!("touch {}", marker.display()));
+    let fx = Running::with(stub, 4).await;
+    let elsewhere = fx.tmp.path().join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join("inside")).unwrap();
+    std::fs::create_dir_all(fx.root.join("slot")).unwrap();
+    std::fs::write(fx.root.join("file"), "x").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, fx.root.join("link")).unwrap();
+    std::os::unix::fs::symlink(fx.root.join("slot"), fx.root.join("alias")).unwrap();
+
+    assert_all_refused(
+        &fx,
+        vec![
+            PathBuf::from("/"),
+            PathBuf::from("/etc"),
+            fx.tmp.path().to_owned(),
+            fx.root.join(".."),
+            fx.root.join("slot/../.."),
+            fx.root.join("link"),
+            fx.root.join("link/inside"),
+            fx.root.join("alias"),
+            fx.root.join("file"),
+            fx.root.join("missing"),
+            PathBuf::from("relative/dir"),
+        ],
+    )
+    .await;
     assert!(!marker.exists(), "git was started for a refused request");
 
     // The root itself and a plain directory are fine.
@@ -233,6 +262,65 @@ async fn a_directory_outside_the_root_or_not_plain_is_refused_and_nothing_runs()
             .unwrap();
     }
     assert!(marker.exists());
+    fx.stop().await;
+}
+
+/// The refusals of the test above on Windows, where a link is a symlink or a junction and a path
+/// can be a drive, a stream or a device. `git status` in a plain directory answers (it is not a
+/// repository, which is a status of git's and not an error of the call).
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_directory_outside_the_root_or_not_plain_is_refused() {
+    let fx = Running::start().await;
+    let elsewhere = fx.tmp.path().join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join("inside")).unwrap();
+    std::fs::create_dir_all(fx.root.join("slot")).unwrap();
+    std::fs::write(fx.root.join("file"), "x").unwrap();
+    std::os::windows::fs::symlink_dir(&elsewhere, fx.root.join("link")).unwrap();
+    let junction = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(fx.root.join("junction"))
+        .arg(&elsewhere)
+        .output()
+        .unwrap();
+    assert!(
+        junction.status.success(),
+        "{}",
+        String::from_utf8_lossy(&junction.stdout)
+    );
+    let root = fx.root.display().to_string();
+
+    assert_all_refused(
+        &fx,
+        vec![
+            PathBuf::from(r"C:\"),
+            PathBuf::from(r"C:\Windows"),
+            PathBuf::from("C:work"),
+            PathBuf::from(r"\work"),
+            fx.tmp.path().to_owned(),
+            PathBuf::from(format!(r"{root}\..")),
+            PathBuf::from(format!(r"{root}\slot\..\..")),
+            PathBuf::from(format!(r"{root}\slot:stream")),
+            PathBuf::from(format!(r"{root}\NUL")),
+            PathBuf::from(format!(r"{root}\slot.")),
+            fx.root.join("link"),
+            fx.root.join("link").join("inside"),
+            fx.root.join("junction"),
+            fx.root.join("junction").join("inside"),
+            fx.root.join("file"),
+            fx.root.join("missing"),
+            PathBuf::from(r"relative\dir"),
+        ],
+    )
+    .await;
+
+    // The root itself and a plain directory are fine.
+    for cwd in [fx.root.clone(), fx.root.join("slot")] {
+        fx.client
+            .output(fx.request(&cwd, &["status"]), &[])
+            .await
+            .unwrap();
+    }
     fx.stop().await;
 }
 
@@ -257,6 +345,8 @@ async fn a_request_that_is_not_one_is_refused() {
     fx.stop().await;
 }
 
+// Unix only: git runs `env` in the shell of Git for Windows, which turns paths and names into POSIX form; the filter is tested in `environment.rs`.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_the_allowed_environment_reaches_the_command() {
     let fx = Running::start().await;
@@ -337,6 +427,8 @@ async fn the_way_a_token_travels_is_dropped_on_the_way_in() {
     fx.stop().await;
 }
 
+// Unix only: the stand-in git is a shell script, and Windows has no signal to report.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn how_a_command_ends_is_told() {
     let tmp = tempfile::tempdir().unwrap();
@@ -359,6 +451,8 @@ async fn how_a_command_ends_is_told() {
     fx.stop().await;
 }
 
+// Unix only: the stand-in git is a shell script that starts `sleep`; the Job Object that does this on Windows is tested in `adam-process-job`.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_a_command_leaves_running_does_not_outlive_it_or_hold_the_call() {
     let tmp = tempfile::tempdir().unwrap();
@@ -382,6 +476,8 @@ async fn what_a_command_leaves_running_does_not_outlive_it_or_hold_the_call() {
     fx.stop().await;
 }
 
+// Unix only: the stand-in git is a shell script that starts `sleep`; the Job Object that does this on Windows is tested in `adam-process-job`.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_client_that_goes_away_takes_the_commands_group_with_it() {
     let tmp = tempfile::tempdir().unwrap();
@@ -416,6 +512,8 @@ async fn a_client_that_goes_away_takes_the_commands_group_with_it() {
     fx.stop().await;
 }
 
+// Unix only: the stand-in git is a shell script, and the socket file is Unix only.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_shutdown_kills_the_commands_that_run_and_removes_the_socket() {
     let tmp = tempfile::tempdir().unwrap();
@@ -444,6 +542,8 @@ async fn a_shutdown_kills_the_commands_that_run_and_removes_the_socket() {
     assert!(matches!(ended, Err(ClientError::Disconnected)), "{ended:?}");
 }
 
+// Unix only: the stand-in git is a shell script that waits on a file.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn at_most_the_limit_of_commands_run_at_once() {
     let tmp = tempfile::tempdir().unwrap();
@@ -486,7 +586,7 @@ async fn at_most_the_limit_of_commands_run_at_once() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn nobody_on_the_socket_is_an_error_and_not_a_fallback() {
     let tmp = tempfile::tempdir().unwrap();
-    let client = Client::new(tmp.path().join("nobody.sock"));
+    let client = Client::new(address(tmp.path(), "nobody"));
     let request = Request::new(["--version"], tmp.path(), Vec::<(String, String)>::new());
     let error = client.output(request, &[]).await.unwrap_err();
     assert!(
@@ -497,6 +597,8 @@ async fn nobody_on_the_socket_is_an_error_and_not_a_fallback() {
     assert_eq!(error.exit_code(), 69);
 }
 
+// Unix only: a socket file, its mode and a link to it are Unix only; the pipe name and its first-instance rule are tested in `transport/windows.rs`.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_socket_is_private_and_a_path_that_is_not_a_socket_is_not_replaced() {
     let fx = Running::start().await;
@@ -540,6 +642,8 @@ async fn the_socket_is_private_and_a_path_that_is_not_a_socket_is_not_replaced()
     fx.stop().await;
 }
 
+// Unix only: a stale socket file is Unix only; a pipe name goes with its last handle.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_socket_nobody_answers_on_is_replaced() {
     let tmp = tempfile::tempdir().unwrap();
@@ -576,6 +680,8 @@ async fn a_socket_nobody_answers_on_is_replaced() {
     done.await.unwrap();
 }
 
+// Unix only: the stand-in git is a shell script that calls `setsid`; Windows has no process that leaves a Job Object.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_process_that_left_the_group_does_not_hold_the_call_for_ever() {
     let tmp = tempfile::tempdir().unwrap();
@@ -612,6 +718,8 @@ async fn a_process_that_left_the_group_does_not_hold_the_call_for_ever() {
     fx.stop().await;
 }
 
+// Unix only: the umask and the socket file do not exist on Windows.
+#[cfg(unix)]
 /// Binding the socket must not change the process umask: a directory another thread creates in
 /// the meantime would lose its `x` bit and fail with `PermissionDenied` (ADAM-4).
 #[test]

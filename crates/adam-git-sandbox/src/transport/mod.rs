@@ -84,6 +84,12 @@ pub trait Listener: Send + fmt::Debug + 'static {
 
     /// Stop listening and give the address up, so that a client that connects after this fails.
     /// Streams that were accepted are not touched. Best effort, and once is enough.
+    ///
+    /// The address is given up **once the runtime has run**, not in the same turn: a transport may
+    /// hold it until its reactor has processed what the release cancelled (a Windows pipe does), and
+    /// [`Transport::bind`] is synchronous. A caller that binds the address again right after `close`
+    /// (or after dropping the listener) lets the runtime run and tries again. The squatter guard of
+    /// `bind` is not part of this: an address that something else answers on stays an error.
     fn close(&mut self);
 }
 

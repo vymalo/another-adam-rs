@@ -266,8 +266,8 @@ jobs:
       # The question set and its checks run on the phone: serde only, no tokio, no I/O.
       - run: cargo check -p adam-questions --locked --target ${{ matrix.target }}
 
-  # Windows (issue #783, ADR 0114): the crates a slice has ported type-check for `x86_64-pc-windows-gnu`, and
-  # adam-git-sandbox fails only in the files its later slices port. Checked, not linked: a Linux runner and the
+  # Windows (issue #783, ADR 0114): the crates a slice has ported type-check for `x86_64-pc-windows-gnu`, with their
+  # tests (adam-git-sandbox since slice 4). Checked, not linked: a Linux runner and the
   # target's std. The self-test plants a Unix-only import in the client and expects the check to fail.
   windows-check:
     runs-on: ubuntu-latest
@@ -283,8 +283,9 @@ jobs:
       - run: tools/windows-check/check.sh
       - run: tools/windows-check/check.sh self-test
 
-  # The Windows tests of the owner-only named pipe and of the Job Object run on a Windows runner: the DACL, the
-  # first-instance flag; a child tree that dies with its job, and on a timeout.
+  # The Windows tests of the owner-only named pipe, of the Job Object, of the open beneath a root and of the git
+  # sandbox run on a Windows runner: the DACL, the first-instance flag; a child tree that dies with its job; a
+  # junction or a symlink that is refused; the sandbox's suites (the ones that need a shell are Unix only).
   windows-test:
     runs-on: windows-latest
     needs: changes
@@ -294,7 +295,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p adam-owner-pipe -p adam-process-job --locked
+      - run: cargo test -p adam-owner-pipe -p adam-process-job -p adam-beneath-root --locked
+      # `--no-default-features`: the server binaries (allocator, `SIGTERM`) are Unix only until slice 7.
+      - run: cargo test -p adam-git-sandbox --no-default-features --locked
 
   # The same crate in a browser build (a web client draws and checks a set with it).
   wasm-questions:

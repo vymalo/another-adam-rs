@@ -215,6 +215,21 @@ mod tests {
 
     use super::*;
 
+    /// An absolute address to listen on, in the form of the platform: a socket path, a pipe name.
+    #[cfg(unix)]
+    const LISTEN: &str = "/run/git/git.sock";
+    #[cfg(windows)]
+    const LISTEN: &str = r"\\.\pipe\adam-git-sandbox-test";
+    /// Absolute paths of the platform that do not exist.
+    #[cfg(unix)]
+    const NO_DIR: &str = "/nowhere/at/all";
+    #[cfg(windows)]
+    const NO_DIR: &str = r"C:\nowhere\at\all";
+    #[cfg(unix)]
+    const NO_GIT: &str = "/nowhere/git";
+    #[cfg(windows)]
+    const NO_GIT: &str = r"C:\nowhere\git.exe";
+
     fn read(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
         let map: HashMap<_, _> = vars.iter().copied().collect();
         Config::from_lookup(|name| map.get(name).map(OsString::from))
@@ -222,7 +237,7 @@ mod tests {
 
     fn good(tmp: &tempfile::TempDir) -> Vec<(&'static str, String)> {
         vec![
-            ("GIT_SANDBOX_LISTEN", "/run/git/git.sock".to_owned()),
+            ("GIT_SANDBOX_LISTEN", LISTEN.to_owned()),
             ("GIT_SANDBOX_ROOT", tmp.path().display().to_string()),
             ("PATH", std::env::var("PATH").unwrap_or_default()),
         ]
@@ -237,10 +252,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let vars = good(&tmp);
         let config = read(&as_refs(&vars)).unwrap();
-        assert_eq!(config.listen, Path::new("/run/git/git.sock"));
+        assert_eq!(config.listen, Path::new(LISTEN));
         assert_eq!(config.max_commands, DEFAULT_MAX_COMMANDS);
         assert!(
-            config.git.is_absolute() && config.git.ends_with("git"),
+            config.git.is_absolute() && config.git.file_stem() == Some(std::ffi::OsStr::new("git")),
             "{:?}",
             config.git
         );
@@ -278,9 +293,9 @@ mod tests {
             assert!(error.contains(want), "{want} in {error}");
         }
         let error = read(&[
-            ("GIT_SANDBOX_LISTEN", "/s"),
-            ("GIT_SANDBOX_ROOT", "/nowhere/at/all"),
-            ("GIT_SANDBOX_GIT", "/nowhere/git"),
+            ("GIT_SANDBOX_LISTEN", LISTEN),
+            ("GIT_SANDBOX_ROOT", NO_DIR),
+            ("GIT_SANDBOX_GIT", NO_GIT),
         ])
         .unwrap_err()
         .to_string();
@@ -315,14 +330,14 @@ mod tests {
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let root = tmp.path().display().to_string();
         let named = read(&[
-            ("GIT_SANDBOX_LISTEN", "/s"),
+            ("GIT_SANDBOX_LISTEN", LISTEN),
             ("GIT_SANDBOX_ROOT", &root),
             ("GIT_SANDBOX_GIT", fake.to_str().unwrap()),
         ])
         .unwrap();
         assert_eq!(named.git, fake);
         let found = read(&[
-            ("GIT_SANDBOX_LISTEN", "/s"),
+            ("GIT_SANDBOX_LISTEN", LISTEN),
             ("GIT_SANDBOX_ROOT", &root),
             ("PATH", &format!("relative:{root}")),
         ])
@@ -335,7 +350,7 @@ mod tests {
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(
             read(&[
-                ("GIT_SANDBOX_LISTEN", "/s"),
+                ("GIT_SANDBOX_LISTEN", LISTEN),
                 ("GIT_SANDBOX_ROOT", &root),
                 ("PATH", &root),
             ])
@@ -351,7 +366,7 @@ mod tests {
         let fake = tmp.path().join("git.exe");
         std::fs::write(&fake, "MZ").unwrap();
         let found = read(&[
-            ("GIT_SANDBOX_LISTEN", "C:\\s"),
+            ("GIT_SANDBOX_LISTEN", LISTEN),
             ("GIT_SANDBOX_ROOT", &root),
             ("PATH", &root),
         ])
@@ -360,7 +375,7 @@ mod tests {
         let script = tmp.path().join("git.cmd");
         std::fs::write(&script, "@echo off").unwrap();
         let error = read(&[
-            ("GIT_SANDBOX_LISTEN", "C:\\s"),
+            ("GIT_SANDBOX_LISTEN", LISTEN),
             ("GIT_SANDBOX_ROOT", &root),
             ("GIT_SANDBOX_GIT", script.to_str().unwrap()),
         ])
@@ -391,8 +406,8 @@ mod tests {
         assert_eq!(socket_from_env(None).unwrap(), None);
         assert_eq!(socket_from_env(Some(OsString::from("  "))).unwrap(), None);
         assert_eq!(
-            socket_from_env(Some(OsString::from("/run/git/git.sock"))).unwrap(),
-            Some(PathBuf::from("/run/git/git.sock"))
+            socket_from_env(Some(OsString::from(LISTEN))).unwrap(),
+            Some(PathBuf::from(LISTEN))
         );
         assert!(socket_from_env(Some(OsString::from("git.sock"))).is_err());
     }

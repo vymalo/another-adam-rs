@@ -1,0 +1,29 @@
+[package]
+name = "adam-beneath-root"
+description = "Opens a directory beneath a held directory handle on Windows, one component at a time, and refuses every reparse point (symlink, junction, mount point). The one place the Windows directory check of adam-git-sandbox needs unsafe code"
+readme = "README.md"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
