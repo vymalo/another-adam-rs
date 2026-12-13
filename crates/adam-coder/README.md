@@ -57,6 +57,25 @@ coder's own trait, `RedactorFromConfig`, re-exported at the crate root.
 `postStartCommand` in the new pod. They run once per pod, in 10 minutes in all. `ToolEnv::session` runs them again for a pod
 the idle sweep made again. The code is `tools::lifecycle`, and `tests/repository_environment.rs` pins it.
 
+The setup survives a coder restart (ADR 0052, amended). The run's notes hold the record, `RunNotes::setup`
+(`tools::notes::SetupNote`), on the volume. It names the plan's image, slot, file and file digest, and a state: `pending`,
+`running` or `done` in a pod instance. The coder writes it before it touches the pod, before the first command and after the
+last. If it cannot write the record before the commands, it refuses the call and runs nothing. `ToolEnv::session` and the tool
+read the record once per process (`ToolEnv::restore_setup`). They read the plan again from the repository's file and tell the
+environment the image and variables again. `done` in the pod that is there runs nothing. `done` in a pod that is gone, or
+`pending`, runs the commands once. `running` in the pod that is there makes the pod again (`Environment::release`, then the
+choice again). The commands then run in the new pod, because the dead process may have left a command in the old one. A file whose
+digest changed while the coder was down is not the recorded plan, so the changed-file rule decides at that call. `off: true`
+clears the record. There is no new trait method and no new RBAC. The notes file gains the optional field `setup`, and older
+notes load unchanged. Tests (`tests/repository_environment.rs`): `a_restart_after_the_setup_does_not_run_it_again_and_the_plan_is_known_again`,
+`a_restart_in_the_middle_of_the_setup_makes_the_pod_again_and_sets_it_up_once`,
+`a_restart_between_the_choice_and_the_first_command_runs_the_commands_once`,
+`a_file_that_changed_while_the_coder_was_down_takes_effect_at_the_first_call_after_it`,
+`a_file_that_is_refused_after_a_restart_fails_closed`, `going_off_clears_the_record_so_a_restart_brings_nothing_back`,
+`a_restart_after_the_default_dev_container_knows_it_again` and `a_run_whose_record_cannot_be_kept_refuses_the_setup_and_runs_nothing`;
+`setup_record_round_trips_and_old_notes_load` in `tools::notes`. The test fake gains `FakeEnvironment::instance_after_release`
+and `Fixture::restarted`.
+
 A repository with no `devcontainer.json` may opt in to the deployment's default dev container (ADR 0052 slice 7b). Its
 `.adam/environment.json` holds `{"workspace": true}`, and `use_repository_environment` then runs the `workspace` image the
 deployment pins by digest (`RUN_POD_WORKSPACE_IMAGE`, `Environment::workspace_image`), with no command and no variable. The

@@ -8,9 +8,18 @@
 //! * **Once per pod.** The run's setup is remembered with the pod's [instance](adam_workspace::EnvSession::instance),
 //!   its UID. A pod the idle sweep deleted is made again with another one, and the next tool that
 //!   asks for the run's session finds the setup is not done for it and runs the commands again
-//!   ([`ToolEnv::session`]). This memory is the coder process's: a restarted coder does not know
-//!   which pods were set up, runs nothing by itself, and runs the commands again only when the tool
-//!   is called.
+//!   ([`ToolEnv::session`]).
+//! * **A restart loses nothing** (ADR 0052, amended). The process's memory is a cache; the record
+//!   is the run's notes ([`SetupNote`](super::notes::SetupNote), on the volume): the plan's file and
+//!   digest, the pod's instance and how far the setup got (`pending`, `running`, `done`). It is
+//!   written before the pod is touched, before the first command and after the last. A restarted
+//!   coder reads it at the run's next tool call ([`ToolEnv::restore_setup`]): the plan is read
+//!   again from the repository's file (a file whose digest changed is not the same plan: the
+//!   changed-file rule decides), and the environment is told the image and variables again.
+//!   `done` in the pod that is there: nothing runs. `done` in a pod that is gone, or `pending`: the
+//!   commands run, once. `running` in the pod that is there: the pod may hold a command the dead
+//!   process started, so the pod is **made again** and the commands run in the new one, from the
+//!   start. A record that cannot be written before the commands refuses the call, with nothing run.
 //! * **As any command of the run.** Each is an ordinary command of the run container, started by
 //!   the run's session: the pod's user, the pod's network, the pod's mounts, and the names the
 //!   checks hide. Nothing runs on the coder's side. The variables a repository set
@@ -46,6 +55,7 @@ use adam_workspace::devcontainer::{self, LIFECYCLE_TIMEOUT, LifecycleCommand, Li
 use adam_workspace::{EnvError, EnvSession, Program, RepositoryVariables, ReservedVariables};
 use tokio::sync::Mutex;
 
+use super::notes::{SetupNote, SetupState};
 use super::{ToolEnv, cancelled, run_error};
 use crate::mcp_secrets::NEVER_HIDDEN;
 
@@ -77,6 +87,20 @@ pub(crate) struct Plan {
     pub(crate) origin: PlanOrigin,
 }
 
+impl Plan {
+    /// The record of this plan in `state`.
+    fn note(&self, state: SetupState) -> SetupNote {
+        SetupNote {
+            image: self.image.clone(),
+            dir: self.dir.to_string_lossy().into_owned(),
+            file: self.file.clone(),
+            digest: self.digest.clone(),
+            default_workspace: self.origin == PlanOrigin::DefaultWorkspace,
+            state,
+        }
+    }
+}
+
 /// Where a [`Plan`] came from (ADR 0052).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlanOrigin {
@@ -94,6 +118,11 @@ pub(crate) struct RunSetup {
     pub(crate) plan: Option<Plan>,
     /// The pod [instance](adam_workspace::EnvSession::instance) the plan's commands ran in.
     pub(crate) done: Option<Option<String>>,
+    /// The pod instance whose commands began and did not all pass, read from the record after a
+    /// restart: that pod may hold what the dead process started, so it is made again.
+    pub(crate) unfinished: Option<Option<String>>,
+    /// The record was read for this run in this process.
+    pub(crate) restored: bool,
 }
 
 /// The setups of the runs this process serves.
@@ -255,40 +284,256 @@ impl ToolEnv {
     /// [`session`](Self::session), which calls this, so a pod the idle sweep made again is set up
     /// again before the command that needs it runs. A run that chose nothing costs one map lookup.
     ///
+    /// A pod whose setup the record says began and did not finish (a coder that restarted
+    /// mid-setup) is made again first, so the commands never run twice in one pod and never on top
+    /// of what the dead process left running. Returns the session to use: the new one in that case.
+    ///
     /// # Errors
     ///
     /// A [`ToolError`] naming the failed command when one did not pass: the setup stays undone and
-    /// the next call tries again.
+    /// the next call tries again. A record that cannot be written refuses before any command runs.
     pub(crate) async fn ensure_set_up(
         &self,
         ctx: &ToolCtx,
-        session: &Arc<dyn EnvSession>,
-    ) -> Result<(), ToolError> {
+        session: Arc<dyn EnvSession>,
+    ) -> Result<Arc<dyn EnvSession>, ToolError> {
         let run = ctx.workspace_run_id().to_string();
         let Some(setup) = self.setups.existing(&run) else {
-            return Ok(());
+            return Ok(session);
         };
         let mut setup = setup.lock().await;
         let Some(plan) = setup.plan.clone() else {
+            return Ok(session);
+        };
+        let mut session = session;
+        let mut instance = session.instance();
+        if setup.done.as_ref() == Some(&instance) {
+            return Ok(session);
+        }
+        if setup.unfinished.as_ref() == Some(&instance) {
+            session = self.discard_pod(ctx, &run, &plan).await?;
+            instance = session.instance();
+        }
+        setup.unfinished = None;
+        if !plan.commands.is_empty() {
+            // Written before the first command: a crash from here on leaves a trace.
+            self.record_setup(
+                &run,
+                Some((
+                    &plan,
+                    SetupState::Running {
+                        instance: instance.clone(),
+                    },
+                )),
+            )
+            .await?;
+            match self.run_lifecycle(ctx, session.as_ref(), &plan).await {
+                Ok(_) => {}
+                Err(Failure::Error(e)) => return Err(e),
+                Err(Failure::Refused(why)) => {
+                    return Err(ToolError::Permanent(format!(
+                        "the run's pod was made again and the repository's setup failed in it: {why}\n\
+                         Nothing was run in the pod. Fix the command in `{}`, or call \
+                         `use_repository_environment` with `off: true` to go back to the deployment's image.",
+                        plan.file
+                    )));
+                }
+            }
+        }
+        setup.done = Some(instance.clone());
+        self.record_best_effort(
+            &run,
+            Some((&plan, SetupState::Done { instance })),
+            "the setup passed",
+        )
+        .await;
+        Ok(session)
+    }
+
+    /// Write the run's setup record: `None` clears it.
+    ///
+    /// # Errors
+    ///
+    /// A transient [`ToolError`] when the notes cannot be written.
+    pub(crate) async fn record_setup(
+        &self,
+        run: &str,
+        record: Option<(&Plan, SetupState)>,
+    ) -> Result<(), ToolError> {
+        let note = record.map(|(plan, state)| plan.note(state));
+        self.notes
+            .update(run, |notes| notes.setup = note)
+            .await
+            .map_err(|e| {
+                ToolError::Transient(format!(
+                    "the run's setup cannot be recorded in its notes ({e}); nothing was run"
+                ))
+            })
+    }
+
+    /// [`record_setup`](Self::record_setup) for a record whose loss only means the setup is done
+    /// again after a restart: a failure is logged, not returned.
+    async fn record_best_effort(&self, run: &str, record: Option<(&Plan, SetupState)>, what: &str) {
+        if let Err(e) = self.record_setup(run, record).await {
+            tracing::warn!(run, what, error = %e, "cannot record the setup state; after a restart the setup runs again");
+        }
+    }
+
+    /// Write the record the run's in-memory setup describes (after a failed move put it back).
+    async fn record_of(&self, run: &str, setup: &RunSetup) {
+        let record = setup.plan.as_ref().map(|plan| {
+            let state = if let Some(instance) = &setup.done {
+                SetupState::Done {
+                    instance: instance.clone(),
+                }
+            } else if let Some(instance) = &setup.unfinished {
+                SetupState::Running {
+                    instance: instance.clone(),
+                }
+            } else {
+                SetupState::Pending
+            };
+            (plan, state)
+        });
+        self.record_best_effort(run, record, "the earlier choice is back")
+            .await;
+    }
+
+    /// Make the run's pod again and set the choice back on it: what a pod that holds what a dead
+    /// process started needs. What runs in it ends with it.
+    async fn discard_pod(
+        &self,
+        ctx: &ToolCtx,
+        run: &str,
+        plan: &Plan,
+    ) -> Result<Arc<dyn EnvSession>, ToolError> {
+        let stale = super::background::stale_after(self.settings.background_sweep);
+        let why = "the run's setup was interrupted by a restart, so its pod is made again; start it again if it is still needed";
+        self.commands.stop_run(run, why).await;
+        self.commands
+            .stop_run_elsewhere(&self.kept, run, why, stale)
+            .await;
+        let release = self.environment.release(run).await;
+        if let Err(e) = release {
+            return Err(super::environment_error(&self.redactor, &e));
+        }
+        // `release` forgets the choice: the plan's image and variables are set again.
+        self.environment
+            .set_image(run, Some(&plan.image))
+            .await
+            .map_err(|e| super::environment_error(&self.redactor, &e))?;
+        self.environment
+            .set_variables(run, Some(&plan.variables))
+            .await
+            .map_err(|e| super::environment_error(&self.redactor, &e))?;
+        self.session_made(ctx).await
+    }
+
+    /// Read the run's setup record once per process, and make the run's plan what it says
+    /// (`restored`): a coder that restarted knows its runs' choices again. The plan is read again
+    /// from the repository's file. When the file's digest is not the recorded one, or the plan no
+    /// longer passes the checks, the plan stays a **stub** (the image, no command) whose digest
+    /// matches no file, so the changed-file rule ([`apply_changed_file`](Self::apply_changed_file))
+    /// decides at the same call: it moves the run to what the file says now, or fails closed.
+    ///
+    /// # Errors
+    ///
+    /// A [`ToolError`] when the notes cannot be read, or the environment refuses the image or the
+    /// variables.
+    pub(crate) async fn restore_setup(
+        &self,
+        run: &str,
+        setup: &mut RunSetup,
+    ) -> Result<(), ToolError> {
+        if setup.restored {
+            return Ok(());
+        }
+        let notes =
+            self.notes.load_shared(run).await.map_err(|e| {
+                ToolError::Transient(format!("the run's notes cannot be read ({e})"))
+            })?;
+        let note = notes.and_then(|notes| notes.setup.clone());
+        if setup.plan.is_some() {
+            setup.restored = true;
+            return Ok(());
+        }
+        let Some(note) = note else {
+            setup.restored = true;
             return Ok(());
         };
-        let instance = session.instance();
-        if setup.done.as_ref() == Some(&instance) {
+        let dir = PathBuf::from(&note.dir);
+        if !dir.starts_with(self.workspaces.root()) {
+            tracing::warn!(
+                run,
+                "the run's setup record names a directory outside the workspace root; it is ignored"
+            );
+            setup.restored = true;
             return Ok(());
         }
-        match self.run_lifecycle(ctx, session.as_ref(), &plan).await {
-            Ok(_) => {
-                setup.done = Some(instance);
-                Ok(())
-            }
-            Err(Failure::Error(e)) => Err(e),
-            Err(Failure::Refused(why)) => Err(ToolError::Permanent(format!(
-                "the run's pod was made again and the repository's setup failed in it: {why}\n\
-                 Nothing was run in the pod. Fix the command in `{}`, or call \
-                 `use_repository_environment` with `off: true` to go back to the deployment's image.",
-                plan.file
-            ))),
+        let (plan, whole) = self.plan_from_note(&dir, &note);
+        self.environment
+            .set_image(run, Some(&plan.image))
+            .await
+            .map_err(|e| super::environment_error(&self.redactor, &e))?;
+        if whole {
+            self.environment
+                .set_variables(run, Some(&plan.variables))
+                .await
+                .map_err(|e| super::environment_error(&self.redactor, &e))?;
         }
+        match &note.state {
+            SetupState::Pending => {}
+            SetupState::Running { instance } => setup.unfinished = Some(instance.clone()),
+            SetupState::Done { instance } => setup.done = Some(instance.clone()),
+        }
+        setup.plan = Some(plan);
+        setup.restored = true;
+        Ok(())
+    }
+
+    /// The plan `note` describes, read again from its file, and whether it is the whole plan
+    /// (`true`) or a stub of the recorded image (`false`).
+    fn plan_from_note(&self, dir: &std::path::Path, note: &SetupNote) -> (Plan, bool) {
+        let found = if note.default_workspace {
+            devcontainer::workspace_opt_in(dir)
+                .ok()
+                .flatten()
+                .filter(|opt| opt.digest == note.digest)
+                .and_then(|opt| self.default_plan(dir, &opt).ok())
+        } else {
+            devcontainer::read(dir, Some(&note.file))
+                .ok()
+                .filter(|found| found.digest == note.digest)
+                .and_then(|found| self.plan_of(dir, &found).ok())
+        };
+        // The recorded image is what the pod runs; a plan that reads differently now is not it.
+        match found.filter(|plan| plan.image == note.image) {
+            Some(plan) => (plan, true),
+            None => (
+                Plan {
+                    image: note.image.clone(),
+                    dir: dir.to_owned(),
+                    file: note.file.clone(),
+                    commands: Vec::new(),
+                    variables: RepositoryVariables::none(),
+                    digest: format!("restored:{}", note.digest),
+                    origin: if note.default_workspace {
+                        PlanOrigin::DefaultWorkspace
+                    } else {
+                        PlanOrigin::Devcontainer
+                    },
+                },
+                false,
+            ),
+        }
+    }
+
+    /// [`restore_setup`](Self::restore_setup) for the run `ctx` serves.
+    pub(crate) async fn restore(&self, ctx: &ToolCtx) -> Result<(), ToolError> {
+        let run = ctx.workspace_run_id().to_string();
+        let setup = self.setups.of(&run);
+        let mut setup = setup.lock().await;
+        self.restore_setup(&run, &mut setup).await
     }
 }
 
@@ -404,6 +649,12 @@ impl ToolEnv {
     ) -> Result<Switched, SwitchFailure> {
         let previous = setup.plan.clone();
         let previous_done = setup.done.clone();
+        let previous_unfinished = setup.unfinished.clone();
+
+        // The choice is recorded before the pod is touched: a crash from here on finds it.
+        self.record_setup(run, Some((&plan, SetupState::Pending)))
+            .await
+            .map_err(SwitchFailure::Error)?;
 
         // What runs in the pod that is about to be replaced ends with it; the reason is the true one.
         let stale = super::background::stale_after(self.settings.background_sweep);
@@ -413,6 +664,7 @@ impl ToolEnv {
             .stop_run_elsewhere(&self.kept, run, why, stale)
             .await;
         if let Err(e) = self.environment.set_image(run, Some(&plan.image)).await {
+            self.record_of(run, setup).await;
             return Err(SwitchFailure::Env(e));
         }
         if let Err(e) = self
@@ -421,19 +673,56 @@ impl ToolEnv {
             .await
         {
             self.put_back(run, previous.as_ref()).await;
+            self.record_of(run, setup).await;
             return Err(SwitchFailure::Env(e));
         }
         // Make it now: the pull and the start are this call's steps, and a failure is its result.
-        let session = self.session_made(ctx).await.map_err(SwitchFailure::Error)?;
-        let instance = session.instance();
+        let mut session = match self.session_made(ctx).await {
+            Ok(session) => session,
+            Err(e) => {
+                self.record_of(run, setup).await;
+                return Err(SwitchFailure::Error(e));
+            }
+        };
+        let mut instance = session.instance();
+        // A pod whose earlier setup the record says did not finish may hold what a dead process
+        // started: it is made again, so the commands never run on top of it.
+        if previous_unfinished.as_ref() == Some(&instance) {
+            session = match self.discard_pod(ctx, run, &plan).await {
+                Ok(session) => session,
+                Err(e) => {
+                    self.record_of(run, setup).await;
+                    return Err(SwitchFailure::Error(e));
+                }
+            };
+            instance = session.instance();
+        }
 
         // The same plan in the same pod has had its commands run: once per pod.
-        let already = previous.as_ref() == Some(&plan) && previous_done.as_ref() == Some(&instance);
+        let already = previous.as_ref() == Some(&plan)
+            && previous_done.as_ref() == Some(&instance)
+            && previous_unfinished.is_none();
         let lifecycle = if plan.commands.is_empty() {
             None
         } else if already {
             Some("lifecycle: already run in this pod".to_owned())
         } else {
+            let begun = self
+                .record_setup(
+                    run,
+                    Some((
+                        &plan,
+                        SetupState::Running {
+                            instance: instance.clone(),
+                        },
+                    )),
+                )
+                .await;
+            if let Err(e) = begun {
+                self.put_back(run, previous.as_ref()).await;
+                self.record_of(run, setup).await;
+                return Err(SwitchFailure::Error(e));
+            }
             match self.run_lifecycle(ctx, session.as_ref(), &plan).await {
                 Ok(ran) => Some(format!("lifecycle:\n{}", ran.lines.join("\n"))),
                 Err(failure) => {
@@ -441,11 +730,13 @@ impl ToolEnv {
                     // The commands of the previous plan ran in the pod they ran in: that pod is
                     // still this one only when the image did not change.
                     setup.done = previous_done.filter(|done| done == &instance);
+                    setup.unfinished = previous_unfinished.filter(|u| u == &instance);
                     let back = match &previous {
                         Some(plan) => format!("`{}`", plan.image),
                         None => "the deployment's image".to_owned(),
                     };
                     setup.plan = previous;
+                    self.record_of(run, setup).await;
                     return Err(match failure {
                         Failure::Error(e) => SwitchFailure::Error(e),
                         Failure::Refused(why) => SwitchFailure::Refused { why, back },
@@ -453,6 +744,18 @@ impl ToolEnv {
                 }
             }
         };
+        setup.unfinished = None;
+        self.record_best_effort(
+            run,
+            Some((
+                &plan,
+                SetupState::Done {
+                    instance: instance.clone(),
+                },
+            )),
+            "the setup passed",
+        )
+        .await;
         setup.plan = Some(plan);
         setup.done = Some(instance);
         Ok(Switched { session, lifecycle })

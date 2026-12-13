@@ -585,13 +585,15 @@ impl ToolEnv {
     pub(crate) async fn session(&self, ctx: &ToolCtx) -> Result<Arc<dyn EnvSession>, ToolError> {
         // A repository file that changed since the run chose its environment takes effect here, at
         // this call, and nowhere else (ADR 0052, Q28.c): the pod is replaced and set up first.
+        // A coder that restarted reads the run's choice and setup back from its notes first.
+        self.restore(ctx).await?;
         if let Some(session) = self.apply_changed_file(ctx).await? {
             return Ok(session);
         }
         let session = self.session_made(ctx).await?;
-        // A pod made again (the idle sweep) is set up again before a command runs in it.
-        self.ensure_set_up(ctx, &session).await?;
-        Ok(session)
+        // A pod made again (the idle sweep) is set up again before a command runs in it; a pod
+        // whose setup a restart interrupted is made again first.
+        self.ensure_set_up(ctx, session).await
     }
 
     /// [`session`](Self::session) without the repository's lifecycle commands: the pod is made

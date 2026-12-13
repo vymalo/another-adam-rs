@@ -89,7 +89,9 @@ a ConfigMap (`envFrom`), because its names are the cluster's. The pod records th
 annotation and a digest of names and values in `adam.vymalo.com/repository-env-digest`. No annotation holds a value, so
 `ensure` makes the pod again when the digest differs from the run's choice, and `kubectl describe` shows names only. The
 image annotation holds the image itself, because an image is not a secret. A restarted coder adopts the pod it finds and
-knows no values. A pod it makes later has none until the tool runs again.
+knows no values at first. At the run's next tool call it reads its setup record. It then tells the environment the image and the
+variables again, from the repository's file, which must have the recorded digest. A pod it makes later then has them. The
+record is in the run's notes, not on the pod, so the chart needs no `patch` of pods.
 
 ## More
 

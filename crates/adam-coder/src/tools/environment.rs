@@ -16,7 +16,8 @@
 //!
 //! The choice is the conversation's while the pod exists: the pod's
 //! `adam.vymalo.com/repository-image` annotation records it, and the coder keeps it in memory across
-//! an idle sweep, so a restarted coder reads it back from the pod. It is **not** in the run's
+//! an idle sweep, so a restarted coder reads it back from the pod, and from the setup record in the
+//! run's notes (`lifecycle`: the plan, and how far its setup got). It is **not** in the run's
 //! metadata: a pod the idle sweep deleted before a restart, or a new run of the conversation, starts
 //! again on the deployment's image. `off: true` is the way back; a run whose file is gone has the
 //! tool withheld, so it keeps its image until it ends. The result names the digest the node pulled
@@ -130,11 +131,16 @@ pub async fn use_repository_environment(
         env.commands
             .stop_run_elsewhere(&env.kept, &run, why, stale)
             .await;
+        // Nothing of the repository's runs in the deployment's image: its setup record goes, so a
+        // restarted coder does not bring it back.
+        env.record_setup(&run, None).await?;
         if let Err(e) = env.environment.set_image(&run, None).await {
             return refusal(env, e);
         }
-        // Nothing of the repository's runs in the deployment's image: its setup is forgotten.
-        *env.setups.of(&run).lock().await = RunSetup::default();
+        *env.setups.of(&run).lock().await = RunSetup {
+            restored: true,
+            ..RunSetup::default()
+        };
         if let Err(e) = env.environment.set_variables(&run, None).await {
             return refusal(env, e);
         }
@@ -168,6 +174,9 @@ pub async fn use_repository_environment(
     // waits for this call's commands and does not run them a second time.
     let setup = env.setups.of(&run);
     let mut setup = setup.lock().await;
+    // After a restart the run's earlier choice and setup are read back first, so that the same plan
+    // in the same pod is not set up twice and a half-set-up pod is not built on.
+    env.restore_setup(&run, &mut setup).await?;
     let switched = match env.switch_to(ctx, &run, plan, &mut setup).await {
         Ok(switched) => switched,
         Err(SwitchFailure::Env(e)) => return refusal(env, e),

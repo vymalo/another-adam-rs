@@ -361,6 +361,21 @@ async fn the_tool_is_not_a_tool_error_when_the_repository_is_refused() {
 // Lifecycle commands (ADR 0052 decision 5, amended 2026-12-12).
 
 impl Rig {
+    /// The coder process restarts: its tools, its memory of the run and its source are new; the
+    /// volume (the run's files and notes) and the environment (the pod) are as they were.
+    fn restart(&mut self) {
+        let env = self.fx.restarted();
+        self.source = RepositoryEnvironmentSource::new(env.clone());
+        self.ctx = self.ctx.clone().with_state(env.clone());
+        self.fx.env = env;
+    }
+
+    /// The setup record in the run's notes.
+    async fn record(&self) -> Option<adam_coder::tools::notes::SetupNote> {
+        let run = self.ctx.run_id().to_string();
+        self.fx.env.notes.load(&run).await.unwrap().setup
+    }
+
     async fn trace(&self) -> String {
         std::fs::read_to_string(self.slot().await.join("trace.txt")).unwrap_or_default()
     }
@@ -1046,4 +1061,224 @@ async fn an_opt_in_that_is_taken_back_fails_closed_and_leaves_the_pod_alone() {
     let error = rig.fx.env.session(&rig.ctx).await.err().expect("refused");
     assert!(error.to_string().contains("no longer opts in"), "{error}");
     assert_eq!(rig.images().len(), before, "the pod is as it was");
+}
+
+const ONCE: &str = r#"{"image":"ghcr.io/acme/dev:1","postCreateCommand":"echo run >> trace.txt"}"#;
+
+#[tokio::test]
+async fn a_restart_after_the_setup_does_not_run_it_again_and_the_plan_is_known_again() {
+    let mut rig = Rig::run_pods().await;
+    rig.write_config(ONCE).await;
+    rig.fake.session.instance.set(Some("pod-1".to_owned()));
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+    assert_eq!(rig.trace().await, "run\n");
+    assert!(matches!(
+        rig.record().await.map(|note| note.state),
+        Some(adam_coder::tools::notes::SetupState::Done { instance: Some(ref i) }) if i == "pod-1"
+    ));
+
+    rig.restart();
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(
+        rig.trace().await,
+        "run\n",
+        "no double setup in the same pod"
+    );
+    // The environment was told the image again: a pod made later runs it.
+    assert_eq!(
+        rig.images().last().cloned().map(|(_, image)| image),
+        Some(Some("ghcr.io/acme/dev:1".to_owned()))
+    );
+    // The same call again says the same as before the restart.
+    let again = rig.call(json!({"repo": "app"})).await;
+    assert!(
+        again.content.contains("already run in this pod"),
+        "{}",
+        again.content
+    );
+    assert_eq!(rig.trace().await, "run\n");
+
+    // The pod is made again after the restart: the commands run once more, in it.
+    rig.fake.session.instance.set(Some("pod-2".to_owned()));
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(rig.trace().await, "run\nrun\n");
+}
+
+#[tokio::test]
+async fn a_restart_in_the_middle_of_the_setup_makes_the_pod_again_and_sets_it_up_once() {
+    let mut rig = Rig::run_pods().await;
+    rig.write_config(
+        r#"{"image":"ghcr.io/acme/dev:1","postCreateCommand":"if [ -e started ]; then echo run >> trace.txt; else touch started; sleep 30; fi"}"#,
+    )
+    .await;
+    rig.fake.session.instance.set(Some("pod-1".to_owned()));
+    rig.fake
+        .instance_after_release
+        .set(Some("pod-2".to_owned()));
+
+    // The process dies while the command runs: its future is dropped.
+    let call = rig.call(json!({"repo": "app"}));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(3), call)
+            .await
+            .is_err(),
+        "the call was still running"
+    );
+    assert!(rig.slot().await.join("started").exists());
+    assert_eq!(
+        rig.record().await.map(|note| note.state),
+        Some(adam_coder::tools::notes::SetupState::Running {
+            instance: Some("pod-1".to_owned())
+        }),
+        "the record says the commands began and did not pass"
+    );
+
+    rig.restart();
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    let released = rig.fake.released.get();
+    assert_eq!(
+        released.len(),
+        1,
+        "the half-set-up pod was made again: {released:?}"
+    );
+    assert_eq!(rig.trace().await, "run\n", "set up once, in the new pod");
+    assert_eq!(
+        rig.record().await.map(|note| note.state),
+        Some(adam_coder::tools::notes::SetupState::Done {
+            instance: Some("pod-2".to_owned())
+        })
+    );
+    // Nothing more runs, in this process or in another one that restarts again.
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    rig.restart();
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(rig.trace().await, "run\n");
+    assert_eq!(rig.fake.released.get().len(), 1);
+    // The environment was given the choice again after the pod was released (release forgets it).
+    assert_eq!(
+        rig.images().last().cloned().map(|(_, image)| image),
+        Some(Some("ghcr.io/acme/dev:1".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn a_restart_between_the_choice_and_the_first_command_runs_the_commands_once() {
+    let mut rig = Rig::run_pods().await;
+    rig.write_config(ONCE).await;
+    rig.fake.session.instance.set(Some("pod-1".to_owned()));
+    // The process dies after the choice is recorded and before any command began.
+    let run = rig.ctx.run_id().to_string();
+    let slot = rig.slot().await;
+    let found = adam_workspace::devcontainer::read(&slot, None).unwrap();
+    rig.fx
+        .env
+        .notes
+        .update(&run, |notes| {
+            notes.setup = Some(adam_coder::tools::notes::SetupNote {
+                image: "ghcr.io/acme/dev:1".to_owned(),
+                dir: slot.to_string_lossy().into_owned(),
+                file: ".devcontainer/devcontainer.json".to_owned(),
+                digest: found.digest.clone(),
+                default_workspace: false,
+                state: adam_coder::tools::notes::SetupState::Pending,
+            });
+        })
+        .await
+        .unwrap();
+    rig.restart();
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(rig.trace().await, "run\n");
+    assert!(
+        rig.fake.released.get().is_empty(),
+        "nothing had begun: no pod is thrown away"
+    );
+}
+
+#[tokio::test]
+async fn a_file_that_changed_while_the_coder_was_down_takes_effect_at_the_first_call_after_it() {
+    let mut rig = Rig::run_pods().await;
+    rig.write_config(ONCE).await;
+    rig.fake.session.instance.set(Some("pod-1".to_owned()));
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+    rig.write_config(
+        r#"{"image":"ghcr.io/acme/dev:2","postCreateCommand":"echo two >> trace.txt"}"#,
+    )
+    .await;
+    rig.restart();
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(
+        rig.images().last().cloned().map(|(_, image)| image),
+        Some(Some("ghcr.io/acme/dev:2".to_owned()))
+    );
+    assert_eq!(rig.trace().await, "run\ntwo\n");
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(rig.trace().await, "run\ntwo\n", "once");
+}
+
+#[tokio::test]
+async fn a_file_that_is_refused_after_a_restart_fails_closed() {
+    let mut rig = Rig::run_pods().await;
+    rig.write_config(ONCE).await;
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+    rig.write_config(r#"{"image":"docker.io/other/dev:1"}"#)
+        .await;
+    rig.restart();
+    let Err(e) = rig.fx.env.session(&rig.ctx).await else {
+        panic!("an image outside the prefixes is refused");
+    };
+    assert!(format!("{e}").contains("refused now"), "{e}");
+    assert_eq!(rig.trace().await, "run\n");
+}
+
+#[tokio::test]
+async fn going_off_clears_the_record_so_a_restart_brings_nothing_back() {
+    let mut rig = Rig::run_pods().await;
+    rig.write_config(ONCE).await;
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+    assert!(!rig.call(json!({"off": true})).await.is_error);
+    assert!(rig.record().await.is_none());
+    let images = rig.images().len();
+    rig.restart();
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(
+        rig.images().len(),
+        images,
+        "the environment was told nothing"
+    );
+    assert_eq!(rig.trace().await, "run\n");
+}
+
+#[tokio::test]
+async fn a_restart_after_the_default_dev_container_knows_it_again() {
+    let mut rig = Rig::pinned().await;
+    rig.opt_in(r#"{"workspace": true}"#).await;
+    assert!(!rig.call(json!({"repo": "app"})).await.is_error);
+    assert!(rig.record().await.unwrap().default_workspace);
+    rig.restart();
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(
+        rig.images().last().cloned().map(|(_, image)| image),
+        Some(Some(WORKSPACE.to_owned()))
+    );
+    // The opt-in is taken back while the coder is down: the next call fails closed.
+    std::fs::remove_file(rig.slot().await.join(".adam/environment.json")).unwrap();
+    rig.restart();
+    assert!(rig.fx.env.session(&rig.ctx).await.is_err());
+}
+
+#[tokio::test]
+async fn a_run_whose_record_cannot_be_kept_refuses_the_setup_and_runs_nothing() {
+    let rig = Rig::run_pods().await;
+    rig.write_config(ONCE).await;
+    // A directory where the run's notes file goes: nothing can be read or written there.
+    let run = rig.ctx.run_id().to_string();
+    std::fs::create_dir_all(rig.fx.root.join("coder").join(format!("{run}.json"))).unwrap();
+    let out = rig
+        .source
+        .call(&rig.ctx, USE_REPOSITORY_ENVIRONMENT, json!({"repo": "app"}))
+        .await;
+    assert!(matches!(out, Some(Err(_))), "the call is refused");
+    assert_eq!(rig.trace().await, "", "no command ran");
 }
