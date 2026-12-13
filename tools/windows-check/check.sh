@@ -19,10 +19,9 @@ export CARGO_TERM_COLOR=never
 TARGET=x86_64-pc-windows-gnu
 PORTED='adam-owner-pipe adam-process-job adam-beneath-root adam-git-sandbox'
 # Files of adam-workspace that still use Unix-only APIs, and the slice that removes each (ADR 0114):
-#   slice 6: disk (statvfs, MetadataExt::blocks), workspace (MetadataExt: mtime, ino)
 #   slice 7: environment (PermissionsExt in the PATH search), run_workspace (PermissionsExt in the copy),
 #            testing_sandbox (UnixStream), testing_stdio (process_group)
-NOT_YET='disk|workspace|environment|run_workspace|testing_sandbox|testing_stdio'
+NOT_YET='environment|run_workspace|testing_sandbox|testing_stdio'
 
 check() {
   local pkg flags
