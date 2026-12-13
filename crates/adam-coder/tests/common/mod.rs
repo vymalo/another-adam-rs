@@ -931,6 +931,25 @@ impl Fixture {
         self
     }
 
+    /// The tools of a **restarted** process over the same volume, code host, settings and run
+    /// environment: everything the old process held in memory is gone, and what is on the volume (the
+    /// run's workspace and notes) and in the environment (the pod) is as it was.
+    pub fn restarted(&self) -> Arc<ToolEnv> {
+        let creds = Arc::new(ScopedToken::new("github.com", GITHUB_TOKEN));
+        let workspaces = Workspaces::new(self.root.clone(), creds)
+            .allow_hosts(["github.com"])
+            .allow_local(true);
+        Arc::new(
+            ToolEnv::new(
+                workspaces,
+                self.env.code_host.clone(),
+                self.env.settings.clone(),
+            )
+            .with_redactor(Redactor::new(SECRETS))
+            .with_environment(self.env.environment.clone()),
+        )
+    }
+
     /// The same fixture whose tools wait up to `wait` for an environment that is not available now
     /// (`RUN_POD_WAIT_SECS`), instead of failing at the first `Unavailable`.
     #[must_use]
@@ -1542,6 +1561,9 @@ pub struct FakeEnvironment {
     pub prefixes: Option<Vec<String>>,
     /// What `workspace_image` says (`RUN_POD_WORKSPACE_IMAGE`).
     pub workspace: Option<String>,
+    /// When set, `release` makes the pod "again": the session's instance becomes this one, as a
+    /// real run pod's UID changes when it is deleted and made.
+    pub instance_after_release: Cell<Option<String>>,
 }
 
 /// The names and values a run's pod was given.
@@ -1641,6 +1663,7 @@ impl FakeEnvironment {
             template_names: Cell::new(vec!["TEMPLATE_PROXY".to_owned()]),
             prefixes,
             workspace: None,
+            instance_after_release: Cell::new(None),
         }
     }
 }
@@ -1684,6 +1707,9 @@ impl Environment for FakeEnvironment {
             return Err(EnvError::Unavailable("the runtime is down".to_owned()));
         }
         self.held.with(|state| state.retain(|held| held != run));
+        if let Some(instance) = self.instance_after_release.get() {
+            self.session.instance.set(Some(instance));
+        }
         Ok(())
     }
 

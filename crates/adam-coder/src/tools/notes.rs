@@ -544,6 +544,52 @@ pub struct RunNotes {
     /// directory was lost) is checked out at this commit, never at where the branch is by then.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reference_commits: BTreeMap<String, String>,
+    /// What the run chose of its repository's environment and how far its setup got (ADR 0052,
+    /// amended for the restart): the record that a restarted coder reads to redo or resume the
+    /// setup. Written by `use_repository_environment` and by the setup of a pod made again; cleared
+    /// by `off: true`. Absent in notes written before it existed, and for a run that chose nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<SetupNote>,
+}
+
+/// Where a run's repository setup stands, as the notes record it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum SetupState {
+    /// The run chose the plan; its commands have not begun in any pod.
+    Pending,
+    /// The commands began in the pod `instance` and did not all pass: a coder that finds this after
+    /// a restart cannot tell what the pod holds, so it makes the pod again.
+    Running {
+        /// The pod's instance (its UID), `None` for an environment that names none.
+        instance: Option<String>,
+    },
+    /// Every command passed in the pod `instance`.
+    Done {
+        /// The pod's instance (its UID), `None` for an environment that names none.
+        instance: Option<String>,
+    },
+}
+
+/// The plan a run chose and its setup state: what is needed to read the plan again after a restart.
+/// It holds no variable value and no command: the plan is read again from the repository's file,
+/// and a file whose digest changed is not trusted as the same plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupNote {
+    /// The image the plan runs.
+    pub image: String,
+    /// The slot's directory, where the commands run.
+    pub dir: String,
+    /// The configuration file the plan was read from, relative to the slot.
+    pub file: String,
+    /// The digest of that file when the plan was read.
+    pub digest: String,
+    /// The plan is the deployment's default dev container, not the repository's own file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default_workspace: bool,
+    /// How far the setup got.
+    #[serde(flatten)]
+    pub state: SetupState,
 }
 
 /// One reference a repository declared, as `prepare_workspace` listed it.
@@ -1415,6 +1461,42 @@ impl NotesStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_record_round_trips_and_old_notes_load() {
+        let note = SetupNote {
+            image: "ghcr.io/acme/dev:1".into(),
+            dir: "/w/run/app".into(),
+            file: ".devcontainer/devcontainer.json".into(),
+            digest: "abc".into(),
+            default_workspace: false,
+            state: SetupState::Running {
+                instance: Some("uid-1".into()),
+            },
+        };
+        let notes = RunNotes {
+            setup: Some(note.clone()),
+            ..RunNotes::default()
+        };
+        let text = serde_json::to_string(&notes).unwrap();
+        assert!(text.contains(r#""state":"running""#), "{text}");
+        assert!(!text.contains("default_workspace"), "{text}");
+        let back: RunNotes = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.setup, Some(note));
+        // Notes written before the field existed, and a run that chose nothing, hold none.
+        let old: RunNotes = serde_json::from_str("{}").unwrap();
+        assert!(old.setup.is_none());
+        assert!(!serde_json::to_string(&old).unwrap().contains("setup"));
+        // Every state reads back.
+        for state in [SetupState::Pending, SetupState::Done { instance: None }] {
+            let note = SetupNote {
+                state,
+                ..notes.setup.clone().unwrap()
+            };
+            let text = serde_json::to_string(&note).unwrap();
+            assert_eq!(serde_json::from_str::<SetupNote>(&text).unwrap(), note);
+        }
+    }
 
     fn record(call: &str, passed: bool) -> CheckRecord {
         CheckRecord {
