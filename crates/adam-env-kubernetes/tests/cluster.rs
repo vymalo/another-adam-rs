@@ -1350,7 +1350,7 @@ async fn person_mirrors_against_a_real_cluster() {
     assert_ne!(mirror_a, mirror_b, "two people have two mirrors");
     for mirror in [&mirror_a, &mirror_b] {
         assert!(
-            mirror.starts_with("/work/git/p-"),
+            mirror.to_string_lossy().starts_with("/work/git/p-"),
             "a person's mirror is under git/p-<label>: {mirror:?}"
         );
     }
