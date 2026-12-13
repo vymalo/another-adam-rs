@@ -711,13 +711,12 @@ impl Worktree {
                     WorkspaceError::io(format!("cannot make {}", parent.display()), e)
                 })?;
             }
-            #[cfg(unix)]
-            tokio::fs::symlink(&from, &to)
+            if link_ignored_entry(&from, &to)
                 .await
-                .map_err(|e| WorkspaceError::io(format!("cannot link {}", to.display()), e))?;
-            #[cfg(not(unix))]
-            let _ = from;
-            checkout.links.push(to);
+                .map_err(|e| WorkspaceError::io(format!("cannot link {}", to.display()), e))?
+            {
+                checkout.links.push(to);
+            }
         }
         Ok(())
     }
@@ -781,6 +780,23 @@ impl Worktree {
         crate::workspace::remove_dir_if_exists(&checkout.path).await?;
         forget().await
     }
+}
+
+/// Make `to` a symbolic link to `from`. Whether a link was made.
+#[cfg(unix)]
+async fn link_ignored_entry(from: &Path, to: &Path) -> std::io::Result<bool> {
+    tokio::fs::symlink(from, to).await?;
+    Ok(true)
+}
+
+/// No link is made on Windows, and the base checkout does not hold what git ignores in the slot (the
+/// installed dependencies). A symbolic link needs a privilege that a user does not have by default, and a
+/// junction (which needs none) is made by an API that this crate does not use, since it forbids `unsafe`.
+/// The checkout is whole as git sees it; what a check needs of the ignored files it installs itself.
+#[cfg(windows)]
+#[allow(clippy::unused_async)]
+async fn link_ignored_entry(_from: &Path, _to: &Path) -> std::io::Result<bool> {
+    Ok(false)
 }
 
 /// `path` as a directory of its own: made when it is not there, and a link or a file in its place

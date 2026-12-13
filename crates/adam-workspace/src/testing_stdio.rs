@@ -76,6 +76,9 @@ pub enum Step {
     Eof,
     /// Killing the process: it and its process group must be gone from the environment.
     Kill,
+    /// The platform cannot do what the probe asks (on Windows, find a process by a variable of its
+    /// own environment): nothing was started.
+    Unsupported,
 }
 
 impl fmt::Display for Step {
@@ -88,6 +91,7 @@ impl fmt::Display for Step {
             Self::Probe => "probe of the live process",
             Self::Eof => "end of input (EOF)",
             Self::Kill => "kill",
+            Self::Unsupported => "unsupported on this platform",
         })
     }
 }
@@ -170,6 +174,25 @@ struct Running {
     stderr: Arc<Cell<Vec<u8>>>,
 }
 
+/// Whether this platform can run the probe. It finds a process by the marker in its environment, with
+/// `/proc/<pid>/environ`.
+#[cfg(unix)]
+#[allow(clippy::unnecessary_wraps)]
+fn supported() -> Result<(), StdioFailure> {
+    Ok(())
+}
+
+/// Whether this platform can run the probe. On Windows it cannot: the environment of another process
+/// is not readable without reading that process's memory, which needs `unsafe` that this crate forbids
+/// (and a probe that finds nothing would prove nothing about a kill). Nothing is started.
+#[cfg(windows)]
+fn supported() -> Result<(), StdioFailure> {
+    Err(fail(
+        Step::Unsupported,
+        "the probe finds a process by `/proc/<pid>/environ`, which Windows does not have",
+    ))
+}
+
 fn fail(step: Step, detail: impl Into<String>) -> StdioFailure {
     StdioFailure {
         step,
@@ -179,6 +202,7 @@ fn fail(step: Step, detail: impl Into<String>) -> StdioFailure {
 
 impl Running {
     fn start(session: &dyn EnvSession, probe: &StdioProbe) -> Result<Self, StdioFailure> {
+        supported()?;
         let marker = format!(
             "adam-stdio-{}-{}",
             std::process::id(),
@@ -196,8 +220,8 @@ impl Running {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .process_group(0);
+            .kill_on_drop(true);
+        own_process_group(&mut cmd);
         let mut child = cmd
             .spawn()
             .map_err(|e| fail(Step::Spawn, format!("spawn {:?}: {e}", prepared.program)))?;
@@ -495,6 +519,7 @@ async fn scan_carrying(
     marker: &str,
     limit: Duration,
 ) -> Result<Option<Vec<String>>, StdioFailure> {
+    supported()?;
     let line =
         format!("grep -l -a 'ADAM_STDIO_PROBE={marker}' /proc/[0-9]*/environ 2>/dev/null; true");
     let prepared = session
@@ -609,7 +634,35 @@ pub async fn processes_carrying_until_gone(
     poll_carrying(session, cwd, marker, deadline, <[String]>::is_empty).await
 }
 
+/// Start the command in a process group of its own, so that [`kill_group`] reaches it and what it started.
+#[cfg(unix)]
+fn own_process_group(cmd: &mut tokio::process::Command) {
+    cmd.process_group(0);
+}
+
+/// Start the command in a process group of its own, so that [`kill_group`] reaches it and what it started.
+#[cfg(windows)]
+fn own_process_group(cmd: &mut tokio::process::Command) {
+    /// `CREATE_NEW_PROCESS_GROUP`.
+    const NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    cmd.creation_flags(NEW_PROCESS_GROUP);
+}
+
+/// Kill the tree of processes of `pid` (`taskkill`: this crate forbids `unsafe`).
+#[cfg(windows)]
+async fn kill_group(pid: Option<u32>) {
+    let Some(pid) = pid else { return };
+    let _ = tokio::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}
+
 /// SIGKILL the process group led by `pid` (the shell's `kill`: this crate forbids `unsafe`).
+#[cfg(unix)]
 async fn kill_group(pid: Option<u32>) {
     let Some(pid) = pid else { return };
     let _ = tokio::process::Command::new("sh")

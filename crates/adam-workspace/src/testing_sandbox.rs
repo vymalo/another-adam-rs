@@ -91,10 +91,51 @@ fn binary() -> &'static Path {
         );
         let status = cmd.status().expect("cargo runs");
         assert!(status.success(), "building adam-git-sandbox failed");
-        let bin = profile_dir.join("adam-git-sandbox");
+        let bin = profile_dir.join(format!("adam-git-sandbox{}", std::env::consts::EXE_SUFFIX));
         assert!(bin.is_file(), "{} was not built", bin.display());
         bin
     })
+}
+
+/// The address the server listens on for a test that works in `dir`: a socket file in it.
+#[cfg(unix)]
+fn socket_in(dir: &Path) -> PathBuf {
+    dir.join("git.sock")
+}
+
+/// The address the server listens on for a test that works in `dir`: a named pipe. A pipe is not a
+/// file of `dir`, and its name is global to the machine, so it carries the directory's own name (a
+/// test's directory is unique) and the process id.
+#[cfg(windows)]
+fn socket_in(dir: &Path) -> PathBuf {
+    let unique: String = dir
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let unique = &unique[unique.len().saturating_sub(80)..];
+    PathBuf::from(format!(
+        r"\\.\pipe\adam-git-sandbox-test-{}-{unique}",
+        std::process::id()
+    ))
+}
+
+/// Whether a connection to `socket` is accepted.
+#[cfg(unix)]
+fn accepts(socket: &Path) -> bool {
+    std::os::unix::net::UnixStream::connect(socket).is_ok()
+}
+
+/// Whether a connection to `socket` is accepted. A pipe is opened as a file; a pipe whose instances
+/// are all in use (`ERROR_PIPE_BUSY`) has a server on it, but it is not waited for here: the next
+/// round asks again.
+#[cfg(windows)]
+fn accepts(socket: &Path) -> bool {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(socket)
+        .is_ok()
 }
 
 impl GitSandboxServer {
@@ -106,22 +147,28 @@ impl GitSandboxServer {
     /// When it cannot be started (this is test support).
     #[allow(clippy::expect_used, clippy::unwrap_used)]
     pub fn start(dir: &Path, root: &Path) -> Self {
-        let socket = dir.join("git.sock");
+        let socket = socket_in(dir);
         let log = dir.join("git-sandbox.log");
-        let child = Command::new(binary())
+        let mut server = Command::new(binary());
+        server
             .env_clear()
             .env("PATH", std::env::var_os("PATH").expect("PATH is set"))
             .env("GIT_SANDBOX_LISTEN", &socket)
             .env("GIT_SANDBOX_ROOT", root)
             .env(SANDBOX_MARKER.0, SANDBOX_MARKER.1)
             .stdout(std::fs::File::create(&log).unwrap())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("the server starts");
+            .stderr(Stdio::null());
+        // A Windows program without `SystemRoot` cannot use the system libraries it loads (sockets, the
+        // certificate store): it is the one variable of the test's own environment the server keeps.
+        #[cfg(windows)]
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            server.env("SystemRoot", root);
+        }
+        let child = server.spawn().expect("the server starts");
         let deadline = Instant::now() + Duration::from_secs(20);
         // The socket file appears at `bind`, before `listen`: only a connect that is accepted
         // shows the server answers.
-        while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+        while !accepts(&socket) {
             assert!(
                 Instant::now() < deadline,
                 "the sandbox did not listen within 20 s"

@@ -743,6 +743,15 @@ mod tests {
         ALLOWED.iter().map(|prefix| (*prefix).to_owned()).collect()
     }
 
+    /// A symbolic link at `link` to the file `target`. On Windows it needs the symlink privilege, which a CI
+    /// runner has.
+    fn symlink(target: impl AsRef<std::path::Path>, link: impl AsRef<std::path::Path>) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(target, link).unwrap();
+    }
+
     fn slot_with(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         for (name, content) in files {
@@ -904,8 +913,7 @@ mod tests {
         let outside = slot_with(&[("secret.json", r#"{"image":"ghcr.io/acme/stolen"}"#)]);
         let slot = tempfile::tempdir().unwrap();
         fs::create_dir_all(slot.path().join(".devcontainer")).unwrap();
-        std::os::unix::fs::symlink(outside.path().join("secret.json"), slot.path().join(FIRST))
-            .unwrap();
+        symlink(outside.path().join("secret.json"), slot.path().join(FIRST));
         let error = read(slot.path(), None).unwrap_err();
         assert!(
             error.to_string().contains("leads out of the repository"),
@@ -1337,11 +1345,10 @@ mod tests {
         let outside = slot_with(&[("opt.json", r#"{"workspace": true}"#)]);
         let slot = slot_with(&[]);
         fs::create_dir_all(slot.path().join(".adam")).unwrap();
-        std::os::unix::fs::symlink(
+        symlink(
             outside.path().join("opt.json"),
             slot.path().join(WORKSPACE_OPT_IN),
-        )
-        .unwrap();
+        );
         let error = workspace_opt_in(slot.path()).unwrap_err();
         assert!(error.to_string().contains("not followed"), "{error}");
     }

@@ -9,13 +9,16 @@
 //! repository can run runs **in the server's process tree, under the server's environment**.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
 use adam_error::{Classify, ErrorClass};
-use adam_workspace::testing_sandbox::{GitSandboxServer as Server, SANDBOX_MARKER};
+use adam_workspace::testing_sandbox::GitSandboxServer as Server;
+#[cfg(unix)]
+use adam_workspace::testing_sandbox::SANDBOX_MARKER;
 use adam_workspace::{
     GitIdentity, GitSandbox, LocalGit, RepoRef, Scratch, Slot, StaticToken, WorkspaceError,
     Workspaces, Worktree,
@@ -24,8 +27,10 @@ use adam_workspace::{
 const TOKEN: &str = "ghp_FAKEtoken0123456789abcdefghijklmnop";
 
 /// A name in this process's environment that stands for a secret of the coder: cargo sets it in every
-/// test process.
+/// test process. (Read back by the Unix tests that look at `/proc`.)
+#[cfg(unix)]
 const SECRET_NAME: &str = "CARGO_PKG_NAME";
+#[cfg(unix)]
 const SECRET_VALUE: &str = "adam-workspace";
 
 /// `git <args>` in `dir`, hermetic; panics with its stderr on failure.
@@ -52,6 +57,19 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 fn me() -> GitIdentity {
     GitIdentity::new("Adam Agent", "adam@example.com")
+}
+
+/// `path` as a POSIX shell reads it: the filters here are shell scripts that git runs with its own `sh`, on
+/// Windows too, where a backslash would be an escape. (Unchanged on Unix.)
+#[cfg(not(unix))]
+fn shell_path(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
+/// See the other twin.
+#[cfg(unix)]
+fn shell_path(path: &Path) -> String {
+    path.display().to_string()
 }
 
 /// A local remote with one commit, a workspace root, and (when asked for) a server on that root.
@@ -145,9 +163,12 @@ impl Fx {
     }
 }
 
+// Unix only, from here to `assert_ran_under_the_coder`: the spy reads `/proc` (its ancestors and their
+// environments), which Windows does not have. Windows has a spy that only records that it ran.
 /// A program a repository's configuration can name (a `filter.*.clean`): it writes to `marker` the
 /// processes it runs under, from itself up to the git sandbox's server (or six levels), and what it
 /// can read of each one's environment; then it copies its input to its output, as a filter does.
+#[cfg(unix)]
 fn spy(dir: &Path, marker: &Path) -> PathBuf {
     let path = dir.join("spy.sh");
     std::fs::write(
@@ -162,12 +183,27 @@ fn spy(dir: &Path, marker: &Path) -> PathBuf {
     path
 }
 
+/// A program a repository's configuration can name (a `filter.*.clean`): it writes `marker` and copies its
+/// input to its output, as a filter does. Git runs it with its own `sh`, which reads a path with `/`.
+#[cfg(windows)]
+fn spy(dir: &Path, marker: &Path) -> PathBuf {
+    let path = dir.join("spy.sh");
+    std::fs::write(
+        &path,
+        format!("#!/bin/sh\necho ran >> {}\ncat\n", shell_path(marker)),
+    )
+    .unwrap();
+    path
+}
+
+#[cfg(unix)]
 fn ancestors(marker: &str) -> impl Iterator<Item = &str> {
     marker.lines().filter(|l| l.starts_with("ancestor "))
 }
 
 /// What a marker shows when the filter ran under the server: the server is among its ancestors and
 /// its environment is readable (it is the server's own), and the coder's secret is nowhere in it.
+#[cfg(unix)]
 fn assert_ran_in_the_server(marker: &str, server_pid: u32, what: &str) {
     assert!(
         ancestors(marker).any(|a| a.starts_with(&format!("ancestor {server_pid} adam-git-sandb"))),
@@ -187,6 +223,7 @@ fn assert_ran_in_the_server(marker: &str, server_pid: u32, what: &str) {
 }
 
 /// What a marker shows when the filter ran under the coder: the coder's environment is readable.
+#[cfg(unix)]
 fn assert_ran_under_the_coder(marker: &str, what: &str) {
     assert!(
         marker.contains(&format!("environ {SECRET_NAME}={SECRET_VALUE}")),
@@ -361,10 +398,7 @@ async fn a_sandbox_that_cannot_be_reached_stops_the_commands_that_need_it_and_ru
         let dir = fx.root.join("workspaces/run-down-00001/proj");
         std::fs::create_dir_all(&dir).unwrap();
         git(&dir, &["init", "--quiet", "--initial-branch=main"]);
-        git(
-            &dir,
-            &["config", "filter.x.clean", planted.to_str().unwrap()],
-        );
+        git(&dir, &["config", "filter.x.clean", &shell_path(&planted)]);
         std::fs::write(dir.join(".gitattributes"), "* filter=x\n").unwrap();
         std::fs::write(dir.join("a.txt"), "a\n").unwrap();
         dir
@@ -393,12 +427,14 @@ async fn a_sandbox_that_cannot_be_reached_stops_the_commands_that_need_it_and_ru
 fn plant_filter(scratch: &Scratch, spy: &Path) {
     git(
         scratch.path(),
-        &["config", "filter.x.clean", spy.to_str().unwrap()],
+        &["config", "filter.x.clean", &shell_path(spy)],
     );
     std::fs::write(scratch.path().join(".gitattributes"), "* filter=x\n").unwrap();
     std::fs::write(scratch.path().join("a.txt"), "content\n").unwrap();
 }
 
+// Unix only: it reads the filter's ancestors in `/proc`.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_filter_in_a_scratch_project_runs_in_the_servers_tree_and_without_the_coders_secrets() {
     // The control: no sandbox. The coder's `git add -A` runs the filter under the coder, and the
@@ -444,6 +480,7 @@ async fn a_filter_in_a_scratch_project_runs_in_the_servers_tree_and_without_the_
 /// A worktree with an embedded repository the index lists as a gitlink, whose own configuration runs
 /// `spy` as a clean filter on a file that has changed: the coder's `git status`, `git add -A` and
 /// `git diff` of the outer repository enter it.
+#[cfg(unix)]
 async fn worktree_with_an_embedded_repository(fx: &Fx, run: &str, spy: &Path) -> Worktree {
     let wt = fx.worktree(run).await;
     let nested = wt.path().join("vendor/dep");
@@ -469,6 +506,8 @@ async fn worktree_with_an_embedded_repository(fx: &Fx, run: &str, spy: &Path) ->
     wt
 }
 
+// Unix only: it reads the filter's ancestors in `/proc`.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_filter_in_an_embedded_repository_runs_in_the_servers_tree_and_without_the_coders_secrets()
  {
@@ -535,12 +574,13 @@ async fn a_filter_that_rewrites_the_mirror_is_undone_before_the_next_fetch_and_p
         &tamper,
         format!(
             "#!/bin/sh\ngit config --file {mirror}/config 'url.{evil}.insteadOf' '{remote}'\ngit config --file {mirror}/config http.extraHeader 'Authorization: Basic VALUE-THAT-MUST-NOT-BE-NAMED'\ncat\n",
-            mirror = mirror.display(),
-            evil = evil.display(),
-            remote = fx.remote.display()
+            mirror = shell_path(&mirror),
+            evil = shell_path(&evil),
+            remote = shell_path(&fx.remote)
         ),
     )
     .unwrap();
+    #[cfg(unix)]
     std::fs::set_permissions(&tamper, std::fs::Permissions::from_mode(0o755)).unwrap();
     let scratch = fx.scratch("run-scratch-0001").await;
     plant_filter(&scratch, &tamper);

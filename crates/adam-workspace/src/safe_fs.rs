@@ -73,9 +73,12 @@ fn open_regular(path: &Path) -> io::Result<(File, Metadata)> {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    #[cfg(not(unix))]
-    if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
-        return Err(not_regular(path));
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // `FILE_FLAG_OPEN_REPARSE_POINT`: a link at the end is opened as itself and not followed, and the
+        // attributes of what was opened say so (below), so there is no look at the path before the open.
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let file = options.open(path).map_err(|e| {
         // `O_NOFOLLOW` on a link is `ELOOP`; say what it means.
@@ -86,10 +89,30 @@ fn open_regular(path: &Path) -> io::Result<(File, Metadata)> {
         }
     })?;
     let meta = file.metadata()?;
-    if !meta.is_file() {
+    if !meta.is_file() || is_reparse_point(&meta) {
         return Err(not_regular(path));
     }
     Ok((file, meta))
+}
+
+/// `FILE_FLAG_OPEN_REPARSE_POINT`.
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+/// Whether the open file is a reparse point (a symbolic link, a junction, a mount point): the attributes of
+/// the handle, not of a path.
+#[cfg(windows)]
+fn is_reparse_point(meta: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    /// `FILE_ATTRIBUTE_REPARSE_POINT`.
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+/// Unix tells a link by `O_NOFOLLOW` (`ELOOP`) and has no reparse point.
+#[cfg(unix)]
+fn is_reparse_point(_: &Metadata) -> bool {
+    false
 }
 
 #[cfg(unix)]
@@ -97,7 +120,8 @@ fn is_link_error(e: &io::Error) -> bool {
     e.raw_os_error() == Some(libc::ELOOP)
 }
 
-#[cfg(not(unix))]
+/// Windows tells a link by the attributes of what was opened (`is_reparse_point`), not by an error.
+#[cfg(windows)]
 fn is_link_error(_: &io::Error) -> bool {
     false
 }
@@ -327,7 +351,9 @@ fn make_private_directory(path: &Path) -> io::Result<()> {
         // A directory that was there with other modes is the coder's own to tighten.
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
     }
-    #[cfg(not(unix))]
+    // Windows has no mode: the directory takes the access control list of the one it is made in, which
+    // the caller chose (the process's temporary directory, or the work volume's own directory).
+    #[cfg(windows)]
     std::fs::create_dir_all(path)
 }
 
@@ -505,5 +531,67 @@ mod tests {
         symlink(&file, dir.join("fl")).unwrap();
         assert!(is_real_file(&file).await);
         assert!(!is_real_file(&dir.join("fl")).await);
+    }
+}
+
+/// The Windows twin of the tests below: what `open_regular` refuses is told from the opened handle.
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_regular_file_is_read_and_a_link_or_a_directory_is_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("f");
+        std::fs::write(&file, "../..\n").unwrap();
+        assert_eq!(read_regular_text(&file, 64).await.unwrap(), "../..\n");
+        assert!(read_regular_file(&file, 3).await.is_err(), "over the limit");
+
+        let link = tmp.path().join("l");
+        std::os::windows::fs::symlink_file(&file, &link)
+            .expect("a symlink is made (needs the symlink privilege)");
+        let refused = read_regular_file(&link, 64).await.unwrap_err();
+        assert!(
+            refused.to_string().contains("not a regular file"),
+            "{refused}"
+        );
+
+        let dir = tmp.path().join("d");
+        std::fs::create_dir(&dir).unwrap();
+        assert!(read_regular_file(&dir, 64).await.is_err());
+        assert!(!is_real_file(&dir).await && is_real_directory(&dir).await);
+        assert!(is_real_file(&file).await && !is_real_file(&link).await);
+    }
+
+    #[tokio::test]
+    async fn a_private_copy_keeps_the_content_and_the_time_and_is_made_by_name_nobody_chose() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("index");
+        std::fs::write(&file, "index bytes").unwrap();
+        let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let copy = private_copy_of(&file, 64).await.unwrap();
+        assert_eq!(std::fs::read(copy.path()).unwrap(), b"index bytes");
+        assert_eq!(
+            std::fs::metadata(copy.path()).unwrap().modified().unwrap(),
+            modified
+        );
+        let kept = copy.path().to_owned();
+        drop(copy);
+        assert!(!kept.exists(), "removed when dropped");
+        assert!(private_copy_of(&file, 3).await.is_err(), "over the limit");
+    }
+
+    #[tokio::test]
+    async fn a_file_is_replaced_and_a_link_in_its_place_is_replaced_and_not_written_through() {
+        let tmp = tempfile::tempdir().unwrap();
+        let victim = tmp.path().join("victim");
+        std::fs::write(&victim, "precious").unwrap();
+        let target = tmp.path().join("target");
+        std::os::windows::fs::symlink_file(&victim, &target)
+            .expect("a symlink is made (needs the symlink privilege)");
+        replace_file(&target, b"new").await.unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+        assert!(std::fs::symlink_metadata(&target).unwrap().is_file());
     }
 }
