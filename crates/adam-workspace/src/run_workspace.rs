@@ -568,9 +568,10 @@ impl RunWorkspace {
     /// call, and it changes through this type's own methods
     /// ([`add_repository`](Self::add_repository), [`add_scratch`](Self::add_scratch),
     /// [`remove`](Self::remove), ...) or through another process on the same root (the `shared`
-    /// placement). A stamp of the metadata directory (`Inner::slots_stamp`) is taken on every call
-    /// and a listing whose stamp moved is read again; so is one whose slot directory a command of
-    /// the run moved, and one whose worktree's git directory it rewrote.
+    /// placement). A stamp of the metadata (`Inner::slots_stamp`) is taken on every call
+    /// and a listing whose stamp moved is read again, and so is every listing when no stamp can be
+    /// taken (Windows, fail closed); so is one whose slot directory a command of the run moved, and
+    /// one whose worktree's git directory it rewrote.
     ///
     /// # Errors
     ///
@@ -579,7 +580,8 @@ impl RunWorkspace {
     pub async fn slots(&self) -> WorkspaceResult<Vec<Slot>> {
         let inner = self.inner();
         let stamp = inner.slots_stamp(&self.run).await;
-        if let Some(cached) = inner.cached_slots(&self.run, &stamp)
+        if let Some(stamp) = &stamp
+            && let Some(cached) = inner.cached_slots(&self.run, stamp)
             && let Some(slots) = self.rechecked(&cached).await
         {
             return Ok(slots);
@@ -590,7 +592,9 @@ impl RunWorkspace {
         for meta in inner.read_slot_metas(&self.run).await? {
             slots.extend(self.slot_of(&meta).await?);
         }
-        inner.cache_slots(&self.run, epoch, stamp, &slots);
+        if let Some(stamp) = stamp {
+            inner.cache_slots(&self.run, epoch, stamp, &slots);
+        }
         Ok(slots)
     }
 
