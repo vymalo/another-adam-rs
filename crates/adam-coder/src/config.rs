@@ -61,6 +61,7 @@
 //! | `RUN_POD_IDLE_SECS` | how long no command may have used a pod before it is deleted (the next command makes another; the files are on the volume); `0` keeps it until the run ends | `900` |
 //! | `RUN_POD_WAIT_SECS` | how long a run waits, trying again with a growing pause, for a pod the cluster cannot give now (the quota is used up, no node has room), before the tool fails | `600` |
 //! | `RUN_POD_REPOSITORY_IMAGES` | with `kubernetes`: the image prefixes a repository's `devcontainer.json` may name (`use_repository_environment`, ADR 0052), comma- or space-separated; each ends with `/` (a registry path) or `:` (a tag), never a bare host. Empty: the tool is never offered and the run pods use the template's image | empty |
+//! | `RUN_POD_WORKSPACE_IMAGE` | with `kubernetes`: the `workspace` image, pinned by digest as `<name>@sha256:<64 hex digits>` (a tag is refused at startup, exit 78), that a repository gets as its dev container when it opted in (`.adam/environment.json`, `{"workspace": true}`) and has no `devcontainer.json` (`use_repository_environment`, ADR 0052 slice 7b). The deployment's own value: not matched against `RUN_POD_REPOSITORY_IMAGES`, but the admission policy must admit it. Empty: a repository that opted in is refused, naming this variable, and a repository that did not is unchanged | empty |
 //! | `ADAM_EXTRA_MCP_FILE` | roles that run workers: a file of extra MCP servers, in the shape of `mcp.json`, added to the agent's own (the folder's, or the embedded copy's) before they connect; it must be an existing file, and a server name the agent already has is refused at startup (exit 78). A variable it names as `${VAR}` is hidden from every process the coder starts and its value is redacted from tool output, like the `mcp.json`'s own | unset: only the agent's own servers |
 //! | `ADAM_REFERENCES_FILE` | roles that run workers: a file of references, `{"references": [{"name", "url", "branch"?, "description"}]}`: repositories the agent may **read** beside the one it works on and never write, **added** to the `references:` of the agent's own files; it must be an existing file of valid references, and a name the agent already declares is refused at startup (exit 78). See [`tools::references`](crate::tools::references) | unset: only the agent's own references |
 //! | `ADAM_AGENT_DIR` | the folder that holds `agent/` (or `agent/` itself): the coder's instructions, card, skills and subagents, read once at startup by every role ([`AgentFiles`](crate::AgentFiles)); it must exist | unset: the copy embedded in the binary |
@@ -328,6 +329,11 @@ const CODER_KEYS: &[Key] = &[
         "RUN_POD_REPOSITORY_IMAGES",
         Kind::List,
     ),
+    Key::new(
+        "run_pod.workspace_image",
+        "RUN_POD_WORKSPACE_IMAGE",
+        Kind::String,
+    ),
 ];
 
 /// Where the committed JSON Schema of this binary's file is published (its `$id`; the first line of a file
@@ -489,7 +495,7 @@ pub enum RunEnvironment {
     /// In this container: on a desktop, the person's own work sandbox.
     Local,
     /// In a pod of the run's own ([ADR 0019](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)).
-    Kubernetes(RunPodsConfig),
+    Kubernetes(Box<RunPodsConfig>),
 }
 
 impl RunEnvironment {
@@ -535,6 +541,9 @@ pub struct RunPodsConfig {
     /// `RUN_POD_REPOSITORY_IMAGES`: the image prefixes a repository may name (ADR 0052); empty
     /// allows none, and then `use_repository_environment` is never offered.
     pub repository_images: Vec<String>,
+    /// `RUN_POD_WORKSPACE_IMAGE`: the `workspace` image pinned by digest (ADR 0052 slice 7b);
+    /// `None` when unset, and then a repository that opted in is refused naming the variable.
+    pub workspace_image: Option<String>,
 }
 
 /// Where a pod finds the namespace it runs in.
@@ -555,6 +564,7 @@ impl RunPodsConfig {
         settings
             .repository_images
             .clone_from(&self.repository_images);
+        settings.workspace_image.clone_from(&self.workspace_image);
         settings
     }
 
@@ -617,6 +627,14 @@ impl RunPodsConfig {
         let repository_images = get("RUN_POD_REPOSITORY_IMAGES")
             .map(|raw| parse_repository_images(&raw, problems))
             .unwrap_or_default();
+        let workspace_image = get("RUN_POD_WORKSPACE_IMAGE")
+            .map(|raw| raw.trim().to_owned())
+            .filter(|raw| !raw.is_empty());
+        if let Some(image) = &workspace_image
+            && let Err(why) = adam_workspace::devcontainer::check_pinned_image(image)
+        {
+            problems.push(format!("RUN_POD_WORKSPACE_IMAGE {image:?} {why}"));
+        }
         if problems.len() > before {
             return None;
         }
@@ -632,6 +650,7 @@ impl RunPodsConfig {
             idle: (idle > 0).then(|| Duration::from_secs(idle)),
             wait: Duration::from_secs(wait),
             repository_images,
+            workspace_image,
         })
     }
 }
@@ -670,9 +689,8 @@ impl RunEnvironment {
             .as_deref()
         {
             None | Some("local") => Self::Local,
-            Some("kubernetes") => {
-                RunPodsConfig::parse(get, problems).map_or(Self::Local, Self::Kubernetes)
-            }
+            Some("kubernetes") => RunPodsConfig::parse(get, problems)
+                .map_or(Self::Local, |pods| Self::Kubernetes(Box::new(pods))),
             Some(other) => {
                 problems.push(format!(
                     "RUN_ENVIRONMENT must be local or kubernetes, got {other:?}"
@@ -3422,6 +3440,7 @@ mod tests {
         assert_eq!(pods.idle, Some(Duration::from_secs(900)));
         assert_eq!(pods.wait, Duration::from_secs(600));
         assert!(pods.repository_images.is_empty(), "none allowed by default");
+        assert_eq!(pods.workspace_image, None, "no workspace image by default");
         // A pod is waited for (a slot) and then made ready.
         assert_eq!(
             RunEnvironment::Kubernetes(pods.clone()).start_bound(),
@@ -3443,6 +3462,50 @@ mod tests {
         assert_eq!(settings.worker, "coder-0");
         assert_eq!(settings.idle, Some(Duration::from_secs(900)));
         assert!(settings.repository_images.is_empty());
+        assert_eq!(settings.workspace_image, None);
+    }
+
+    /// ADR 0052 slice 7b: the workspace image is pinned by digest, and a value that is not one is a
+    /// startup problem (exit 78) that names the variable.
+    #[test]
+    fn the_workspace_image_must_be_pinned_by_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = format!("ghcr.io/acme/ws@sha256:{}", "ab".repeat(32));
+        let mut vars = kubernetes_vars(dir.path());
+        vars.insert("RUN_POD_WORKSPACE_IMAGE", format!("  {good}  "));
+        let RunEnvironment::Kubernetes(pods) =
+            parse_dc(&vars).unwrap().worker.unwrap().run_environment
+        else {
+            panic!("kubernetes was asked for");
+        };
+        assert_eq!(pods.workspace_image.as_deref(), Some(good.as_str()));
+        assert_eq!(
+            pods.settings("coder-0").workspace_image.as_deref(),
+            Some(good.as_str())
+        );
+        // Empty is unset.
+        vars.insert("RUN_POD_WORKSPACE_IMAGE", "  ".into());
+        let RunEnvironment::Kubernetes(pods) =
+            parse_dc(&vars).unwrap().worker.unwrap().run_environment
+        else {
+            panic!("kubernetes was asked for");
+        };
+        assert_eq!(pods.workspace_image, None);
+        for bad in [
+            "ghcr.io/acme/ws",
+            "ghcr.io/acme/ws:latest",
+            "ghcr.io/acme/ws@sha256:abc",
+            "ghcr.io/acme/ws@sha256:ABCDEF",
+        ] {
+            vars.insert("RUN_POD_WORKSPACE_IMAGE", bad.into());
+            let problems = kube_problems(&vars);
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.contains("RUN_POD_WORKSPACE_IMAGE") && p.contains(bad)),
+                "{bad}: {problems:?}"
+            );
+        }
     }
 
     #[test]

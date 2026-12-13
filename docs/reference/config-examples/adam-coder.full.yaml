@@ -399,6 +399,8 @@ run_pod:
   template_file: "/etc/adam/run-pod.yaml"
   # how long a run retries for a pod the cluster cannot give now.
   wait_secs: 600
+  # with `kubernetes`: the `workspace` image, pinned by digest as `<name>@sha256:<64 hex digits>` (a tag is refused at startup), that a repository gets as its dev container when it opted in (`.adam/environment.json`, `{"workspace": true}`) a...
+  workspace_image: "example/workspace@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 session:
   # days a kept-open session may sit idle (its latest round ended, nobody wrote to it) before it **reads closed**: it takes no message and frees its place under `SESSION_MAX_OPEN`; a round that works never expires.

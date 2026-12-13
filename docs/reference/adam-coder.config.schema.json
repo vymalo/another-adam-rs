@@ -1612,6 +1612,11 @@
           "default": 600,
           "description": "how long a run retries for a pod the cluster cannot give now.",
           "x-adam-env": "RUN_POD_WAIT_SECS"
+        },
+        "workspace_image": {
+          "description": "with `kubernetes`: the `workspace` image, pinned by digest as `<name>@sha256:<64 hex digits>` (a tag is refused at startup), that a repository gets as its dev container when it opted in (`.adam/environment.json`, `{\"workspace\": true}`) a...",
+          "type": "string",
+          "x-adam-env": "RUN_POD_WORKSPACE_IMAGE"
         }
       },
       "type": "object"

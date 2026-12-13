@@ -63,6 +63,12 @@ pub struct Settings {
     /// `runPods.repositoryImages.allowedPrefixes`): empty allows none, and then the coder never
     /// offers a repository's own image (ADR 0052). The admission policy is the control that holds.
     pub repository_images: Vec<String>,
+    /// The `workspace` image the deployment pins by digest, as `<name>@sha256:<digest>`
+    /// (`RUN_POD_WORKSPACE_IMAGE`): the default dev container of a repository that opted in and has
+    /// no `devcontainer.json` (ADR 0052 slice 7b). `None` pins none. It is the deployment's own
+    /// value, so it is not matched against [`repository_images`](Self::repository_images); the
+    /// admission policy must still admit it.
+    pub workspace_image: Option<String>,
 }
 
 impl Settings {
@@ -94,6 +100,7 @@ impl Settings {
                 })
                 .collect(),
             repository_images: Vec::new(),
+            workspace_image: None,
         }
     }
 }

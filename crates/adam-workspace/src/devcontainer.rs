@@ -475,6 +475,98 @@ fn no_configuration(slot: &Path) -> EnvError {
     ))
 }
 
+/// `.adam/environment.json`: the file a repository without a `devcontainer.json` writes to opt in to
+/// the deployment's default dev container, the `workspace` image pinned by digest (ADR 0052 slice
+/// 7b). It holds one JSON object, `{"workspace": true}`. No file, or `"workspace": false`, is no
+/// opt-in: the repository's environment is then the deployment's, as before.
+pub const WORKSPACE_OPT_IN: &str = ".adam/environment.json";
+
+/// A repository's opt-in to the default dev container, read from [`WORKSPACE_OPT_IN`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceOptIn {
+    /// The file, relative to the slot.
+    pub source: PathBuf,
+    /// Names the content: it changes when the file does.
+    pub digest: String,
+}
+
+/// Read the slot's opt-in to the default dev container.
+///
+/// `Ok(None)` when the slot has no [`WORKSPACE_OPT_IN`] file, or it says `"workspace": false` or
+/// says nothing about it. The file is untrusted input, read as a configuration is: a regular file
+/// inside the slot, at most [`MAX_CONFIG_BYTES`], one JSON object.
+///
+/// # Errors
+///
+/// [`EnvError::Config`] when the file cannot be read, is not a regular file inside the slot, is too
+/// large, is not one JSON object, or `workspace` is not `true` or `false`.
+pub fn workspace_opt_in(slot: &Path) -> Result<Option<WorkspaceOptIn>, EnvError> {
+    let relative = Path::new(WORKSPACE_OPT_IN);
+    if fs::symlink_metadata(slot.join(relative)).is_err() {
+        return Ok(None);
+    }
+    let (value, digest) = parse(slot, relative)?;
+    match value.get("workspace") {
+        None | Some(Value::Bool(false)) => Ok(None),
+        Some(Value::Bool(true)) => Ok(Some(WorkspaceOptIn {
+            source: relative.to_owned(),
+            digest,
+        })),
+        Some(_) => Err(EnvError::Config {
+            file: relative.to_owned(),
+            reason: "`workspace` must be true or false".to_owned(),
+        }),
+    }
+}
+
+/// Check that `reference` names an image by digest, as `RUN_POD_WORKSPACE_IMAGE` must:
+/// `<name>@sha256:<64 lower-case hex digits>`. A tag is refused (a tag can move), and so are a
+/// missing or short digest, white space, a `${...}` variable, a path, and a second `@`.
+///
+/// # Errors
+///
+/// The reason, in words, without the value's neighbours: it names the shape that is wanted.
+pub fn check_pinned_image(reference: &str) -> Result<(), String> {
+    let shape = "`<name>@sha256:<64 lower-case hex digits>`";
+    let Some((name, digest)) = reference.split_once('@') else {
+        return Err(format!("is not an image pinned by digest: use {shape}"));
+    };
+    let hex = digest
+        .strip_prefix("sha256:")
+        .ok_or_else(|| format!("names a digest that is not `sha256:`: use {shape}"))?;
+    if hex.len() != 64
+        || !hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(format!(
+            "has a digest that is not 64 lower-case hex digits: use {shape}"
+        ));
+    }
+    let name_ok = !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/' | b':'))
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !name.ends_with(['/', ':'])
+        && !name.contains("//");
+    if !name_ok {
+        return Err(format!("has a name that is not an image name: use {shape}"));
+    }
+    // `name:tag@sha256:...` is accepted by container runtimes and the tag is then ignored; refuse
+    // it, so that what is written is what runs. A colon before the last `/` is a registry port.
+    if name
+        .rsplit('/')
+        .next()
+        .is_some_and(|last| last.contains(':'))
+    {
+        return Err(format!(
+            "names a tag beside the digest: use {shape}, with no tag"
+        ));
+    }
+    Ok(())
+}
+
 fn refused(reason: impl Into<String>) -> EnvError {
     EnvError::Refused(reason.into())
 }
@@ -1198,6 +1290,89 @@ mod tests {
                 panic!("{content} is refused");
             };
             assert!(!why.contains("sentinel-value"), "{why}");
+        }
+    }
+    // ------------------------------------------------ the opt-in to the default dev container
+
+    const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn no_file_and_workspace_false_are_no_opt_in() {
+        let none = slot_with(&[]);
+        assert_eq!(workspace_opt_in(none.path()).unwrap(), None);
+        for content in [r#"{"workspace": false}"#, "{}"] {
+            let slot = slot_with(&[(WORKSPACE_OPT_IN, content)]);
+            assert_eq!(workspace_opt_in(slot.path()).unwrap(), None, "{content}");
+        }
+    }
+
+    #[test]
+    fn workspace_true_is_an_opt_in_and_its_digest_follows_the_file() {
+        let slot = slot_with(&[(WORKSPACE_OPT_IN, r#"{"workspace": true} // yes"#)]);
+        let first = workspace_opt_in(slot.path()).unwrap().unwrap();
+        assert_eq!(first.source, Path::new(WORKSPACE_OPT_IN));
+        fs::write(
+            slot.path().join(WORKSPACE_OPT_IN),
+            r#"{"workspace": true, "x": 1}"#,
+        )
+        .unwrap();
+        let second = workspace_opt_in(slot.path()).unwrap().unwrap();
+        assert_ne!(first.digest, second.digest);
+    }
+
+    #[test]
+    fn a_bad_opt_in_file_is_refused_by_its_name() {
+        for content in [r#"{"workspace": "yes"}"#, "[]", "", "{"] {
+            let slot = slot_with(&[(WORKSPACE_OPT_IN, content)]);
+            let error = workspace_opt_in(slot.path()).unwrap_err();
+            assert!(
+                matches!(error, EnvError::Config { ref file, .. } if file == Path::new(WORKSPACE_OPT_IN)),
+                "{content}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_opt_in_that_is_a_link_out_of_the_repository_is_not_followed() {
+        let outside = slot_with(&[("opt.json", r#"{"workspace": true}"#)]);
+        let slot = slot_with(&[]);
+        fs::create_dir_all(slot.path().join(".adam")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("opt.json"),
+            slot.path().join(WORKSPACE_OPT_IN),
+        )
+        .unwrap();
+        let error = workspace_opt_in(slot.path()).unwrap_err();
+        assert!(error.to_string().contains("not followed"), "{error}");
+    }
+
+    #[test]
+    fn a_pinned_image_is_a_name_and_a_sha256_digest() {
+        for good in [
+            format!("ghcr.io/acme/tools/workspace@{DIGEST}"),
+            format!("registry.example:5000/ws@{DIGEST}"),
+            format!("ws@{DIGEST}"),
+        ] {
+            assert_eq!(check_pinned_image(&good), Ok(()), "{good}");
+        }
+        for bad in [
+            "ghcr.io/acme/ws".to_owned(),
+            "ghcr.io/acme/ws:latest".to_owned(),
+            "ghcr.io/acme/ws:1.98.1-abcdef0".to_owned(),
+            format!("ghcr.io/acme/ws:1@{DIGEST}"),
+            "ghcr.io/acme/ws@sha256:abc".to_owned(),
+            format!("ghcr.io/acme/ws@sha256:{}", "A".repeat(64)),
+            format!("ghcr.io/acme/ws@sha512:{}", "a".repeat(64)),
+            format!("ghcr.io/acme/ws@sha256:{}", "g".repeat(64)),
+            format!("@{DIGEST}"),
+            format!("/ghcr.io/ws@{DIGEST}"),
+            format!("ghcr.io//ws@{DIGEST}"),
+            format!("ghcr.io/ws @{DIGEST}"),
+            format!("${{IMAGE}}@{DIGEST}"),
+            format!("a@b@{DIGEST}"),
+            String::new(),
+        ] {
+            assert!(check_pinned_image(&bad).is_err(), "{bad:?} must be refused");
         }
     }
 }

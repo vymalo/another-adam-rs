@@ -57,6 +57,12 @@ coder's own trait, `RedactorFromConfig`, re-exported at the crate root.
 `postStartCommand` in the new pod. They run once per pod, in 10 minutes in all. `ToolEnv::session` runs them again for a pod
 the idle sweep made again. The code is `tools::lifecycle`, and `tests/repository_environment.rs` pins it.
 
+A repository with no `devcontainer.json` may opt in to the deployment's default dev container (ADR 0052 slice 7b). Its
+`.adam/environment.json` holds `{"workspace": true}`, and `use_repository_environment` then runs the `workspace` image the
+deployment pins by digest (`RUN_POD_WORKSPACE_IMAGE`, `Environment::workspace_image`), with no command and no variable. The
+repository's own `devcontainer.json` always wins. With no opt-in nothing changes. An opt-in on a deployment that pins no
+image is refused, naming the variable; a value that is not `<name>@sha256:<64 hex digits>` is a startup error (exit 78).
+
 The file's `containerEnv` and `remoteEnv` become variables of the run pod (`Environment::set_variables`). A repository may add
 variables and may never replace one. `ToolEnv::reserved_variables` lists the names it may not set. They are the pod template's
 own, what the run environment reserves (`adam_workspace::DENIED_ENV` and `LD_*`), the secrets the checks hide

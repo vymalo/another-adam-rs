@@ -17,6 +17,9 @@ use adam_runtime::CollectingSink;
 use common::{FakeEnvironment, Fixture};
 use serde_json::{Map, json};
 
+/// The deployment's pinned `workspace` image of the tests (made up).
+const WORKSPACE: &str = "ghcr.io/example/images/workspace@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 struct Rig {
     fx: Fixture,
     fake: Arc<FakeEnvironment>,
@@ -43,6 +46,21 @@ impl Rig {
         let rig = Self::with(fake).await;
         rig.start_scratch().await;
         rig
+    }
+
+    /// Run pods that allow `ghcr.io/acme/` and pin a `workspace` image (ADR 0052 slice 7b).
+    async fn pinned() -> Self {
+        let fake = FakeEnvironment::in_run_pods_pinned(None, &["ghcr.io/acme/"], WORKSPACE);
+        let rig = Self::with(fake).await;
+        rig.start_scratch().await;
+        rig
+    }
+
+    /// The repository opts in to the default dev container.
+    async fn opt_in(&self, content: &str) {
+        let path = self.slot().await.join(".adam/environment.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
     }
 
     async fn start_scratch(&self) {
@@ -809,4 +827,223 @@ async fn a_changed_file_that_collides_fails_closed_at_the_next_call_and_leaves_t
     // The way out: off.
     assert!(!rig.call(json!({"off": true})).await.is_error);
     rig.fx.env.session(&rig.ctx).await.unwrap();
+}
+
+// ---------------------------------------------------------------- the default dev container
+// ADR 0052 slice 7b: a repository with no `devcontainer.json` that opted in gets the deployment's
+// `workspace` image by digest. No opt-in changes nothing.
+
+#[tokio::test]
+async fn without_an_opt_in_nothing_changes_even_when_the_deployment_pins_an_image() {
+    let rig = Rig::pinned().await;
+    let reasons = rig.withheld().await;
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(
+        reasons[0].contains("no writable slot"),
+        "the same reason as before: {}",
+        reasons[0]
+    );
+    let out = rig.call(json!({"repo": "app"})).await;
+    assert!(out.is_error, "{}", out.content);
+    assert!(
+        out.content.contains("no devcontainer configuration"),
+        "{}",
+        out.content
+    );
+    assert!(rig.images().is_empty(), "no pod was touched");
+
+    // `"workspace": false` is no opt-in either.
+    rig.opt_in(r#"{"workspace": false}"#).await;
+    assert_eq!(rig.withheld().await.len(), 1);
+    assert!(rig.call(json!({})).await.is_error);
+    assert!(rig.images().is_empty());
+}
+
+#[tokio::test]
+async fn a_deployment_that_pins_no_image_ignores_a_repository_that_has_no_opt_in() {
+    let rig = Rig::run_pods().await;
+    let reasons = rig.withheld().await;
+    assert!(reasons[0].contains("no writable slot"), "{reasons:?}");
+    assert!(rig.images().is_empty());
+}
+
+#[tokio::test]
+async fn an_opt_in_and_no_devcontainer_json_runs_the_pinned_workspace_image_by_digest() {
+    let rig = Rig::pinned().await;
+    rig.opt_in(r#"{"workspace": true}"#).await;
+    assert!(
+        rig.withheld().await.is_empty(),
+        "the opt-in offers the tool"
+    );
+    let out = rig.call(json!({"repo": "app"})).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(
+        out.content.contains(&format!("image: {WORKSPACE}\n")),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains("file: .adam/environment.json"),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains("default dev container"),
+        "{}",
+        out.content
+    );
+    assert!(
+        !out.content.contains("lifecycle"),
+        "no command runs: {}",
+        out.content
+    );
+    assert_eq!(
+        rig.images().last().cloned().map(|(_, image)| image),
+        Some(Some(WORKSPACE.to_owned())),
+        "the pod is made from the digest, never a tag"
+    );
+    let set = rig.fake.variables.get();
+    assert!(
+        set.last()
+            .is_none_or(|(_, v)| v.as_ref().is_none_or(|v| v.is_empty())),
+        "no variable is set"
+    );
+}
+
+#[tokio::test]
+async fn the_pinned_image_needs_no_repository_prefix() {
+    let fake = FakeEnvironment::in_run_pods_pinned(None, &[], WORKSPACE);
+    let rig = Rig::with(fake).await;
+    rig.start_scratch().await;
+    // No opt-in: the deployment allows no repository image, as before.
+    assert!(rig.withheld().await[0].contains("RUN_POD_REPOSITORY_IMAGES"));
+    rig.opt_in(r#"{"workspace": true}"#).await;
+    assert!(rig.withheld().await.is_empty());
+    assert!(!rig.call(json!({})).await.is_error);
+    assert_eq!(rig.images().len(), 1);
+}
+
+#[tokio::test]
+async fn the_repositorys_own_devcontainer_json_wins_over_the_opt_in() {
+    let rig = Rig::pinned().await;
+    rig.opt_in(r#"{"workspace": true}"#).await;
+    rig.write_config(r#"{"image":"ghcr.io/acme/dev:1"}"#).await;
+    let out = rig.call(json!({"repo": "app"})).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(
+        out.content.contains("image: ghcr.io/acme/dev:1"),
+        "{}",
+        out.content
+    );
+    assert!(!out.content.contains(WORKSPACE), "{}", out.content);
+    assert_eq!(
+        rig.images().last().cloned().map(|(_, image)| image),
+        Some(Some("ghcr.io/acme/dev:1".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn an_opt_in_on_a_deployment_that_pins_no_image_is_refused_naming_the_key() {
+    for prefixes in [&["ghcr.io/acme/"][..], &[][..]] {
+        let fake = FakeEnvironment::in_run_pods(None, prefixes);
+        let rig = Rig::with(fake).await;
+        rig.start_scratch().await;
+        rig.opt_in(r#"{"workspace": true}"#).await;
+        let reasons = rig.withheld().await;
+        assert_eq!(reasons.len(), 1, "{reasons:?}");
+        assert!(
+            reasons[0].contains("RUN_POD_WORKSPACE_IMAGE"),
+            "{}",
+            reasons[0]
+        );
+        // A call that reaches the tool is refused the same way, and the pod is not touched.
+        let out = rig.call(json!({})).await;
+        assert!(out.is_error, "{}", out.content);
+        assert!(
+            out.content.contains("RUN_POD_WORKSPACE_IMAGE"),
+            "{}",
+            out.content
+        );
+        assert!(rig.images().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_bad_pin_is_refused_at_the_call_naming_the_key() {
+    // The coder refuses a bad value at startup (exit 78); an environment that hands one over anyway
+    // never reaches a pod.
+    for bad in ["ghcr.io/example/images/workspace:latest", "ws@sha256:abc"] {
+        let fake = FakeEnvironment::in_run_pods_pinned(None, &["ghcr.io/acme/"], bad);
+        let rig = Rig::with(fake).await;
+        rig.start_scratch().await;
+        rig.opt_in(r#"{"workspace": true}"#).await;
+        let out = rig.call(json!({})).await;
+        assert!(out.is_error, "{bad}: {}", out.content);
+        assert!(
+            out.content.contains("RUN_POD_WORKSPACE_IMAGE"),
+            "{}",
+            out.content
+        );
+        assert!(rig.images().is_empty(), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn an_opt_in_file_that_is_not_valid_is_refused_by_name() {
+    let rig = Rig::pinned().await;
+    rig.opt_in(r#"{"workspace": "yes"}"#).await;
+    assert!(rig.withheld().await.is_empty(), "the call says why");
+    let out = rig.call(json!({})).await;
+    assert!(out.is_error, "{}", out.content);
+    assert!(
+        out.content.contains(".adam/environment.json"),
+        "{}",
+        out.content
+    );
+    assert!(rig.images().is_empty());
+}
+
+#[tokio::test]
+async fn off_goes_back_from_the_default_dev_container() {
+    let rig = Rig::pinned().await;
+    rig.opt_in(r#"{"workspace": true}"#).await;
+    assert!(!rig.call(json!({})).await.is_error);
+    assert!(!rig.call(json!({"off": true})).await.is_error);
+    assert_eq!(
+        rig.images().last().cloned().map(|(_, image)| image),
+        Some(None)
+    );
+}
+
+#[tokio::test]
+async fn a_changed_opt_in_or_a_new_devcontainer_json_takes_effect_at_the_next_tool_call() {
+    let rig = Rig::pinned().await;
+    rig.opt_in(r#"{"workspace": true}"#).await;
+    assert!(!rig.call(json!({})).await.is_error);
+    let before = rig.images().len();
+
+    // The same file again changes nothing.
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(rig.images().len(), before);
+
+    // A devcontainer.json appears: it wins at the next call, and never by itself.
+    rig.write_config(r#"{"image":"ghcr.io/acme/dev:1"}"#).await;
+    assert_eq!(rig.images().len(), before);
+    rig.fx.env.session(&rig.ctx).await.unwrap();
+    assert_eq!(
+        rig.images().last().cloned().map(|(_, image)| image),
+        Some(Some("ghcr.io/acme/dev:1".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn an_opt_in_that_is_taken_back_fails_closed_and_leaves_the_pod_alone() {
+    let rig = Rig::pinned().await;
+    rig.opt_in(r#"{"workspace": true}"#).await;
+    assert!(!rig.call(json!({})).await.is_error);
+    let before = rig.images().len();
+    rig.opt_in(r#"{"workspace": false}"#).await;
+    let error = rig.fx.env.session(&rig.ctx).await.err().expect("refused");
+    assert!(error.to_string().contains("no longer opts in"), "{error}");
+    assert_eq!(rig.images().len(), before, "the pod is as it was");
 }
