@@ -733,6 +733,7 @@ dependencies = [
  "adam-error",
  "adam-otel",
  "adam-owner-pipe",
+ "adam-process-job",
  "base64 0.22.1",
  "mimalloc",
  "rustix",
@@ -1263,6 +1264,14 @@ dependencies = [
  "tracing",
  "url",
  "webpki-roots",
+]
+
+[[package]]
+name = "adam-process-job"
+version = "0.33.0"
+dependencies = [
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

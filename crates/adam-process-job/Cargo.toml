@@ -1,0 +1,23 @@
+[package]
+name = "adam-process-job"
+description = "A Windows Job Object for a command and everything it starts: killed when the job is closed or terminated, and no process leaves it. The one place the Windows process containment of adam-git-sandbox needs unsafe code"
+readme = "README.md"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tokio = { workspace = true }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

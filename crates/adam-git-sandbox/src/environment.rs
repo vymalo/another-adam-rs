@@ -15,8 +15,17 @@ use std::ffi::{OsStr, OsString};
 use crate::os_string;
 
 /// The `PATH` every command gets, whatever the request says: what a filter or an alias needs
-/// (`sh`, `cat`, `env`) and git's own directory, and nothing a client or a repository chose.
+/// (`sh`, `cat`, `env`) and nothing a client or a repository chose.
+#[cfg(unix)]
 pub const FIXED_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
+/// The `PATH` every command gets, whatever the request says: the Unix tools that Git for Windows
+/// brings (`sh`, `cat`, `env`, for a filter or an alias) in their default place, and the system
+/// directories. Nothing a client or a repository chose. A Git for Windows that is installed
+/// elsewhere finds its own tools next to itself; a filter that needs a tool of another place is
+/// not found.
+#[cfg(windows)]
+pub const FIXED_PATH: &str = r"C:\Program Files\Git\usr\bin;C:\Windows\System32;C:\Windows";
 
 /// The names a command may be given.
 ///
@@ -69,14 +78,44 @@ pub const ALLOWED: &[&str] = &[
 
 /// Whether a command may be given a variable called `name`.
 pub fn is_allowed(name: &OsStr) -> bool {
+    allowed_spelling(name).is_some()
+}
+
+/// The entry of [`ALLOWED`] that `name` is, if it is one.
+///
+/// Unix: the names are exact, as the system reads them. Windows: the names are not case-sensitive,
+/// so `Home` and `home` are `HOME`. A name that is not ASCII is never one: Windows may read a
+/// letter outside ASCII as an ASCII letter, so only ASCII is compared (fail closed).
+fn allowed_spelling(name: &OsStr) -> Option<&'static str> {
     // Lossy is exact here: every allowed name is ASCII, and a name that is not Unicode never equals one.
     let name = name.to_string_lossy();
-    ALLOWED.iter().any(|allowed| *allowed == name)
+    ALLOWED
+        .iter()
+        .find(|allowed| same_name(allowed, &name))
+        .copied()
+}
+
+#[cfg(unix)]
+fn same_name(allowed: &str, name: &str) -> bool {
+    allowed == name
+}
+
+#[cfg(windows)]
+fn same_name(allowed: &str, name: &str) -> bool {
+    same_name_ignoring_case(allowed, name)
+}
+
+/// Whether `name` is `allowed` with any case. Both are compared as ASCII only: a name with another
+/// character is never equal, whatever Unicode says of its case.
+#[cfg(any(windows, test))]
+fn same_name_ignoring_case(allowed: &str, name: &str) -> bool {
+    allowed.is_ascii() && name.is_ascii() && allowed.eq_ignore_ascii_case(name)
 }
 
 /// The pairs of `offered` the command may have, once each (the last value of a name wins), and the
 /// fixed `PATH` first. A name that cannot be a name (empty, with `=` or a NUL) and a value with a
-/// NUL are dropped.
+/// NUL are dropped. On Windows a name is not case-sensitive: it is kept once, in the spelling of
+/// [`ALLOWED`], whatever case it came in.
 pub fn filter<I>(offered: I) -> Vec<(OsString, OsString)>
 where
     I: IntoIterator<Item = (OsString, OsString)>,
@@ -89,10 +128,15 @@ where
             || text.contains('=')
             || text.contains('\0')
             || os_string::contains_nul(&value)
-            || !is_allowed(&name)
         {
             continue;
         }
+        // The spelling of the list, so that two spellings of one name (Windows) are one entry. On
+        // Unix it is the name itself.
+        let Some(allowed) = allowed_spelling(&name) else {
+            continue;
+        };
+        let name = OsString::from(allowed);
         match kept.iter_mut().find(|(n, _)| *n == name) {
             Some(slot) => slot.1 = value,
             None => kept.push((name, value)),
@@ -194,5 +238,46 @@ mod tests {
         let kept = filter(offered);
         assert_eq!(kept.len(), 2, "{kept:?}");
         assert_eq!(kept[1].0, "LC_ALL");
+    }
+
+    #[test]
+    fn a_name_matches_with_any_case_only_as_ascii() {
+        assert!(same_name_ignoring_case("HOME", "home"));
+        assert!(same_name_ignoring_case("GIT_DIR", "Git_Dir"));
+        assert!(!same_name_ignoring_case("HOME", "HOM"));
+        // A letter that Unicode folds to an ASCII one is not that letter here.
+        assert!(!same_name_ignoring_case("GIT_DIR", "G\u{0131}T_DIR"));
+        assert!(!same_name_ignoring_case("TZ", "T\u{212A}"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn on_unix_a_name_is_exact() {
+        assert!(is_allowed(OsStr::new("HOME")));
+        assert!(!is_allowed(OsStr::new("home")));
+        let kept = filter(pairs(&[("home", "/x"), ("Tz", "UTC")]));
+        assert_eq!(kept.len(), 1, "only PATH is left: {kept:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_name_is_not_case_sensitive() {
+        assert!(is_allowed(OsStr::new("home")));
+        assert!(!is_allowed(OsStr::new("G\u{0131}T_DIR")));
+        // One entry, in the spelling of the list; the last value wins.
+        let kept = filter(pairs(&[("Home", "C:/a"), ("tz", "UTC"), ("HOME", "C:/b")]));
+        let names: Vec<_> = kept.iter().map(|(n, _)| n.to_str().unwrap()).collect();
+        assert_eq!(names, ["PATH", "HOME", "TZ"]);
+        assert_eq!(kept[1].1, "C:/b");
+        // The client's own PATH, in any case, is not the command's.
+        let kept = filter(pairs(&[("Path", r"C:\evil")]));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].1, FIXED_PATH);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_path_is_fixed_system_and_git_directories() {
+        assert!(FIXED_PATH.split(';').all(|dir| dir.starts_with(r"C:\")));
     }
 }

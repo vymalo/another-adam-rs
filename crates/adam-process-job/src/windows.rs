@@ -1,0 +1,361 @@
+//! The Windows calls: the job, the process put in it before it runs, the job ended.
+//!
+//! This is the only module of the crate with `unsafe`. Each block says what it relies on. None of
+//! it could be run where this was written (Linux), so the Windows behaviour is *unverified* until
+//! the tests of this crate have run on a Windows runner (CI job `windows-test`).
+
+#![allow(unsafe_code)]
+
+use std::ffi::c_void;
+use std::io;
+use std::mem::size_of;
+use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle, RawHandle};
+use std::ptr::{null, null_mut};
+
+use tokio::process::{Child, Command};
+use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+};
+use windows_sys::Win32::System::Threading::{
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+};
+
+/// The exit code of a process that the job ended.
+const KILLED: u32 = 1;
+
+/// A Job Object that ends every process in it when it is closed or [terminated](Self::terminate).
+///
+/// Dropping the value closes the only handle of the job, and Windows then ends every process in it.
+/// So a command and what it started die with the server that holds the job, even when the server
+/// itself is killed. The handle is not inheritable, so no child holds the job.
+#[derive(Debug)]
+pub struct Job {
+    handle: OwnedHandle,
+}
+
+impl Job {
+    /// Make a job with no limit but one: its processes end when its last handle is closed. Breaking
+    /// away from the job is not allowed, so a process cannot start one outside it.
+    ///
+    /// # Errors
+    ///
+    /// The error of the Windows call that failed.
+    pub fn new() -> io::Result<Self> {
+        // SAFETY: both arguments may be null: default security (the handle is not inheritable)
+        // and no name (no other process can open the job).
+        let raw = unsafe { CreateJobObjectW(null(), null()) };
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the call returned a handle that this process owns; `OwnedHandle` closes it.
+        let handle = unsafe { OwnedHandle::from_raw_handle(raw as RawHandle) };
+
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: `info` is a valid JOBOBJECT_EXTENDED_LIMIT_INFORMATION for the whole call, and
+        // the length is its size. The call copies it.
+        let ok = unsafe {
+            SetInformationJobObject(
+                as_handle(&handle),
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&info).cast::<c_void>(),
+                size_of_u32::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self { handle })
+    }
+
+    /// Start `command` in this job, with no moment in which it runs outside it.
+    ///
+    /// The process is created suspended, put in the job, and only then resumed, so nothing it
+    /// starts can be outside the job. This sets the creation flags of `command` (no window, and
+    /// suspended): do not set your own. Call it inside a Tokio runtime, like `Command::spawn`.
+    ///
+    /// # Errors
+    ///
+    /// The error of `spawn`, or of the Windows call that failed. In that case the process is
+    /// killed: nothing runs outside the job.
+    pub fn spawn(&self, command: &mut Command) -> io::Result<Child> {
+        command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+        let mut child = command.spawn()?;
+        if let Err(e) = self.adopt(&child) {
+            let _ = child.start_kill();
+            return Err(e);
+        }
+        Ok(child)
+    }
+
+    /// End every process in the job now. A job with no process is not an error. A job that was
+    /// terminated is for the end: make a new [`Job`] for the next command.
+    ///
+    /// # Errors
+    ///
+    /// The error of the Windows call.
+    pub fn terminate(&self) -> io::Result<()> {
+        // SAFETY: the handle is a job that this value owns, and is open for as long as `self` is.
+        let ok = unsafe { TerminateJobObject(as_handle(&self.handle), KILLED) };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// How many processes of the job are alive.
+    ///
+    /// # Errors
+    ///
+    /// The error of the Windows call.
+    pub fn active_processes(&self) -> io::Result<u32> {
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: `info` is writable for the length given; the length out pointer may be null.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                as_handle(&self.handle),
+                JobObjectBasicAccountingInformation,
+                std::ptr::from_mut(&mut info).cast::<c_void>(),
+                size_of_u32::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(),
+                null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(info.ActiveProcesses)
+    }
+
+    /// Put a suspended child in the job, then let it run.
+    fn adopt(&self, child: &Child) -> io::Result<()> {
+        let process = child
+            .raw_handle()
+            .ok_or_else(|| io::Error::other("the process has already ended"))?;
+        let pid = child
+            .id()
+            .ok_or_else(|| io::Error::other("the process has already ended"))?;
+        // SAFETY: both handles are open: the job is owned by `self`, and the process handle by
+        // `child`, which the caller holds for the whole call.
+        let ok = unsafe { AssignProcessToJobObject(as_handle(&self.handle), process as HANDLE) };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        resume(pid)
+    }
+}
+
+/// A handle of this process as the raw type the calls take.
+fn as_handle(handle: &OwnedHandle) -> HANDLE {
+    handle.as_raw_handle() as HANDLE
+}
+
+/// The size of `T` for a Windows call; a struct of these is far below `u32::MAX`.
+fn size_of_u32<T>() -> u32 {
+    u32::try_from(size_of::<T>()).unwrap_or(u32::MAX)
+}
+
+/// Resume the threads of a process that was created suspended. It has one: the main thread.
+///
+/// `CreateProcess` returns the thread handle, but `std` and Tokio close it, so the thread is found
+/// by the id of its process. The process is suspended and held open by the caller, so its id is
+/// not reused and no thread is added before the resume.
+fn resume(pid: u32) -> io::Result<()> {
+    // SAFETY: a snapshot of the threads of the system; the call has no pointer argument.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the call returned a handle that this process owns; `OwnedHandle` closes it.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot as RawHandle) };
+
+    let mut entry = THREADENTRY32 {
+        dwSize: size_of_u32::<THREADENTRY32>(),
+        ..THREADENTRY32::default()
+    };
+    let mut resumed = 0u32;
+    // SAFETY: `entry` is writable and its `dwSize` is set, as the call requires.
+    let mut more = unsafe { Thread32First(as_handle(&snapshot), &mut entry) } != 0;
+    while more {
+        if entry.th32OwnerProcessID == pid {
+            resume_thread(entry.th32ThreadID)?;
+            resumed += 1;
+        }
+        // SAFETY: as above.
+        more = unsafe { Thread32Next(as_handle(&snapshot), &mut entry) } != 0;
+    }
+    if resumed == 0 {
+        return Err(io::Error::other("the process has no thread to resume"));
+    }
+    Ok(())
+}
+
+fn resume_thread(id: u32) -> io::Result<()> {
+    // SAFETY: no pointer argument; the access asked for is the one `ResumeThread` needs.
+    let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, id) };
+    if thread.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the call returned a handle that this process owns; `OwnedHandle` closes it.
+    let thread = unsafe { OwnedHandle::from_raw_handle(thread as RawHandle) };
+    // SAFETY: the handle is open and has the access `ResumeThread` needs.
+    if unsafe { ResumeThread(as_handle(&thread)) } == u32::MAX {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use windows_sys::Win32::Foundation::{
+        GetHandleInformation, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0,
+    };
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+
+    use super::*;
+
+    /// `cmd` runs `ping` as its own child: a tree of two processes, for about a minute.
+    fn tree() -> Command {
+        let mut command = Command::new("cmd.exe");
+        command
+            .args(["/c", "ping -n 60 127.0.0.1 >nul"])
+            .kill_on_drop(true);
+        command
+    }
+
+    /// The ids of the processes whose parent is `parent`.
+    fn children_of(parent: u32) -> Vec<u32> {
+        // SAFETY: a snapshot of the processes of the system; no pointer argument.
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        assert_ne!(snapshot, INVALID_HANDLE_VALUE);
+        // SAFETY: the snapshot is a handle this test owns; `OwnedHandle` closes it.
+        let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot as RawHandle) };
+        // SAFETY: an all-zero PROCESSENTRY32W is a valid value of a plain C struct.
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = size_of_u32::<PROCESSENTRY32W>();
+        let mut found = Vec::new();
+        // SAFETY: `entry` is writable and its `dwSize` is set.
+        let mut more = unsafe { Process32FirstW(as_handle(&snapshot), &mut entry) } != 0;
+        while more {
+            if entry.th32ParentProcessID == parent {
+                found.push(entry.th32ProcessID);
+            }
+            // SAFETY: as above.
+            more = unsafe { Process32NextW(as_handle(&snapshot), &mut entry) } != 0;
+        }
+        found
+    }
+
+    /// Wait up to ten seconds for the grandchild of `child` to exist.
+    async fn grandchild(child: &Child) -> u32 {
+        let pid = child.id().unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(found) = children_of(pid).first() {
+                return *found;
+            }
+            assert!(Instant::now() < until, "the child never started a process");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Whether the process `pid` has ended within ten seconds.
+    fn ends(pid: u32) -> bool {
+        // SAFETY: no pointer argument.
+        let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if process.is_null() {
+            // No such process any more: it has ended and its id is not held.
+            return true;
+        }
+        // SAFETY: the call returned a handle that this test owns; `OwnedHandle` closes it.
+        let process = unsafe { OwnedHandle::from_raw_handle(process as RawHandle) };
+        // SAFETY: the handle is open and has the SYNCHRONIZE access.
+        unsafe { WaitForSingleObject(as_handle(&process), 10_000) == WAIT_OBJECT_0 }
+    }
+
+    async fn ended(child: &mut Child) -> bool {
+        tokio::time::timeout(Duration::from_secs(10), child.wait())
+            .await
+            .is_ok()
+    }
+
+    #[test]
+    fn a_new_job_has_no_process() {
+        let job = Job::new().unwrap();
+        assert_eq!(job.active_processes().unwrap(), 0);
+        job.terminate().unwrap();
+    }
+
+    #[test]
+    fn the_job_handle_is_not_inheritable() {
+        let job = Job::new().unwrap();
+        let mut flags = 0u32;
+        // SAFETY: the handle is open; `flags` is a valid out pointer.
+        let ok = unsafe { GetHandleInformation(as_handle(&job.handle), &mut flags) };
+        assert_ne!(ok, 0);
+        assert_eq!(flags & HANDLE_FLAG_INHERIT, 0);
+    }
+
+    #[tokio::test]
+    async fn a_command_runs_and_ends_in_the_job() {
+        let job = Job::new().unwrap();
+        let mut command = Command::new("cmd.exe");
+        command.args(["/c", "exit 7"]);
+        let mut child = job.spawn(&mut command).unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(10), child.wait())
+            .await
+            .expect("a command that was resumed ends")
+            .unwrap();
+        assert_eq!(status.code(), Some(7));
+    }
+
+    #[tokio::test]
+    async fn the_child_and_its_grandchild_are_in_the_job() {
+        let job = Job::new().unwrap();
+        let child = job.spawn(&mut tree()).unwrap();
+        let _ = grandchild(&child).await;
+        assert!(job.active_processes().unwrap() >= 2);
+        job.terminate().unwrap();
+    }
+
+    /// The timeout of a command: the caller gives up on it and ends the job.
+    #[tokio::test]
+    async fn a_timeout_that_ends_the_job_kills_the_tree() {
+        let job = Job::new().unwrap();
+        let mut child = job.spawn(&mut tree()).unwrap();
+        let grandchild = grandchild(&child).await;
+        let waited = tokio::time::timeout(Duration::from_millis(300), child.wait()).await;
+        assert!(waited.is_err(), "the command was to still run");
+
+        job.terminate().unwrap();
+
+        assert!(ended(&mut child).await, "the child is still alive");
+        assert!(ends(grandchild), "the grandchild is still alive");
+        assert_eq!(job.active_processes().unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn dropping_the_job_kills_the_tree() {
+        let job = Job::new().unwrap();
+        let mut child = job.spawn(&mut tree()).unwrap();
+        let grandchild = grandchild(&child).await;
+
+        drop(job);
+
+        assert!(ended(&mut child).await, "the child is still alive");
+        assert!(ends(grandchild), "the grandchild is still alive");
+    }
+}

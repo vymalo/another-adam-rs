@@ -3,23 +3,22 @@
 //! The interaction and the life of a command are drawn in the crate's README ("A command from end to
 //! end"). In short: the first frame is read within 10 s and checked (version, arguments, a directory that
 //! is a plain directory below the root, the environment allow-list); a command waits for one of
-//! `GIT_SANDBOX_MAX_COMMANDS` places; the server's own `git` runs in a process group of its own; its
-//! output goes back as frames, and its log line is written before the exit frame.
+//! `GIT_SANDBOX_MAX_COMMANDS` places; the server's own `git` runs in a process group of its own (a Job
+//! Object on Windows, see [`containment`](crate::containment)); its output goes back as frames, and its
+//! log line is written before the exit frame.
 //!
-//! A command never outlives its connection: when git exits the server kills the process group it ran
-//! in (a filter that daemonised does not stay), and when the client goes away, or the server gets
-//! SIGTERM, it kills the group while the command still runs.
+//! A command never outlives its connection: when git exits the server kills the group or job it ran in
+//! (a filter that daemonised does not stay), and when the client goes away, or the server is told to
+//! shut down, it kills it while the command still runs.
 
 use std::ffi::OsString;
 use std::future::Future;
 use std::io;
-use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rustix::process::{Pid, Signal};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::io::{AsyncWrite, ReadHalf, WriteHalf};
 use tokio::process::{ChildStdin, Command};
@@ -28,6 +27,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::Config;
+use crate::containment::{Containment, exit_signal};
 use crate::cwd::Root;
 use crate::environment;
 use crate::error::SandboxError;
@@ -318,11 +318,10 @@ async fn run(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        // A group of its own: what the command starts can be killed with it.
-        .process_group(0);
-    let mut child = match command.spawn() {
-        Ok(child) => child,
+        .kill_on_drop(true);
+    // Held so that what the command starts can be ended with it: a process group, a Job Object.
+    let (mut child, containment) = match Containment::start(&mut command) {
+        Ok(started) => started,
         Err(e) => {
             let why = refusal(
                 RefusalReason::SpawnFailed,
@@ -333,10 +332,6 @@ async fn run(
             return;
         }
     };
-    let group = child
-        .id()
-        .and_then(|pid| i32::try_from(pid).ok())
-        .and_then(Pid::from_raw);
 
     let (frames, outbox) = mpsc::channel::<ServerFrame>(8);
     let gone = CancellationToken::new();
@@ -359,7 +354,7 @@ async fn run(
         () = ctx.shutdown.cancelled() => None,
     };
     // Whatever the command left running dies with it; and a command that still runs is stopped.
-    kill_group(group);
+    containment.kill();
 
     match outcome {
         Some(Ok(exit)) => {
@@ -380,7 +375,7 @@ async fn run(
             }
             let exit = Exit {
                 code: exit.code(),
-                signal: exit.signal(),
+                signal: exit_signal(&exit),
             };
             note.log(&match (exit.code, exit.signal) {
                 (Some(code), _) => format!("exit {code}"),
@@ -411,15 +406,6 @@ async fn run(
     }
     listener.abort();
     feeder.abort();
-}
-
-/// SIGKILL to a process group; one that is already gone is fine.
-fn kill_group(group: Option<Pid>) {
-    let Some(group) = group else { return };
-    match rustix::process::kill_process_group(group, Signal::KILL) {
-        Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-        Err(e) => tracing::warn!(error = %e, "cannot kill a process group"),
-    }
 }
 
 /// Write frames to the client in the order they come. A write that fails means the client has gone.

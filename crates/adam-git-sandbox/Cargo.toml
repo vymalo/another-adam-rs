@@ -55,6 +55,8 @@ tracing-subscriber.workspace = true
 [target.'cfg(windows)'.dependencies]
 # The named pipe with an owner-only DACL: the one place that needs `unsafe` (this crate forbids it).
 adam-owner-pipe.workspace = true
+# The Job Object that holds a command and what it starts (`unsafe`, for the same reason).
+adam-process-job.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

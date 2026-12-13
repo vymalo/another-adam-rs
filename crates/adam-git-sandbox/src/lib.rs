@@ -4,6 +4,7 @@
 
 pub mod client;
 pub mod config;
+mod containment;
 pub mod cwd;
 pub mod environment;
 mod error;
