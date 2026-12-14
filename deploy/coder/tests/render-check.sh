@@ -1813,11 +1813,15 @@ check "pull secrets: ... and says so" policy_has "$pn" "a run pod names no pull 
 helm_rp > "$out"
 check "pull secrets: none set, the template names none" notpl 'imagePullSecrets'
 check "policy: ... or envFrom a Secret" policy_has "$pn" '!has(f.secretRef)'
+check "policy (exact): every mount of the work volume has a subPath, in every container and init container" \
+  policy_line "$pn" "    - expression: \"variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, m.name != 'work' || (has(m.subPath) && m.subPath != '')))\""
+check "policy: ... and the message says a run pod sees its planned directories only" \
+  policy_has "$pn" "a run pod mounts the work volume only with a subPath on every mount"
 check "policy: ... or a privileged container or one that may escalate" policy_has "$pn" 'c.securityContext.allowPrivilegeEscalation == false'
 check "policy: ... or root" policy_has "$pn" ') != 0 &&'
 check "policy: ... or hostNetwork, hostPID, hostIPC" policy_has "$pn" '!object.spec.hostNetwork'
 check "policy: ... or a service account token" policy_has "$pn" 'object.spec.automountServiceAccountToken == false'
-check "policy: ten rules (the pull secrets are one)" [ "$(rdoc ValidatingAdmissionPolicy "$pn" | grep -c -- '^    - expression:')" -eq 10 ]
+check "policy: eleven rules (the pull secrets are one)" [ "$(rdoc ValidatingAdmissionPolicy "$pn" | grep -c -- '^    - expression:')" -eq 11 ]
 check "policy: the binding denies" rhas ValidatingAdmissionPolicyBinding "$pn" 'validationActions: \["Deny"\]'
 check "policy: ... for this namespace only" rhas ValidatingAdmissionPolicyBinding "$pn" 'kubernetes.io/metadata.name: coder-ns'
 

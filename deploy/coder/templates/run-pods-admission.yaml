@@ -12,7 +12,8 @@
 # mount the host, or run anything privileged. It applies to pods CREATED BY the coder's ServiceAccount (the match
 # condition) in this namespace (the binding), and refuses any that is not the intended run pod. Without it the RBAC
 # alone would let the coder create any pod in its namespace. A run pod references no Secret a container can read: no
-# Secret volume, no secretKeyRef, no envFrom (ADR 0038, ADR 0041); the pull secrets are the chart's own (values imagePullSecrets),
+# Secret volume, no secretKeyRef, no envFrom (ADR 0038, ADR 0041); every mount of the `work` volume has a subPath, so the pod
+# sees only the directories the coder planned for it; the pull secrets are the chart's own (values imagePullSecrets),
 # and no other.
 # Needs Kubernetes 1.30 or later (admissionregistration.k8s.io/v1).
 apiVersion: admissionregistration.k8s.io/v1
@@ -68,6 +69,8 @@ spec:
     - expression: {{ printf "!has(object.spec.volumes) || object.spec.volumes.all(v, has(v.emptyDir) || (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == '%s'))" $claim | quote }}
       message: {{ printf "a run pod mounts only emptyDir volumes and the claim %s: no hostPath, no Secret, no other claim" $claim | quote }}
     {{- end }}
+    - expression: "variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, m.name != 'work' || (has(m.subPath) && m.subPath != '')))"
+      message: "a run pod mounts the work volume only with a subPath on every mount: it sees its planned directories, not the whole volume"
     - expression: "variables.containers.all(c, (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef))) && (!has(c.envFrom) || c.envFrom.all(f, !has(f.secretRef))))"
       message: "a run pod references no Secret a container can read: no Secret volume, no secretKeyRef, no envFrom"
     {{- if $pull }}

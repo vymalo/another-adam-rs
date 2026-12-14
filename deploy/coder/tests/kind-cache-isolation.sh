@@ -170,6 +170,10 @@ text = text.replace(head, (
     "    app.kubernetes.io/managed-by: adam-coder\n"
     "    app.kubernetes.io/instance: coder\n"
     "    adam.vymalo.com/run: %s\n" % (name, run)))
+whole = "        - name: work\n          mountPath: /work\n"
+if text.count(whole) != 1:
+    sys.exit("the pod template has no single whole mount of the work volume")
+text = text.replace(whole, whole + "          subPath: %s\n" % name)
 open(out, "w").write(text)
 PY
 }
