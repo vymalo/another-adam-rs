@@ -16,7 +16,7 @@ use crate::protocol::{
     ClientFrame, DATA_CHUNK, Exit, ProtocolError, Request, ServerFrame, read_server_frame,
     write_client_frame,
 };
-use crate::transport::{Native, Transport as _};
+use crate::transport::{ForeignServer, Native, Transport as _};
 
 /// A command's result, as [`Client::output`] collects it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,13 +87,18 @@ impl Client {
         O: AsyncWrite + Unpin,
         E: AsyncWrite + Unpin,
     {
-        let stream =
-            Native::connect(&self.socket)
-                .await
-                .map_err(|source| ClientError::Unreachable {
+        let stream = Native::connect(&self.socket).await.map_err(|source| {
+            if ForeignServer::is(&source) {
+                ClientError::ForeignServer {
+                    socket: self.socket.clone(),
+                }
+            } else {
+                ClientError::Unreachable {
                     socket: self.socket.clone(),
                     source,
-                })?;
+                }
+            }
+        })?;
         let (mut reader, mut writer) = tokio::io::split(stream);
         write_client_frame(&mut writer, &ClientFrame::Request(request))
             .await

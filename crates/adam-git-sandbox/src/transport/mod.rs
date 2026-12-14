@@ -34,6 +34,28 @@ pub mod testkit;
 #[cfg(not(any(unix, windows)))]
 compile_error!("adam-git-sandbox has a transport for Unix and Windows targets only");
 
+/// The server at the address was made by another account, or by one that cannot be examined. The
+/// client has written nothing to it. It travels as the source of an [`io::ErrorKind::PermissionDenied`]
+/// error from [`Transport::connect`]; [`ForeignServer::is`] tells it from any other.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("the server at the address does not run as this user")]
+pub struct ForeignServer;
+
+impl ForeignServer {
+    /// The error [`Transport::connect`] gives for it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn into_io() -> io::Error {
+        io::Error::new(io::ErrorKind::PermissionDenied, Self)
+    }
+
+    /// Whether `error` is the one `into_io` makes.
+    #[must_use]
+    pub fn is(error: &io::Error) -> bool {
+        error.kind() == io::ErrorKind::PermissionDenied
+            && error.get_ref().is_some_and(|inner| inner.is::<Self>())
+    }
+}
+
 /// A byte stream that carries one conversation.
 pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
 

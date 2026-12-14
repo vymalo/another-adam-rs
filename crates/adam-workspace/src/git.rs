@@ -1072,6 +1072,11 @@ fn sandbox_failed(sub: &str, failure: SandboxFailure) -> WorkspaceError {
                 io::Error::other(refusal.message),
             ),
         },
+        // Never retried: a server of another account is not one a retry reaches, and the request
+        // was not sent to it.
+        SandboxFailure::Client(ClientError::ForeignServer { .. }) => WorkspaceError::Corrupt(
+            format!("the git sandbox for git {sub} does not run as this user; git was not run"),
+        ),
         SandboxFailure::Client(e) => {
             WorkspaceError::transient(format!("the git sandbox cannot run git {sub}"))
                 .with_source(e)

@@ -5,6 +5,17 @@
 #[error("not a SID in the string form S-R-I-S...")]
 pub struct SidError;
 
+/// Whether `sid` is made of `S-1-`, digits and dashes, as a SID in the string form is.
+pub(crate) fn is_user_sid(sid: &str) -> bool {
+    sid.starts_with("S-1-")
+        && sid.len() <= 184
+        && sid
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'-' || b == b'S')
+        && !sid.ends_with('-')
+        && !sid.contains("--")
+}
+
 /// The SDDL of a descriptor with one rule: `sid` may do anything, and nobody else may do anything.
 ///
 /// `D:P` is a protected DACL (no rule is inherited) and the one `A` entry allows `GA`, all access,
@@ -16,17 +27,24 @@ pub struct SidError;
 /// [`SidError`] when `sid` is not made of `S-`, digits and dashes: the text goes into a format
 /// that has its own syntax, and a SID never needs more.
 pub fn owner_only_sddl(sid: &str) -> Result<String, SidError> {
-    let shape = sid.starts_with("S-1-")
-        && sid.len() <= 184
-        && sid
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b == b'-' || b == b'S')
-        && !sid.ends_with('-')
-        && !sid.contains("--");
-    if !shape {
+    if !is_user_sid(sid) {
         return Err(SidError);
     }
     Ok(format!("D:P(A;;GA;;;{sid})"))
+}
+
+/// The SDDL of a descriptor for a directory: as [`owner_only_sddl`], and the entry is inherited by
+/// the files (`OI`) and the directories (`CI`) made in it, so what is made in the directory is
+/// the user's alone too.
+///
+/// # Errors
+///
+/// [`SidError`] as [`owner_only_sddl`].
+pub fn owner_only_directory_sddl(sid: &str) -> Result<String, SidError> {
+    if !is_user_sid(sid) {
+        return Err(SidError);
+    }
+    Ok(format!("D:P(A;OICI;GA;;;{sid})"))
 }
 
 #[cfg(test)]
@@ -39,6 +57,14 @@ mod tests {
             owner_only_sddl("S-1-5-21-1004336348-1177238915-682003330-1000").unwrap(),
             "D:P(A;;GA;;;S-1-5-21-1004336348-1177238915-682003330-1000)"
         );
+    }
+
+    #[test]
+    fn a_directory_entry_is_inherited_and_still_one() {
+        let sddl = owner_only_directory_sddl("S-1-5-21-1-2-3-1000").unwrap();
+        assert_eq!(sddl, "D:P(A;OICI;GA;;;S-1-5-21-1-2-3-1000)");
+        assert_eq!(sddl.matches("(A;").count(), 1);
+        assert_eq!(owner_only_directory_sddl("WD"), Err(SidError));
     }
 
     #[test]

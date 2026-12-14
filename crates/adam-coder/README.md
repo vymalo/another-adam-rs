@@ -173,7 +173,7 @@ workspace, the agent files and their assembly):
 
 | Exit code | Meaning | Root cause |
 |---|---|---|
-| 0 | clean shutdown after SIGTERM or Ctrl-C | not an error |
+| 0 | clean shutdown after SIGTERM or Ctrl-C (on Windows: Ctrl-C, Ctrl-Break, console close, logoff or shutdown) | not an error |
 | 78 (`EX_CONFIG`) | configuration; do not restart | `ConfigError`, or an `Invalid` `StoreError`, `OpenAiConfigError`, `WorkspaceError` or `RuntimeError` |
 | 69 (`EX_UNAVAILABLE`) | a dependency is unreachable; restart later | a `Transient`, `RateLimited` or `Conflict` one of those, such as Postgres at boot |
 | 71 (`EX_OSERR`) | the OS refused something | an `io::Error` with no typed error above it: a listener that cannot bind |

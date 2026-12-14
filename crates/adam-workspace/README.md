@@ -137,7 +137,7 @@ ADR 0114 slice 5). The walk, the resolution of links and `SlotDir` itself are sh
 | A file is made with | `O_EXCL` | `FILE_CREATE`; a name that is there, a link included, is `AlreadyExists` |
 | A file is replaced by | a new file and `renameat` | a new file and `FileRenameInfoEx` with POSIX semantics (NTFS) |
 | A link that stays inside the slot | followed on a read | refused: `read_link` and `symlink` are `Unsupported` |
-| `set_private` and `make_private` | mode `0700` | `Unsupported`: a directory keeps its inherited ACL |
+| `set_private` and `make_private` | mode `0700` | an ACL for the user alone |
 | `SlotDir::is_still_here` compares | the device and the inode | the volume's file id |
 
 Slice 6 ports the disk budget and the metadata stamp, through `adam-beneath-root`:

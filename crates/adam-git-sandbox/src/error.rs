@@ -73,6 +73,13 @@ pub enum ClientError {
         #[source]
         source: io::Error,
     },
+    /// Something answers at the socket, but it was made by another account, or by one that cannot be
+    /// examined. Nothing was sent to it: the command was **not** run, here or anywhere else.
+    #[error("the server at {} does not run as this user; nothing was sent", socket.display())]
+    ForeignServer {
+        /// The socket that was tried.
+        socket: PathBuf,
+    },
     /// The server did not start the command.
     #[error("the git sandbox refused the command: {0}")]
     Refused(Refusal),
@@ -93,6 +100,7 @@ impl Classify for ClientError {
             Self::Unreachable { .. } | Self::Disconnected | Self::Output(_) => {
                 ErrorClass::Transient
             }
+            Self::ForeignServer { .. } => ErrorClass::Unauthenticated,
             Self::Refused(refusal) => match refusal.reason {
                 RefusalReason::ShuttingDown => ErrorClass::Transient,
                 RefusalReason::SpawnFailed => ErrorClass::Internal,
@@ -109,7 +117,7 @@ impl ClientError {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Unreachable { .. } => EX_UNAVAILABLE,
-            Self::Refused(_) => EX_NOPERM,
+            Self::Refused(_) | Self::ForeignServer { .. } => EX_NOPERM,
             Self::Disconnected | Self::Protocol(_) | Self::Output(_) => EX_IOERR,
         }
     }
@@ -159,6 +167,13 @@ mod tests {
                 69,
             ),
             (
+                ClientError::ForeignServer {
+                    socket: "/s".into(),
+                },
+                ErrorClass::Unauthenticated,
+                77,
+            ),
+            (
                 refused(RefusalReason::BadDirectory),
                 ErrorClass::Invalid,
                 77,
@@ -188,6 +203,7 @@ mod tests {
         for (err, class, code) in cases {
             match &err {
                 ClientError::Unreachable { .. }
+                | ClientError::ForeignServer { .. }
                 | ClientError::Refused(_)
                 | ClientError::Disconnected
                 | ClientError::Protocol(_)
