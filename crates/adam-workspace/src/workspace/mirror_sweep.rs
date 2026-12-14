@@ -50,7 +50,8 @@ pub struct MirrorSweep {
 
 impl Workspaces {
     /// Remove the mirrors, of every person and the shared ones, that no operation has locked for
-    /// longer than `idle` and that are not in use: see the [module documentation](self). A mirror
+    /// longer than `idle` and that are not in use (a held lock, an entry in its `worktrees/`, or a
+    /// local `agent/*` commit with no `origin` ref keeps a mirror). A mirror
     /// that goes is made again from the remote by the next run that needs it. Never touches a run's
     /// workspace, its notes or the lock files.
     ///
