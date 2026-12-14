@@ -72,9 +72,10 @@ that asks for one is refused with `Unsupported`, never dropped.
 
 ## The proof of ADR 0050 (2026-12-13)
 
-* **A shipped binary registers a plugin.** The `coder` profile of `adam-agent` registers `audit` through `AgentDef::plugin`,
-  the path every host uses (`crates/adam-coder/src/agent.rs`, sink in `crates/adam-coder/src/audit.rs`). A folder that lists
-  `plugins: [audit]` gets one log line per observed event, target `adam_audit`. A folder that does not list it runs none.
+* **A shipped binary registers a plugin.** Both profiles of `adam-agent` register `audit` through `AgentDef::plugin`,
+  the path every host uses (`crates/adam-coder/src/agent.rs` and `bin/adam-agent/src/agent.rs`, sink in
+  `crates/adam-coder/src/audit.rs`). A folder that lists `plugins: [audit]` gets one log line per observed event, target
+  `adam_audit`. With `OTEL_EXPORTER_OTLP_ENDPOINT` set it is also an OTLP log record. A folder that does not list it runs none.
 * **A program vetoes every push on the dev stack.** `dev/hooks/no-git-push.sh` refuses `commit_and_push`, `publish_scratch`
   and a `run_command` or `run` that names `git` and `push`. `crates/adam-coder/tests/dev_hooks.rs` decides each shape through
   the real adapter. `dev/hooks-e2e.sh` runs the stack. The step of the push fails with the program's reason. Nothing reaches

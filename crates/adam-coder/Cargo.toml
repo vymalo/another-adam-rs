@@ -97,6 +97,9 @@ adam-code-tools-testkit.workspace = true
 adam-code-host-github = { workspace = true, features = ["test-util"] }
 adam-workspace = { workspace = true, features = ["test-util"] }
 kube.workspace = true
+# An in-memory OTLP log exporter, for the audit plugin's test (`src/audit.rs`).
+opentelemetry.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
 proptest.workspace = true
 rustls = { workspace = true, features = ["aws_lc_rs"] }
 adam-postgres.workspace = true

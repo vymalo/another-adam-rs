@@ -121,14 +121,16 @@ The coder registers one compiled plugin, `audit` (`src/audit.rs`, ADR 0050 slice
 * **What it does.** It is `adam_plugin::Audit` over `audit::LogSink`. Each observed event is one JSON line in the process's
   log. The target is `adam_audit` (`audit::TARGET`), the message is the static `audit event`, and the line is the field `line`.
   The field `truncated` is `true` when a line past 256 KiB was cut. The events are the bounded, scrubbed ones the loop built.
+  The `chat` profile registers the same plugin.
+* **OTLP.** With `OTEL_EXPORTER_OTLP_ENDPOINT` set, the logs layer of `adam-otel` also exports the record, with `line` and
+  `truncated` as attributes (`adam_otel::logs::AUDIT_TARGET` is `audit::TARGET`). With no endpoint the process log is the only sink.
 * **What it does not do.** It is an observer. It never allows, refuses or rewrites a call, so losing it neither lets a call
   through nor stops one. What it records is what a guard did: a call a hook program of `ADAM_HOOKS_FILE` refused is a
   `tool.denied` line with the program's reason.
-* **No variable.** The sink is the log, so there is no new key; `RUST_LOG` decides whether `info` lines reach it.
-* **Tests.** `src/audit.rs` covers the sink. A line is one record however writes are cut. A line over the bound is cut and
-  says so. The plugin decides nothing. `tests/plugins.rs` has `a_folder_may_list_the_audit_plugin`,
+* **No variable.** There is no new key; `RUST_LOG` decides whether `info` lines reach either sink.
+* **Tests.** `src/audit.rs` covers the sink: one record per line, a cut line says so, the plugin decides nothing. `tests/plugins.rs` has `a_folder_may_list_the_audit_plugin`,
   `a_folder_that_lists_no_plugin_runs_none`, `a_name_nobody_registered_is_an_invalid_configuration` and
-  `the_audit_line_of_a_refused_push_names_the_tool_and_the_reason`. `dev/hooks-e2e.sh` runs it on the dev stack.
+  `the_audit_line_of_a_refused_push_names_the_tool_and_the_reason`. `an_audit_event_reaches_an_otlp_log_exporter` (in `src/audit.rs`) uses an in-memory exporter. `dev/hooks-e2e.sh` runs it on the dev stack.
 * **The dev stack's veto.** `tests/dev_hooks.rs` runs `dev/hooks/no-git-push.sh`, the program of `ADAM_HOOKS_FILE` on the
   dev stack, through the real adapter (`adam_service::HooksSettings`). Every way to push (`commit_and_push`,
   `publish_scratch`, a `run_command` or `run` that names `git` and `push`) gets a refusal with a reason. Other calls go on.

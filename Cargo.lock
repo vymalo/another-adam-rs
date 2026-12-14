@@ -502,6 +502,8 @@ dependencies = [
  "globset",
  "kube",
  "mimalloc",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "proptest",
  "regex",
  "rustls",

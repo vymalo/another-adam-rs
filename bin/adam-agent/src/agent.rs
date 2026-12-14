@@ -269,6 +269,9 @@ async fn assemble_parked(
     // The servers are connected now, at startup, before the agent is bound: a server that is down,
     // a local process the policy does not allow, a `${VAR}` that is unset are startup errors with
     // their own exit code, never something found in the middle of a run.
+    // The compiled plugins a folder's `plugins:` may name (ADR 0050): the audit observer, the same
+    // one the `coder` profile registers. Only a folder that lists it runs it.
+    let def = def.plugin(adam_coder::audit::NAME, adam_coder::audit::plugin());
     let def = def
         .connect_mcp(&mcp)
         .await
