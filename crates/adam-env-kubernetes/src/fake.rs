@@ -740,7 +740,7 @@ mod tests {
         assert_eq!(fx.pod_names(), std::slice::from_ref(&name));
         let pod = fx.api.with(|state| state.pods[&name].clone());
         let labels = pod.metadata.labels.unwrap();
-        assert_eq!(labels["app.kubernetes.io/managed-by"], "adam-coder");
+        assert_eq!(labels["app.kubernetes.io/managed-by"], "adam-agent");
         assert_eq!(labels["app.kubernetes.io/instance"], "coder");
         assert_eq!(labels["adam.vymalo.com/run"], run_hash(RUN));
         let annotations = pod.metadata.annotations.unwrap();

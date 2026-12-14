@@ -366,7 +366,7 @@ async fn commands_run_in_the_runs_own_pod(c: &Cluster) {
     let pod = c.pods().get(&pod_name(&run_id)).await.unwrap();
     let labels = pod.metadata.labels.unwrap();
     assert_eq!(labels["adam.vymalo.com/run"], run_hash(&run_id));
-    assert_eq!(labels["app.kubernetes.io/managed-by"], "adam-coder");
+    assert_eq!(labels["app.kubernetes.io/managed-by"], "adam-agent");
 
     let cwd = c.make_workdir(&run_id).await;
 

@@ -37,8 +37,8 @@ spec:
     - name: containers
       expression: "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])"
   validations:
-    - expression: "has(object.metadata.labels) && 'adam.vymalo.com/run' in object.metadata.labels && 'app.kubernetes.io/managed-by' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/managed-by'] == 'adam-coder'"
-      message: "a run pod carries the labels app.kubernetes.io/managed-by=adam-coder and adam.vymalo.com/run"
+    - expression: "has(object.metadata.labels) && 'adam.vymalo.com/run' in object.metadata.labels && 'app.kubernetes.io/managed-by' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/managed-by'] == 'adam-agent'"
+      message: "a run pod carries the labels app.kubernetes.io/managed-by=adam-agent and adam.vymalo.com/run"
     - expression: {{ printf "has(object.spec.priorityClassName) && object.spec.priorityClassName == '%s'" $class | quote }}
       message: {{ printf "a run pod has the priority class %s, which the quota is scoped to" $class | quote }}
     {{- $exact := include "coder.runPodAllowedImages" . | trim | splitList "\n" | join "', '" | printf "'%s'" -}}

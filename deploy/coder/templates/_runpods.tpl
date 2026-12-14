@@ -95,7 +95,7 @@ as the only ingress, by the egress proxy's. Indent it to the selector's level.
 */}}
 {{- define "coder.runPodSelector" -}}
 matchLabels:
-  app.kubernetes.io/managed-by: adam-coder
+  app.kubernetes.io/managed-by: adam-agent
   app.kubernetes.io/instance: {{ .Release.Name }}
 matchExpressions:
   - key: adam.vymalo.com/run

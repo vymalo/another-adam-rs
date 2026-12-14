@@ -305,7 +305,7 @@ if template.count(head) != 1:
     sys.exit("the pod template has no `metadata:` with `labels:` first: " + template[:200])
 labelled = template.replace(head, (
     "metadata:\n  name: egress-check\n  labels:\n"
-    "    app.kubernetes.io/managed-by: adam-coder\n"
+    "    app.kubernetes.io/managed-by: adam-agent\n"
     "    app.kubernetes.io/instance: coder\n"
     "    adam.vymalo.com/run: egress-check\n"))
 # The coder replaces the whole mount of the work volume by mounts with a subPath (ADR 0041); the policy requires one.

@@ -79,7 +79,7 @@ calls this.
 
 `release(run)` deletes the pod (with a two second grace period: the quota counts a pod until it is gone) and is idempotent: a
 run with no pod is not an error. `held_runs()` lists the pods of this release by label
-(`app.kubernetes.io/managed-by=adam-coder,app.kubernetes.io/instance=<release>`) and returns the run ids from the annotation,
+(`app.kubernetes.io/managed-by=adam-agent,app.kubernetes.io/instance=<release>`) and returns the run ids from the annotation,
 which is what the coder's janitor sweeps at startup and every `WORKSPACE_SWEEP_SECS`.
 
 A pod that **no command used for `Settings::idle`** (900 seconds) is deleted by `reap_idle`, which `spawn_reaper` runs every

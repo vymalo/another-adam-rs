@@ -167,7 +167,7 @@ if text.count(head) != 1:
     sys.exit("the pod template has no `metadata:` with `labels:` first: " + text[:200])
 text = text.replace(head, (
     "metadata:\n  name: %s\n  labels:\n"
-    "    app.kubernetes.io/managed-by: adam-coder\n"
+    "    app.kubernetes.io/managed-by: adam-agent\n"
     "    app.kubernetes.io/instance: coder\n"
     "    adam.vymalo.com/run: %s\n" % (name, run)))
 whole = "        - name: work\n          mountPath: /work\n"

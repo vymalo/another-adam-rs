@@ -1829,7 +1829,7 @@ check "policy: ... for this namespace only" rhas ValidatingAdmissionPolicyBindin
 rn=coder-run-pods
 en=coder-egress
 rcount() { [ "$(rdoc "$1" "$2" | grep -Ec -- "$3")" -eq "$4" ]; } # rcount <Kind> <name> <pattern> <count>
-check "netpol: selects the coder's run pods by label" rhas NetworkPolicy "$rn" 'app.kubernetes.io/managed-by: adam-coder'
+check "netpol: selects the coder's run pods by label" rhas NetworkPolicy "$rn" 'app.kubernetes.io/managed-by: adam-agent'
 check "netpol: ... of this release" rhas NetworkPolicy "$rn" 'app.kubernetes.io/instance: coder'
 check "netpol: ... that carry the run label" rhas NetworkPolicy "$rn" 'key: adam.vymalo.com/run'
 check "netpol: restricts ingress and egress" rhas NetworkPolicy "$rn" '^    - Egress$'
@@ -1849,7 +1849,7 @@ check "the coder's own NetworkPolicy still restricts ingress only" rlacks Networ
 egress_ports() { rdoc NetworkPolicy "$en" | awk '/cidr: 0\.0\.0\.0\/0/ { on = 1 } on && /^ +port: / { printf "%s ", $2 }'; }
 check "proxy netpol: selects the proxy's pods, and only them" rhas NetworkPolicy "$en" '^      app.kubernetes.io/component: egress-proxy$'
 check "proxy netpol: restricts ingress and egress" rhas NetworkPolicy "$en" '^    - Egress$'
-check "proxy netpol: ingress from the run pods ..." rhas NetworkPolicy "$en" 'app.kubernetes.io/managed-by: adam-coder'
+check "proxy netpol: ingress from the run pods ..." rhas NetworkPolicy "$en" 'app.kubernetes.io/managed-by: adam-agent'
 check "proxy netpol: ... that carry the run label" rhas NetworkPolicy "$en" 'key: adam.vymalo.com/run'
 check "proxy netpol: ... one ingress rule, on TCP 3128" rcount NetworkPolicy "$en" '^    - from:$' 1
 check "proxy netpol: ... the port is 3128" rhas NetworkPolicy "$en" '^          port: 3128$'
