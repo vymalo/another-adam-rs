@@ -99,16 +99,56 @@ fn a_file_value_equal_to_the_setting_is_that_value() {
 }
 
 /// A parent delegates with the session tools (ADR 0089 slice C4: there is no tool named after a
-/// subagent), and each of them runs alone, `subagent_start` waiting or not: a start that waits
-/// parks the run on the child, as the subagent's own tool did.
+/// subagent). A `subagent_start` that does not wait reads the workspace (`files`, `commands`), so
+/// two of them in one turn overlap; a start that waits (`wait: true`, a subagent file's
+/// `session.wait`, or a `wait` that is not a boolean) parks the run on the child and runs alone, and
+/// every other session tool runs alone whatever its arguments.
 #[test]
-fn the_tools_that_start_a_subagent_run_alone() {
-    use adam_llm_agent::{SESSION_TOOLS, SessionTools, ToolAccess};
+fn a_start_that_does_not_wait_reads_the_workspace_and_every_other_session_tool_runs_alone() {
+    use adam_llm_agent::{
+        SESSION_TOOLS, SUBAGENT_START, SessionAgent, SessionDefaults, SessionTools, ToolAccess, Use,
+    };
     let assembly = assemble(family("", ""), None);
     let root = &assembly.info()[0];
     assert!(!root.tools.iter().any(|tool| tool == "child"));
     assert!(root.tools.ends_with(&SESSION_TOOLS.map(str::to_owned)));
+    let agent = |name: &str, wait: Option<bool>| SessionAgent {
+        name: name.into(),
+        agent: name.into(),
+        description: String::new(),
+        within: None,
+        remote: false,
+        bounds: adam_runtime::SessionBounds::default(),
+        session: SessionDefaults { mode: None, wait },
+    };
+    let start = |args: serde_json::Value| {
+        SessionTools::new([agent("child", None), agent("patient", Some(true))])
+            .tools()
+            .into_iter()
+            .find(|tool| tool.spec().name == SUBAGENT_START)
+            .expect("the start tool")
+            .access(&args)
+    };
+    let does_not_wait = ToolAccess::Uses(vec![Use::read("files"), Use::read("commands")]);
+    assert_eq!(
+        start(serde_json::json!({"agent": "child", "description": "d", "prompt": "p"})),
+        does_not_wait
+    );
+    assert_eq!(
+        start(serde_json::json!({"agent": "patient", "wait": false})),
+        does_not_wait
+    );
+    for waits in [
+        serde_json::json!({"agent": "child", "wait": true}),
+        serde_json::json!({"agent": "patient"}),
+        serde_json::json!({"agent": "child", "wait": "yes"}),
+    ] {
+        assert_eq!(start(waits.clone()), ToolAccess::Alone, "{waits}");
+    }
     for tool in SessionTools::new(Vec::new()).tools() {
+        if tool.spec().name == SUBAGENT_START {
+            continue;
+        }
         for args in [
             serde_json::json!({}),
             serde_json::json!({"agent": "child", "description": "d", "prompt": "p", "wait": true}),
