@@ -213,3 +213,49 @@ fn lock_of(path: &Path) -> PathBuf {
     lock.push(".lock");
     PathBuf::from(lock)
 }
+
+/// A version 4 file has no `replay_epoch` column (schema version 5, ANR-1575): the upgrade adds it
+/// as a generated column, so a run stored before it is counted by the epoch its state names, and a
+/// second `migrate` adds nothing.
+#[test]
+fn a_version_4_file_gains_the_replay_epoch_column() {
+    let database = unique("replay-epoch");
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    runtime.block_on(async {
+        let store = SqliteStore::open(&database).expect("open a fresh file");
+        store.migrate().await.expect("migrate a fresh file");
+    });
+    {
+        let conn = rusqlite::Connection::open(&database).expect("a raw connection");
+        conn.execute_batch(
+            "DROP VIEW IF EXISTS adam_runs_served;
+             ALTER TABLE adam_runs DROP COLUMN replay_epoch;
+             INSERT INTO adam_runs (id, agent, status, state, version, created_at, updated_at)
+             VALUES ('00000000-0000-0000-0000-000000000001', 'a', 'runnable', '{\"epoch\":4}', 1, 0, 0),
+                    ('00000000-0000-0000-0000-000000000002', 'a', 'done', '{\"epoch\":4}', 1, 0, 0),
+                    ('00000000-0000-0000-0000-000000000003', 'a', 'parked', '{}', 1, 0, 0);
+             UPDATE adam_meta SET value = '4' WHERE key = 'schema_version';",
+        )
+        .expect("a version 4 file");
+    }
+    runtime.block_on(async {
+        let store = SqliteStore::open(&database).expect("open the older file");
+        store.migrate().await.expect("a version 4 file upgrades");
+        store
+            .migrate()
+            .await
+            .expect("and migrating again is a no-op");
+        let activity = store
+            .activity(
+                &["a".to_owned()],
+                adam_core::Timestamp(jiff::Timestamp::UNIX_EPOCH),
+            )
+            .await
+            .expect("activity");
+        assert_eq!(
+            activity.open_runs,
+            Some(std::collections::BTreeMap::from([(0, 1), (4, 1)]))
+        );
+    });
+    assert_eq!(read_version(&database), SCHEMA_VERSION.to_string());
+}

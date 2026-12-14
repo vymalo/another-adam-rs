@@ -152,6 +152,13 @@ and a listing may show one until the sweep deletes it — up to a batch of delet
 `ensure_indexes` matches an existing index **by name only**, so a future change to `adam_list_status`'s keys needs a new
 name: reusing the name would leave every existing database on the old keys, silently.
 
+## Open runs by replay epoch
+
+`Store::activity` answers `open_runs` (ANR-1575, ADR 0076) with one aggregation: the `runnable` and `parked` runs of the
+named agents, grouped by the run's `head.epoch`, else `state.epoch`, else 0. A value that is not an integer in
+`0..=u32::MAX` counts as absent, as in the SQL adapters. MongoDB has no generated fields, and the epoch is already in
+the stored document, so nothing is written twice and no migration runs.
+
 ## The commit's write key
 
 `RunUpdate::write_key` ([ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)

@@ -39,7 +39,10 @@ part of `PgStore::migrate` and do not move the schema version. `forget` is one c
 * `PgStore::from_pool(pool)`: reuse your application's `deadpool_postgres::Pool`.
 * `PgStore::with_table_prefix(prefix)`: table-name prefix (default `adam_`,
   only `[a-z0-9_]`, at most 40 characters).
-* `PgStore::pool()`, `SCHEMA_VERSION` (14), `MIN_SERVER_VERSION_NUM` (`180000`: `migrate()` refuses an older server).
+* Schema version 15 adds the virtual generated column `<prefix>runs.replay_epoch` (ANR-1575, ADR 0076: the `epoch` of
+  the run's head, else its state, else 0) and the function `<prefix>activity_epochs(agents)`, which counts the open runs
+  by it. `Store::activity` answers `open_runs: Some(..)` from it.
+* `PgStore::pool()`, `SCHEMA_VERSION` (15), `MIN_SERVER_VERSION_NUM` (`180000`: `migrate()` refuses an older server).
 * `create_run` and `commit_run` return the record with `state` set to `null`: the caller supplied the
   state, and the state is the largest column, so a `RETURNING` that echoed it would parse it back on
   every transition. `load_run`, `load_head`, the claim, `open_run_for_conversation` and the listings

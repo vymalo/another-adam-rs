@@ -44,7 +44,7 @@ adam_store_testkit::blob_conformance!(make_store);
 adam_store_testkit::body_conformance!(make_store);
 
 adam_store_testkit::activity_conformance!(make_store);
-adam_store_testkit::activity_epoch_conformance!(make_store, false);
+adam_store_testkit::activity_epoch_conformance!(make_store);
 
 /// Migrating twice and pinging through the pooler: the session lock rides the direct connection and
 /// leaves nothing behind, so a second migration and later statements do not block.

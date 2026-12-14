@@ -536,12 +536,28 @@ impl Store for PgStore {
             .await
             .map_err(classify)?;
         let busy: i64 = decode_at(&row, 0)?;
+        let next_due_at = opt_time(&row, "next_due_at")?;
+        let stmt = client
+            .prepare_cached(&self.sql.activity_epochs)
+            .await
+            .map_err(classify)?;
+        let rows = client.query(&stmt, &[&agents]).await.map_err(classify)?;
+        let mut open_runs = std::collections::BTreeMap::new();
+        for row in &rows {
+            let epoch: i64 = decode(row, "replay_epoch")?;
+            let open: i64 = decode(row, "open_runs")?;
+            open_runs.insert(
+                u32::try_from(epoch)
+                    .map_err(|_| StoreError::Corrupt(format!("replay epoch {epoch}")))?,
+                u64::try_from(open)
+                    .map_err(|_| StoreError::Corrupt(format!("negative count {open}")))?,
+            );
+        }
         Ok(StoreActivity {
             busy: u64::try_from(busy)
                 .map_err(|_| StoreError::Corrupt(format!("negative count {busy}")))?,
-            next_due_at: opt_time(&row, "next_due_at")?,
-            // ANR-1575 groups the open runs by epoch here; until then the answer says unknown.
-            open_runs: None,
+            next_due_at,
+            open_runs: Some(open_runs),
         })
     }
 

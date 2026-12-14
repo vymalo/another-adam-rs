@@ -44,6 +44,11 @@ const FUNCTIONS: &[(&str, &str, &str)] = &[
         "SELECT * FROM {p}activity(ARRAY['nobody'], now())",
     ),
     (
+        "activity_epochs",
+        "in_agents text[]",
+        "SELECT * FROM {p}activity_epochs(ARRAY['nobody'])",
+    ),
+    (
         "blob_stored",
         "in_digest text",
         "SELECT {p}blob_stored(repeat('0', 64))",
