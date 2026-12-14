@@ -473,3 +473,18 @@ async fn the_listing_index_upgrade_does_not_wait_for_live_traffic() {
             .await;
     }
 }
+
+/// `activity` is gated at one statement (ADR 0095, T4, `tests/budgets.toml`). The epoch counts of
+/// ANR-1575 once made it two round trips and turned the stronger budgets red; they ride on the
+/// same statement, joined to the single row of `activity`, so a run reads one snapshot.
+#[test]
+fn activity_is_one_statement_that_reads_the_epoch_counts() {
+    let sql = Sql::new("adam_");
+    let statement: &str = &sql.activity;
+    assert!(statement.contains("adam_activity("), "{statement}");
+    assert!(statement.contains("adam_activity_epochs("), "{statement}");
+    assert!(
+        !statement.contains(';'),
+        "one statement, not a batch: {statement}"
+    );
+}
