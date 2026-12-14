@@ -257,6 +257,11 @@ jobs:
             --set activity.enabled=true --set activity.tokensSecret.name=coder-activity \
             --set activity.allowedNamespace=agent-platform --set topology=split \
             > "$RUNNER_TEMP/rendered-activity-split.yaml"
+          # Opt-in backups (database.backup): an ObjectStore and a ScheduledBackup, and the Cluster's plugins entry.
+          helm template coder deploy/coder --namespace another-agentic-system --set image.tag=sha-abc1234 \
+            --set database.backup.enabled=true --set database.backup.s3.bucket=coder-backups \
+            --set database.backup.s3.region=us-east-1 --set database.backup.credentialsSecret.name=coder-s3 \
+            > "$RUNNER_TEMP/rendered-backup.yaml"
           for attempt in 1 2 3; do
             status=0
             "$RUNNER_TEMP/kubeconform" -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
@@ -273,6 +278,7 @@ jobs:
                 "$RUNNER_TEMP/rendered-run-pods.yaml" "$RUNNER_TEMP/rendered-run-pods-shared.yaml" \
                 "$RUNNER_TEMP/rendered-cache.yaml" \
                 "$RUNNER_TEMP/rendered-activity.yaml" "$RUNNER_TEMP/rendered-activity-split.yaml" \
+                "$RUNNER_TEMP/rendered-backup.yaml" \
                 > "$RUNNER_TEMP/kubeconform.out" 2>&1 || status=$?
             cat "$RUNNER_TEMP/kubeconform.out"
             if [ "$status" -eq 0 ]; then exit 0; fi
