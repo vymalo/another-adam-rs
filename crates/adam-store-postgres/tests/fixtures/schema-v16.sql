@@ -1,5 +1,5 @@
--- The schema version 15 that adam-store-postgres emits.
--- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_15_fixture
+-- The schema version 16 that adam-store-postgres emits.
+-- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_16_fixture
 CREATE TABLE IF NOT EXISTS adam_meta (
                     key   TEXT PRIMARY KEY,
                     value TEXT NOT NULL
@@ -147,14 +147,15 @@ CREATE OR REPLACE FUNCTION adam_claim_due(
                     AND d.id <> ALL(in_busy)
                     AND d.sched_at <= in_now
                     AND (d.lease_until IS NULL OR d.lease_until <= in_now)
-                    AND (NOT in_pinned OR d.owner IS NULL OR d.owner = in_worker)
+                    AND (NOT in_pinned OR d.owner IS NULL OR d.owner = in_worker
+                         OR d.lease_until IS NOT NULL)
                   ORDER BY d.sched_at, d.id
                   LIMIT in_limit
                   FOR NO KEY UPDATE SKIP LOCKED
              ), claimed AS (
                  UPDATE adam_runs r
                     SET lease_owner = in_worker, lease_until = in_until,
-                        owner = CASE WHEN in_pinned THEN COALESCE(r.owner, in_worker) ELSE r.owner END
+                        owner = CASE WHEN in_pinned THEN in_worker ELSE r.owner END
                    FROM due
                   WHERE r.id = due.id
                  RETURNING r.id, r.agent, r.conversation_id, r.parent_id, r.status, r.served,
@@ -821,6 +822,6 @@ CREATE OR REPLACE FUNCTION adam_memory_retire(
          END
          $fn$;
 
-INSERT INTO adam_meta (key, value) VALUES ('schema_version', '15')
+INSERT INTO adam_meta (key, value) VALUES ('schema_version', '16')
              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
               WHERE adam_meta.value::INT < EXCLUDED.value::INT;

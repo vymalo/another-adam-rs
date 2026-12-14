@@ -495,8 +495,9 @@ impl Sql {
 /// waits for a row another worker holds, sets the lease (`lease_owner = worker`,
 /// `lease_until = until`) and returns the claimed runs in that order, each as the record a reader
 /// is served (the `served` column). With `pinned`, only a run no worker owns or the worker owns is
-/// a candidate, and the claim ties it to the worker (`COALESCE` keeps an existing owner); without
-/// it the owner is neither read nor written.
+/// a candidate, or one whose owner's lease ran out (a released run has none, so it stays with its
+/// owner; schema version 16), and the claim ties it to the worker; without it the owner is
+/// neither read nor written.
 ///
 /// Both times are arguments (decision 2): the database's clock is never read. A SQL-standard body
 /// (`BEGIN ATOMIC`) is parsed and bound when the function is created, so a renamed column fails
@@ -518,14 +519,15 @@ pub(super) fn claim_due_function(p: &str, runs: &str) -> String {
                     AND d.id <> ALL(in_busy)
                     AND d.sched_at <= in_now
                     AND (d.lease_until IS NULL OR d.lease_until <= in_now)
-                    AND (NOT in_pinned OR d.owner IS NULL OR d.owner = in_worker)
+                    AND (NOT in_pinned OR d.owner IS NULL OR d.owner = in_worker
+                         OR d.lease_until IS NOT NULL)
                   ORDER BY d.sched_at, d.id
                   LIMIT in_limit
                   FOR NO KEY UPDATE SKIP LOCKED
              ), claimed AS (
                  UPDATE {runs} r
                     SET lease_owner = in_worker, lease_until = in_until,
-                        owner = CASE WHEN in_pinned THEN COALESCE(r.owner, in_worker) ELSE r.owner END
+                        owner = CASE WHEN in_pinned THEN in_worker ELSE r.owner END
                    FROM due
                   WHERE r.id = due.id
                  RETURNING r.id, r.agent, r.conversation_id, r.parent_id, r.status, r.served,

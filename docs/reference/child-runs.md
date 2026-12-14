@@ -95,13 +95,8 @@ wakes the child through itself:
 
 ## Known gaps
 
-Three behaviours are real today and not fixed. Each is checked against the code (2026-12-11).
+Two behaviours are real today and not fixed. Each is checked against the code (2026-12-11).
 
-* **A pinned run can be stranded.** With `ClaimScope::Pinned` (the workspace placements `affinity` and `isolated`), a run
-  stays with the worker that first claimed it, and nothing clears that owner. A child run is pinned like any other. If its
-  worker never comes back, no other worker steps the child, and its parent waits on it until a cancel or a time limit. Give
-  such a worker a stable `worker_id`, so a restart claims its runs again. The owner is described in
-  [`adam-core`](../../crates/adam-core/README.md).
 * **The calls of one turn that start or read a session run one after the other.** The loop runs calls in parallel only when
   their `access` allows it. The session tools (`subagent_start` and the rest) declare nothing, so each runs alone, and two
   `subagent_start` calls of one turn do not overlap. The children still run side by side once started.

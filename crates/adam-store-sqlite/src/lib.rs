@@ -583,8 +583,9 @@ impl Sql {
                 "SELECT {JOURNAL_COLUMNS} FROM {journal} WHERE run_id = ?1 ORDER BY seq"
             ),
             // One statement: the candidates are chosen, leased and returned together. `?3` is 1
-            // for a pinned claim (a run with an owner goes to its owner only, and the claim sets
-            // the owner), 0 otherwise.
+            // for a pinned claim (a run with an owner goes to its owner only, unless the owner's
+            // lease ran out: then any pinned claimant adopts it; the claim sets the owner), 0
+            // otherwise.
             claim_due: std::array::from_fn(|variant| {
                 let (one, no_busy) = (variant & 2 != 0, variant & 1 != 0);
                 let agent = if one {
@@ -600,13 +601,13 @@ impl Sql {
                 format!(
                     "UPDATE {runs}
                         SET lease_owner = ?1, lease_until = ?2,
-                            owner = CASE WHEN ?3 = 1 THEN COALESCE(owner, ?1) ELSE owner END
+                            owner = CASE WHEN ?3 = 1 THEN ?1 ELSE owner END
                       WHERE id IN (
                             SELECT id FROM {runs}
                              WHERE {agent}
                                AND sched_at IS NOT NULL AND sched_at <= ?5
                                AND (lease_until IS NULL OR lease_until <= ?5)
-                               AND (?3 = 0 OR owner IS NULL OR owner = ?1)
+                               AND (?3 = 0 OR owner IS NULL OR owner = ?1 OR lease_until IS NOT NULL)
                                {busy}
                              ORDER BY sched_at, id LIMIT ?7)
                      RETURNING id, agent, conversation_id, parent_id, status,
