@@ -122,7 +122,25 @@ pub struct Owner {
     pub subject: String,
     /// The schedule's id: the id of its scheduler run, which the caller names to delete it.
     pub id: String,
+    /// The facts of the person the schedule was made for (`{"sub", "links"?}`, as
+    /// `adam_person::VerifiedPerson::facts` writes them), when the agent verified one at the call
+    /// that made it. Each firing carries them into the run's context under
+    /// [`PERSON_CONTEXT_KEY`]; no assertion is made, read or needed when it fires. `None` when the
+    /// agent does not verify persons, or the call carried no assertion in mode `optional`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<Value>,
 }
+
+impl Owner {
+    /// The pseudonym of [`person`](Self::person), when it names one.
+    pub fn person_sub(&self) -> Option<&str> {
+        self.person.as_ref()?.get("sub")?.as_str()
+    }
+}
+
+/// The context key under which a run holds the facts of the person it acts for
+/// (`vymalo.verifiedPerson`). `adam-a2a-runtime` keeps this and its own constant equal by a test.
+pub const PERSON_CONTEXT_KEY: &str = "vymalo.verifiedPerson";
 
 /// The state of a scheduler run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,7 +265,12 @@ impl Agent for SchedulerAgent {
                 Some(owner) => owned_firing_conversation_id(&owner.subject, &owner.id, at),
                 None => fired_conversation_id(spec.agent(), spec.name(), at),
             };
-            let input = firing(&spec, at, missed);
+            let input = firing(
+                &spec,
+                at,
+                missed,
+                owner.as_ref().and_then(|o| o.person.as_ref()),
+            );
             let starter = ctx.run_starter();
             let agent = spec.agent().to_owned();
             let started = ctx
@@ -316,19 +339,24 @@ impl Agent for SchedulerAgent {
 }
 
 /// The message a firing starts the root agent with.
-fn firing(spec: &ScheduleSpec, due: Timestamp, missed: u64) -> Inbound {
+fn firing(spec: &ScheduleSpec, due: Timestamp, missed: u64, person: Option<&Value>) -> Inbound {
     let trigger: Value = json!({
         "name": spec.name(),
         "due": due.0.to_string(),
         "missed": missed,
     });
+    // Nobody answers a firing, nor its children, which inherit the key (ADR 0060).
+    let mut context = json!({ adam_runtime::UNATTENDED_CONTEXT_KEY: true });
+    // The person the schedule was made for, as it was verified then: no assertion at firing.
+    if let Some(person) = person {
+        context[PERSON_CONTEXT_KEY] = person.clone();
+    }
     Inbound::new(
         FIRING_KIND,
         json!({
             "text": spec.prompt(),
             "schedule": trigger,
-            // Nobody answers a firing, nor its children, which inherit the key (ADR 0060).
-            "context": { adam_runtime::UNATTENDED_CONTEXT_KEY: true },
+            "context": context,
         }),
     )
 }

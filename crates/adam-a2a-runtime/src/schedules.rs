@@ -14,11 +14,19 @@
 //!   the request did not activate it) is refused, never read as a plain message.
 //! * Each firing is a run of the agent in the caller's context `schedule/<id>@<due>`: an ordinary
 //!   task of the caller's for `ListTasks`, `GetTask` and push notifications.
+//! * With the person gate on ([`with_person_gate`](crate::RuntimeTaskBackend::with_person_gate)),
+//!   a call goes through it first, exactly as a message does (`verified_person`): in `required`
+//!   mode a call with no valid assertion is refused as `invalid params`; in `optional` mode a
+//!   present assertion is verified and a bad one refused. A `create` records the verified person
+//!   with the schedule, and each firing carries them in the run's context
+//!   ([`CONTEXT_VERIFIED_PERSON`](crate::CONTEXT_VERIFIED_PERSON)); no assertion is made or
+//!   needed when it fires. `list` and `delete` leave out the schedules made for another person.
 
 use std::collections::HashMap;
 
 use a2a::{Artifact, Message, Part, Role, Task, TaskState, TaskStatus};
 use adam_a2a::{BackendError, Caller, SCHEDULES_EXTENSION, SchedulesInfo};
+use adam_person::VerifiedPerson;
 use adam_runtime::{Classify, Runtime};
 use adam_schedule::{NewSchedule, OwnedError, OwnedLimits, OwnedSchedules};
 use serde_json::{Value, json};
@@ -58,6 +66,7 @@ impl Schedules {
     pub(crate) async fn call(
         &self,
         caller: &Caller,
+        said: &crate::verified_person::Said,
         entry: &Value,
         context_id: Option<&str>,
     ) -> Result<Task, BackendError> {
@@ -75,6 +84,11 @@ impl Schedules {
         let op = entry.get("op").and_then(Value::as_str).ok_or_else(|| {
             BackendError::InvalidParams("`op` is a string: create, list or delete".into())
         })?;
+        // The person the gate verified for this call: the facts a `create` records, and the
+        // pseudonym `list` and `delete` are scoped by. `None` when the gate did not look or the call
+        // named none.
+        let person = said.as_ref().and_then(Option::as_ref);
+        let sub = person.map(|p| p.sub.as_str());
         let (summary, data) = match op {
             "create" => {
                 let new: NewSchedule = serde_json::from_value(entry.clone()).map_err(|_| {
@@ -84,13 +98,17 @@ impl Schedules {
                 })?;
                 let made = self
                     .owned
-                    .create(&caller.subject, &new)
+                    .create(&caller.subject, person.map(VerifiedPerson::facts), &new)
                     .await
                     .map_err(refuse)?;
                 ("Schedule created.".to_owned(), json!({ "schedule": made }))
             }
             "list" => {
-                let all = self.owned.list(&caller.subject).await.map_err(refuse)?;
+                let all = self
+                    .owned
+                    .list(&caller.subject, sub)
+                    .await
+                    .map_err(refuse)?;
                 (
                     format!("{} schedule(s).", all.len()),
                     json!({ "schedules": all }),
@@ -101,7 +119,7 @@ impl Schedules {
                     BackendError::InvalidParams("`id` is the schedule's id, text".into())
                 })?;
                 self.owned
-                    .delete(&caller.subject, id)
+                    .delete(&caller.subject, sub, id)
                     .await
                     .map_err(refuse)?;
                 ("Schedule deleted.".to_owned(), json!({ "deleted": id }))

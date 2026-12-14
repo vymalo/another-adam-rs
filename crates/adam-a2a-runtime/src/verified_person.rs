@@ -15,6 +15,10 @@
 //! * A task's person never changes: a message that names a task of another person is refused, and
 //!   a referenced task of another person is not continued.
 //!
+//! * A `schedules/v1` call goes through the same gate and is refused the same way
+//!   (`crate::schedules`). A `create` records the verified person with the schedule; each firing
+//!   carries them under [`CONTEXT_VERIFIED_PERSON`], with no assertion made when it fires.
+//!
 //! With mode `off`, or no gate, nothing here runs and the run's context is as it was.
 
 use a2a::Message;
@@ -210,6 +214,8 @@ mod tests {
             adam_llm_agent::VERIFIED_PERSON_CONTEXT_KEY
         );
         assert!(adam_llm_agent::PROTECTED_CONTEXT_KEYS.contains(&CONTEXT_VERIFIED_PERSON));
+        // The scheduler writes the person under the same key.
+        assert_eq!(CONTEXT_VERIFIED_PERSON, adam_schedule::PERSON_CONTEXT_KEY);
     }
 
     #[test]
