@@ -379,11 +379,17 @@ async fn a_timeout_is_ambiguous_and_the_retry_gets_the_recorded_result() {
 /// The key lock: hold the advisory lock a consumer takes for a key, so it stalls after it read the
 /// message. Kill its backend (a consumer that dies mid-write): its transaction rolls back and the
 /// message comes back. Release the lock and the write applies once.
+///
+/// The probe that finds and kills the backend runs on a pool of its own. The consumers draw from
+/// the fixture's pool, so a backend killed there leaves a closed connection in it, and
+/// `RecyclingMethod::Fast` hands that connection out once more before the client has noticed it
+/// is closed. A probe on that pool met it ("connection closed"); one on its own pool never does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_consumer_killed_mid_write_is_redelivered_and_the_write_applies_once() {
     let Some(f) = default_fixture("qkill").await else {
         return;
     };
+    let probe = support::pool(&support::test_url().expect("the fixture had a URL"), 2);
     let run = new_run(&f.store).await;
     let key = Uuid::new_v4();
     let holder = f.pool.get().await.unwrap();
@@ -397,13 +403,13 @@ async fn a_consumer_killed_mid_write_is_redelivered_and_the_write_applies_once()
     send_journal(&f, run, key, 1, "step", json!({"n": 1})).await;
     // A consumer reads the message and blocks on the key; kill it, twice.
     for _ in 0..2 {
-        let pid = blocked_on_advisory(&f.pool).await;
+        let pid = blocked_on_advisory(&probe).await;
         let killed: bool =
-            support::scalar(&f.pool, "SELECT pg_terminate_backend($1)", &[&pid]).await;
+            support::scalar(&probe, "SELECT pg_terminate_backend($1)", &[&pid]).await;
         assert!(killed);
     }
     // The message was never lost: a consumer holds it again.
-    let pid = blocked_on_advisory(&f.pool).await;
+    let pid = blocked_on_advisory(&probe).await;
     assert!(pid > 0);
     holder
         .execute(
@@ -568,7 +574,8 @@ async fn send_journal(
         .unwrap();
 }
 
-/// The pid of a backend that waits on an advisory lock, once there is one.
+/// The pid of a backend that waits on an advisory lock, once there is one. Pass a pool no consumer
+/// draws from: a consumer killed on a shared pool leaves a closed connection in it.
 async fn blocked_on_advisory(pool: &Pool) -> i32 {
     for _ in 0..200 {
         let pid: Option<i32> = support::optional(
