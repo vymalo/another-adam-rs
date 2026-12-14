@@ -593,7 +593,7 @@ async fn a_version_5_schema_gets_the_head_and_the_body_and_keeps_its_runs() {
     support::exec(
         &pool,
         &format!(
-            "ALTER TABLE {p}runs DROP COLUMN served, DROP COLUMN head, DROP COLUMN head_version"
+            "ALTER TABLE {p}runs DROP COLUMN served, DROP COLUMN replay_epoch, DROP COLUMN head, DROP COLUMN head_version"
         ),
     )
     .await;
