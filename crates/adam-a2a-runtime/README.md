@@ -67,7 +67,7 @@ keeps its conversation and waits to make the call again (`adam-llm-agent`, *A ru
 | a refusal of status 401 or 403, timer or not | `auth-required`, the reason as the status message |
 | until woken | `input-required`, the reason as the message (also `default_prompt`'s last fallback; a host's `PromptFn` does not hide it) |
 | on a timer | `working`, the reason as the status message |
-| on a **busy model** | `working`, the wait in the metadata ([busy model](../../docs/reference/model-busy.md)) |
+| [busy model](../../docs/reference/model-busy.md) | `working` |
 
 A run that **waits on a child parked on the model** is parked on the model for this purpose (ADR 0067 decision 5): its
 task reads the copy of the child's wait (`/pending_wait/model_wait`, what `adam-llm-agent` keeps), so it is
