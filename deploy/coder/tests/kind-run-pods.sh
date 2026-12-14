@@ -305,9 +305,14 @@ if template.count(head) != 1:
     sys.exit("the pod template has no `metadata:` with `labels:` first: " + template[:200])
 labelled = template.replace(head, (
     "metadata:\n  name: egress-check\n  labels:\n"
-    "    app.kubernetes.io/managed-by: adam-coder\n"
+    "    app.kubernetes.io/managed-by: adam-agent\n"
     "    app.kubernetes.io/instance: coder\n"
     "    adam.vymalo.com/run: egress-check\n"))
+# The coder replaces the whole mount of the work volume by mounts with a subPath (ADR 0041); the policy requires one.
+whole = "        - name: work\n          mountPath: /work\n"
+if labelled.count(whole) != 1:
+    sys.exit("the pod template has no single whole mount of the work volume")
+labelled = labelled.replace(whole, whole + "          subPath: egress-check\n")
 open(sys.argv[2], "w").write(labelled)
 PY
 kubectl delete pod egress-check egress-target egress-peer -n "$namespace" --ignore-not-found --wait=true
@@ -366,6 +371,24 @@ PY2
 secret_refused "a secretKeyRef in an env variable" env
 secret_refused "an envFrom of a Secret" envfrom
 secret_refused "a Secret volume" volume
+
+# The work volume is mounted whole: no subPath, so the pod would see every run's directory. The policy refuses it.
+say "refused: a run pod that mounts the work volume without a subPath"
+python3 - "$work/run-pod.yaml" "$work/whole-pod.yaml" <<'PY4'
+import sys
+t = open(sys.argv[1]).read().replace("name: egress-check", "name: whole-check", 1)
+sub = "          subPath: egress-check\n"
+if t.count(sub) != 1:
+    sys.exit("the run pod has no single subPath line")
+open(sys.argv[2], "w").write(t.replace(sub, "", 1))
+PY4
+if wp_out=$(kubectl --kubeconfig "$work/kubeconfig" create --dry-run=server -n "$namespace" -f "$work/whole-pod.yaml" 2>&1); then
+  die "a work mount without a subPath: the pod was ADMITTED"
+fi
+case $wp_out in
+  *"with a subPath on every mount"*) printf 'ok: a work mount without a subPath is refused by the policy\n' ;;
+  *) die "a work mount without a subPath: refused, but not by the admission policy: $(printf '%s' "$wp_out" | tail -c 300)" ;;
+esac
 
 # The workspace image (ADR 0052, slice 7c): the policy admits the run container's image when it is exactly the pin of
 # `runPods.workspaceImage`, and refuses any other image there that no prefix admits, among them another digest of the same name.

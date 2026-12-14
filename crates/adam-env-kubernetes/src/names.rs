@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 pub const MANAGED_BY_LABEL: &str = "app.kubernetes.io/managed-by";
 
 /// The value of [`MANAGED_BY_LABEL`].
-pub const MANAGED_BY: &str = "adam-coder";
+pub const MANAGED_BY: &str = "adam-agent";
 
 /// `app.kubernetes.io/instance`: the release, so that two deployments in one namespace never
 /// sweep each other's pods.
@@ -107,7 +107,7 @@ mod tests {
     fn the_selector_names_the_manager_and_the_release() {
         assert_eq!(
             selector("coder"),
-            "app.kubernetes.io/managed-by=adam-coder,app.kubernetes.io/instance=coder"
+            "app.kubernetes.io/managed-by=adam-agent,app.kubernetes.io/instance=coder"
         );
     }
 

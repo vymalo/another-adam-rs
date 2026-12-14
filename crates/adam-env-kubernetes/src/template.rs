@@ -818,7 +818,7 @@ spec:
         assert_eq!(pod.metadata.name.as_deref(), Some("adam-run-abc"));
         assert_eq!(pod.metadata.namespace.as_deref(), Some("coder-ns"));
         let labels = pod.metadata.labels.clone().unwrap();
-        assert_eq!(labels["app.kubernetes.io/managed-by"], "adam-coder");
+        assert_eq!(labels["app.kubernetes.io/managed-by"], "adam-agent");
         assert_eq!(labels["app.kubernetes.io/instance"], "coder");
         assert_eq!(labels["adam.vymalo.com/run"], run_hash(run));
         assert_eq!(labels["team"], "coder", "the template's own labels stay");

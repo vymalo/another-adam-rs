@@ -1813,11 +1813,15 @@ check "pull secrets: ... and says so" policy_has "$pn" "a run pod names no pull 
 helm_rp > "$out"
 check "pull secrets: none set, the template names none" notpl 'imagePullSecrets'
 check "policy: ... or envFrom a Secret" policy_has "$pn" '!has(f.secretRef)'
+check "policy (exact): every mount of the work volume has a subPath, in every container and init container" \
+  policy_line "$pn" "    - expression: \"variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, m.name != 'work' || (has(m.subPath) && m.subPath != '')))\""
+check "policy: ... and the message says a run pod sees its planned directories only" \
+  policy_has "$pn" "a run pod mounts the work volume only with a subPath on every mount"
 check "policy: ... or a privileged container or one that may escalate" policy_has "$pn" 'c.securityContext.allowPrivilegeEscalation == false'
 check "policy: ... or root" policy_has "$pn" ') != 0 &&'
 check "policy: ... or hostNetwork, hostPID, hostIPC" policy_has "$pn" '!object.spec.hostNetwork'
 check "policy: ... or a service account token" policy_has "$pn" 'object.spec.automountServiceAccountToken == false'
-check "policy: ten rules (the pull secrets are one)" [ "$(rdoc ValidatingAdmissionPolicy "$pn" | grep -c -- '^    - expression:')" -eq 10 ]
+check "policy: eleven rules (the pull secrets are one)" [ "$(rdoc ValidatingAdmissionPolicy "$pn" | grep -c -- '^    - expression:')" -eq 11 ]
 check "policy: the binding denies" rhas ValidatingAdmissionPolicyBinding "$pn" 'validationActions: \["Deny"\]'
 check "policy: ... for this namespace only" rhas ValidatingAdmissionPolicyBinding "$pn" 'kubernetes.io/metadata.name: coder-ns'
 
@@ -1825,7 +1829,7 @@ check "policy: ... for this namespace only" rhas ValidatingAdmissionPolicyBindin
 rn=coder-run-pods
 en=coder-egress
 rcount() { [ "$(rdoc "$1" "$2" | grep -Ec -- "$3")" -eq "$4" ]; } # rcount <Kind> <name> <pattern> <count>
-check "netpol: selects the coder's run pods by label" rhas NetworkPolicy "$rn" 'app.kubernetes.io/managed-by: adam-coder'
+check "netpol: selects the coder's run pods by label" rhas NetworkPolicy "$rn" 'app.kubernetes.io/managed-by: adam-agent'
 check "netpol: ... of this release" rhas NetworkPolicy "$rn" 'app.kubernetes.io/instance: coder'
 check "netpol: ... that carry the run label" rhas NetworkPolicy "$rn" 'key: adam.vymalo.com/run'
 check "netpol: restricts ingress and egress" rhas NetworkPolicy "$rn" '^    - Egress$'
@@ -1845,7 +1849,7 @@ check "the coder's own NetworkPolicy still restricts ingress only" rlacks Networ
 egress_ports() { rdoc NetworkPolicy "$en" | awk '/cidr: 0\.0\.0\.0\/0/ { on = 1 } on && /^ +port: / { printf "%s ", $2 }'; }
 check "proxy netpol: selects the proxy's pods, and only them" rhas NetworkPolicy "$en" '^      app.kubernetes.io/component: egress-proxy$'
 check "proxy netpol: restricts ingress and egress" rhas NetworkPolicy "$en" '^    - Egress$'
-check "proxy netpol: ingress from the run pods ..." rhas NetworkPolicy "$en" 'app.kubernetes.io/managed-by: adam-coder'
+check "proxy netpol: ingress from the run pods ..." rhas NetworkPolicy "$en" 'app.kubernetes.io/managed-by: adam-agent'
 check "proxy netpol: ... that carry the run label" rhas NetworkPolicy "$en" 'key: adam.vymalo.com/run'
 check "proxy netpol: ... one ingress rule, on TCP 3128" rcount NetworkPolicy "$en" '^    - from:$' 1
 check "proxy netpol: ... the port is 3128" rhas NetworkPolicy "$en" '^          port: 3128$'
