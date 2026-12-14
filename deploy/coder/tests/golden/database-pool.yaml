@@ -9,9 +9,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.36.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.36.0
+    helm.sh/chart: coder-0.37.0
 spec:
   podSelector:
     matchLabels:
@@ -40,9 +40,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.36.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.36.0
+    helm.sh/chart: coder-0.37.0
 data:
   adam.yaml: |
     # yaml-language-server: $schema=https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-coder.config.schema.json
@@ -99,9 +99,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.36.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.36.0
+    helm.sh/chart: coder-0.37.0
 spec:
   type: ClusterIP
   selector:
@@ -122,9 +122,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.36.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.36.0
+    helm.sh/chart: coder-0.37.0
 spec:
   replicas: 1
   serviceName: coder
@@ -141,7 +141,7 @@ spec:
         app.kubernetes.io/name: coder
         app.kubernetes.io/instance: coder
       annotations:
-        checksum/config: edd2dc228c4c24e4590edc75be82f1cc2ee073e94b425c6a55f66f045c93c26f
+        checksum/config: c9e0f93890cbbe9d75845afef29bcd9553c826e228a838ec30f6488b8e757e83
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 120
@@ -288,9 +288,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.36.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.36.0
+    helm.sh/chart: coder-0.37.0
 spec:
   instances: 1
   imageName: "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c437b7c6c00aa7e66f5d6de1dd83602391fdebd4ff776ffb1ab7aaba5e7351ad"
@@ -313,9 +313,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.36.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.36.0
+    helm.sh/chart: coder-0.37.0
 spec:
   refreshInterval: 1h
   secretStoreRef:

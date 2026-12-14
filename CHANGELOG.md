@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.37.0](https://github.com/vymalo/another-adam-rs/compare/v0.36.0...v0.37.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* **coder:** another-agentic-platform reads this label and must follow in its pin slice.
+
+### Features
+
+* **coder:** subPath on every work mount, run pods labelled managed-by adam-agent ([#967](https://github.com/vymalo/another-adam-rs/issues/967)) ([66b476d](https://github.com/vymalo/another-adam-rs/commit/66b476d6be44a684358142e355a187bfb0c14de7))
+* **store:** count open runs by replay epoch in SQLite, PostgreSQL and MongoDB (ANR-1575) ([#965](https://github.com/vymalo/another-adam-rs/issues/965)) ([3b8c96c](https://github.com/vymalo/another-adam-rs/commit/3b8c96c925ba85eb28e6c60ddecf569127d398b3))
+* **windows:** the pipe client checks who owns the server, console-close shutdown, owner-only slot ACL ([#969](https://github.com/vymalo/another-adam-rs/issues/969)) ([1138537](https://github.com/vymalo/another-adam-rs/commit/11385371ef144221ba8a404bb61a2602895b89f3))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-3b8c96c ([d64f931](https://github.com/vymalo/another-adam-rs/commit/d64f931a8122cca35e9079fa11076e783baa376e))
+* **deploy:** bump coder to sha-5f9e376 ([0c880e1](https://github.com/vymalo/another-adam-rs/commit/0c880e1711da22f89152a5ccfb704f0d5c7d8edc))
+* **deploy:** bump coder to sha-66b476d ([66dd64b](https://github.com/vymalo/another-adam-rs/commit/66dd64bee8dedb964b2b3b9773f437871f2c9fba))
+
 ## [0.36.0](https://github.com/vymalo/another-adam-rs/compare/v0.35.0...v0.36.0) (2026-12-13)
 
 
