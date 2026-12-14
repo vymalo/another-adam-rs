@@ -20,7 +20,7 @@ use adam_plugin::{Audit, Plugin};
 pub const NAME: &str = "audit";
 
 /// The target of the log records the sink writes, so a deployment can route them on their own.
-pub const TARGET: &str = "adam_audit";
+pub const TARGET: &str = adam_otel::logs::AUDIT_TARGET;
 
 /// The message of every record the sink writes (a record's message is static; the line is a field).
 pub const MESSAGE: &str = "audit event";
@@ -45,7 +45,7 @@ pub struct LogSink {
 impl LogSink {
     fn emit(&mut self) {
         let line = String::from_utf8_lossy(&self.pending);
-        tracing::info!(target: "adam_audit", line = %line, truncated = self.truncated, "audit event");
+        tracing::info!(target: TARGET, line = %line, truncated = self.truncated, "audit event");
         self.pending.clear();
         self.truncated = false;
     }
@@ -191,5 +191,55 @@ mod tests {
             "an observer is no guard"
         );
         assert_eq!(arguments["command"], "git push", "and it rewrites nothing");
+    }
+
+    /// An event the plugin observes reaches an OTLP log exporter, through the logs layer
+    /// `adam_otel::init` composes: the record is the static `audit event` with the JSON line and
+    /// the cut flag as attributes, on the audit target.
+    #[test]
+    fn an_audit_event_reaches_an_otlp_log_exporter() {
+        use opentelemetry_sdk::logs::{InMemoryLogExporter, SdkLoggerProvider};
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        let exporter = InMemoryLogExporter::default();
+        let provider = SdkLoggerProvider::builder()
+            .with_simple_exporter(exporter.clone())
+            .build();
+        let subscriber = tracing_subscriber::registry().with(adam_otel::logs::Logs::new(&provider));
+        let event = adam_plugin::HookEvent::new(
+            adam_plugin::EventKind::RunStarted,
+            adam_plugin::EventHeader {
+                key: "run-1/start/run.started/0".into(),
+                run: "run-1".into(),
+                root_run: "run-1".into(),
+                agent: "chat".into(),
+                at: "2026-12-14T00:00:00Z".into(),
+            },
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            plugin().observe(&event).expect("the plugin observes");
+        });
+        let records = exporter.get_emitted_logs().expect("records");
+        assert_eq!(records.len(), 1, "{records:?}");
+        let record = &records[0].record;
+        assert_eq!(record.target().map(|t| t.as_ref()), Some(TARGET));
+        assert!(
+            matches!(record.body(), Some(opentelemetry::logs::AnyValue::String(body)) if body.as_str() == MESSAGE),
+            "{:?}",
+            record.body()
+        );
+        let attribute = |name: &str| {
+            record
+                .attributes_iter()
+                .find(|(key, _)| key.as_str() == name)
+                .map(|(_, value)| match value {
+                    opentelemetry::logs::AnyValue::String(v) => v.as_str().to_owned(),
+                    other => format!("{other:?}"),
+                })
+        };
+        let line: serde_json::Value =
+            serde_json::from_str(&attribute("line").expect("the line")).expect("one JSON object");
+        assert_eq!(line["agent"], "chat");
+        assert_eq!(attribute("truncated").as_deref(), Some("false"));
     }
 }

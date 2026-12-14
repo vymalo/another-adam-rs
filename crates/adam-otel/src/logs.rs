@@ -46,6 +46,14 @@ pub const ALLOWED: &[&str] = &[
     "worker",
 ];
 
+/// The target of the audit plugin's records (`adam_coder::audit::TARGET` is this constant). Its records are the one place a record carries more than [`ALLOWED`].
+pub const AUDIT_TARGET: &str = "adam_audit";
+
+/// The fields an [`AUDIT_TARGET`] record carries besides [`ALLOWED`]: the JSON line of one audit
+/// event, and whether it was cut. The line is the bounded, scrubbed event the loop built; the audit
+/// plugin exists to send it, so the allowlist would otherwise leave a record with no content.
+pub const AUDIT_FIELDS: &[&str] = &["line", "truncated"];
+
 /// The layer: `tracing` events to OTLP log records, allowlisted.
 pub struct Logs {
     logger: SdkLogger,
@@ -69,7 +77,10 @@ impl Logs {
 impl<S: Subscriber> Layer<S> for Logs {
     fn on_event(&self, event: &Event<'_>, _context: Context<'_, S>) {
         let metadata = event.metadata();
-        let mut fields = Fields::default();
+        let mut fields = Fields {
+            audit: metadata.target() == AUDIT_TARGET,
+            ..Fields::default()
+        };
         event.record(&mut fields);
         let mut record = self.logger.create_log_record();
         record.set_target(metadata.target());
@@ -110,6 +121,8 @@ fn severity_text(level: &Level) -> &'static str {
 /// What an event carries, split into the message and the allowlisted fields.
 #[derive(Default)]
 struct Fields {
+    /// The event is an audit record, so [`AUDIT_FIELDS`] are kept too.
+    audit: bool,
     message: Option<String>,
     allowed: Vec<(&'static str, String)>,
 }
@@ -121,7 +134,14 @@ impl Fields {
             self.message = Some(value);
             return;
         }
-        if let Some(known) = ALLOWED.iter().find(|allowed| **allowed == name) {
+        let audit = self
+            .audit
+            .then(|| AUDIT_FIELDS.iter().find(|f| **f == name));
+        if let Some(known) = ALLOWED
+            .iter()
+            .find(|allowed| **allowed == name)
+            .or(audit.flatten())
+        {
             self.allowed.push((known, value));
         }
         // Every other field is dropped here: it never becomes a record attribute.
@@ -230,5 +250,38 @@ mod tests {
         for secret in ["the person's message", "/etc/shadow", "ghp_0123456789"] {
             assert!(!text.contains(secret), "{secret} reached the exporter");
         }
+    }
+
+    /// An audit record carries its line and its cut flag; the same fields on any other target are
+    /// dropped, so the exception does not widen the allowlist.
+    #[test]
+    fn an_audit_record_carries_its_line_and_no_other_target_does() {
+        let exporter = InMemoryLogExporter::default();
+        let provider = SdkLoggerProvider::builder()
+            .with_simple_exporter(exporter.clone())
+            .build();
+        let subscriber = tracing_subscriber::registry().with(Logs::new(&provider));
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: "adam_audit", line = %"{\"event\":\"tool.denied\"}", truncated = false, prompt = "x", "audit event");
+            tracing::info!(target: "other", line = %"{}", truncated = true, "not audit");
+        });
+        let records = exporter.get_emitted_logs().expect("records");
+        assert_eq!(records.len(), 2, "{records:?}");
+        let names = |at: usize| -> Vec<String> {
+            records[at]
+                .record
+                .attributes_iter()
+                .map(|(key, _)| key.to_string())
+                .collect()
+        };
+        assert_eq!(names(0), ["line", "truncated"]);
+        assert!(names(1).is_empty(), "{:?}", names(1));
+        let line = records[0]
+            .record
+            .attributes_iter()
+            .find(|(key, _)| key.as_str() == "line")
+            .map(|(_, value)| format!("{value:?}"))
+            .expect("line");
+        assert!(line.contains("tool.denied"), "{line}");
     }
 }

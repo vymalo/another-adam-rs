@@ -3280,3 +3280,44 @@ async fn an_eager_folder_agent_has_every_attached_tool() {
         "{tools:?}"
     );
 }
+
+// ------------------------------------------------------------------------------------ plugins
+
+/// The `chat` folder with `plugins: <list>` added to the front matter of its root.
+fn chat_naming(list: &str) -> tempfile::TempDir {
+    let folder = chat();
+    edit_instructions(&folder, |text| {
+        text.replacen("name: chat\n", &format!("name: chat\nplugins: {list}\n"), 1)
+    });
+    folder
+}
+
+async fn assemble_chat(folder: &tempfile::TempDir) -> Result<adam::Assembly, AgentError> {
+    let model: DynModel = Arc::new(MockModel::new());
+    adam_agent::assemble(def_of(folder), model, "test-model", &McpPolicy::default()).await
+}
+
+/// The `chat` profile registers the `audit` plugin as the `coder` profile does (Q99): a folder may
+/// list it, a subagent runs its parent's, and a folder that does not list it runs none.
+#[tokio::test]
+async fn the_chat_profile_registers_the_audit_plugin() {
+    let assembly = assemble_chat(&chat_naming("[audit]"))
+        .await
+        .expect("audit is registered");
+    assert!(
+        assembly.info().iter().all(|a| a.plugins == ["audit"]),
+        "{:?}",
+        assembly.info()
+    );
+    let none = assemble_chat(&chat()).await.unwrap();
+    assert!(none.info()[0].plugins.is_empty(), "no folder, no audit");
+}
+
+/// Only `audit` is registered: any other name is still an invalid configuration (exit 78).
+#[tokio::test]
+async fn a_plugin_nobody_registered_is_refused_by_the_chat_profile() {
+    let error = assemble_chat(&chat_naming("[snapshot]"))
+        .await
+        .expect_err("snapshot is not registered");
+    assert_eq!(exit_code(&error), 78, "{error}");
+}
