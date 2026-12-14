@@ -154,7 +154,7 @@ its checks: [Extensions](../../docs/reference/extensions.md#the-identity-entry).
 `metadata[URI] = {"op": "create" | "list" | "delete", ...}` starts no run: the answer is a `completed` task (not stored)
 with a `schedules` artifact. A call the backend cannot honour (setting off, extension not activated, anonymous caller) is
 `InvalidParams`, never a message to the agent. The runtime needs `adam_schedule::SchedulerAgent::new(agent)` registered.
-Tests: `tests/schedules.rs`. This crate now depends on `adam-schedule`.
+With the person gate on, the same gate reads a call as it reads a message, before any write, and refuses it the same way. `required`: no valid assertion is `invalid params`. `optional`: a present one is verified. `off`: nothing is read. `create` records the facts in `Owner.person`; each firing carries them as `CONTEXT_VERIFIED_PERSON`, with no assertion then. `list` and `delete` skip another person's schedules. Tests: `tests/schedules.rs`.
 
 ## The effort of a picked model (`model-pick/v1` and `reasoning/v1`)
 

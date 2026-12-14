@@ -337,7 +337,8 @@ async fn build_agent(
     // scratch project). The images of a conversation follow `SCRATCH_IDLE_DAYS`.
     let janitor = Janitor::new(env.workspaces.clone(), worker.workspace_sweep)
         .with_environment(env.environment.clone())
-        .with_scratch_idle(worker.scratch_idle);
+        .with_scratch_idle(worker.scratch_idle)
+        .with_mirror_idle(worker.mirror_idle);
     let (janitor, sweep) = wire_commands(&env, janitor, worker);
     let agent = CoderAgent::try_from_def_with_hooks(
         def,

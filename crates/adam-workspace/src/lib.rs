@@ -114,5 +114,5 @@ pub use safe_fs::SlotDir;
 pub use variables::{
     MAX_NAME_BYTES, MAX_VARIABLE_BYTES, MAX_VARIABLES, RepositoryVariables, ReservedVariables,
 };
-pub use workspace::Workspaces;
+pub use workspace::{MirrorSweep, Workspaces};
 pub use worktree::{BaseCheckout, ChangedFile, FileStatus, GitIdentity, MirrorLock, Worktree};

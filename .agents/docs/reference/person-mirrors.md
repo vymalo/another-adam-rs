@@ -15,6 +15,7 @@ mounts only the mirror its own slots are in ([`adam-env-kubernetes`](../../../cr
 | `Workspaces::for_person(Option<&PersonLabel>)` | The handle of one person: its mirrors are `git/p-<label>/<host>/<owner>/<repo>.git`. `None` is the handle of no person. Without `with_person_mirrors` it returns the shared handle whatever the person |
 | `Workspaces::keeps_person_mirrors()` | Whether `with_person_mirrors` was called |
 | `RunWorkspace::workspaces()` | The handle the run works in, for the calls that are not about a slot (`default_branch`, `remote_is_empty`, `initialize_empty`) |
+| `Workspaces::sweep_idle_mirrors(idle)` | Removes every mirror, shared or a person's, unused for `idle`, and returns a `MirrorSweep` (`removed`, `in_use`, `fresh`, `failed`). See [the sweep](#the-sweep-of-idle-mirrors) |
 | `MirrorScope` (`Shared`, `Person`, `NoPerson`) | Closed: whose mirrors a handle makes and opens. `RepoLocation::mirror_relative_in(&MirrorScope)` is the path |
 
 Rules, each held by a test in `tests/person_mirrors.rs`:
@@ -44,11 +45,28 @@ their own mirror, and a run with no verified person refused.
 
 ### Storage for the chart
 
-A mirror is a full bare clone, one for each person and repository, made on that person's first run and kept. Nothing removes an idle one yet. That sweep needs the owner's answer on `mirror_idle_ttl`. So does the sweep of the old shared mirrors,
-which stay until the operator removes `git/<host>/`. To size `workspace.sharedVolume.size` (or `persistence.size`):
+A mirror is a full bare clone, one for each person and repository, made on that person's first run and kept. The janitor removes an
+idle one only when `config.mirrorIdleTtl` is set ([below](#the-sweep-of-idle-mirrors)); it is off by default. The old shared mirrors go the
+same way, or stay until the operator removes `git/<host>/`. To size `workspace.sharedVolume.size` (or `persistence.size`):
 
 * Add the size of each repository once for each person who works on it. Ten people on two repositories of 1 GiB each is about 20 GiB of mirrors.
 * Add the worktrees of the runs in flight (one checkout each) and the scratch the runs make.
 * While moving to the mode, add one more copy of each repository: the old shared mirrors stay until the operator removes them.
 * Watch the volume's use and grow the claim before it fills: `DiskBudget` refuses a new mirror when the root is full, and the run then fails.
 
+## The sweep of idle mirrors
+
+Off by default. `MIRROR_IDLE_TTL` (`coder.workspace.mirror_idle_ttl` in `adam.yaml`, `config.mirrorIdleTtl` in the chart) is a number of
+days; `0` or unset removes nothing. With it set, the janitor sweeps after the workspaces, on its own interval (`WORKSPACE_SWEEP_SECS`), and
+removes each mirror, a person's or an old shared one, that nothing has used for that long.
+
+* **Idle** is the age of the stamp on `<mirror>.lock`. Every operation on a mirror (fetch, a worktree added or removed, a push) takes that
+  lock and stamps it. The sweep does not.
+* **In use**, never removed, is a mirror with any of: its lock held (this process or another on the volume; the sweep never waits); an entry
+  in its `worktrees/` (a run's workspace, finished or not, still has a worktree on it); a local `agent/*` commit no `origin` ref has (the
+  only copy of unpushed work, ADR 0065 decision 7); or anything the sweep cannot read. Each is read again under the mirror's lock.
+* A mirror that goes is made again from the remote by the next run that needs it, at the cost of a full clone. The lock file stays.
+* The log says how many mirrors went, were in use or were fresh, never which.
+
+Tests: `crates/adam-workspace/tests/mirror_sweep.rs` and `an_idle_mirror_goes_an_active_one_stays_and_off_removes_none` in
+`crates/adam-coder/tests/janitor.rs`.

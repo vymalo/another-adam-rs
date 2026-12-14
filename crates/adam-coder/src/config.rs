@@ -36,6 +36,7 @@
 //! | `SCRATCH_CHECK_CYCLES` | the same for a scratch project, counted apart | `5` |
 //! | `WORKSPACE_SWEEP_SECS` | how often the janitor removes the workspaces of finished runs; `0` turns it off | `300` |
 //! | `SCRATCH_IDLE_DAYS` | the idle time of a conversation: how many days after the last task of it the janitor removes its **images**. A scratch project is never removed: it has no remote, so it holds unpushed work, and the workspace that holds it is kept ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md) decision 7) | `7` |
+//! | `MIRROR_IDLE_TTL` | days a mirror (a person's, or an old shared one) may go unused before the janitor removes it; `0` turns the sweep off. A mirror with a run's worktree on it, a lock held, or a local `agent/*` commit no `origin` ref has is never removed ([ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md) known limits, issue 122); the next run makes it again from the remote | `0` |
 //! | `CHECK_TIMEOUT_SECS` | time limit of one `run_checks` command | `900` |
 //! | `BACKGROUND_COMMANDS_MAX` | commands of one run that keep running (`start_command`) at once, 1 to 16; `0` is refused (exit 78) | `4` |
 //! | `BACKGROUND_COMMAND_MAX_SECS` | how long a command that keeps running may run before it is stopped, 60 to 86400; `0` is refused (exit 78) | `3600` |
@@ -255,6 +256,12 @@ const CODER_KEYS: &[Key] = &[
     )
     .default_value("300"),
     Key::new("coder.scratch.idle_days", "SCRATCH_IDLE_DAYS", Kind::Int).default_value("7"),
+    Key::new(
+        "coder.workspace.mirror_idle_ttl",
+        "MIRROR_IDLE_TTL",
+        Kind::Int,
+    )
+    .default_value("0"),
     Key::new("coder.checks.max_cycles", "MAX_CHECK_CYCLES", Kind::Int).default_value("3"),
     Key::new(
         "coder.scratch.check_cycles",
@@ -427,6 +434,9 @@ pub struct WorkerConfig {
     /// janitor removes its images; `None` (the variable is `0`) means as soon as it has no open run.
     /// A scratch project itself is never removed (ADR 0065 decision 7).
     pub scratch_idle: Option<Duration>,
+    /// `MIRROR_IDLE_TTL`: how long a mirror may go unused before the janitor removes it; `None`
+    /// (the variable is `0`, the default) never removes one.
+    pub mirror_idle: Option<Duration>,
     /// `CHECK_TIMEOUT_SECS`.
     pub check_timeout: Duration,
     /// `BACKGROUND_COMMANDS_MAX`.
@@ -1010,6 +1020,7 @@ impl std::fmt::Debug for WorkerConfig {
             .field("scratch_check_cycles", &self.scratch_check_cycles)
             .field("workspace_sweep", &self.workspace_sweep)
             .field("scratch_idle", &self.scratch_idle)
+            .field("mirror_idle", &self.mirror_idle)
             .field("check_timeout", &self.check_timeout)
             .field("background_commands_max", &self.background_commands_max)
             .field("background_command_max", &self.background_command_max)
@@ -1249,6 +1260,10 @@ impl WorkerConfig {
         let scratch_idle = Some(parse_or(get, "SCRATCH_IDLE_DAYS", 7u64, problems))
             .filter(|days| *days > 0)
             .map(|days| Duration::from_secs(days.saturating_mul(86_400)));
+        // Off by default: a mirror is a full clone and a person's first run makes it again slowly.
+        let mirror_idle = Some(parse_or(get, "MIRROR_IDLE_TTL", 0u64, problems))
+            .filter(|days| *days > 0)
+            .map(|days| Duration::from_secs(days.saturating_mul(86_400)));
         let check_timeout =
             Duration::from_secs(parse_or(get, "CHECK_TIMEOUT_SECS", 900u64, problems).max(1));
         let check_output_tail =
@@ -1426,6 +1441,7 @@ impl WorkerConfig {
             scratch_check_cycles,
             workspace_sweep: workspace_sweep.map(Duration::from_secs),
             scratch_idle,
+            mirror_idle,
             check_timeout,
             background_commands_max: usize::try_from(background_commands_max).unwrap_or(4),
             background_command_max: Duration::from_secs(background_command_max),
@@ -1907,6 +1923,36 @@ mod tests {
         let mut vars = full();
         vars.insert("ROLE", "control-plane");
         vars.insert("WORKSPACE_SWEEP_SECS", "often");
+        assert!(parse(&vars).is_ok());
+    }
+
+    #[test]
+    fn mirrors_are_never_swept_by_default_and_a_number_of_days_turns_the_sweep_on() {
+        let ttl = |value: Option<&'static str>| {
+            let mut vars = full();
+            if let Some(value) = value {
+                vars.insert("MIRROR_IDLE_TTL", value);
+            }
+            parse(&vars).map(|c| c.worker.unwrap().mirror_idle)
+        };
+        let days = |n: u64| Some(Duration::from_secs(n * 86_400));
+        assert_eq!(ttl(None).unwrap(), None, "off by default");
+        assert_eq!(ttl(Some("0")).unwrap(), None, "zero is off");
+        assert_eq!(ttl(Some("30")).unwrap(), days(30));
+        for bad in ["month", "-1", "1.5"] {
+            let err = ttl(Some(bad)).unwrap_err();
+            assert!(
+                err.problems
+                    .iter()
+                    .any(|p| p.starts_with("MIRROR_IDLE_TTL")),
+                "{bad:?}: {:?}",
+                err.problems
+            );
+        }
+        // A control plane runs no workers, so it does not read it.
+        let mut vars = full();
+        vars.insert("ROLE", "control-plane");
+        vars.insert("MIRROR_IDLE_TTL", "month");
         assert!(parse(&vars).is_ok());
     }
 

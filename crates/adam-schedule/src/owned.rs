@@ -23,6 +23,7 @@ use adam_runtime::{
     SCHEDULE_CONVERSATION_PREFIX, view_from_record,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::agent::{Owner, SCHEDULER_START_KIND, SchedulerState, scheduler_agent_name};
 use crate::{ScheduleError, ScheduleSpec, When};
@@ -290,7 +291,9 @@ impl OwnedSchedules {
         &self.limits
     }
 
-    /// Make a schedule for `subject`.
+    /// Make a schedule for `subject`, on behalf of `person`: the facts of the person the agent
+    /// verified at this call (`{"sub", "links"?}`), or `None` when it verified none. Every firing
+    /// carries them (see [`Owner::person`]).
     ///
     /// # Errors
     ///
@@ -299,6 +302,7 @@ impl OwnedSchedules {
     pub async fn create(
         &self,
         subject: &str,
+        person: Option<Value>,
         new: &NewSchedule,
     ) -> Result<OwnedSchedule, OwnedError> {
         let id = RunId::new();
@@ -312,6 +316,7 @@ impl OwnedSchedules {
         let state = SchedulerState::new(&schedule, &spec, now).owned_by(Owner {
             subject: subject.to_owned(),
             id: id_text.clone(),
+            person,
         });
         let payload = serde_json::to_value(&state).map_err(|e| {
             RuntimeError::Agent(adam_runtime::AgentError::permanent(format!(
@@ -329,17 +334,26 @@ impl OwnedSchedules {
         Ok(listed(id_text, &state, &spec))
     }
 
-    /// The open schedules of `subject`, oldest first.
+    /// The open schedules of `subject`, oldest first. With `person` (the pseudonym the agent
+    /// verified at this call), the schedules made for another person are left out: a caller such as
+    /// an orchestrator speaks for many people under one subject.
     ///
     /// # Errors
     ///
     /// The runtime's.
-    pub async fn list(&self, subject: &str) -> Result<Vec<OwnedSchedule>, OwnedError> {
+    pub async fn list(
+        &self,
+        subject: &str,
+        person: Option<&str>,
+    ) -> Result<Vec<OwnedSchedule>, OwnedError> {
         let mut out = Vec::new();
         for rec in self.open_runs(subject).await? {
             let Some((state, spec)) = read(&rec) else {
                 continue;
             };
+            if is_another_person(&state, person) {
+                continue;
+            }
             out.push(listed(rec.id.to_string(), &state, &spec));
         }
         Ok(out)
@@ -350,8 +364,14 @@ impl OwnedSchedules {
     ///
     /// # Errors
     ///
-    /// [`OwnedError::NotFound`] for an id that is not an open schedule of `subject`; the runtime's.
-    pub async fn delete(&self, subject: &str, id: &str) -> Result<(), OwnedError> {
+    /// [`OwnedError::NotFound`] for an id that is not an open schedule of `subject`, or was made
+    /// for another person than `person` (the same answer, as for another caller's); the runtime's.
+    pub async fn delete(
+        &self,
+        subject: &str,
+        person: Option<&str>,
+        id: &str,
+    ) -> Result<(), OwnedError> {
         let gone = || OwnedError::NotFound(id.to_owned());
         let run = RunId(uuid::Uuid::parse_str(id).map_err(|_| gone())?);
         let view = self.runtime.view(run).await?.ok_or_else(gone)?;
@@ -359,6 +379,10 @@ impl OwnedSchedules {
             && view.conversation_id.as_deref()
                 == Some(owned_schedule_conversation_id(subject, &run.to_string()).as_str());
         if !owned || !view.status.is_open() {
+            return Err(gone());
+        }
+        let state: Option<SchedulerState> = serde_json::from_value(view.state.clone()).ok();
+        if state.is_some_and(|state| is_another_person(&state, person)) {
             return Err(gone());
         }
         self.runtime.cancel(run, DELETED_REASON).await?;
@@ -386,6 +410,13 @@ impl OwnedSchedules {
         out.sort_by_key(|r| (r.created_at, r.id));
         Ok(out)
     }
+}
+
+/// Whether the schedule was made for a person other than `person`: both name one, and they differ.
+/// A schedule made for no person, or a call that names none, is not in conflict.
+fn is_another_person(state: &SchedulerState, person: Option<&str>) -> bool {
+    let held = state.owner.as_ref().and_then(Owner::person_sub);
+    matches!((held, person), (Some(held), Some(new)) if held != new)
 }
 
 fn read(rec: &RunRecord) -> Option<(SchedulerState, ScheduleSpec)> {
@@ -569,41 +600,64 @@ mod tests {
             max_per_caller: 2,
             ..OwnedLimits::default()
         });
-        let made = s.create("alice", &cron("0 9 * * *")).await.unwrap();
+        let made = s.create("alice", None, &cron("0 9 * * *")).await.unwrap();
         assert!(made.next.is_some() && made.cron.as_deref() == Some("0 9 * * *"));
-        s.create("alice", &cron("30 9 * * *")).await.unwrap();
-        let third = s.create("alice", &cron("0 10 * * *")).await.unwrap_err();
+        s.create("alice", None, &cron("30 9 * * *")).await.unwrap();
+        let third = s
+            .create("alice", None, &cron("0 10 * * *"))
+            .await
+            .unwrap_err();
         assert_eq!(third.class(), ErrorClass::Rejected);
         // The cap is per caller.
-        s.create("bob", &cron("0 9 * * *")).await.unwrap();
-        assert_eq!(s.list("alice").await.unwrap().len(), 2);
-        assert_eq!(s.list("bob").await.unwrap().len(), 1);
-        assert!(s.list("carol").await.unwrap().is_empty());
+        s.create("bob", None, &cron("0 9 * * *")).await.unwrap();
+        assert_eq!(s.list("alice", None).await.unwrap().len(), 2);
+        assert_eq!(s.list("bob", None).await.unwrap().len(), 1);
+        assert!(s.list("carol", None).await.unwrap().is_empty());
         // Another caller's id is not found, and nothing is cancelled.
-        let other = s.delete("bob", &made.id).await.unwrap_err();
+        let other = s.delete("bob", None, &made.id).await.unwrap_err();
         assert_eq!(other.class(), ErrorClass::NotFound);
-        assert_eq!(s.list("alice").await.unwrap().len(), 2);
-        s.delete("alice", &made.id).await.unwrap();
-        assert_eq!(s.list("alice").await.unwrap().len(), 1);
+        assert_eq!(s.list("alice", None).await.unwrap().len(), 2);
+        s.delete("alice", None, &made.id).await.unwrap();
+        assert_eq!(s.list("alice", None).await.unwrap().len(), 1);
         // Deleted twice, or never made.
         assert_eq!(
-            s.delete("alice", &made.id).await.unwrap_err().class(),
+            s.delete("alice", None, &made.id).await.unwrap_err().class(),
             ErrorClass::NotFound
         );
         assert_eq!(
-            s.delete("alice", "nope").await.unwrap_err().class(),
+            s.delete("alice", None, "nope").await.unwrap_err().class(),
             ErrorClass::NotFound
         );
         // Room again after a delete.
-        s.create("alice", &cron("0 10 * * *")).await.unwrap();
+        s.create("alice", None, &cron("0 10 * * *")).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_schedule_made_for_a_person_is_not_listed_or_deleted_as_another_person() {
+        let s = schedules(OwnedLimits::default());
+        let ada = Some(serde_json::json!({"sub": "ada"}));
+        let made = s
+            .create("orch", ada.clone(), &cron("0 9 * * *"))
+            .await
+            .unwrap();
+        let none = s.create("orch", None, &cron("30 9 * * *")).await.unwrap();
+        // Ada and a call that names no person see hers; Bob sees only the one made for no person.
+        assert_eq!(s.list("orch", Some("ada")).await.unwrap().len(), 2);
+        assert_eq!(s.list("orch", None).await.unwrap().len(), 2);
+        let bobs = s.list("orch", Some("bob")).await.unwrap();
+        assert_eq!(bobs.len(), 1);
+        assert_eq!(bobs[0].id, none.id);
+        let refused = s.delete("orch", Some("bob"), &made.id).await.unwrap_err();
+        assert_eq!(refused.class(), ErrorClass::NotFound);
+        s.delete("orch", Some("ada"), &made.id).await.unwrap();
     }
 
     #[tokio::test]
     async fn a_reconcile_of_the_folder_leaves_a_callers_schedule_alone() {
         let s = schedules(OwnedLimits::default());
-        s.create("alice", &cron("0 9 * * *")).await.unwrap();
+        s.create("alice", None, &cron("0 9 * * *")).await.unwrap();
         let done = crate::reconcile(&s.runtime, "coder", &[]).await.unwrap();
         assert_eq!(done, crate::Reconciled::default());
-        assert_eq!(s.list("alice").await.unwrap().len(), 1);
+        assert_eq!(s.list("alice", None).await.unwrap().len(), 1);
     }
 }

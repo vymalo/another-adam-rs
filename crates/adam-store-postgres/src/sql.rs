@@ -105,8 +105,6 @@ pub(super) struct Sql {
     pub(super) release_lease: Arc<str>,
     pub(super) lease_until: Arc<str>,
     pub(super) activity: Arc<str>,
-    /// Open runs by replay epoch (schema version 15): `(replay_epoch, open_runs)` rows.
-    pub(super) activity_epochs: Arc<str>,
     pub(super) purge: Arc<str>,
     pub(super) list_prefix: Arc<str>,
     pub(super) list_exact: Arc<str>,
@@ -444,11 +442,14 @@ impl Sql {
             renew_lease: Arc::from(format!("SELECT {p}renew_lease($1, $2, $3, $4) AS renewed")),
             release_lease: Arc::from(format!("SELECT {p}release_lease($1, $2)")),
             lease_until: Arc::from(format!("SELECT {p}lease_until($1) AS lease_until")),
+            // One statement (the budget of `activity` is 1, ADR 0095 T4, and one statement reads one
+            // snapshot): the single row of `activity` joined to the epoch rows, which are none when no
+            // run is open, so the row of `activity` still comes back once with NULL epoch columns.
             activity: Arc::from(format!(
-                "SELECT busy, next_due_at FROM {p}activity($2, $1)"
-            )),
-            activity_epochs: Arc::from(format!(
-                "SELECT replay_epoch, open_runs FROM {p}activity_epochs($1)"
+                "SELECT a.busy, a.next_due_at, e.replay_epoch, e.open_runs
+                   FROM {p}activity($2, $1) a
+                   LEFT JOIN {p}activity_epochs($2) e ON true
+                  ORDER BY e.replay_epoch"
             )),
             purge: Arc::from(format!(
                 "SELECT purged_runs, purged_blobs FROM {p}purge_finished($1, $2, $3)"
