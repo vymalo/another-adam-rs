@@ -103,6 +103,7 @@ pub(crate) fn run_store_functions(p: &str) -> Vec<String> {
         journal_list(p, &journal),
         lease_until(p, &runs),
         activity(p, &runs),
+        activity_epochs(p, &runs),
         list_runs(p, &runs, true),
         list_runs(p, &runs, false),
         count_runs(p, &runs, true),
@@ -210,6 +211,24 @@ fn activity(p: &str, runs: &str) -> String {
              SELECT count(*) FILTER (WHERE r.lease_until > in_now),
                     min(r.sched_at) FILTER (WHERE r.lease_until IS NULL OR r.lease_until <= in_now)
                FROM {runs} r WHERE r.sched_at IS NOT NULL AND r.agent = ANY(in_agents);
+         END"
+    )
+}
+
+/// `<prefix>activity_epochs(agents)` (schema version 15, ANR-1575): the open runs of `agents`,
+/// runnable or parked, counted by the journal epoch they started on (`replay_epoch`), ascending.
+/// A parked run with no wake time is open and counts: a rolling deploy must not retire an old
+/// workload under it.
+fn activity_epochs(p: &str, runs: &str) -> String {
+    format!(
+        "CREATE OR REPLACE FUNCTION {p}activity_epochs(in_agents text[])
+         RETURNS TABLE (replay_epoch bigint, open_runs bigint)
+         LANGUAGE sql STABLE
+         BEGIN ATOMIC
+             SELECT r.replay_epoch, count(*)
+               FROM {runs} r
+              WHERE r.status IN ('runnable', 'parked') AND r.agent = ANY(in_agents)
+              GROUP BY r.replay_epoch ORDER BY r.replay_epoch;
          END"
     )
 }

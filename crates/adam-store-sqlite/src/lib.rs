@@ -83,7 +83,25 @@ use uuid::Uuid;
 ///   version that is not the next, collect superseded body generations, refuse a journal entry
 ///   of another name, a body slot a live attempt holds and a blob digest that is not hex. A file
 ///   of an earlier version gets them from the migration; no data changes.
-pub const SCHEMA_VERSION: i32 = 4;
+/// * 5: `<prefix>runs.replay_epoch` (ANR-1575, [ADR 0076]), the journal epoch a run started on, a
+///   virtual generated column read from the run's head and state, so the per-epoch counts of
+///   [`Store::activity`] come from the schema and no write path can forget it. Added by `ALTER
+///   TABLE` to a fresh file as to an old one; no data changes.
+///
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+pub const SCHEMA_VERSION: i32 = 5;
+
+/// The expression of `<prefix>runs.replay_epoch`: the `epoch` member of the head, else of the state
+/// (a run stored before the field existed has neither, and is epoch 0). An `epoch` that is not an
+/// integer in `0..=u32::MAX` counts as absent, the rule of the in-memory store.
+const REPLAY_EPOCH_EXPRESSION: &str = "COALESCE(\
+    CASE WHEN json_type(head, '$.epoch') = 'integer' \
+          AND json_extract(head, '$.epoch') BETWEEN 0 AND 4294967295 \
+         THEN json_extract(head, '$.epoch') END, \
+    CASE WHEN json_type(state, '$.epoch') = 'integer' \
+          AND json_extract(state, '$.epoch') BETWEEN 0 AND 4294967295 \
+         THEN json_extract(state, '$.epoch') END, \
+    0)";
 
 /// Statements the connection keeps prepared: about fifty a store, for a handful of prefixes.
 const STATEMENT_CACHE: usize = 512;
@@ -419,6 +437,8 @@ struct Sql {
     count_prefix: String,
     /// The list of agents, then one agent ([`agent_match`]).
     activity: [String; 2],
+    /// Open runs by replay epoch, for the same two agent shapes as `activity`.
+    activity_epochs: [String; 2],
     push_put: String,
     push_list: String,
     push_delete: String,
@@ -623,6 +643,19 @@ impl Sql {
                                      THEN sched_at END) AS next_due_at
                        FROM {runs}
                       WHERE sched_at IS NOT NULL AND {agent}"
+                )
+            }),
+            activity_epochs: [false, true].map(|one| {
+                let agent = if one {
+                    "agent = ?1"
+                } else {
+                    "agent IN (SELECT value FROM json_each(?1))"
+                };
+                format!(
+                    "SELECT replay_epoch AS epoch, count(*) AS runs
+                       FROM {runs}
+                      WHERE status IN ('runnable', 'parked') AND {agent}
+                      GROUP BY replay_epoch ORDER BY replay_epoch"
                 )
             }),
             // The foreign key refuses a configuration of no run.
@@ -991,6 +1024,16 @@ impl Store for SqliteStore {
             if !has_column(&tx, &sql.runs, "last_write_key")? {
                 tx.execute_batch(&format!(
                     "ALTER TABLE {} ADD COLUMN last_write_key TEXT",
+                    sql.runs
+                ))
+                .map_err(classify)?;
+            }
+            // Schema version 5 (ANR-1575): the replay epoch, a virtual generated column (SQLite
+            // allows `ADD COLUMN` for a virtual one only), after `last_write_key`.
+            if !has_column(&tx, &sql.runs, "replay_epoch")? {
+                tx.execute_batch(&format!(
+                    "ALTER TABLE {} ADD COLUMN replay_epoch INTEGER \
+                     GENERATED ALWAYS AS ({REPLAY_EPOCH_EXPRESSION}) VIRTUAL",
                     sql.runs
                 ))
                 .map_err(classify)?;
@@ -1510,22 +1553,38 @@ impl Store for SqliteStore {
         let at = to_ms(now);
         let (one, agents) = agent_match(agents)?;
         self.blocking(move |conn, sql| {
-            query_optional(
+            let mut activity = query_optional(
                 conn,
                 &sql.activity[one],
-                &[Value::Integer(at), Value::Text(agents)],
+                &[Value::Integer(at), Value::Text(agents.clone())],
                 |row| {
                     let busy: i64 = row.get("busy").map_err(classify)?;
                     Ok(StoreActivity {
                         busy: u64::try_from(busy)
                             .map_err(|_| StoreError::Corrupt(format!("negative count {busy}")))?,
                         next_due_at: opt_time_col(row, "next_due_at")?,
-                        // ANR-1575 adds the column this would be grouped from.
                         open_runs: None,
                     })
                 },
             )?
-            .ok_or_else(|| StoreError::Corrupt("activity returned no row".into()))
+            .ok_or_else(|| StoreError::Corrupt("activity returned no row".into()))?;
+            let by_epoch = query_all(
+                conn,
+                &sql.activity_epochs[one],
+                &[Value::Text(agents)],
+                |row| {
+                    let epoch: i64 = row.get("epoch").map_err(classify)?;
+                    let runs: i64 = row.get("runs").map_err(classify)?;
+                    Ok((
+                        u32::try_from(epoch)
+                            .map_err(|_| StoreError::Corrupt(format!("epoch {epoch}")))?,
+                        u64::try_from(runs)
+                            .map_err(|_| StoreError::Corrupt(format!("negative count {runs}")))?,
+                    ))
+                },
+            )?;
+            activity.open_runs = Some(by_epoch.into_iter().collect());
+            Ok(activity)
         })
         .await
     }
@@ -2020,7 +2079,7 @@ fn time_col(row: &Row, column: &str) -> StoreResult<Timestamp> {
 /// file of an earlier version without an `ADD COLUMN IF NOT EXISTS` it does not have.
 fn has_column(conn: &Connection, table: &str, column: &str) -> StoreResult<bool> {
     let mut statement = conn
-        .prepare(&format!("PRAGMA table_info({table})"))
+        .prepare(&format!("PRAGMA table_xinfo({table})"))
         .map_err(classify)?;
     let mut rows = statement.query([]).map_err(classify)?;
     while let Some(row) = rows.next().map_err(classify)? {

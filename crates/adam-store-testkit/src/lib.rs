@@ -286,13 +286,12 @@ macro_rules! worker_leases_conformance {
     };
 }
 
-/// Generate the per-epoch activity case for a store that does or does not project a run's journal
-/// epoch yet: `activity_epoch_conformance!(make_store, true)` for a store that answers the counts,
-/// `false` for one that answers `None` until ANR-1575. A store that declares `true` and answers
-/// unknown **fails**, so a regression is not mistaken for an adapter that has not caught up.
+/// Generate the per-epoch activity case: every store answers the open runs by the journal epoch
+/// they started on (ANR-1575). A store that answers unknown (`None`) **fails**: unknown reads as
+/// "no open runs" to a drain, so no adapter may keep it.
 #[macro_export]
 macro_rules! activity_epoch_conformance {
-    ($make:path, $projects:literal) => {
+    ($make:path) => {
         #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
         async fn activity_counts_open_runs_by_epoch() {
             let Some(store) = $make().await else {
@@ -300,7 +299,7 @@ macro_rules! activity_epoch_conformance {
                 return;
             };
             store.migrate().await.expect("migrate");
-            $crate::cases::activity_counts_open_runs_by_epoch(store, $projects).await;
+            $crate::cases::activity_counts_open_runs_by_epoch(store).await;
         }
     };
 }
@@ -3001,83 +3000,128 @@ pub mod cases {
             .unwrap();
         assert_eq!(other.busy, 0, "another agent's runs are not counted");
         assert!(
-            other.open_runs.as_ref().is_none_or(|open| open.is_empty()),
+            other.open_runs.as_ref().is_some_and(|open| open.is_empty()),
             "and they are in no epoch's count"
         );
     }
 
-    /// With no open run, `busy` is 0, there is no next due time, and the per-epoch view is empty —
-    /// `Some` of an empty map for a store that projects the epoch, `None` for one that cannot yet
-    /// (ANR-1575).
+    /// With no open run, `busy` is 0, there is no next due time, and the per-epoch view is `Some` of
+    /// an empty map (ANR-1575): a store never answers unknown.
     pub async fn activity_is_empty_without_open_runs(store: DynStore) {
         let agents = vec![agent()];
         let activity = store.activity(&agents, now()).await.unwrap();
         assert_eq!(activity.busy, 0);
         assert!(activity.next_due_at.is_none());
-        assert!(
-            activity
-                .open_runs
-                .as_ref()
-                .is_none_or(|open| open.is_empty()),
-            "{:?}",
-            activity.open_runs
+        assert_eq!(
+            activity.open_runs,
+            Some(std::collections::BTreeMap::new()),
+            "an empty map, never unknown"
         );
     }
 
-    /// Open runs are counted by the journal epoch they started on ([ADR 0076], ANR-1574): a run at
-    /// epoch 1 and one at epoch 2 give both counts, and a store with none gives an empty map. An
-    /// adapter that cannot project a run's epoch yet answers `None` — unknown, never "no open
-    /// runs" — and the case says which card adds it.
+    /// Open runs are counted by the journal epoch they started on ([ADR 0076], ANR-1575): a run at
+    /// epoch 1 and one at epoch 2 give both counts, a run with no epoch is epoch 0, a parked run
+    /// with no wake time counts, a finished run and another agent's run do not, and a commit that
+    /// keeps the epoch keeps the count. A store never answers unknown (`None`): a drain reads that
+    /// as permission to retire the old workload.
     ///
     /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
-    pub async fn activity_counts_open_runs_by_epoch(store: DynStore, projects_epochs: bool) {
+    pub async fn activity_counts_open_runs_by_epoch(store: DynStore) {
         let agent = agent();
         let agents = vec![agent.clone()];
         let t = now();
-        if store
-            .activity(&agents, t)
-            .await
-            .unwrap()
-            .open_runs
-            .is_none()
-        {
-            assert!(
-                !projects_epochs,
-                "this adapter projects a run's journal epoch, and answered unknown"
-            );
-            // Not a skip: the database is there, and the adapter declared (`projects_epochs` is
-            // false) that it does not project epochs yet. `ADAM_TEST_REQUIRE_DB=1` forbids a missing
-            // database, not a capability the adapter says it lacks; one that declares it and
-            // answers unknown fails above.
-            eprintln!(
-                "activity_counts_open_runs_by_epoch: this adapter does not project a run's journal \
-                 epoch yet (ANR-1575); nothing more to check"
-            );
-            return;
-        }
+        assert_eq!(
+            store.activity(&agents, t).await.unwrap().open_runs,
+            Some(std::collections::BTreeMap::new()),
+            "no run, an empty map and not unknown"
+        );
         // A run carries its epoch in its state: the v4 envelope's `epoch`, which is where a run
         // started before the head format existed keeps it too.
-        for epoch in [1, 2] {
-            store
+        let mut first = None;
+        for epoch in [1, 1, 2] {
+            let run = store
                 .create_run(NewRun::new(&agent, json!({ "n": epoch, "epoch": epoch })))
                 .await
                 .unwrap();
+            first.get_or_insert(run);
         }
+        // A run stored before the field existed is the oldest epoch.
+        store
+            .create_run(NewRun::new(&agent, json!({ "n": 0 })))
+            .await
+            .unwrap();
         // A parked run with no wake time waits on a person or a message: it is open, and a
         // rolling deploy must not retire an old workload under it.
         let mut waiting = NewRun::new(&agent, json!({ "n": 3, "epoch": 3 }));
         waiting.status = RunStatus::Parked;
         store.create_run(waiting).await.unwrap();
-        let open = store
-            .activity(&agents, t)
+        // A finished run is not open, whatever epoch it ran on.
+        let mut done = NewRun::new(&agent, json!({ "n": 4, "epoch": 4 }));
+        done.status = RunStatus::Done;
+        store.create_run(done).await.unwrap();
+        // Another agent's open run is in no count of this one.
+        store
+            .create_run(NewRun::new(
+                format!("{agent}-other"),
+                json!({ "n": 5, "epoch": 7 }),
+            ))
             .await
-            .unwrap()
-            .open_runs
-            .expect("projected above");
+            .unwrap();
+        let expected = std::collections::BTreeMap::from([(0, 1), (1, 2), (2, 1), (3, 1)]);
         assert_eq!(
-            open,
-            std::collections::BTreeMap::from([(1, 1), (2, 1), (3, 1)]),
+            store.activity(&agents, t).await.unwrap().open_runs,
+            Some(expected),
             "every open run by its epoch, a parked one with no due time included"
+        );
+        // Several agents are counted together.
+        let both = vec![agent.clone(), format!("{agent}-other")];
+        assert_eq!(
+            store
+                .activity(&both, t)
+                .await
+                .unwrap()
+                .open_runs
+                .and_then(|open| open.get(&7).copied()),
+            Some(1)
+        );
+        // A commit that keeps the epoch keeps the count, and one that finishes the run drops it.
+        let run = first.expect("created above");
+        let state = json!({ "n": 1, "epoch": 1, "turn": 1 });
+        let next = store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Runnable, state.clone()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .activity(&agents, t)
+                .await
+                .unwrap()
+                .open_runs
+                .and_then(|open| open.get(&1).copied()),
+            Some(2),
+            "a commit that keeps the epoch keeps the count"
+        );
+        store
+            .commit_run(
+                next.id,
+                next.version,
+                RunUpdate::new(RunStatus::Done, state),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .activity(&agents, t)
+                .await
+                .unwrap()
+                .open_runs
+                .and_then(|open| open.get(&1).copied()),
+            Some(1),
+            "a finished run leaves its epoch's count"
         );
     }
 

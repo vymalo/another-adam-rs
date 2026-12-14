@@ -1,5 +1,5 @@
--- The schema version 14 that adam-store-postgres emits.
--- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_14_fixture
+-- The schema version 15 that adam-store-postgres emits.
+-- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_15_fixture
 CREATE TABLE IF NOT EXISTS adam_meta (
                     key   TEXT PRIMARY KEY,
                     value TEXT NOT NULL
@@ -117,6 +117,9 @@ ALTER TABLE adam_runs ADD COLUMN IF NOT EXISTS served JSONB
                  GENERATED ALWAYS AS (CASE WHEN jsonb_typeof(head) = 'object' AND (head_version = version OR state = 'null'::jsonb) THEN head ELSE state END) VIRTUAL;
 
 ALTER TABLE adam_runs ADD COLUMN IF NOT EXISTS last_write_key TEXT;
+
+ALTER TABLE adam_runs ADD COLUMN IF NOT EXISTS replay_epoch BIGINT
+                 GENERATED ALWAYS AS (COALESCE(CASE WHEN jsonb_typeof(head -> 'epoch') = 'number' THEN CASE WHEN (head -> 'epoch')::numeric BETWEEN 0 AND 4294967295 AND (head -> 'epoch')::numeric = trunc((head -> 'epoch')::numeric) THEN (head -> 'epoch')::numeric::bigint END END, CASE WHEN jsonb_typeof(state -> 'epoch') = 'number' THEN CASE WHEN (state -> 'epoch')::numeric BETWEEN 0 AND 4294967295 AND (state -> 'epoch')::numeric = trunc((state -> 'epoch')::numeric) THEN (state -> 'epoch')::numeric::bigint END END, 0)) VIRTUAL;
 
 DROP FUNCTION IF EXISTS adam_commit_run(uuid, bigint, text, jsonb, timestamptz, timestamptz, text, jsonb, boolean, uuid, uuid, int[], jsonb[], text[]);
 
@@ -430,6 +433,16 @@ CREATE OR REPLACE FUNCTION adam_activity(in_agents text[], in_now timestamptz)
              SELECT count(*) FILTER (WHERE r.lease_until > in_now),
                     min(r.sched_at) FILTER (WHERE r.lease_until IS NULL OR r.lease_until <= in_now)
                FROM adam_runs r WHERE r.sched_at IS NOT NULL AND r.agent = ANY(in_agents);
+         END;
+
+CREATE OR REPLACE FUNCTION adam_activity_epochs(in_agents text[])
+         RETURNS TABLE (replay_epoch bigint, open_runs bigint)
+         LANGUAGE sql STABLE
+         BEGIN ATOMIC
+             SELECT r.replay_epoch, count(*)
+               FROM adam_runs r
+              WHERE r.status IN ('runnable', 'parked') AND r.agent = ANY(in_agents)
+              GROUP BY r.replay_epoch ORDER BY r.replay_epoch;
          END;
 
 CREATE OR REPLACE FUNCTION adam_list_runs_prefix(
@@ -808,6 +821,6 @@ CREATE OR REPLACE FUNCTION adam_memory_retire(
          END
          $fn$;
 
-INSERT INTO adam_meta (key, value) VALUES ('schema_version', '14')
+INSERT INTO adam_meta (key, value) VALUES ('schema_version', '15')
              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
               WHERE adam_meta.value::INT < EXCLUDED.value::INT;

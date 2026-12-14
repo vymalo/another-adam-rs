@@ -43,7 +43,7 @@ WAL, and is not durable.
   lock. `:memory:` is an in-memory database.
 * `with_table_prefix(prefix)`: table names prefixed (default `adam_`, only `[a-z0-9_]`, at most 40
   characters), so two stores can share a file (they still share the one process lock).
-* `path()`: the file. `ping()`: `SELECT 1`. `SCHEMA_VERSION` (4). `trace_statements(counter)`: counts the statements SQLite starts on this store (the B1 measurement, below; another store in the process never counts into it).
+* `path()`: the file. `ping()`: `SELECT 1`. `SCHEMA_VERSION` (5). `trace_statements(counter)`: counts the statements SQLite starts on this store (the B1 measurement, below; another store in the process never counts into it).
 * The `Store` implementation: `create_run` and `commit_run` return the record with `state` set to
   `null`; `load_run`, `load_head`, `claim_due`, `open_run_for_conversation` and the listings return
   the same document — the head when `head_version == version` (or when the state is the tombstone),
@@ -114,7 +114,11 @@ when the column is missing; a fresh file gets it from its `CREATE TABLE`. Versio
 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
 K1, `RunUpdate::write_key`): a commit that carries the key the run's last commit carried, at the
 next version, returns the recorded record and writes nothing. Both a fresh and an old file get it
-from the same `ALTER TABLE`, so the columns end in the same order.
+from the same `ALTER TABLE`, so the columns end in the same order. Version 5 adds the virtual generated column
+`<prefix>runs.replay_epoch` (ANR-1575, ADR 0076): the `epoch` of the run's head, else of its state, else 0 (a value that
+is not an integer in `0..=u32::MAX` is read as absent). `Store::activity` groups the open (`runnable` or `parked`)
+runs of the named agents by it and answers `open_runs: Some(..)`, so the revision route has a real `openRuns`. The
+upgrade asks `PRAGMA table_xinfo`, which lists generated columns (`table_info` hides them).
 
 Time is truncated to milliseconds with `adam_core::truncate_ms` before it is written, as every
 store does; a value before 1970 is floored, never rounded toward zero. Every JSON value goes

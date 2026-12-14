@@ -856,11 +856,54 @@ impl Store for MongoStore {
                 (busy, get_date(&row, "next")?)
             }
         };
+        // The open runs by the journal epoch they started on (ANR-1575, ADR 0076): the head's
+        // `epoch`, else the state's, else 0. A value that is not an integer in `0..=u32::MAX`
+        // counts as absent, like the SQL adapters' `replay_epoch` column. `$and` stops at the
+        // first false operand, so a range test never runs on a non-number.
+        let epoch_of = |field: &str| {
+            let path = format!("${field}.epoch");
+            doc! { "$cond": [
+                { "$and": [
+                    { "$isNumber": path.clone() },
+                    { "$gte": [ path.clone(), 0 ] },
+                    { "$lte": [ path.clone(), 4_294_967_295_i64 ] },
+                    { "$eq": [ path.clone(), { "$trunc": path.clone() } ] },
+                ] },
+                { "$toLong": path },
+                Bson::Null,
+            ] }
+        };
+        let pipeline = vec![
+            doc! { "$match": {
+                "agent": { "$in": agents },
+                "status": { "$in": ["runnable", "parked"] },
+            } },
+            doc! { "$group": {
+                "_id": { "$ifNull": [
+                    epoch_of("head"),
+                    { "$ifNull": [ epoch_of("state"), 0_i64 ] },
+                ] },
+                "runs": { "$sum": 1 },
+            } },
+        ];
+        let mut cursor = self.runs.aggregate(pipeline).await.map_err(classify)?;
+        let mut open_runs = std::collections::BTreeMap::new();
+        while let Some(row) = cursor.try_next().await.map_err(classify)? {
+            let epoch = match row.get("_id") {
+                Some(Bson::Int64(n)) => *n,
+                Some(Bson::Int32(n)) => i64::from(*n),
+                _ => return Err(StoreError::Corrupt("epoch group key".into())),
+            };
+            open_runs.insert(
+                u32::try_from(epoch)
+                    .map_err(|_| StoreError::Corrupt(format!("replay epoch {epoch}")))?,
+                get_u64(&row, "runs")?,
+            );
+        }
         Ok(StoreActivity {
             busy,
             next_due_at,
-            // ANR-1575 groups the open runs by epoch here; until then the answer says unknown.
-            open_runs: None,
+            open_runs: Some(open_runs),
         })
     }
 

@@ -41,4 +41,4 @@ adam_store_testkit::transcript_measurement!(make_store);
 
 adam_store_testkit::headless_measurement!(make_store);
 adam_store_testkit::activity_conformance!(make_store);
-adam_store_testkit::activity_epoch_conformance!(make_store, false);
+adam_store_testkit::activity_epoch_conformance!(make_store);

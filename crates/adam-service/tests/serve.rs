@@ -483,12 +483,13 @@ async fn the_activity_route_needs_the_bearer_and_reports_an_idle_store() {
     let answer: serde_json::Value = serde_json::from_str(body.trim()).expect("a JSON body");
     assert_eq!(
         answer,
-        serde_json::json!({ "busy": 0, "replayEpoch": 0, "minReplayEpoch": 0 }),
-        "the range is the agent's (0..=0 here), and `openRuns` is absent: this store does not \
-         project a run's epoch yet, which is unknown, not empty"
+        serde_json::json!({
+            "busy": 0, "replayEpoch": 0, "minReplayEpoch": 0, "openRuns": {}
+        }),
+        "the range is the agent's (0..=0 here), and the idle store has an empty per-epoch view"
     );
     // The revision answer (`revision-activity/v1`) sits behind the same bearer, and this store
-    // cannot project epochs, so it has the range and no `openRuns`.
+    // projects epochs, so it has the range and `openRuns` of 0.
     for token in [None, Some("wrong"), Some(ACTIVITY_TOKEN)] {
         assert_eq!(
             get_with(addr, REVISION_PATH, token).await.map(|r| r.0),
@@ -502,7 +503,7 @@ async fn the_activity_route_needs_the_bearer_and_reports_an_idle_store() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(body.trim()).expect("a JSON body"),
-        serde_json::json!({ "extension": REVISION_EXTENSION, "replayEpoch": 0, "minReplayEpoch": 0 }),
+        serde_json::json!({ "extension": REVISION_EXTENSION, "replayEpoch": 0, "minReplayEpoch": 0, "openRuns": 0 }),
     );
     running.finish().await;
     let _ = std::fs::remove_dir_all(&dir);
@@ -552,9 +553,10 @@ async fn the_activity_listener_answers_its_own_token_and_that_route_only() {
     let answer: serde_json::Value = serde_json::from_str(body.trim()).expect("a JSON body");
     assert_eq!(
         answer,
-        serde_json::json!({ "busy": 0, "replayEpoch": 0, "minReplayEpoch": 0 }),
-        "the same answer on the activity listener: the range, and no `openRuns` from a store \
-         that does not project the epoch yet"
+        serde_json::json!({
+            "busy": 0, "replayEpoch": 0, "minReplayEpoch": 0, "openRuns": {}
+        }),
+        "the same answer on the activity listener"
     );
     for token in [None, Some("wrong"), Some("serve-test-token")] {
         assert_eq!(
@@ -572,7 +574,7 @@ async fn the_activity_listener_answers_its_own_token_and_that_route_only() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(body.trim()).expect("a JSON body"),
-        serde_json::json!({ "extension": REVISION_EXTENSION, "replayEpoch": 0, "minReplayEpoch": 0 }),
+        serde_json::json!({ "extension": REVISION_EXTENSION, "replayEpoch": 0, "minReplayEpoch": 0, "openRuns": 0 }),
     );
     for token in [None, Some("wrong"), Some("serve-test-token")] {
         assert_eq!(

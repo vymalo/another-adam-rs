@@ -166,7 +166,7 @@ async fn a_version_1_schema_migrates_to_the_current_one_and_keeps_its_runs() {
         "an upgraded journal has a fresh one's columns, in order"
     );
     assert_eq!(version(&pool, &p).await, SCHEMA_VERSION.to_string());
-    assert_eq!(SCHEMA_VERSION, 14);
+    assert_eq!(SCHEMA_VERSION, 15);
     // The push table exists now (a missing table would be a backend error), and so does the L2
     // memory table schema version 10 adds to every migration (ADR 0081).
     assert!(has_table(&pool, &format!("{p}memory_lesson")).await);
@@ -689,9 +689,14 @@ async fn a_version_7_schema_gets_the_served_column_without_a_rewrite() {
         .await
         .unwrap();
 
-    // Back to version 7: no served column, and no `last_write_key` (version 12) either, so the
-    // upgrade adds both in their order.
+    // Back to version 7: no served column, no `last_write_key` (version 12) and no `replay_epoch`
+    // (version 15) either, so the upgrade adds them in their order.
     support::drop_sql_functions(&pool, &p).await;
+    support::exec(
+        &pool,
+        &format!("ALTER TABLE {runs} DROP COLUMN replay_epoch"),
+    )
+    .await;
     support::exec(&pool, &format!("ALTER TABLE {runs} DROP COLUMN served")).await;
     support::exec(
         &pool,
@@ -746,6 +751,14 @@ async fn a_version_7_schema_gets_the_served_column_without_a_rewrite() {
          (state = 'null'::jsonb))) THEN head ELSE state END",
         "the served column's stored expression"
     );
+
+    let epoch: i64 = support::scalar(
+        &pool,
+        &format!("SELECT replay_epoch FROM {runs} WHERE id = $1"),
+        &[&plain.id.0],
+    )
+    .await;
+    assert_eq!(epoch, 0, "a run that names no epoch is the oldest");
 
     let loaded = store.load_run(plain.id).await.unwrap().expect("the run");
     assert_eq!(loaded.state, json!({"turn": 1}), "no head: the state");

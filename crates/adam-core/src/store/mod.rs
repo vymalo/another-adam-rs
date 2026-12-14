@@ -444,10 +444,11 @@ pub struct StoreActivity {
     /// Open runs by the journal epoch they started on ([ADR 0076]), ascending: the counts a
     /// rolling deploy's drain reads to keep an old workload until its own runs end.
     ///
-    /// `None` for a store that cannot project a run's epoch yet — SQLite, PostgreSQL and MongoDB
-    /// until ANR-1575 — so the answer says **unknown** rather than "no open runs", which a drain
-    /// reads as permission to retire the old workload. A store that can answer gives `Some`, an
-    /// empty map included when nothing is open.
+    /// `None` for a store that cannot project a run's epoch — none of the built-in ones — so the
+    /// answer says **unknown** rather than "no open runs", which a drain reads as permission to
+    /// retire the old workload. A store that can answer gives `Some`, an empty map included when
+    /// nothing is open. The built-in stores read the epoch from the run's head, else its state
+    /// (SQLite and PostgreSQL as the generated column `replay_epoch`, ANR-1575).
     ///
     /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     pub open_runs: Option<BTreeMap<u32, u64>>,

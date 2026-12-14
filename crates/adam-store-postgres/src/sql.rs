@@ -105,6 +105,8 @@ pub(super) struct Sql {
     pub(super) release_lease: Arc<str>,
     pub(super) lease_until: Arc<str>,
     pub(super) activity: Arc<str>,
+    /// Open runs by replay epoch (schema version 15): `(replay_epoch, open_runs)` rows.
+    pub(super) activity_epochs: Arc<str>,
     pub(super) purge: Arc<str>,
     pub(super) list_prefix: Arc<str>,
     pub(super) list_exact: Arc<str>,
@@ -332,6 +334,13 @@ impl Sql {
         migrate.push(Arc::from(format!(
             "ALTER TABLE {runs} ADD COLUMN IF NOT EXISTS last_write_key TEXT"
         )));
+        // Schema version 15 (ANR-1575, ADR 0076): the journal epoch a run started on, a virtual
+        // generated column read from the head, else the state, after `last_write_key` and before
+        // the functions that read it. Nothing is stored twice, and no write path can forget it.
+        migrate.push(Arc::from(format!(
+            "ALTER TABLE {runs} ADD COLUMN IF NOT EXISTS replay_epoch BIGINT
+                 GENERATED ALWAYS AS ({REPLAY_EPOCH_EXPRESSION}) VIRTUAL"
+        )));
         // The version 12 contract of `commit_run` (no `in_body_from`) was never released; an
         // upgraded development database must not keep it beside the new one.
         migrate.push(Arc::from(format!(
@@ -437,6 +446,9 @@ impl Sql {
             lease_until: Arc::from(format!("SELECT {p}lease_until($1) AS lease_until")),
             activity: Arc::from(format!(
                 "SELECT busy, next_due_at FROM {p}activity($2, $1)"
+            )),
+            activity_epochs: Arc::from(format!(
+                "SELECT replay_epoch, open_runs FROM {p}activity_epochs($1)"
             )),
             purge: Arc::from(format!(
                 "SELECT purged_runs, purged_blobs FROM {p}purge_finished($1, $2, $3)"

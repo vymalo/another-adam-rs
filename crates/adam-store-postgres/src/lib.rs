@@ -150,7 +150,10 @@ use uuid::Uuid;
 /// * 14: `gc_body` never collects the generation the run's head names, whatever `keep` it is
 ///   given (the function only; no table changes). A head no longer names rows that a collection
 ///   removed, so an append after it cannot succeed with rows missing.
-pub const SCHEMA_VERSION: i32 = 14;
+/// * 15: `runs.replay_epoch` (ANR-1575, [ADR 0076](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md)),
+///   the journal epoch a run started on, a virtual generated column read from the head, else the
+///   state, and the function `<prefix>activity_epochs` that counts the open runs by it.
+pub const SCHEMA_VERSION: i32 = 15;
 
 /// The oldest server [`Store::migrate`] accepts, as PostgreSQL's `server_version_num`: 18.0, the
 /// floor of [ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
@@ -212,6 +215,24 @@ fn served_columns(prefix: &str) -> String {
 /// virtual column that rewrites no row (*verified 2026-11-27* on 18.7: the table's file node is
 /// unchanged and the new expression is served). `tests/migrate.rs` holds the stored expression
 /// (`pg_get_expr`) equal to this one after an upgrade.
+/// The expression of `runs.replay_epoch`: the `epoch` member of the head, else of the state, `0`
+/// for a run stored before the field existed. A member that is not an integer in `0..=u32::MAX`
+/// counts as absent, so the column never raises on a row it reads. The nested `CASE` keeps the
+/// cast from running on a value that is not a number.
+///
+/// Changing it is a version bump with `ALTER COLUMN replay_epoch SET EXPRESSION AS (..)`, like
+/// [`SERVED_EXPRESSION`].
+const REPLAY_EPOCH_EXPRESSION: &str = "COALESCE(\
+    CASE WHEN jsonb_typeof(head -> 'epoch') = 'number' THEN \
+        CASE WHEN (head -> 'epoch')::numeric BETWEEN 0 AND 4294967295 \
+              AND (head -> 'epoch')::numeric = trunc((head -> 'epoch')::numeric) \
+             THEN (head -> 'epoch')::numeric::bigint END END, \
+    CASE WHEN jsonb_typeof(state -> 'epoch') = 'number' THEN \
+        CASE WHEN (state -> 'epoch')::numeric BETWEEN 0 AND 4294967295 \
+              AND (state -> 'epoch')::numeric = trunc((state -> 'epoch')::numeric) \
+             THEN (state -> 'epoch')::numeric::bigint END END, \
+    0)";
+
 const SERVED_EXPRESSION: &str = "CASE WHEN jsonb_typeof(head) = 'object' \
                                        AND (head_version = version OR state = 'null'::jsonb) \
                                   THEN head ELSE state END";
