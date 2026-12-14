@@ -93,17 +93,16 @@ wakes the child through itself:
 * **The coder's commands.** An until-woken park, the run's own or a child's it waits on, ends the coder's
   background commands as a question does; a timer park keeps them, bounded by `MODEL_PARK_LIMIT`.
 
-## Known gaps
+## Overlap and cancel
 
-Two behaviours are real today and not fixed. Each is checked against the code (2026-12-11).
-
-* **The calls of one turn that start or read a session run one after the other.** The loop runs calls in parallel only when
-  their `access` allows it. The session tools (`subagent_start` and the rest) declare nothing, so each runs alone, and two
-  `subagent_start` calls of one turn do not overlap. The children still run side by side once started.
-* **A cancel does not reach a remote task that a tool of your own started.** A tool that returns `AwaitRemote` has only
-  `poll_remote`. Cancelling its run stops the look. The remote task keeps running. A remote **session** is not
-  affected: its run sends `CancelTask` when the round, the session or the parent is cancelled. A tool of your own should
-  cancel its task in its own cleanup or give the task a time limit.
+* **Starts of one turn overlap.** `subagent_start` with `wait: false` (and no `session.wait: true` in the subagent's file)
+  declares that it reads the workspace (`files`, `commands`) and nothing else, so two of them in one turn run together.
+  They still count against `SESSION_MAX_WORKING` and `SESSION_MAX_OPEN` one at a time. A start that waits, and every other
+  session tool, runs alone, in the model's order.
+* **A cancel reaches a remote task a tool of your own started.** When a run parked on `AwaitRemote` is cancelled, the agent
+  calls `Tool::cancel_remote(task)` of the tool that returned it, once and best effort (it runs on a task of its own, is
+  not retried, and has 10 seconds). The default does nothing, so a tool that starts remote tasks implements it. A remote
+  **session** is stopped the same way by its own run, which sends `CancelTask`.
 
 ## More
 

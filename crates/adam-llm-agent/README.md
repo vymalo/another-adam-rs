@@ -40,11 +40,11 @@ labels, and that a refused name produces no point.
 
 Every tool call is a **step** ([`RunEvent::Step`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-runtime/README.md#steps), the vocabulary of the orchestration
 layer's `steps/v1`; [ADR 0007](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0007-progress-as-steps-and-streamed-text.md)). The agent reports the
-step `tool:<call id>` as `running` before the tool runs and, after it, `completed` (a result), `failed` (an error
+step `tool:<call id>` as `running` before the tool runs and, after it, `completed`, `failed` (an error
 result, a `Permanent` error, an unknown tool, a call whose arguments are not JSON, or a `Transient` failure the run retries) or `waiting` (the tool asked
 the person with `NeedsInput`, or the run parked on a child run or a remote task); a `waiting` step ends when the
-answer, the child's outcome or the remote task's result arrives (`completed`, or `failed` for an error result). The
-step's `detail` never holds a tool's result: it is a short line shown with the label.
+answer, the child's outcome or the remote task's result arrives (`completed`, or `failed`). The
+step's `detail` never holds a tool's result.
 
 The result and the arguments have members of their own ([ADR 0011](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0011-a-tool-calls-step-carries-its-input-and-output.md)):
 the `running` report carries the call's arguments as `input`, and the report that ends the step carries what the tool
@@ -147,6 +147,8 @@ at once with the usage note. A job that expired and is asked again one level mor
 hours. With a client that serves both a tier and off-peak hours, `UrgencyPolicy::deferred_order` (`MODEL_URGENCY_DEFERRED_ORDER`) says which a deferred call takes: `TierFirst` (default) makes one tier request and never parks, `OffPeakFirst` parks for the hours. Tests: `tests/off_peak.rs`.
 
 ## Parallel tool calls
+
+`subagent_start` without `wait` declares `access`; `Tool::cancel_remote` stops a cancelled run's remote task.
 
 ## The built-in `current_time` tool
 
