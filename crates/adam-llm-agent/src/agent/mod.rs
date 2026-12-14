@@ -475,6 +475,28 @@ enum Flow {
 }
 
 impl LlmAgent {
+    /// A cancelled run that was parked on a remote task ([`ToolError::AwaitRemote`]) tells the tool
+    /// that started it to stop the task ([`Tool::cancel_remote`]). Best effort, bounded, and said in
+    /// the log either way. A run that waits on anything else, or whose tool is gone, does nothing.
+    async fn cancel_remote_wait(&self, run: RunId, state: &Value) {
+        let Some(PendingWait::Remote(wait)) = state
+            .get("pending_wait")
+            .and_then(|v| serde_json::from_value::<PendingWait>(v.clone()).ok())
+        else {
+            return;
+        };
+        let Some(tool) = self.tool(&wait.tool).cloned() else {
+            tracing::warn!(%run, "a cancelled run waits on a remote task, and the tool that started it is gone");
+            return;
+        };
+        match tokio::time::timeout(CANCEL_REMOTE_TIME, tool.cancel_remote(&wait.task)).await {
+            Ok(()) => tracing::info!(%run, "the cancelled run's remote task was asked to stop"),
+            Err(_) => {
+                tracing::warn!(%run, "asking the remote task of a cancelled run to stop took too long")
+            }
+        }
+    }
+
     /// Start building an agent called `name` that talks to `model` under the
     /// gateway alias `model_alias`.
     pub fn builder(
@@ -639,6 +661,7 @@ impl Agent for LlmAgent {
     ///
     /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
     async fn on_cancelled(&self, run: RunId, state: Value) {
+        self.cancel_remote_wait(run, &state).await;
         let Some(job) = state
             .get("model_job")
             .and_then(|v| serde_json::from_value::<ModelJob>(v.clone()).ok())
