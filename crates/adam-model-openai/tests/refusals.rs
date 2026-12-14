@@ -332,7 +332,7 @@ async fn a_static_key_fails_as_before() {
             429,
             "rate_limited",
             Some(120),
-            "rate limited (retry after 120s)".to_owned(),
+            "the model is busy (retry after 120s)".to_owned(),
         ),
         (
             503,
