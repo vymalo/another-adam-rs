@@ -318,7 +318,7 @@ pub struct ServerTable {
 impl ServerTable {
     /// The servers of the images (`rust-analyzer`, `typescript-language-server --stdio`,
     /// `pyright-langserver --stdio`, `gopls serve`, `dart language-server --protocol=lsp`), and the
-    /// six of ADR 0091, which the workspace image does not have yet (its LS2): `taplo lsp stdio`,
+    /// six of ADR 0091, which the workspace image has since another-agentic-images#41 (its LS2): `taplo lsp stdio`,
     /// `yaml-language-server --stdio`, `vscode-json-language-server --stdio`,
     /// `bash-language-server start`, `docker-langserver --stdio`, `clangd --background-index=false`.
     pub fn production() -> Self {
