@@ -9,14 +9,14 @@
 use std::ffi::{OsStr, c_void};
 use std::fs::File;
 use std::io;
-use std::os::windows::ffi::OsStrExt as _;
+use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle, RawHandle};
 use std::ptr::null_mut;
 
 use tokio::net::windows::named_pipe::{
     ClientOptions, NamedPipeClient, NamedPipeServer, PipeMode, ServerOptions,
 };
-use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, LocalFree};
+use windows_sys::Win32::Foundation::{HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     SE_FILE_OBJECT, SetSecurityInfo,
@@ -26,16 +26,19 @@ use windows_sys::Win32::Security::{
     PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, READ_CONTROL, ReOpenFile, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
-    WRITE_DAC,
+    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, GetFileInformationByHandle, GetFinalPathNameByHandleW, READ_CONTROL,
+    SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WRITE_DAC,
 };
 use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
+use crate::SidError;
 use crate::owner::same_account;
+use crate::sddl::is_user_sid;
 use crate::{
     ExpectedOwner, WrongServer, owner_only_directory_sddl, owner_only_sddl, validate_name,
 };
@@ -162,21 +165,7 @@ pub fn make_directory_private(directory: &File) -> io::Result<()> {
         // A null DACL would give everybody access: never apply it.
         return Err(io::Error::other("the descriptor has no DACL"));
     }
-    // SAFETY: the handle belongs to `directory`, which the caller holds for the call. The call
-    // returns a new handle that this process owns, or INVALID_HANDLE_VALUE.
-    let raw = unsafe {
-        ReOpenFile(
-            directory.as_raw_handle() as HANDLE,
-            WRITE_DAC | READ_CONTROL,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        )
-    };
-    if raw == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: the call returned a handle that this process owns; `OwnedHandle` closes it.
-    let reopened = unsafe { OwnedHandle::from_raw_handle(raw as RawHandle) };
+    let reopened = reopen_for_dacl(directory)?;
     // SAFETY: the handle is valid and has WRITE_DAC; `dacl` is a valid ACL inside `descriptor`;
     // the owner, group and SACL pointers are null and not selected by the flags. The call copies
     // the ACL; it keeps no pointer to it.
@@ -197,6 +186,66 @@ pub fn make_directory_private(directory: &File) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// The directory held by `directory`, opened again for `WRITE_DAC` and `READ_CONTROL`.
+///
+/// The held handle may not carry those rights and `ReOpenFile` does not give them, so the directory
+/// is opened by its final path, without following a reparse point. What was opened is then checked
+/// to be the held object (same volume and file index) and not a link: a directory renamed away or a
+/// junction put in its place meanwhile is refused, never changed.
+fn reopen_for_dacl(directory: &File) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let mut buffer = vec![0u16; 1024];
+    let path = loop {
+        // SAFETY: the handle belongs to `directory`; `buffer` is writable for its length.
+        let n = unsafe {
+            GetFinalPathNameByHandleW(
+                directory.as_raw_handle() as HANDLE,
+                buffer.as_mut_ptr(),
+                u32::try_from(buffer.len()).unwrap_or(u32::MAX),
+                0,
+            )
+        } as usize;
+        if n == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if n < buffer.len() {
+            break std::ffi::OsString::from_wide(&buffer[..n]);
+        }
+        buffer.resize(n + 1, 0);
+    };
+    let reopened = std::fs::OpenOptions::new()
+        .access_mode(WRITE_DAC | READ_CONTROL | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&path)?;
+    if file_index(directory)? != file_index(&reopened)? {
+        return Err(io::Error::other(
+            "the directory was replaced while it was changed",
+        ));
+    }
+    Ok(reopened)
+}
+
+/// The volume serial and file index of the object `file` names.
+fn file_index(file: &File) -> io::Result<(u32, u32, u32)> {
+    // SAFETY: an all-zero BY_HANDLE_FILE_INFORMATION is valid plain data.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle belongs to `file`; `info` is a valid out pointer.
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::other("the directory is a link"));
+    }
+    Ok((
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    ))
 }
 
 /// The string form of the SID of the user of this process's token.
@@ -304,7 +353,10 @@ pub fn open_client(name: &OsStr, expected: &ExpectedOwner) -> io::Result<NamedPi
     validate_name(name).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let expected = match expected {
         ExpectedOwner::CurrentUser => current_user_sid()?,
-        ExpectedOwner::Sid(sid) => sid.clone(),
+        ExpectedOwner::Sid(sid) if is_user_sid(sid) => sid.clone(),
+        ExpectedOwner::Sid(_) => {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, SidError));
+        }
     };
     let mut options = ClientOptions::new();
     options.security_qos_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION);
@@ -356,11 +408,14 @@ mod tests {
     #[tokio::test]
     async fn the_client_accepts_a_server_of_its_own_account() {
         let rule = OwnerOnly::current_user().unwrap();
-        let n = name("same");
+        // One server instance serves one client, so each try has its own pipe.
+        let n = name("same-user");
         let server = rule.create(&n, true).unwrap();
         let client = open_client(&n, &ExpectedOwner::CurrentUser).unwrap();
         server.connect().await.unwrap();
         drop(client);
+        let n = name("same-sid");
+        let _server = rule.create(&n, true).unwrap();
         let me = current_user_sid().unwrap();
         assert!(open_client(&n, &ExpectedOwner::Sid(me)).is_ok());
     }
@@ -370,13 +425,20 @@ mod tests {
         let rule = OwnerOnly::current_user().unwrap();
         let n = name("other");
         let _server = rule.create(&n, true).unwrap();
-        // The local system account: this process's own is never it in a test.
+        // The local system account: the account of the test is never it.
         let e = open_client(&n, &ExpectedOwner::Sid("S-1-5-18".to_owned())).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
         assert!(e.get_ref().is_some_and(|inner| inner.is::<WrongServer>()));
-        // A string that is no SID is no expected account.
-        let e = open_client(&n, &ExpectedOwner::Sid("everyone".to_owned())).unwrap_err();
-        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn an_expected_account_that_is_not_a_sid_is_refused_before_a_call() {
+        let e = open_client(
+            OsStr::new(r"\\.\pipe\never-opened"),
+            &ExpectedOwner::Sid("everyone".to_owned()),
+        )
+        .unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]
