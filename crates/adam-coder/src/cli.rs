@@ -166,16 +166,16 @@ fn fail(e: &anyhow::Error, redactor: &Redactor) -> ExitCode {
     ExitCode::from(code)
 }
 
-/// Resolves on SIGTERM or Ctrl-C.
+/// Resolves on SIGTERM or Ctrl-C; on Windows on Ctrl-C, Ctrl-Break, console close, logoff or
+/// system shutdown.
 ///
 /// The handlers are installed when this function is called, not when the
 /// future is first polled: `serve` polls it only after connecting to Postgres,
-/// and a SIGTERM during startup must not kill the process by default action.
+/// and a signal during startup must not kill the process by default action.
+#[cfg(unix)]
 fn shutdown_signal() -> impl Future<Output = ()> + Send {
-    #[cfg(unix)]
     let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate());
     async move {
-        #[cfg(unix)]
         match term {
             Ok(mut term) => {
                 tokio::select! {
@@ -188,7 +188,40 @@ fn shutdown_signal() -> impl Future<Output = ()> + Send {
                 let _ = tokio::signal::ctrl_c().await;
             }
         }
-        #[cfg(not(unix))]
-        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+/// Windows has no SIGTERM. The console events stand for it: Ctrl-C, Ctrl-Break, closing the
+/// console window, logoff and shutdown. For the last three the system ends the process a few
+/// seconds after the handler returns, and `tokio` holds the handler until the process exits
+/// itself, so the drain has that long.
+#[cfg(windows)]
+fn shutdown_signal() -> impl Future<Output = ()> + Send {
+    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
+    let handlers = (|| {
+        Ok::<_, std::io::Error>((
+            ctrl_c()?,
+            ctrl_break()?,
+            ctrl_close()?,
+            ctrl_logoff()?,
+            ctrl_shutdown()?,
+        ))
+    })();
+    async move {
+        match handlers {
+            Ok((mut c, mut b, mut close, mut logoff, mut shutdown)) => {
+                tokio::select! {
+                    _ = c.recv() => {}
+                    _ = b.recv() => {}
+                    _ = close.recv() => {}
+                    _ = logoff.recv() => {}
+                    _ = shutdown.recv() => {}
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot install the console handlers; Ctrl-C only");
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
     }
 }

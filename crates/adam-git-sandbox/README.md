@@ -157,8 +157,13 @@ connection carries one command; what it is made of is the transport's business.
 | Windows | a named pipe | `\\.\pipe\name` | the pipe has a DACL with one entry, for the user of the process, made by [`adam-owner-pipe`](../adam-owner-pipe/README.md) |
 
 The Windows pipe has the first-instance flag. A process that took the name first makes the server fail to start, so it never
-receives the clients. The pipe refuses clients on other machines. The client opens it at the identification impersonation level,
-so a server that is not ours cannot act as the user.
+receives the clients. The pipe refuses clients on other machines.
+
+The client checks the server before it sends a byte. It opens the pipe at the identification impersonation level, so the
+server can learn who the client is and cannot act as it. It then reads the process id behind the pipe, opens that process, and
+compares the user of its token with the user of the client. The check fails closed. Another user, a process the client cannot open, or any failed step
+writes nothing. The call fails with `ClientError::ForeignServer` (class
+`Unauthenticated`, exit code 77, never retried). The Unix socket has no such check: its directory is `0700`.
 
 `transport::testkit::conformance` is the suite every transport passes. With no server there is no stream. Bytes go both ways, and
 each side sees the other's end of file. Clients at once get streams of their own. A taken address is not bound twice, `close` gives
@@ -205,8 +210,8 @@ root in another case is refused, which fails closed. The Windows `unsafe` is in 
 ## Windows
 
 The crate checks for Windows, with its tests: `tools/windows-check/check.sh` fails when any file uses a Unix-only API. The server
-binary (`adam-git-sandbox`) builds on Windows since slice 7 of the Windows backend (#783). It stops on Ctrl-C or Ctrl-Break, as
-Windows has no SIGTERM, and each command ends with its Job Object. `adam-workspace` builds it for its own tests (`testing_sandbox`).
+binary (`adam-git-sandbox`) builds on Windows since slice 7 of the Windows backend (#783). It stops on Ctrl-C, Ctrl-Break, console close, logoff or
+system shutdown, as Windows has no SIGTERM, and each command ends with its Job Object. `adam-workspace` builds it for its own tests (`testing_sandbox`).
 `tests/relay.rs`, which runs the two binaries with a shell, stays Unix only. In `tests/server.rs` a test that needs a shell
 script, a signal or a socket file is Unix only, each with its reason. The others run on a Windows runner (CI job `windows-test`,
 `cargo test -p adam-git-sandbox --no-default-features`). Their result stays *unverified* until the job has run.

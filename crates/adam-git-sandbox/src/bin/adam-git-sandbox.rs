@@ -1,7 +1,7 @@
 //! `adam-git-sandbox`: the server that runs the coder's local `git` where no secret is readable.
 //!
-//! Configuration is read from the environment, see [`adam_git_sandbox::config`]. SIGTERM (Ctrl-Break on
-//! Windows) and Ctrl-C stop it: the commands that still run are killed, the socket is removed.
+//! Configuration is read from the environment, see [`adam_git_sandbox::config`]. SIGTERM (on Windows Ctrl-C, Ctrl-Break,
+//! console close, logoff and shutdown) and Ctrl-C stop it: the commands that still run are killed, the socket is removed.
 
 use std::future::Future;
 use std::process::ExitCode;
@@ -76,21 +76,34 @@ fn shutdown_signal() -> impl Future<Output = ()> + Send {
     }
 }
 
-/// Resolves on Ctrl-C or Ctrl-Break. Windows has no SIGTERM: a process that is stopped by its parent is
-/// ended by the system, and the Job Object of each command ends the commands with it.
+/// Resolves on Ctrl-C, Ctrl-Break, console close, logoff or system shutdown. Windows has no SIGTERM:
+/// the console events stand for it. For the last three the system ends the process a few seconds
+/// after the handler returns, and `tokio` holds the handler until the process exits itself.
 #[cfg(windows)]
 fn shutdown_signal() -> impl Future<Output = ()> + Send {
-    let break_ = tokio::signal::windows::ctrl_break();
+    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
+    let handlers = (|| {
+        Ok::<_, std::io::Error>((
+            ctrl_c()?,
+            ctrl_break()?,
+            ctrl_close()?,
+            ctrl_logoff()?,
+            ctrl_shutdown()?,
+        ))
+    })();
     async move {
-        match break_ {
-            Ok(mut break_) => {
+        match handlers {
+            Ok((mut c, mut b, mut close, mut logoff, mut shutdown)) => {
                 tokio::select! {
-                    _ = break_.recv() => {}
-                    _ = tokio::signal::ctrl_c() => {}
+                    _ = c.recv() => {}
+                    _ = b.recv() => {}
+                    _ = close.recv() => {}
+                    _ = logoff.recv() => {}
+                    _ = shutdown.recv() => {}
                 }
             }
             Err(e) => {
-                tracing::warn!(error = %e, "cannot install the Ctrl-Break handler; Ctrl-C only");
+                tracing::warn!(error = %e, "cannot install the console handlers; Ctrl-C only");
                 let _ = tokio::signal::ctrl_c().await;
             }
         }

@@ -1213,6 +1213,7 @@ dependencies = [
 name = "adam-owner-pipe"
 version = "0.36.0"
 dependencies = [
+ "tempfile",
  "thiserror",
  "tokio",
  "windows-sys 0.61.2",
@@ -1583,6 +1584,7 @@ dependencies = [
  "adam-cell",
  "adam-error",
  "adam-git-sandbox",
+ "adam-owner-pipe",
  "adam-workspace",
  "async-trait",
  "base64 0.22.1",

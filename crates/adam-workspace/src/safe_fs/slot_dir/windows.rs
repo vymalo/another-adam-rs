@@ -11,9 +11,11 @@
 //! * **Links are not followed.** [`Dir::read_link`] and [`Dir::symlink`] are `Unsupported`, so
 //!   [`SlotDir::open_following`](super::SlotDir::open_following) refuses a link that stays inside the
 //!   slot, where Unix follows it. Making a symlink needs a privilege Windows does not give by default.
-//! * **No mode bits.** [`Dir::set_private`] and [`Dir::make_private`] are `Unsupported`: a directory
-//!   keeps the ACL it inherited. Whether the coder should set an owner-only ACL is a question for the
-//!   owner (see the pull request of slice 5).
+//! * **An ACL, not mode bits.** [`Dir::set_private`] and [`Dir::make_private`] give the directory a
+//!   protected ACL with one entry, all access for the user of the process, inherited by what is made in
+//!   it (`adam_owner_pipe::make_directory_private`, which holds the `unsafe`). Nothing is inherited from
+//!   the parent, so another user, the system and the administrators lose the access the parent gave.
+//!   An administrator can still take ownership. The ACL is set on the handle held, not on a path.
 //! * [`Meta::permissions`] is `0o666`, `0o777` for a directory, less the write bits of a read-only
 //!   file.
 //! * A listing is sorted by the UTF-16 units of the name, not by bytes.
@@ -367,16 +369,14 @@ impl Dir {
         self.held.create_dir(name).map_err(io_error)
     }
 
-    /// Windows has no mode bits: this is `Unsupported`, and the directory keeps the ACL it
-    /// inherited.
+    /// Make this directory private to its user: a protected ACL with one entry for the user of the
+    /// process, inherited by what is made in it (the equal of mode `0700`).
     ///
     /// # Errors
     ///
-    /// Always `Unsupported`.
+    /// The error of the ACL call; `PermissionDenied` when this process may not change the ACL.
     pub fn set_private(&self) -> io::Result<()> {
-        Err(unsupported(
-            "making a directory private (it has no mode bits)",
-        ))
+        adam_owner_pipe::make_directory_private(self.held.as_file())
     }
 
     /// Rename `from` to `to`, both in this directory, replacing what is at `to` (a link is replaced,
@@ -407,17 +407,16 @@ impl Dir {
         self.held.remove_dir(name).map_err(io_error)
     }
 
-    /// Windows has no mode bits to make a directory private with: `Unsupported`, after the check
-    /// that `name` is a directory of this one and not a link.
+    /// Make the directory `name` of this one private to its user, as [`set_private`](Self::set_private),
+    /// without following a link: `name` is opened as a directory of this one first, and a link or a
+    /// file is refused.
     ///
     /// # Errors
     ///
-    /// A link (`is_link`), a file (`is_not_directory`), or `Unsupported`.
+    /// A link (`is_link`), a file (`is_not_directory`), and the errors of
+    /// [`set_private`](Self::set_private).
     pub fn make_private(&self, name: &OsStr) -> io::Result<()> {
-        self.open_dir(name)?;
-        Err(unsupported(
-            "making a directory private (it has no mode bits)",
-        ))
+        self.open_dir(name)?.set_private()
     }
 
     /// Making a link needs a privilege Windows does not give by default: `Unsupported`.
@@ -607,6 +606,42 @@ mod tests {
 
     fn open(tmp: &tempfile::TempDir) -> SlotDir {
         SlotDir::open(&tmp.path().join("slot")).expect("the slot opens")
+    }
+
+    #[test]
+    fn a_directory_is_made_private_and_stays_usable_by_its_user() {
+        let tmp = volume();
+        let slot = open(&tmp);
+        let held = slot.dir_below(Path::new("")).expect("the slot");
+        held.make_private(OsStr::new("sub"))
+            .expect("sub is private");
+        // The user keeps reading, listing and writing there.
+        assert_eq!(
+            slot.read_regular_text_below(Path::new("sub/b.txt"), 64)
+                .expect("read"),
+            "b\n"
+        );
+        slot.replace_file_below(Path::new("sub/new.txt"), b"new\n")
+            .expect("written");
+        held.set_private().expect("the slot is private");
+        assert_eq!(
+            slot.read_regular_text_below(Path::new("a.txt"), 64)
+                .expect("read"),
+            "a\n"
+        );
+    }
+
+    #[test]
+    fn a_link_or_a_file_is_not_made_private() {
+        let tmp = volume();
+        let slot = open(&tmp);
+        junction(
+            &tmp.path().join("outside"),
+            &tmp.path().join("slot").join("link"),
+        );
+        let held = slot.dir_below(Path::new("")).expect("the slot");
+        assert!(held.make_private(OsStr::new("link")).is_err(), "a junction");
+        assert!(held.make_private(OsStr::new("a.txt")).is_err(), "a file");
     }
 
     #[test]

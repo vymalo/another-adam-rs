@@ -3,11 +3,13 @@
 #![warn(missing_docs)]
 
 mod name;
+mod owner;
 mod sddl;
 #[cfg(windows)]
 mod windows;
 
 pub use name::{NameError, PIPE_PREFIX, validate_name};
-pub use sddl::{SidError, owner_only_sddl};
+pub use owner::{ExpectedOwner, WrongServer};
+pub use sddl::{SidError, owner_only_directory_sddl, owner_only_sddl};
 #[cfg(windows)]
-pub use windows::OwnerOnly;
+pub use windows::{OwnerOnly, make_directory_private, open_client};
