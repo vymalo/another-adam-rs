@@ -37,20 +37,20 @@ pub const EXIT_REFUSED: i32 = 125;
 
 // Landlock, `include/uapi/linux/landlock.h`.
 const FS_EXECUTE: u64 = 1 << 0;
-const FS_WRITE_FILE: u64 = 1 << 1;
-const FS_READ_FILE: u64 = 1 << 2;
-const FS_READ_DIR: u64 = 1 << 3;
+pub(crate) const FS_WRITE_FILE: u64 = 1 << 1;
+pub(crate) const FS_READ_FILE: u64 = 1 << 2;
+pub(crate) const FS_READ_DIR: u64 = 1 << 3;
 const FS_REMOVE_DIR: u64 = 1 << 4;
-const FS_REMOVE_FILE: u64 = 1 << 5;
+pub(crate) const FS_REMOVE_FILE: u64 = 1 << 5;
 const FS_MAKE_CHAR: u64 = 1 << 6;
 const FS_MAKE_DIR: u64 = 1 << 7;
-const FS_MAKE_REG: u64 = 1 << 8;
+pub(crate) const FS_MAKE_REG: u64 = 1 << 8;
 const FS_MAKE_SOCK: u64 = 1 << 9;
 const FS_MAKE_FIFO: u64 = 1 << 10;
 const FS_MAKE_BLOCK: u64 = 1 << 11;
 const FS_MAKE_SYM: u64 = 1 << 12;
 const FS_REFER: u64 = 1 << 13;
-const FS_TRUNCATE: u64 = 1 << 14;
+pub(crate) const FS_TRUNCATE: u64 = 1 << 14;
 const FS_IOCTL_DEV: u64 = 1 << 15;
 const NET_BIND_TCP: u64 = 1 << 0;
 const NET_CONNECT_TCP: u64 = 1 << 1;
@@ -60,8 +60,8 @@ const RULE_PATH_BENEATH: libc::c_long = 1;
 const CREATE_RULESET_VERSION: libc::c_long = 1;
 
 /// What the files of a directory tree may be asked.
-const READ: u64 = FS_EXECUTE | FS_READ_FILE | FS_READ_DIR;
-const WRITE: u64 = READ
+pub(crate) const READ: u64 = FS_EXECUTE | FS_READ_FILE | FS_READ_DIR;
+pub(crate) const WRITE: u64 = READ
     | FS_WRITE_FILE
     | FS_REMOVE_DIR
     | FS_REMOVE_FILE
@@ -72,7 +72,7 @@ const WRITE: u64 = READ
     | FS_REFER
     | FS_TRUNCATE;
 /// What a device file (`/dev/null`) may be asked: not execute, not a listing.
-const DEVICE: u64 = FS_READ_FILE | FS_WRITE_FILE | FS_TRUNCATE | FS_IOCTL_DEV;
+pub(crate) const DEVICE: u64 = FS_READ_FILE | FS_WRITE_FILE | FS_TRUNCATE | FS_IOCTL_DEV;
 /// The rights that mean something for a file that is not a directory.
 const FILE_ONLY: u64 = FS_EXECUTE | FS_WRITE_FILE | FS_READ_FILE | FS_TRUNCATE | FS_IOCTL_DEV;
 
@@ -269,9 +269,27 @@ fn install_filter(args: &Args) {
         Ok(p) => p,
         Err(e) => refuse(&e),
     };
+    if let Err(why) = install_program(&program) {
+        refuse(&why);
+    }
+}
+
+/// Sets `no_new_privs` on the calling thread: setuid programs and file capabilities stop working, and seccomp and Landlock may be
+/// applied by an unprivileged process.
+pub(crate) fn set_no_new_privs() -> Result<(), String> {
+    // SAFETY: no pointer.
+    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        return Err("cannot set no_new_privs".to_owned());
+    }
+    Ok(())
+}
+
+/// Installs a seccomp program on the calling thread (and what it starts). `no_new_privs` must be set.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+pub(crate) fn install_program(program: &[libc::sock_filter]) -> Result<(), String> {
     let fprog = libc::sock_fprog {
-        len: u16::try_from(program.len()).unwrap_or_else(|_| refuse("the filter is too long")),
-        filter: program.as_ptr().cast_mut().cast(),
+        len: u16::try_from(program.len()).map_err(|_| "the filter is too long".to_owned())?,
+        filter: program.as_ptr().cast_mut(),
     };
     // SAFETY: `fprog` points to `program`, which outlives the call; the kernel copies it.
     let r = unsafe {
@@ -283,11 +301,12 @@ fn install_filter(args: &Args) {
         )
     };
     if r != 0 {
-        refuse(&format!(
+        return Err(format!(
             "cannot install the seccomp filter: {}",
             std::io::Error::last_os_error()
         ));
     }
+    Ok(())
 }
 
 fn landlock(args: &Args) {
@@ -297,8 +316,26 @@ fn landlock(args: &Args) {
     } else {
         landlock_abi()
     };
+    let rules: [(&[PathBuf], u64); 3] = [(&args.ro, READ), (&args.rw, WRITE), (&args.dev, DEVICE)];
+    if let Err(why) = restrict(abi, args.net, &rules) {
+        refuse(&why);
+    }
+}
+
+/// Applies a Landlock ruleset to the calling thread: every right the kernel `abi` knows is handled (so denied unless a rule grants
+/// it); each `(paths, rights)` of `rules` grants `rights` beneath each path that exists. A TCP right is handled and never granted
+/// unless `allow_tcp`. Scopes keep the thread from connecting to an abstract unix socket and from signalling a process outside its
+/// domain (ABI 6).
+///
+/// # Errors
+/// Why the ruleset could not be made or applied.
+pub(crate) fn restrict(
+    abi: u32,
+    allow_tcp: bool,
+    rules: &[(&[PathBuf], u64)],
+) -> Result<(), String> {
     if abi == 0 {
-        refuse("Landlock is not available in this kernel");
+        return Err("Landlock is not available in this kernel".to_owned());
     }
     let mut fs = FS_EXECUTE
         | FS_WRITE_FILE
@@ -322,10 +359,7 @@ fn landlock(args: &Args) {
     if abi >= 5 {
         fs |= FS_IOCTL_DEV;
     }
-    // Every right the kernel knows is handled (so denied unless a rule grants it); a TCP right is
-    // handled and never granted when the network is off. The scopes keep the command from
-    // connecting to an abstract unix socket and from signalling a process outside its domain.
-    let net = if abi >= 4 && !args.net {
+    let net = if abi >= 4 && !allow_tcp {
         NET_BIND_TCP | NET_CONNECT_TCP
     } else {
         0
@@ -350,18 +384,18 @@ fn landlock(args: &Args) {
         )
     };
     let Ok(fd) = i32::try_from(fd) else {
-        refuse("cannot create the Landlock ruleset");
+        return Err("cannot create the Landlock ruleset".to_owned());
     };
     if fd < 0 {
-        refuse(&format!(
+        return Err(format!(
             "cannot create the Landlock ruleset: {}",
             std::io::Error::last_os_error()
         ));
     }
     // SAFETY: `fd` is a fresh descriptor this function owns.
     let ruleset = unsafe { OwnedFd::from_raw_fd(fd) };
-    for (paths, rights) in [(&args.ro, READ), (&args.rw, WRITE), (&args.dev, DEVICE)] {
-        for path in paths {
+    for (paths, rights) in rules {
+        for path in *paths {
             let opened = std::fs::OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
@@ -389,7 +423,7 @@ fn landlock(args: &Args) {
                 )
             };
             if r != 0 {
-                refuse(&format!(
+                return Err(format!(
                     "cannot add the Landlock rule for {}: {}",
                     path.display(),
                     std::io::Error::last_os_error()
@@ -400,9 +434,10 @@ fn landlock(args: &Args) {
     // SAFETY: a ruleset descriptor and no flags.
     let r = unsafe { libc::syscall(libc::SYS_landlock_restrict_self, ruleset.as_raw_fd(), 0u32) };
     if r != 0 {
-        refuse(&format!(
+        return Err(format!(
             "cannot apply the Landlock ruleset: {}",
             std::io::Error::last_os_error()
         ));
     }
+    Ok(())
 }

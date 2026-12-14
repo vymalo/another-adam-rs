@@ -29,6 +29,11 @@
 
 mod cargo_env;
 mod child;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub mod engine;
 #[cfg(target_os = "linux")]
 mod gitguard;
 #[cfg(target_os = "linux")]

@@ -63,6 +63,19 @@ cargo test -p adam-confine
 systemd-run --user --scope -p MemoryMax=4G -p TasksMax=4096 cargo test -p adam-confine -- --test-threads 1
 ```
 
+## The engine process profile
+
+`adam_confine::engine` (Linux, x86-64 and aarch64) is a wall that a process puts on **itself**, for the content process of a
+browser engine: code from the network, with only the unix sockets of its own IPC to keep. `engine::apply(&Profile)` sets
+`no_new_privs`, then Landlock (the `Profile`'s read-only paths, its read-write folders, no TCP, and from ABI 6 no abstract
+socket and no signal outside), then the allow-list filter of `seccomp::build_engine`: `socket` and `socketpair` of `AF_UNIX`
+only, `connect`, `sendmsg`/`recvmsg` (`SCM_RIGHTS`), `memfd_create`, threads (`clone` with `CLONE_THREAD` and no `CLONE_NEW*`),
+and no `execve`, `fork`, `bind`, `listen`, `accept`, `kill`, `ptrace`, mount or namespace call. A call that is not named fails
+with `EPERM` (only another architecture kills). Call it before the first thread; it fails closed (an `Error` means: end the
+process). `Profile::system()` names the system paths such a process reads; the list was written from the engine's IPC and
+runtime source, not yet from a trace of a running engine (*unverified*). Tests: `tests/engine.rs` runs each case in a child
+that applies the profile to itself; `ADAM_TEST_REQUIRE_SANDBOX` makes a kernel without Landlock fail them.
+
 ## The command sandbox (ADR 0116)
 
 `Sandbox` (Linux) is a `Confine` that also restricts what a command can read, write, reach and signal. It wraps the
