@@ -723,10 +723,16 @@ impl Store for MongoStore {
         match scope {
             ClaimScope::Any => {}
             ClaimScope::Pinned => {
-                // A second `$or` needs `$and`. `{ owner: null }` also matches a missing field.
+                // A second `$or` needs `$and`. `{ owner: null }` also matches a missing field. A
+                // lease that is set here has ended (the filter above), and a release clears it:
+                // the owner never gave the run back, so another worker adopts it.
                 claimable.insert(
                     "$and",
-                    vec![doc! { "$or": [ { "owner": Bson::Null }, { "owner": worker } ] }],
+                    vec![doc! { "$or": [
+                        { "owner": Bson::Null },
+                        { "owner": worker },
+                        { "lease_until": { "$ne": Bson::Null } },
+                    ] }],
                 );
                 set.insert("owner", worker);
             }
