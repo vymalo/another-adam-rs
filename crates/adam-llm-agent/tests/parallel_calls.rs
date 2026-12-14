@@ -2129,12 +2129,21 @@ fn read_output_is_independent_and_the_session_list_runs_alone() {
         session: adam_llm_agent::SessionDefaults::default(),
     }]);
     for tool in roster.tools() {
-        assert_eq!(
-            tool.access(&json!({})),
-            ToolAccess::Alone,
-            "{}",
-            tool.spec().name
-        );
+        let name = tool.spec().name;
+        if name == adam_llm_agent::SUBAGENT_START {
+            // The one session tool that may run beside another: a start that does not wait reads
+            // the workspace and nothing else; one that waits parks the run and runs alone.
+            assert_eq!(
+                tool.access(&json!({"agent": "helper"})),
+                ToolAccess::Uses(vec![Use::read("files"), Use::read("commands")])
+            );
+            assert_eq!(
+                tool.access(&json!({"agent": "helper", "wait": true})),
+                ToolAccess::Alone
+            );
+            continue;
+        }
+        assert_eq!(tool.access(&json!({})), ToolAccess::Alone, "{name}");
     }
 }
 

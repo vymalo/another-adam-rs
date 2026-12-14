@@ -2567,6 +2567,140 @@ async fn the_builders_level_never_reaches_a_subagent() {
     timeout(WAIT, engine.shutdown()).await.unwrap().unwrap();
 }
 
+/// One `subagent_start` call of the tests below: a one-shot round that does not wait.
+fn start_call(id: &str, what: &str) -> ToolCall {
+    ToolCall {
+        id: id.into(),
+        name: "subagent_start".into(),
+        arguments: json!({
+            "agent": "worker",
+            "description": what,
+            "prompt": "do the piece",
+            "mode": "one_shot",
+        }),
+        ..Default::default()
+    }
+}
+
+/// A scripted model whose calls after the first wait for a permit: the parent's first turn is
+/// answered, and nothing else is until the test lets it.
+struct HoldAfterFirst {
+    inner: Arc<MockModel>,
+    calls: AtomicUsize,
+    permits: Arc<tokio::sync::Semaphore>,
+}
+
+impl HoldAfterFirst {
+    async fn hold(&self) {
+        if self.calls.fetch_add(1, SeqCst) > 0 {
+            self.permits.acquire().await.expect("open").forget();
+        }
+    }
+}
+
+#[async_trait]
+impl ModelClient for HoldAfterFirst {
+    async fn complete(&self, req: ModelRequest) -> Result<ModelResponse, ModelError> {
+        self.hold().await;
+        self.inner.complete(req).await
+    }
+
+    async fn stream(
+        &self,
+        req: ModelRequest,
+    ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError> {
+        self.hold().await;
+        self.inner.stream(req).await
+    }
+
+    fn provider(&self) -> Option<&str> {
+        self.inner.provider()
+    }
+
+    fn context_window(&self, model: &str) -> Option<u64> {
+        self.inner.context_window(model)
+    }
+
+    fn input_modalities(&self, model: &str) -> InputModalities {
+        self.inner.input_modalities(model)
+    }
+}
+
+/// The text a step of `id` ended with (it completed, or failed with a refusal), among `heard`.
+fn step_output(heard: &[EngineEvent], id: &str) -> Option<String> {
+    heard.iter().find_map(|e| match e {
+        EngineEvent::Live(RunEvent::Step(step))
+            if step.id == format!("tool:{id}")
+                && matches!(step.state, StepState::Completed | StepState::Failed) =>
+        {
+            step.output.as_ref().map(|o| o.text.clone())
+        }
+        _ => None,
+    })
+}
+
+/// Two `subagent_start` calls of one turn run together (a start that does not wait declares what it
+/// shares, so the loop no longer runs it alone), and they still count against the conversation's
+/// limits one at a time: with room for one working round, one starts and the other is refused,
+/// whichever of the two the loop began first. Every round is held at the model until the test has
+/// seen both answers, so neither can have ended and made room.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_starts_of_one_turn_run_together_and_count_against_the_limit() {
+    let def = agent(&[
+        (
+            "agent/instructions.md",
+            "---\nname: chat\ndescription: Talks with the person.\nlimits: { max_working_sessions: 1 }\n---\nYou chat.\n",
+        ),
+        (
+            "agent/subagents/worker.md",
+            "---\ndescription: Does a piece of the work.\n---\nYou work.\n",
+        ),
+    ]);
+    let mock = Arc::new(MockModel::new());
+    mock.push_tool_calls(vec![
+        start_call("s-1", "first"),
+        start_call("s-2", "second"),
+    ]);
+    // The one round that starts, and the parent's own next turn, in whichever order they are asked.
+    mock.push_text("the piece").push_text("all done");
+    let permits = Arc::new(tokio::sync::Semaphore::new(0));
+    let model: DynModel = Arc::new(HoldAfterFirst {
+        inner: mock.clone(),
+        calls: AtomicUsize::new(0),
+        permits: permits.clone(),
+    });
+    let engine = Engine::builder(Arc::new(MemoryStore::new()), def, model, "m")
+        .start()
+        .await
+        .expect("starts");
+    let turn = engine.send(None, Say::new("go")).await.unwrap();
+    let mut events = engine.events(turn.run).await.unwrap();
+    let mut heard = Vec::new();
+    while step_output(&heard, "s-1").is_none() || step_output(&heard, "s-2").is_none() {
+        let event = timeout(WAIT, events.next())
+            .await
+            .expect("an event")
+            .expect("the stream goes on")
+            .unwrap();
+        heard.push(event);
+    }
+    let outputs = [
+        step_output(&heard, "s-1").unwrap(),
+        step_output(&heard, "s-2").unwrap(),
+    ];
+    let started = outputs.iter().filter(|o| o.contains("\"working\"")).count();
+    assert_eq!(started, 1, "one round fits: {outputs:?}");
+    let sessions = engine.sessions(&turn.conversation).await.unwrap();
+    assert_eq!(sessions.len(), 1, "one session exists: {sessions:?}");
+    permits.add_permits(16);
+    heard.extend(read_to_the_end(&mut events).await);
+    assert!(
+        matches!(heard.last(), Some(EngineEvent::Ended(done)) if done.state == RunState::Done),
+        "{heard:?}"
+    );
+    timeout(WAIT, engine.shutdown()).await.unwrap().unwrap();
+}
+
 // ------------------------------- ADR 0064 amended 2026-11-23: a model per Say, and a fallback
 
 /// Two profiled models: `m` (the engine's own) and `lite`, with its own cap and level.
