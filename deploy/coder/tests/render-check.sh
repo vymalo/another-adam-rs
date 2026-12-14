@@ -2637,6 +2637,54 @@ done
 check "database.directUrlSecret as the DATABASE_URL Secret is refused" \
   fails db_refused --set database.enabled=false --set database.existingSecret.name=s --set database.directUrlSecret.name=s
 
+# --- Opt-in backups of the chart's own Cluster (database.backup) ------------------------------------------------------
+# Off (the default): nothing is rendered, and the Cluster has no plugins (the default render equals the golden above).
+# On: an ObjectStore and a ScheduledBackup, and the Cluster names the store as its WAL archiver. The credentials are a
+# reference to a Secret of the deployer's, never a value.
+bk_on() { helm_db --set database.backup.enabled=true --set database.backup.s3.bucket=coder-backups \
+  --set database.backup.s3.region=us-east-1 --set database.backup.credentialsSecret.name=coder-s3 "$@"; }
+helm_db > "$out"
+check "backup off: no ObjectStore" lacks '^kind: ObjectStore$'
+check "backup off: no ScheduledBackup" lacks '^kind: ScheduledBackup$'
+check "backup off: the Cluster has no plugins" lacks 'barman-cloud'
+bk_on > "$out"
+check "backup on: an ObjectStore is rendered" has '^kind: ObjectStore$'
+check "backup on: a ScheduledBackup is rendered" has '^kind: ScheduledBackup$'
+check "backup on: the Cluster archives WAL through the plugin, into that store" \
+  dhas Cluster '^        barmanObjectName: coder-db-backup$'
+check "backup on: the Cluster is the plugin's WAL archiver" dhas Cluster '^      isWALArchiver: true$'
+check "backup on: the destination is the bucket" dhas ObjectStore '^    destinationPath: "s3://coder-backups"$'
+check "backup on: the credentials are the named Secret" dhas ObjectStore '^        name: coder-s3$'
+check "backup on: the default retention is 30d" dhas ObjectStore '^  retentionPolicy: "30d"$'
+check "backup on: the default schedule is the six-field cron" dhas ScheduledBackup '^  schedule: "0 17 3 \* \* \*"$'
+check "backup on: the ScheduledBackup uses the plugin on the coder's Cluster" \
+  dhas ScheduledBackup '^    name: coder-db$'
+check "backup on: no server name is set by default" lacks 'serverName'
+check "backup on: no endpoint by default" lacks 'endpointURL'
+bk_on --set database.backup.s3.prefix=team/coder/ --set database.backup.s3.endpoint=https://s3.example.com \
+  --set database.backup.retention=4w --set-string 'database.backup.schedule.cron=0 0 1 * * 0' \
+  --set database.backup.serverName=coder-2 > "$out"
+check "backup on: the prefix is in the destination" dhas ObjectStore '^    destinationPath: "s3://coder-backups/team/coder"$'
+check "backup on: the endpoint is rendered" dhas ObjectStore '^    endpointURL: "https://s3\.example\.com"$'
+check "backup on: the retention is configurable" dhas ObjectStore '^  retentionPolicy: "4w"$'
+check "backup on: the schedule is configurable" dhas ScheduledBackup '^  schedule: "0 0 1 \* \* 0"$'
+check "backup on: the server name goes to the plugin" dhas Cluster '^        serverName: "coder-2"$'
+check "backup on: the render holds no access key" lacks 'AKIA'
+for bad in "database.backup.s3.bucket=" "database.backup.s3.bucket=a.b" "database.backup.s3.region=" \
+  "database.backup.credentialsSecret.name=" "database.backup.retention=0d" "database.backup.retention=soon" \
+  "database.backup.schedule.cron=0 3 * * *" "database.backup.s3.prefix=../x" "database.backup.s3.endpoint=ftp://x" \
+  "database.backup.wal.compression=rar" "database.backup.serverName=Bad_Name" "database.backup.schedule.immediate=maybe"; do
+  check "backup on: $bad is refused" fails bk_on --set-string "$bad"
+done
+check "backup on without a destination is refused" fails helm_db --set database.backup.enabled=true
+check "backup on without credentials is refused" \
+  fails helm_db --set database.backup.enabled=true --set database.backup.s3.bucket=coder-backups --set database.backup.s3.region=us-east-1
+message=$(helm_db --set database.backup.enabled=true 2>&1 || true)
+check "... the error names the bucket" says "$message" 'database.backup.s3.bucket'
+# shellcheck disable=SC2086
+check "backup on with an existing database is refused" fails bk_on $extdb
+check "backup enabled as a word is refused" fails helm_db --set-string database.backup.enabled=yes
+
 # --- The settings are a file (ADR 0099, slice C4) ---------------------------------------------------------------------
 # The chart renders the settings of the coder into an adam.yaml ConfigMap, mounted at /etc/adam/adam.yaml, rolls the
 # pods when it changes, and leaves in `env` the secrets, the per-pod values and config.extraEnv. These checks read the

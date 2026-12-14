@@ -900,9 +900,47 @@ database:
     acquireTimeoutMs: null   # 1 to 2592000000: how long a request waits for a connection. Default 30000
     idleTimeoutMs: null      # 0 (never) to 2592000000: an idle connection above the minimum is closed. Default 0
     maxLifetimeMs: null      # 0 (never) to 2592000000: a connection is replaced after this. Default 0
-  # Backups are out of scope for the MVP: losing this database loses the run
-  # ledger (running and finished runs), not the pushed branches or the pull
-  # requests. Known risk.
+  # Continuous backups of the chart's own Cluster to an S3 bucket, by the barman-cloud plugin of
+  # CloudNativePG (docs/how-to/back-up-the-coder-database.md). OFF: nothing of it is rendered and the
+  # Cluster is what it was. Without a backup, losing the database loses the run ledger (running and
+  # finished runs), not the pushed branches or the pull requests. ON needs `database.enabled: true`
+  # (the Cluster is this chart's), the plugin and cert-manager in the cluster
+  # (`kubectl get crd objectstores.barmancloud.cnpg.io`), a bucket, a region and an existing Secret
+  # of S3 credentials. The render is refused without them. The chart never holds a credential.
+  backup:
+    enabled: false
+    s3:
+      # The bucket (3 to 63 of a-z, 0-9, - and .; no default). With AWS (empty endpoint) no dot in it.
+      bucket: ""
+      # Empty: AWS S3. Another server: its http(s) URL, with no credentials, query or fragment.
+      endpoint: ""
+      # Required: the bucket's region (`us-east-1` for a server that has none). The sidecar signs with it.
+      region: ""
+      # A folder in the bucket (A-Z a-z 0-9 . _ - /, at most 128, no `..`); empty: the root.
+      prefix: ""
+    # The Secret that holds the S3 credentials, in the release namespace: the deployer's, never made
+    # here (an ExternalSecret of your own can make it). `name` is required; the two keys name its entries.
+    credentialsSecret:
+      name: ""
+      accessKeyIdKey: ACCESS_KEY_ID
+      secretAccessKeyKey: ACCESS_SECRET_KEY
+    # The folder name below the prefix that the cluster archives under; empty: the Cluster's own name.
+    # After a restore under the old name, set a new one (CloudNativePG refuses a path that holds another
+    # server's files).
+    serverName: ""
+    # A recovery window: a whole number and the unit d, w or m (`30d`, `4w`).
+    retention: 30d
+    schedule:
+      # SIX fields, seconds first (CloudNativePG's cron, not the Unix one): every day at 03:17:00 UTC.
+      cron: "0 17 3 * * *"
+      # One base backup as soon as the Cluster has the plugin, not at the first cron time.
+      immediate: true
+    # barman-cloud compression of the WAL (bzip2, gzip, lz4, snappy, xz, zstd) and of the base backup
+    # (bzip2, gzip, snappy).
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
 
 # Secret values come from AWS Secrets Manager through External Secrets.
 externalSecrets:

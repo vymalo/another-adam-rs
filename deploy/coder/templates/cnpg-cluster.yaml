@@ -17,6 +17,17 @@ spec:
   storage:
     size: {{ .Values.database.storage.size | quote }}
     storageClass: {{ .Values.database.storage.storageClass | quote }}
+{{- if .Values.database.backup.enabled }}
+  # WAL archiving through the barman-cloud plugin to the ObjectStore of cnpg-backup.yaml.
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: {{ include "coder.dbName" . }}-backup
+        {{- with .Values.database.backup.serverName }}
+        serverName: {{ . | quote }}
+        {{- end }}
+{{- end }}
   bootstrap:
     initdb:
       database: {{ .Values.database.name }}

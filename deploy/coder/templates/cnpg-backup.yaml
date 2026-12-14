@@ -1,0 +1,54 @@
+{{- if .Values.database.backup.enabled }}
+{{- /* Opt-in backups of the coder's own Cluster (database.backup, docs/how-to/back-up-the-coder-database.md). Needs the barman-cloud
+       plugin and cert-manager in the cluster: without them the sync fails on these kinds. Values are checked in _validate.tpl. */ -}}
+{{- $bk := .Values.database.backup }}
+{{- $name := printf "%s-backup" (include "coder.dbName" .) }}
+# Where the Cluster `{{ include "coder.dbName" . }}` keeps its WAL archive and base backups. The plugin adds the server name below the
+# destination path (`{{ or $bk.serverName (include "coder.dbName" .) }}`). `retentionPolicy` is a recovery window the plugin's sidecar enforces.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "coder.labels" . | nindent 4 }}
+spec:
+  retentionPolicy: {{ $bk.retention | quote }}
+  configuration:
+    destinationPath: {{ printf "s3://%s/%s" $bk.s3.bucket (trimAll "/" (toString $bk.s3.prefix)) | trimSuffix "/" | quote }}
+    {{- with $bk.s3.endpoint }}
+    endpointURL: {{ . | quote }}
+    {{- end }}
+    s3Credentials:
+      accessKeyId:
+        name: {{ $bk.credentialsSecret.name }}
+        key: {{ $bk.credentialsSecret.accessKeyIdKey }}
+      secretAccessKey:
+        name: {{ $bk.credentialsSecret.name }}
+        key: {{ $bk.credentialsSecret.secretAccessKeyKey }}
+    wal:
+      compression: {{ $bk.wal.compression }}
+    data:
+      compression: {{ $bk.data.compression }}
+  instanceSidecarConfiguration:
+    env:
+      - name: AWS_DEFAULT_REGION
+        value: {{ $bk.s3.region | quote }}
+---
+# The base backup, through the plugin. The schedule has SIX fields, seconds first. `backupOwnerReference: self` makes the Backup
+# objects belong to this one (the bucket's files stay when it is removed).
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "coder.labels" . | nindent 4 }}
+spec:
+  schedule: {{ $bk.schedule.cron | quote }}
+  immediate: {{ $bk.schedule.immediate }}
+  backupOwnerReference: self
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+  cluster:
+    name: {{ include "coder.dbName" . }}
+{{- end }}

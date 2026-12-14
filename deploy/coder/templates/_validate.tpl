@@ -9,6 +9,75 @@ from service.yaml, which every render contains, so they always run.
 {{- if and (eq .Values.topology "split") .Values.config.role -}}
 {{- fail "config.role is for topology=combined; topology=split sets ROLE itself (control-plane on the front, worker on the StatefulSet)" -}}
 {{- end -}}
+{{- /* database.backup: opt-in barman-cloud backups of the chart's own Cluster. The flag is checked always, the rest when it is on. */ -}}
+{{- $bk := .Values.database.backup -}}
+{{- if not (kindIs "bool" $bk.enabled) -}}
+{{- fail (printf "database.backup.enabled must be true or false, got %q of type %s" (toString $bk.enabled) (kindOf $bk.enabled)) -}}
+{{- end -}}
+{{- if $bk.enabled -}}
+{{- if not .Values.database.enabled -}}
+{{- fail "database.backup.enabled needs database.enabled=true: the backups are of the Cluster this chart renders; back up an existing database where it is made" -}}
+{{- end -}}
+{{- if not (kindIs "bool" $bk.schedule.immediate) -}}
+{{- fail (printf "database.backup.schedule.immediate must be true or false, got %q of type %s" (toString $bk.schedule.immediate) (kindOf $bk.schedule.immediate)) -}}
+{{- end -}}
+{{- $bucket := toString $bk.s3.bucket -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$" $bucket) -}}
+{{- fail (printf "database.backup.s3.bucket must be a bucket name (3 to 63 of a-z, 0-9, - and ., a letter or a digit at both ends), got %q" $bucket) -}}
+{{- end -}}
+{{- if and (contains "." $bucket) (not $bk.s3.endpoint) -}}
+{{- fail (printf "database.backup.s3.bucket %q has a dot: without an endpoint the bucket is AWS S3's, whose virtual-hosted names do not take one; rename it, or set database.backup.s3.endpoint" $bucket) -}}
+{{- end -}}
+{{- if and $bk.s3.endpoint (or (not (regexMatch "^https?://[^/@?#]+(/[^@?#]*)?$" (toString $bk.s3.endpoint))) (regexMatch "[\\s\"']" (toString $bk.s3.endpoint))) -}}
+{{- fail "database.backup.s3.endpoint must be an http(s) URL with a host and no credentials, query, fragment, white space or quote, or empty (AWS S3)" -}}
+{{- end -}}
+{{- if $bk.s3.prefix -}}
+{{- if or (not (regexMatch "^[A-Za-z0-9._/-]{1,128}$" (toString $bk.s3.prefix))) (contains ".." (toString $bk.s3.prefix)) -}}
+{{- fail "database.backup.s3.prefix is at most 128 of A-Z, a-z, 0-9, ., _, - and /, with no .. and no segment that is only a dot" -}}
+{{- end -}}
+{{- range $seg := splitList "/" (toString $bk.s3.prefix) -}}
+{{- if eq $seg "." -}}
+{{- fail "database.backup.s3.prefix is at most 128 of A-Z, a-z, 0-9, ., _, - and /, with no .. and no segment that is only a dot" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9-]+$" (toString $bk.s3.region)) -}}
+{{- fail "database.backup.s3.region is required, a region name (eu-central-1; us-east-1 for a server that has none): the sidecar needs one to sign" -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$" (toString $bk.credentialsSecret.name)) -}}
+{{- fail "database.backup.credentialsSecret.name is required: the name of an existing Secret with the S3 access key id and secret access key (the chart never holds them)" -}}
+{{- end -}}
+{{- range $k := list $bk.credentialsSecret.accessKeyIdKey $bk.credentialsSecret.secretAccessKeyKey -}}
+{{- if not (regexMatch "^[-._a-zA-Z0-9]{1,253}$" (toString $k)) -}}
+{{- fail (printf "database.backup.credentialsSecret keys must be Secret key names (letters, digits, -, _ and .), got %q" (toString $k)) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (not (kindIs "invalid" $bk.serverName)) (not (kindIs "string" $bk.serverName)) -}}
+{{- fail (printf "database.backup.serverName must be a string (empty: the Cluster's own name), got %s" (kindOf $bk.serverName)) -}}
+{{- end -}}
+{{- if and $bk.serverName (not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString $bk.serverName))) -}}
+{{- fail (printf "database.backup.serverName must be at most 63 lower-case letters, digits and -, a letter or a digit at both ends (empty: the Cluster's own name), got %q" (toString $bk.serverName)) -}}
+{{- end -}}
+{{- if not (regexMatch "^[1-9][0-9]{0,2}[dwm]$" (toString $bk.retention)) -}}
+{{- fail (printf "database.backup.retention must be a whole number and the unit d, w or m, such as 30d or 4w, got %q" (toString $bk.retention)) -}}
+{{- end -}}
+{{- /* CloudNativePG's schedule has SIX fields, seconds first; a Unix crontab line of five is not one. */ -}}
+{{- $fields := regexSplit "\\s+" (trim (toString $bk.schedule.cron)) -1 -}}
+{{- if ne (len $fields) 6 -}}
+{{- fail (printf "database.backup.schedule.cron must have six fields, seconds first (\"0 17 3 * * *\" is 03:17:00 every day), got %d in %q" (len $fields) (toString $bk.schedule.cron)) -}}
+{{- end -}}
+{{- range $f := $fields -}}
+{{- if not (regexMatch "^[0-9A-Za-z*/,?-]+$" $f) -}}
+{{- fail (printf "database.backup.schedule.cron: %q is not a cron field (digits, letters, * / , - ? only)" $f) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (has (toString $bk.wal.compression) (list "bzip2" "gzip" "lz4" "snappy" "xz" "zstd")) -}}
+{{- fail (printf "database.backup.wal.compression must be one of bzip2, gzip, lz4, snappy, xz, zstd, got %q" (toString $bk.wal.compression)) -}}
+{{- end -}}
+{{- if not (has (toString $bk.data.compression) (list "bzip2" "gzip" "snappy")) -}}
+{{- fail (printf "database.backup.data.compression must be one of bzip2, gzip, snappy, got %q" (toString $bk.data.compression)) -}}
+{{- end -}}
+{{- end -}}
 {{- $dbSecret := default "" .Values.database.existingSecret.name | toString | trim -}}
 {{- if and .Values.database.enabled $dbSecret -}}
 {{- fail "database.enabled=true and database.existingSecret.name are both set: the chart creates its own Cluster, or it reads an existing database's Secret, not both" -}}
