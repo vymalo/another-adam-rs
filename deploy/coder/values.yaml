@@ -290,6 +290,11 @@ config:
   # How often the janitor removes the workspaces of finished runs (done, failed or cancelled; a
   # run that waits for an answer is never swept), in seconds. 0 turns it off.
   workspaceSweepSecs: 300
+  # Days a mirror (a person's, or an old shared one, issue 122) may go unused before the janitor removes it;
+  # the next run that needs it clones it again. 0 turns the sweep off (the default). A mirror with a run's
+  # worktree on it, a lock held, or a local agent/* commit no origin ref has is never removed. Set it with
+  # PERSON_MODE on, where the volume grows with people x repositories.
+  mirrorIdleTtl: 0
   # Hosts repositories may live on (a name for any port, or name:port). The
   # GitHub token is only ever sent to these; a repository URL on any other host
   # is refused before git runs. GitHub Enterprise: add its host.
@@ -588,7 +593,7 @@ workspace:
   # class that supports ReadWriteMany, or existingClaim to use a claim you manage (then the
   # chart creates none, and size, storageClass and accessModes are unused).
   # Size: with PERSON_MODE on (issue 122) each person has a mirror of each repository they work on, so the
-  # volume grows with people x repositories (a mirror is a full bare clone, and nothing removes an idle one yet).
+  # volume grows with people x repositories (a mirror is a full bare clone; config.mirrorIdleTtl removes an idle one, and is off by default).
   # Start from: (the size of each repository) x (the people who work on it), plus the worktrees of the runs in
   # flight, plus room to grow; watch the volume and grow it before it fills.
   sharedVolume:

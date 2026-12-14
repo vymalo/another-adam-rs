@@ -497,6 +497,19 @@
         "workspace": {
           "additionalProperties": false,
           "properties": {
+            "mirror_idle_ttl": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 0,
+              "description": "days a mirror may go unused before the janitor removes it (never one with a worktree on it, a lock held or an unpushed `agent/*` commit); `0` is off (mirrors)",
+              "x-adam-env": "MIRROR_IDLE_TTL"
+            },
             "placement": {
               "default": "shared",
               "description": "`shared`, `affinity` or `isolated` (placement)",
