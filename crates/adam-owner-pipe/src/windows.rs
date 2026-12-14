@@ -459,12 +459,39 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         // The rule is idempotent.
         make_directory_private(&held).unwrap();
-        // The DACL is protected and has the one entry: read it back.
+        // The DACL is protected. Windows splits the one inheritable entry in two when it stores it: one
+        // for the directory and one that only its children inherit. Both are for the same account,
+        // which it may print as an alias (`LA` for the local administrator): so no entry names the
+        // system, the administrators group, `Everyone`, authenticated or built-in users.
         let text = dacl_text(&dir);
-        let me = current_user_sid().unwrap();
         assert!(text.starts_with("D:P"), "{text}");
-        assert_eq!(text.matches("(A;").count(), 1, "{text}");
-        assert!(text.contains(&me), "{text}");
+        let entries = text.matches('(').count();
+        assert!((1..=2).contains(&entries), "{text}");
+        if entries == 2 {
+            // The split form: the first entry is the directory's own, the second is inherit-only.
+            assert!(text.contains("OICIIO"), "{text}");
+            assert!(
+                !text.split('(').nth(1).unwrap_or("").contains("IO;"),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            text.matches("(A;").count(),
+            entries,
+            "only allow entries: {text}"
+        );
+        let accounts: Vec<&str> = text
+            .split('(')
+            .skip(1)
+            .map(|ace| ace.trim_end_matches(')').rsplit(';').next().unwrap_or(""))
+            .collect();
+        assert!(
+            accounts.windows(2).all(|w| w[0] == w[1]),
+            "one account: {text}"
+        );
+        for other in ["WD", "SY", "BA", "AU", "BU", "IU"] {
+            assert!(!accounts.contains(&other), "{other} in {text}");
+        }
     }
 
     /// The SDDL of the DACL of `path`, through `icacls`-free Win32 calls.
