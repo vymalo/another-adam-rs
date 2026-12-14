@@ -48,7 +48,7 @@ impl ForeignServer {
         io::Error::new(io::ErrorKind::PermissionDenied, Self)
     }
 
-    /// Whether `error` is the one [`into_io`](Self::into_io) makes.
+    /// Whether `error` is the one `into_io` makes.
     #[must_use]
     pub fn is(error: &io::Error) -> bool {
         error.kind() == io::ErrorKind::PermissionDenied
