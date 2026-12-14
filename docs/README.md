@@ -45,6 +45,7 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 |---|---|---|
 | API | [The A2A server](reference/a2a-server.md) | the methods, follow-ups, continuing a finished task, push notifications, `ListTasks`, the extended card and its signature, the steps, text and reasoning streams, and the A2A extensions an agent serves |
 | API | [Extensions](reference/extensions.md) | every A2A extension URI an adam card can list: when it is listed, whether it is served, and its contract on the system's site |
+| API | [A busy model](reference/model-busy.md) | what a run does when a model gateway answers `429` with a wait: the error, the bounded wait and what an A2A client sees |
 | Configuration | [Environment variables](reference/environment.md) | every variable of the binaries, the compose stack and the tests |
 | Configuration | [Agent files and `#[tool]`](reference/agent-files.md) | the folder layout and formats, validation, skills, subagents, MCP, dev reload, the macro |
 | Configuration | [Hook programs (`adam-hooks/1`)](reference/hooks-protocol.md) | the JSON lines a program on stdio speaks, the points it decides, its environment and what happens when it fails |

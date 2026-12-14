@@ -89,20 +89,7 @@ returns is closed by whoever shows the tree. These replace the `Custom` events `
 the `Progress` of `emit_progress` that earlier versions emitted (a breaking change of the events, ADR 0007):
 `tool_end`'s `ok` is `completed`, `error` and `transient_error` are `failed`, `needs_input` and `waiting` are `waiting`.
 `adam-a2a-runtime` serves steps to a client that activated `steps/v1` and as lines of text to one that did not.
-
-## A busy model
-
-A model call the gateway answered with HTTP `429` and a `Retry-After` (`ModelError::ModelBusy`) is **not** retried by the
-step's backoff. The run keeps its conversation, sets `Conversation::model_wait` with `busy` (`BusyWait`: `attempt`,
-`max_attempts`, `retry_after_secs`), the reason `busy, you're in the queue` (`BUSY_REASON`) and parks on a timer for
-**exactly** the wait the gateway said (not the 30 s backoff of other parks), then makes the same call again. Bounds
-(`ModelParking`, set with `LlmAgentBuilder::model_parking`): `busy_attempts` waits at most (default `DEFAULT_MODEL_BUSY_ATTEMPTS`
-= 5) and `busy_cap` in all from the first busy answer on the journaled clock (default `DEFAULT_MODEL_BUSY_CAP` = 2 min);
-a wait that would pass the cap is not started. A `429` with no wait, or one past a bound, fails the run with
-`model call failed: the model is busy ...; try again in a moment`. A cancel ends the park as it ends any wait and
-no request follows; an answered call clears `model_wait`. A2A shows the task `working` with the reason and the metadata
-`adam.wait: "model_busy"` ([`adam-a2a-runtime`](../adam-a2a-runtime/README.md#a-run-parked-on-the-model)). Tests:
-`tests/model_busy.rs`.
+[Busy model](../../docs/reference/model-busy.md).
 
 ## A run parked on a provider's job (ADR 0098, slice D3)
 

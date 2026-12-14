@@ -51,9 +51,7 @@ A call that may take minutes to a day is a **job** a run parks on, not a future 
 Nothing in a job waits and dropping a future never cancels one: the caller owns the wait (the agent loop's journaled
 park, [`adam-llm-agent`](../adam-llm-agent/README.md)). `ModelError` gains `NotFound` (it is `#[non_exhaustive]`).
 
-`Usage::billing_id` is the gateway debit id (`Usage` is not `Copy`).
-
-`ModelError::ModelBusy { retry_after }` (HTTP `429` from a model gateway whose slots are full, with the wait it asked): class `RateLimited` (retryable, `retry_after()` is the wait), so a caller that knows nothing of it behaves as for a rate limit. A `429` is read as busy whatever it means, because a person's own rate limit on the same gateway cannot be told apart from a full model by status or headers (*unverified* 2026-12-14). A `429` that carries a gateway problem type stays a refusal (`Refused`), and one whose body speaks of capacity on a tier call stays `NoCapacity`. `adam-llm-agent` waits and asks again within bounds (see its README, *A busy model*).
+`Usage::billing_id` is the gateway debit id (`Usage` is not `Copy`). [`ModelBusy`](../../docs/reference/model-busy.md).
 
 ADR 0098 D7 (flex and spot tiers): `ModelError::NoCapacity { retry_after }`, `Downgrade::NoCapacity` and `UrgencyNote::log()` are new. A service tier (flex, spot) had no capacity: class `Transient` (retryable), **never billed** and never carrying usage. The client that made a tier call retries it within its budget and makes it again without the tier; the note says `cause: no_capacity` (`served: interactive`, `mechanism: stream`) and `UrgencyNote::log` writes the `warn` line of target `adam_model::urgency` (`Resolution::log` writes it through the same function). `ModelError` is `#[non_exhaustive]`; **`Downgrade` is closed**, so a host that matches it without `_` gains a compile error and must add the arm
 
