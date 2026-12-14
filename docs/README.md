@@ -26,7 +26,7 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 | Use | [Write an agent](how-to/write-an-agent.md) | you want an agent that is a folder of Markdown, or one with `#[tool]` functions |
 | Deploy | [Deploy the coder](how-to/deploy-the-coder.md) | you are installing the image and the Helm chart on Kubernetes |
 | Deploy | [Deploy and check a release](how-to/releases.md) | you want a fixed version for production: which tag to pin and how to check its signature |
-| Operate | [Back up the coder's database](how-to/back-up-the-coder-database.md) | you want the chart's own database backed up to S3, off by default |
+| Deploy | [Back up the coder's database](how-to/back-up-the-coder-database.md) | you want the chart's own database backed up to S3, off by default |
 | Operate | [Upgrade an adam deployment](how-to/upgrade-an-adam-deployment.md) | you move a running coder to a newer image: what to read, what needs your hand, what the database does |
 | Operate | [The egress proxy and the network of run pods](how-to/egress-and-run-pod-network.md) | a build in a run pod cannot reach a host, or you want to let it |
 | Operate | [Read a run's state when it is stuck](how-to/read-a-stuck-run.md) | a task does not finish: is it waiting, or is it stuck, and where to look in the store |
