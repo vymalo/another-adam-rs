@@ -47,13 +47,15 @@ stateDiagram-v2
     Unowned --> Unowned: claim_due with Any (owner ignored)
     Unowned --> Owned: first claim_due with Pinned, owner = that worker
     Owned --> Owned: claim_due by the owner, or with Any
+    Owned --> Owned: claim_due with Pinned by another worker, once the owner's lease ran out (owner = that worker)
     Owned --> Owned: commit_run, release_lease (owner kept)
     Unowned --> [*]: purge_finished
     Owned --> [*]: purge_finished
 ```
 
-* **A pinned run whose owner is gone is stranded.** A claim cannot tell "busy" from "gone", so nothing
-  adopts the run and nothing reports it. Keep worker ids stable and do not scale pinned workers in.
+* **A pinned run whose owner is gone is adopted.** A lease that ran out means the owner did not renew or
+  release it, so the next pinned claim takes the run and becomes its owner. The new owner does not have the
+  old one's files. Keep worker ids stable so a restart does not cost a run its workspace.
 * **`shared` needs the mirror lock.** Several worker processes on one volume would otherwise fail in git
   with "could not lock". `adam-workspace` holds an exclusive `flock` on `<mirror>.lock`
   (`crates/adam-workspace/src/workspace.rs`, `lock_mirror`). *Unverified:* `flock` on NFS and Longhorn RWX.

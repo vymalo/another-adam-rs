@@ -38,7 +38,7 @@ pub(super) fn access_of(
     }
     match own {
         Some(tool) => {
-            if tool.asks_user() || is_session_tool(&call.name) {
+            if tool.asks_user() || (is_session_tool(&call.name) && call.name != SUBAGENT_START) {
                 ToolAccess::Alone
             } else {
                 tool.access(&call.arguments)

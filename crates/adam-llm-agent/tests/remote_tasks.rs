@@ -62,6 +62,8 @@ struct RemoteTool {
     timeout_ms: Option<u64>,
     /// Polls without an answer script: the tool does not implement `poll_remote`.
     no_poll: bool,
+    /// The tasks the tool was asked to stop (`Tool::cancel_remote`).
+    stopped: Arc<Cell<Vec<String>>>,
 }
 
 impl RemoteTool {
@@ -73,6 +75,7 @@ impl RemoteTool {
             answers,
             timeout_ms: None,
             no_poll: false,
+            stopped: Arc::default(),
         }
     }
 }
@@ -93,6 +96,10 @@ impl Tool for RemoteTool {
             task: format!("task-of-{}", ctx.call_id()),
             timeout_ms: self.timeout_ms,
         })
+    }
+
+    async fn cancel_remote(&self, task: &str) {
+        self.stopped.with(|stopped| stopped.push(task.to_owned()));
     }
 
     async fn poll_remote(&self, _ctx: &ToolCtx, task: &str) -> Result<RemotePoll, ToolError> {
@@ -681,5 +688,45 @@ async fn a_long_answer_of_a_remote_task_is_kept_when_its_view_names_an_id() {
             Some(7000 * 11),
             "{backend}: the id the model was shown reads"
         );
+    }
+}
+
+/// Cancelling a run that waits on a remote task asks the tool that started it to stop the task, once,
+/// with the task id the tool returned; cancelling a run that waits on nothing asks nobody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelling_a_run_that_waits_on_a_remote_task_stops_the_task() {
+    for (backend, store) in stores().await {
+        let rig = Rig::new("never said");
+        let tool = RemoteTool::new(script(vec![WORKING]));
+        let stopped = tool.stopped.clone();
+        let rt = rig.runtime(&store, rig.agent(tool));
+        let run = rt.start(&rig.name, user_message("go"), None).await.unwrap();
+        let worker = spawn_worker(&rt);
+        wait_for(&rt, run, "parked on the remote task", |v| {
+            v.status == RunStatus::Parked && v.wake_at.is_some()
+        })
+        .await;
+        assert!(
+            stopped.with(|s| s.is_empty()),
+            "{backend}: nothing asked to stop yet"
+        );
+
+        rt.cancel(run, "no longer needed").await.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while stopped.with(|s| s.is_empty()) {
+            assert!(
+                Instant::now() < deadline,
+                "{backend}: the tool was never asked to stop the task"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        worker.stop().await;
+        assert_eq!(
+            stopped.with(|s| s.clone()),
+            vec!["task-of-c1".to_owned()],
+            "{backend}"
+        );
+        let view = rt.view(run).await.unwrap().unwrap();
+        assert_eq!(view.status, RunStatus::Failed, "{backend}");
     }
 }

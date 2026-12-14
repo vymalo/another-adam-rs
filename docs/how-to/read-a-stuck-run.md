@@ -96,8 +96,9 @@ a message and never becomes due by itself.
 * **No worker for the agent.** A deployment with `topology: split` has a front and a worker; check the worker pod runs and serves its health check. A task of
   an agent no worker serves is never claimed.
 * **A pinned run whose owner is gone.** With `workspace.placement: affinity` or `isolated`, a run is bound to the worker that first took it (`owner`). If
-  that pod was scaled in, or its worker id changed, **nothing adopts the run and nothing reports it**. Bring the worker back with the same id and the same
-  volume. Do not scale such workers in ([placement](../reference/workspace-and-environments.md#placement-which-worker-holds-a-runs-files)).
+  that pod was scaled in, or its worker id changed, another pinned worker adopts the run once the lease has expired (one lease TTL after the owner's last
+  renewal) and becomes its owner. It starts without the first worker's files. A run that was *released* is not adopted: its owner is alive and takes it back
+  ([placement](../reference/workspace-and-environments.md#placement-which-worker-holds-a-runs-files)).
 * **Every worker is busy.** A worker steps four runs at once by default. A long queue is slow, and not stuck.
 * **Clocks.** A lease ends by the time a worker passes in, so a worker whose clock is far off sees leases end early or late. Keep NTP on.
 

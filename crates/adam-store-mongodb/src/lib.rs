@@ -55,8 +55,8 @@
 //!   `sched_at`, `_id`), which returns the document it leased and ends at the first `null`.
 //!   MongoDB re-evaluates the filter under the document's lock, so two workers can't both lease a
 //!   run, with no candidate read, no read-back and no retry.
-//! * Owner: a pinned claim (`ClaimScope::Pinned`) adds `owner: null or worker` to the same
-//!   filter and `$set`s `owner` in the same update. `{ owner: null }` matches a missing
+//! * Owner: a pinned claim (`ClaimScope::Pinned`) adds `owner: null or worker or an ended
+//!   lease` to the same filter and `$set`s `owner` in the same update. `{ owner: null }` matches a missing
 //!   field, so runs written before schema version 2 need no migration. Releasing a lease
 //!   leaves `owner` alone.
 //! * Push configurations: claiming is a loop of `findOneAndUpdate` (filter: active, due, no live

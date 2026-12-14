@@ -79,7 +79,7 @@ macro_rules! store_conformance {
             claim_respects_due_rules, claim_filters_agents_and_limit, claim_skips_busy_runs,
             claim_is_exclusive_under_concurrency, lease_expiry_allows_takeover,
             renew_and_release_lease, lease_until_reports_the_lease,
-            pinned_claim_never_gives_a_run_to_another_worker,
+            pinned_claim_gives_a_run_to_another_worker_only_after_the_owners_lease_expired,
             pinned_claim_sets_the_owner_on_first_claim,
             any_claim_ignores_and_never_sets_the_owner,
             pinned_claims_are_exclusive_and_stable_under_concurrency,
@@ -3262,9 +3262,12 @@ pub mod cases {
         );
     }
 
-    /// Once a run has an owner, a pinned claim by another worker never gets it: not while it
-    /// is released, not after the owner's lease expired, not after a commit.
-    pub async fn pinned_claim_never_gives_a_run_to_another_worker(store: DynStore) {
+    /// Once a run has an owner, a pinned claim by another worker does not get it while the owner may
+    /// still come back: not while it is released, not after a commit. It does get it once the
+    /// owner's lease expired (the owner never returned), and the claimant becomes the owner.
+    pub async fn pinned_claim_gives_a_run_to_another_worker_only_after_the_owners_lease_expired(
+        store: DynStore,
+    ) {
         let agent = agent();
         let mut mine = Vec::new();
         for i in 0..3 {
@@ -3314,19 +3317,31 @@ pub mod cases {
             "a commit does not free the owner"
         );
         assert_eq!(claim("w1", t).await, mine, "w1 gets them all back");
-        // The owner's lease runs out (a crashed worker): the run is stranded, not adopted.
+        // The owner's lease runs out (a crashed worker): another pinned worker adopts the run.
         let after = t + jiff::SignedDuration::from_secs(31);
         assert!(
-            claim("w2", after).await.is_empty(),
-            "an expired lease does not hand a pinned run to another worker"
+            claim("w3", t).await.is_empty(),
+            "a live lease is not adopted"
         );
         assert_eq!(
-            claim("w1", after).await,
+            claim("w2", after).await,
             mine,
-            "the owner can take its runs after the lease expired"
+            "an expired lease hands a pinned run to another worker"
+        );
+        assert!(
+            claim("w1", after).await.is_empty(),
+            "w2 holds the lease now"
         );
         for id in &mine {
-            store.release_lease(*id, "w1").await.unwrap();
+            store.release_lease(*id, "w2").await.unwrap();
+        }
+        assert!(
+            claim("w1", after).await.is_empty(),
+            "the adopter is the owner now: the first owner no longer gets the runs"
+        );
+        assert_eq!(claim("w2", after).await, mine, "the adopter keeps them");
+        for id in &mine {
+            store.release_lease(*id, "w2").await.unwrap();
         }
         // A run created later has no owner yet: the first pinned claimant gets it for good.
         let late = store
@@ -3334,13 +3349,19 @@ pub mod cases {
             .await
             .unwrap();
         let later = after + jiff::SignedDuration::from_secs(1);
-        assert_eq!(claim("w2", later).await, vec![late.id]);
-        store.release_lease(late.id, "w2").await.unwrap();
+        // w2 owns the adopted runs too, so its claim returns them with the new one.
+        let mut all = mine.clone();
+        all.push(late.id);
+        all.sort();
+        assert_eq!(claim("w2", later).await, all);
+        for id in &all {
+            store.release_lease(*id, "w2").await.unwrap();
+        }
         assert!(
-            !claim("w1", later).await.contains(&late.id),
-            "w1 must not take w2's run"
+            claim("w1", later).await.is_empty(),
+            "w1 must not take w2's released runs"
         );
-        assert_eq!(claim("w2", later).await, vec![late.id]);
+        assert_eq!(claim("w2", later).await, all);
     }
 
     /// The first pinned claim sets the owner; release, commit and unpinned claims leave it.

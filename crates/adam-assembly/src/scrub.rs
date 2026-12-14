@@ -156,6 +156,10 @@ impl Tool for Scrubbed {
         }
     }
 
+    async fn cancel_remote(&self, task: &str) {
+        self.inner.cancel_remote(task).await;
+    }
+
     async fn poll_remote(&self, ctx: &ToolCtx, task: &str) -> Result<RemotePoll, ToolError> {
         match self.inner.poll_remote(&self.hooked(ctx), task).await {
             Ok(RemotePoll::Ready(out)) => Ok(RemotePoll::Ready(self.output(out))),
