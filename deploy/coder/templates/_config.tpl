@@ -116,6 +116,7 @@ MEMORY_PROMOTION_TIMEOUT memory.promotion.timeout s
 MEMORY_PROMOTION_TOKEN memory.promotion.token s
 MEMORY_PROMOTION_URL memory.promotion.url s
 MEMORY_URL memory.url s
+MIRROR_IDLE_TTL coder.workspace.mirror_idle_ttl i
 MODEL model.alias s
 MODEL_ALIASES_FILE model.aliases_file s
 MODEL_ANTHROPIC_AUTH model.anthropic.auth s
@@ -610,6 +611,11 @@ serves A2A reads them, so both lists below include it. Nothing is rendered while
   value: {{ .Values.config.checkTimeoutSecs | quote }}
 - name: WORKSPACE_SWEEP_SECS
   value: {{ .Values.config.workspaceSweepSecs | quote }}
+{{- /* config.mirrorIdleTtl (days): the janitor removes a mirror nothing has used for that long. 0, the binary's default, renders nothing. */}}
+{{- if .Values.config.mirrorIdleTtl }}
+- name: MIRROR_IDLE_TTL
+  value: {{ .Values.config.mirrorIdleTtl | quote }}
+{{- end }}
 {{- /* Kept for one release: a vendored agent folder written before the GitHub MCP server became a sidecar (ADR 0017, D4) still starts it as a child process. The shipped mcp.json no longer does. The image sets nothing; a control plane connects no MCP server. */}}
 - name: MCP_ALLOW_STDIO
   value: "true"

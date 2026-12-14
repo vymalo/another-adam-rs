@@ -22,6 +22,9 @@ use crate::run_workspace::{RunWorkspace, Slot};
 use crate::safe_fs::{self, SlotDir};
 use crate::worktree::{GitIdentity, Worktree};
 
+mod mirror_sweep;
+pub use mirror_sweep::MirrorSweep;
+
 pub(crate) const REMOTE_TRACKING_PREFIX: &str = "refs/remotes/origin/";
 /// The namespace of the branches worktrees are checked out on, and the only one that can be
 /// continued ([`Workspaces::prepare_continuing`]).
@@ -1746,6 +1749,9 @@ impl Inner {
                 .write(true)
                 .open(&path)?;
             file.lock()?;
+            // Every operation on a mirror stamps its lock file: the age of the stamp is how long the
+            // mirror has been idle (`sweep_idle_mirrors`). A failed stamp only makes it look older.
+            let _ = file.set_modified(std::time::SystemTime::now());
             Ok(file)
         })
         .await
