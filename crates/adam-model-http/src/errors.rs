@@ -54,7 +54,7 @@ pub fn from_http(status: StatusCode, retry_after: Option<Duration>, body: &str) 
 
     match status.as_u16() {
         401 | 403 => ModelError::Auth(message),
-        429 => ModelError::RateLimited { retry_after },
+        429 => ModelError::ModelBusy { retry_after },
         408 => ModelError::transient(message),
         400 | 413 | 422 if context_length => ModelError::ContextLength(message),
         500..=599 => ModelError::transient(message),
@@ -275,6 +275,33 @@ pub fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     }
     let at = httpdate::parse_http_date(value).ok()?;
     Some(at.duration_since(now).unwrap_or(Duration::ZERO))
+}
+
+/// The wait a `429` asks for, from its headers, as [`ModelError::ModelBusy`] carries it: `Retry-After`
+/// (seconds or an HTTP date, [`parse_retry_after`]); when it is absent or unreadable,
+/// `RateLimit-Reset` (delta-seconds); failing that, the `reset=` parameter of the structured
+/// `RateLimit` field. `None` when none of them says.
+#[must_use]
+pub fn busy_wait(
+    retry_after: Option<&str>,
+    ratelimit_reset: Option<&str>,
+    ratelimit: Option<&str>,
+    now: SystemTime,
+) -> Option<Duration> {
+    let seconds = |value: &str| {
+        let value = value.trim();
+        (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| Duration::from_secs(value.parse::<u64>().unwrap_or(u64::MAX)))
+    };
+    retry_after
+        .and_then(|v| parse_retry_after(v, now))
+        .or_else(|| ratelimit_reset.and_then(seconds))
+        .or_else(|| {
+            ratelimit?
+                .split([',', ';'])
+                .find_map(|part| part.trim().strip_prefix("reset="))
+                .and_then(seconds)
+        })
 }
 
 fn error_object(value: &Value) -> Option<&Value> {
@@ -557,8 +584,46 @@ mod tests {
                 Some(Duration::from_secs(3)),
                 ""
             ),
-            ModelError::RateLimited { retry_after: Some(d) } if d == Duration::from_secs(3)
+            ModelError::ModelBusy { retry_after: Some(d) } if d == Duration::from_secs(3)
         ));
+        // No wait said: busy all the same, and the agent will not ask again.
+        assert!(matches!(
+            from_http(StatusCode::TOO_MANY_REQUESTS, None, ""),
+            ModelError::ModelBusy { retry_after: None }
+        ));
+    }
+
+    #[test]
+    fn a_ratelimit_reset_is_the_wait_when_there_is_no_retry_after() {
+        let now = SystemTime::UNIX_EPOCH;
+        let wait = |retry: Option<&str>, reset: Option<&str>, structured: Option<&str>| {
+            busy_wait(retry, reset, structured, now)
+        };
+        let secs = |n| Some(Duration::from_secs(n));
+        assert_eq!(wait(Some("7"), Some("30"), None), secs(7));
+        assert_eq!(wait(None, Some("30"), None), secs(30));
+        assert_eq!(
+            wait(None, None, Some("limit=10, remaining=0, reset=12")),
+            secs(12)
+        );
+        assert_eq!(wait(None, Some("30"), Some("limit=10, reset=12")), secs(30));
+        assert_eq!(wait(Some("soon"), Some("30"), None), secs(30));
+        assert_eq!(wait(None, Some("later"), Some("limit=10")), None);
+        assert_eq!(wait(None, None, None), None);
+    }
+
+    #[test]
+    fn a_retry_after_date_is_the_wait_from_now() {
+        let now = httpdate::parse_http_date("Wed, 21 Oct 2015 07:28:00 GMT").unwrap();
+        assert_eq!(
+            busy_wait(Some("Wed, 21 Oct 2015 07:28:09 GMT"), None, None, now),
+            Some(Duration::from_secs(9))
+        );
+        // A date in the past is no wait, not no hint.
+        assert_eq!(
+            busy_wait(Some("Wed, 21 Oct 2015 07:27:00 GMT"), None, None, now),
+            Some(Duration::ZERO)
+        );
     }
 
     #[test]

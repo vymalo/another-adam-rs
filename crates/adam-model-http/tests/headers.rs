@@ -115,9 +115,69 @@ async fn a_status_is_a_classed_error_and_nothing_is_retried() {
     let err = post(&endpoint).await.unwrap_err();
     assert!(matches!(
         err,
-        ModelError::RateLimited { retry_after: Some(d) } if d == Duration::from_secs(7)
+        ModelError::ModelBusy { retry_after: Some(d) } if d == Duration::from_secs(7)
     ));
     assert!(err.is_retryable());
     assert_eq!(err.class(), ErrorClass::RateLimited);
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+/// A `429` is "the model is busy", and its wait is read from `Retry-After` (seconds or an HTTP
+/// date), else `RateLimit-Reset`; with none of them there is no wait to give.
+#[tokio::test]
+async fn a_429_is_model_busy_with_the_wait_the_gateway_said() {
+    use adam_model::ModelError;
+    let date = httpdate::fmt_http_date(std::time::SystemTime::now() + Duration::from_secs(90));
+    type Case = (Vec<(&'static str, String)>, Option<Duration>);
+    let cases: [Case; 5] = [
+        (
+            vec![("retry-after", "7".into())],
+            Some(Duration::from_secs(7)),
+        ),
+        (
+            vec![("ratelimit-reset", "11".into())],
+            Some(Duration::from_secs(11)),
+        ),
+        (
+            vec![
+                ("retry-after", "3".into()),
+                ("ratelimit-reset", "11".into()),
+            ],
+            Some(Duration::from_secs(3)),
+        ),
+        (vec![], None),
+        (vec![("retry-after", date)], Some(Duration::from_secs(90))),
+    ];
+    for (headers, expected) in cases {
+        let server = MockServer::start().await;
+        let mut template = ResponseTemplate::new(429);
+        for (name, value) in &headers {
+            template = template.insert_header(*name, value.as_str());
+        }
+        Mock::given(method("POST"))
+            .respond_with(template)
+            .mount(&server)
+            .await;
+        let endpoint = endpoint(
+            &server,
+            "openai",
+            Arc::new(StaticBearer::new(SecretString::from("k"))),
+        );
+        let err = post(&endpoint).await.unwrap_err();
+        let ModelError::ModelBusy { retry_after } = err else {
+            panic!("{headers:?}: {err:?}");
+        };
+        match (retry_after, expected) {
+            (None, None) => {}
+            // The date is read against the clock, a moment after it was written.
+            (Some(got), Some(want)) => {
+                assert!(
+                    got <= want && want - got <= Duration::from_secs(2),
+                    "{headers:?}: {got:?} vs {want:?}"
+                );
+            }
+            (got, want) => panic!("{headers:?}: {got:?} vs {want:?}"),
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
 }

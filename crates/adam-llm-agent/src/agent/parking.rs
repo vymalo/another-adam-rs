@@ -213,6 +213,12 @@ impl LlmAgent {
         state: &mut Conversation,
         failure: &ModelFailure,
     ) -> Result<Option<Flow>, AgentError> {
+        if failure.busy {
+            return self
+                .parked_on_busy_model(ctx, state, failure)
+                .await
+                .map(Some);
+        }
         let (status, slug, timer) = match &failure.park {
             Some(park) => (
                 Some(park.status),
@@ -261,6 +267,7 @@ impl LlmAgent {
                 parked_since,
                 parks: 0,
                 wake_at: None,
+                busy: None,
             });
             return Ok(Some(Flow::Park));
         };
@@ -293,8 +300,75 @@ impl LlmAgent {
             parked_since,
             parks,
             wake_at: Some(wake_at),
+            busy: None,
         });
         Ok(Some(Flow::Sleep(wake_at)))
+    }
+
+    /// A model that answered busy (`429`, [`ModelError::ModelBusy`]): the run waits **exactly** what
+    /// the gateway said and makes the same call again, and nothing else. It is a bounded job of its
+    /// own, not the backoff of a park: at most [`ModelParking::busy_attempts`] waits, and the waits
+    /// in all from the first busy answer within [`ModelParking::busy_cap`] on the journaled clock (a
+    /// wait that would pass it is not started). With no wait said, or past a bound, the run fails
+    /// with a message that says the model is busy and to try again. The wait is recorded as
+    /// [`ModelWait::busy`], which a front reads as "busy, you're in the queue"; a cancel ends it as
+    /// it ends any wait, and the call that is answered clears it.
+    async fn parked_on_busy_model(
+        &self,
+        ctx: &mut Ctx,
+        state: &mut Conversation,
+        failure: &ModelFailure,
+    ) -> Result<Flow, AgentError> {
+        let run = ctx.run_id();
+        let previous = state.model_wait.take().filter(|w| w.busy.is_some());
+        let Some(asked) = failure.retry_after_ms.map(Duration::from_millis) else {
+            tracing::info!(%run, "the model answered busy and said no wait: the run fails");
+            return Ok(Flow::Fail(
+                "model call failed: the model is busy and did not say when to come back; try again in a moment"
+                    .into(),
+            ));
+        };
+        let now = ctx.now_journaled().await?;
+        let before = previous
+            .as_ref()
+            .and_then(|w| w.busy.as_ref())
+            .map_or(0, |b| b.attempt);
+        let attempt = before.saturating_add(1);
+        let max = self.model_parking.busy_attempts;
+        if attempt > max {
+            tracing::info!(%run, max, "the model is still busy after the run's attempts: the run fails");
+            return Ok(Flow::Fail(format!(
+                "model call failed: the model is busy: no room after waiting {max} times; try again in a moment"
+            )));
+        }
+        let parked_since = previous.as_ref().map_or(now, |w| w.parked_since);
+        let spent = Duration::try_from(now - parked_since).unwrap_or(Duration::ZERO);
+        let cap = self.model_parking.busy_cap;
+        if spent.saturating_add(asked) > cap {
+            tracing::info!(%run, wait_secs = asked.as_secs(), "the next wait on the busy model would pass the cap: the run fails");
+            return Ok(Flow::Fail(format!(
+                "model call failed: the model is busy: it asked for another {} and the run waits at most {} in all; try again in a moment",
+                words_of(asked),
+                words_of(cap)
+            )));
+        }
+        let wake_at = now + adam_core::time::span_of(asked);
+        tracing::info!(%run, attempt, wait_secs = asked.as_secs(), "the model is busy: the run waits as the gateway said, then asks again");
+        state.model_wait = Some(ModelWait {
+            reason: BUSY_REASON.to_owned(),
+            status: Some(429),
+            slug: None,
+            park: ModelPark::Timer,
+            parked_since,
+            parks: attempt,
+            wake_at: Some(wake_at),
+            busy: Some(BusyWait {
+                attempt,
+                max_attempts: max,
+                retry_after_secs: asked.as_secs() + u64::from(asked.subsec_nanos() > 0),
+            }),
+        });
+        Ok(Flow::Sleep(wake_at))
     }
 
     /// The child's outcome as the result of the call that waited for it. Returns the state the end of

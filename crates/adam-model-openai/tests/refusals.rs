@@ -332,7 +332,7 @@ async fn a_static_key_fails_as_before() {
             429,
             "rate_limited",
             Some(120),
-            "rate limited (retry after 120s)".to_owned(),
+            "the model is busy (retry after 120s)".to_owned(),
         ),
         (
             503,
@@ -361,7 +361,7 @@ async fn a_static_key_fails_as_before() {
                 402 => matches!(err, ModelError::InvalidRequest { .. }),
                 429 => matches!(
                     err,
-                    ModelError::RateLimited { retry_after: Some(d) } if d == Duration::from_secs(120)
+                    ModelError::ModelBusy { retry_after: Some(d) } if d == Duration::from_secs(120)
                 ),
                 503 => matches!(err, ModelError::Transient { .. }),
                 _ => unreachable!(),

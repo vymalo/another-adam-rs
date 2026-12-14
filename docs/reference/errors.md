@@ -13,6 +13,7 @@ forces a class decision.
 * [What each class decides](#what-each-class-decides)
 * [What the model is told](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md#what-the-model-is-told)
 * [Retry](#retry)
+* [A busy model](#a-busy-model)
 * [Admission refusals](#admission-refusals)
 * [Exit codes](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md#exit-codes)
 * [Rules for an error enum](#rules-for-an-error-enum)
@@ -22,7 +23,7 @@ forces a class decision.
 | Class | Meaning | Retry | Alert | A2A error (`adam-a2a`) | Exit code |
 |---|---|---|---|---|---|
 | `Transient` | may succeed later: network, 5xx, timeout, pool, crashed child | yes, with backoff | no | `-32603` "backend temporarily unavailable" | 69 |
-| `RateLimited` | slow down; honour `retry_after()` | yes, after `max(backoff, retry_after)` | no | `-32603` "backend temporarily unavailable" | 69 |
+| `RateLimited` | slow down; honour `retry_after()` (a model gateway's `429` is `ModelError::ModelBusy`, of this class: the agent waits the `Retry-After` and asks again, [see below](#a-busy-model)) | yes, after `max(backoff, retry_after)` | no | `-32603` "backend temporarily unavailable" | 69 |
 | `Conflict` | lost an optimistic-concurrency race | yes, at once (bounded) | no | `-32603` "backend temporarily unavailable" | 69 |
 | `Invalid` | the input is wrong; it never succeeds | no | no | `-32602` invalid params | 78 |
 | `NotFound` | absent, or invisible to this caller | no | no | `-32001` task not found | 1 |
@@ -120,6 +121,22 @@ the run at once. Failures are counted per step's key, under a ceiling of 100 con
 the messages name the key (``gave up after 3 attempts of `fetch` ``); see the
 [adam-runtime README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-runtime/README.md#retries-per-step). Any other class fails the run. A store error while stepping is decided by class: `Corrupt` and
 `Invalid` fail the run; everything else leaves the run to its lease and is logged with its class.
+
+## A busy model
+
+A model gateway whose slots are full answers HTTP `429` with a `Retry-After` (seconds or an HTTP date; else
+`RateLimit-Reset`). `adam-model-http` maps it to `ModelError::ModelBusy { retry_after }`, class `RateLimited`, apart
+from `NoCapacity` (a `503`, or a tier's `429` that speaks of capacity) and from `Refused` (a gateway refusal with a
+problem type). A person's own rate limit on the same gateway cannot be told apart by status or headers, so every
+plain `429` is read as busy.
+
+`LlmAgent` does not use the step's generic retry for it. It waits **exactly** the `Retry-After` on a timer and makes
+the same call again, as a bounded job: at most `ModelParking::busy_attempts` waits (default 5) and
+`ModelParking::busy_cap` in all from the first busy answer (default 2 minutes), on the journaled clock. A wait that
+would pass the cap is not started. With no `Retry-After`, or past a bound, the run fails with `the model is busy ...;
+try again in a moment`. A cancel ends the wait at once and no further request is made. While it waits, the A2A task
+is `working`, its status message reads `busy, you're in the queue`, and its metadata holds `adam.wait: "model_busy"`
+and `adam.retry_after_secs`; the metadata is gone once the model answers.
 
 ## Admission refusals
 

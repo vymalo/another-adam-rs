@@ -89,6 +89,7 @@ returns is closed by whoever shows the tree. These replace the `Custom` events `
 the `Progress` of `emit_progress` that earlier versions emitted (a breaking change of the events, ADR 0007):
 `tool_end`'s `ok` is `completed`, `error` and `transient_error` are `failed`, `needs_input` and `waiting` are `waiting`.
 `adam-a2a-runtime` serves steps to a client that activated `steps/v1` and as lines of text to one that did not.
+[Busy model](../../docs/reference/model-busy.md).
 
 ## A run parked on a provider's job (ADR 0098, slice D3)
 

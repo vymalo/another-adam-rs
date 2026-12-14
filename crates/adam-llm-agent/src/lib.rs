@@ -250,6 +250,7 @@ pub use kept::{
 pub use model_job::{DEFAULT_JOB_POLL, ModelJob};
 pub use model_reviewer::ModelReviewer;
 pub use model_wait::{
+    BUSY_REASON, BusyWait, DEFAULT_MODEL_BUSY_ATTEMPTS, DEFAULT_MODEL_BUSY_CAP,
     DEFAULT_MODEL_PARK_LIMIT, MAX_MODEL_BACKOFF, MODEL_RESUME_KIND, ModelPark, ModelParking,
     ModelWait,
 };

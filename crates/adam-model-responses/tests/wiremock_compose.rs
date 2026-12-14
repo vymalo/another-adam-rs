@@ -198,7 +198,7 @@ async fn error_scenarios_map_onto_model_errors() {
         ("rate-limit", |e| {
             matches!(
                 e,
-                ModelError::RateLimited {
+                ModelError::ModelBusy {
                     retry_after: Some(d)
                 } if *d == Duration::from_secs(2)
             )
