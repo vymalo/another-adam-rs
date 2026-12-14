@@ -76,6 +76,16 @@ pub(crate) fn reason(view: &RunView) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The seconds the gateway asked a run to wait, when the run is parked on a model that answered busy
+/// (`state.model_wait.busy`, what `adam_llm_agent::BusyWait` writes): its task says
+/// `adam.wait: "model_busy"`. The run's own wait only, or the copy of its child's, as for the reason.
+pub(crate) fn busy_retry_after_secs(view: &RunView) -> Option<u64> {
+    parked_now(view)?
+        .get("busy")?
+        .get("retry_after_secs")?
+        .as_u64()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

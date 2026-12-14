@@ -22,6 +22,18 @@ use crate::page::{TaskPage, TaskQuery};
 /// (`docs/reference/a2a-server.md`, "A run parked on the model").
 pub const RESUME_METADATA_KEY: &str = "adam.resume";
 
+/// The key of the metadata of a task's status message that says what the task waits on
+/// (`"adam.wait": "model_busy"`): while the model answers busy (HTTP 429 with a `Retry-After`) the
+/// task is `working`, and a host shows "busy, you're in the queue". Absent when the task waits on
+/// nothing of the kind; it is gone once the model answers.
+pub const WAIT_METADATA_KEY: &str = "adam.wait";
+
+/// The value of [`WAIT_METADATA_KEY`] while the model is busy.
+pub const WAIT_MODEL_BUSY: &str = "model_busy";
+
+/// The key of the same metadata that holds the wait the gateway asked for, in whole seconds.
+pub const RETRY_AFTER_METADATA_KEY: &str = "adam.retry_after_secs";
+
 /// Whether `message` is a resume: its metadata holds [`RESUME_METADATA_KEY`] as `true`.
 pub fn is_resume(message: &Message) -> bool {
     message

@@ -29,7 +29,7 @@
 //!   returned; the runtime decides whether to retry
 //!   ([`Classify::is_retryable`](adam_error::Classify::is_retryable)).
 //!   `Retry-After` (seconds or HTTP-date) is surfaced in
-//!   [`ModelError::RateLimited`].
+//!   [`ModelError::ModelBusy`].
 //! * **Timeouts.** [`OpenAiConfig::timeout`] bounds a whole `complete` call.
 //!   For `stream` it bounds the wait for the response headers and then the
 //!   silence between chunks, so a long generation is never cut off while

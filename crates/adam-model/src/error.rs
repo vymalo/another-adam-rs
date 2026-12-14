@@ -20,6 +20,22 @@ pub enum ModelError {
         /// How long the provider asked us to wait, when it said.
         retry_after: Option<Duration>,
     },
+    /// The model's slots are full: the gateway answered HTTP 429 and said when to come back
+    /// (`Retry-After`, as seconds or an HTTP date; `RateLimit-Reset` when there is none). Class
+    /// [`RateLimited`](ErrorClass::RateLimited), so a caller that knows nothing of it still waits
+    /// `retry_after` before it asks again. An agent that knows it waits exactly that long and asks
+    /// again, within bounds (`ModelParking::busy_attempts`, `busy_cap` of `adam-llm-agent`); with no
+    /// `retry_after` it does not ask again.
+    ///
+    /// A `429` is read as busy whatever its body: a person's own rate limit on the same gateway
+    /// cannot be told apart from a full model by the status or the headers, so both are read as
+    /// busy (*unverified* 2026-12-14: no gateway document names a header that tells them apart). A
+    /// gateway's refusal with a problem type ([`Refused`](Self::Refused)) is not this.
+    #[error("the model is busy{}", .retry_after.map(|d| format!(" (retry after {d:?})")).unwrap_or_default())]
+    ModelBusy {
+        /// How long the gateway asked us to wait, when it said.
+        retry_after: Option<Duration>,
+    },
     /// A failure that may go away on its own: 5xx, timeouts, connection resets.
     #[error("transient model error: {message}")]
     Transient {
@@ -201,7 +217,7 @@ impl ModelError {
 impl Classify for ModelError {
     fn class(&self) -> ErrorClass {
         match self {
-            Self::RateLimited { .. } => ErrorClass::RateLimited,
+            Self::RateLimited { .. } | Self::ModelBusy { .. } => ErrorClass::RateLimited,
             Self::Transient { .. } | Self::Unreachable { .. } | Self::NoCapacity { .. } => {
                 ErrorClass::Transient
             }
@@ -223,6 +239,7 @@ impl Classify for ModelError {
     fn retry_after(&self) -> Option<Duration> {
         match self {
             Self::RateLimited { retry_after }
+            | Self::ModelBusy { retry_after }
             | Self::NoCapacity { retry_after }
             | Self::Refused {
                 status: 429,
@@ -245,7 +262,9 @@ mod tests {
     /// Exhaustive: a new variant forces a class decision here.
     fn expected(e: &ModelError) -> (ErrorClass, bool) {
         match e {
-            ModelError::RateLimited { .. } => (ErrorClass::RateLimited, true),
+            ModelError::RateLimited { .. } | ModelError::ModelBusy { .. } => {
+                (ErrorClass::RateLimited, true)
+            }
             ModelError::Transient { .. } => (ErrorClass::Transient, true),
             ModelError::ContextLength(_) => (ErrorClass::Invalid, false),
             ModelError::InvalidRequest { .. } => (ErrorClass::Invalid, false),
@@ -280,6 +299,7 @@ mod tests {
     fn samples() -> Vec<ModelError> {
         vec![
             ModelError::RateLimited { retry_after: None },
+            ModelError::ModelBusy { retry_after: None },
             ModelError::NoCapacity { retry_after: None },
             ModelError::transient("x"),
             ModelError::ContextLength("x".into()),

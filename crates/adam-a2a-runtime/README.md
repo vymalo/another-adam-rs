@@ -67,6 +67,7 @@ keeps its conversation and waits to make the call again (`adam-llm-agent`, *A ru
 | a refusal of status 401 or 403, timer or not | `auth-required`, the reason as the status message |
 | until woken | `input-required`, the reason as the message (also `default_prompt`'s last fallback; a host's `PromptFn` does not hide it) |
 | on a timer | `working`, the reason as the status message |
+| on a **busy model** (the gateway answered `429` with a `Retry-After`; `state.model_wait.busy`) | `working`, the reason `busy, you're in the queue` as the status message, and on that message the metadata `adam.wait: "model_busy"` and `adam.retry_after_secs` (the wait the gateway asked, in whole seconds; `WAIT_METADATA_KEY`, `WAIT_MODEL_BUSY`, `RETRY_AFTER_METADATA_KEY` of `adam-a2a`). The metadata is gone once the model answers, and a busy wait is a timer park like any other, so a message or a resume reaches it too |
 
 A run that **waits on a child parked on the model** is parked on the model for this purpose (ADR 0067 decision 5): its
 task reads the copy of the child's wait (`/pending_wait/model_wait`, what `adam-llm-agent` keeps), so it is
@@ -85,7 +86,7 @@ child that is not parked) refuses it with `InvalidParams` `NOT_PARKED` and nothi
 (the three states and their messages, the list filter, a message to a timer park on `working` and `auth-required`, a textless
 resume through the backend and over HTTP with no part, a task waiting on a parked child (its reason, a resume and a message
 accepted, a resume after the child finished refused), the refusals with -32602 and nothing written, cancel) and the unit
-tests of `src/convert.rs` (`a_park_on_the_model_says_its_state_and_its_reason`) and `src/model_park.rs`.
+tests of `src/convert.rs` (`a_park_on_the_model_says_its_state_and_its_reason`, `a_busy_model_is_working_with_the_wait_in_the_status_metadata`) and `src/model_park.rs`.
 
 ## Push notifications
 

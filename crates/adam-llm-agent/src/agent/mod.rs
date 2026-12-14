@@ -61,8 +61,8 @@ use crate::images::{
 use crate::kept::{KeptOutput, MAX_RUN_KEPT_BYTES};
 use crate::model_job::{DEFAULT_JOB_POLL, ModelJob, RecordedJob};
 use crate::model_wait::{
-    MODEL_RESUME_KIND, ModelPark, ModelParking, ModelWait, RecordedPark, backoff, detail_of,
-    reason_of,
+    BUSY_REASON, BusyWait, MODEL_RESUME_KIND, ModelPark, ModelParking, ModelWait, RecordedPark,
+    backoff, detail_of, reason_of,
 };
 use crate::order;
 use crate::paging::backstop;
@@ -290,6 +290,10 @@ pub use tool_rules::*;
 ///   `AgentError::Transient` with that hint (`with_retry_after`), so the
 ///   retry waits at least that long
 ///   (the runtime's backoff still applies when it is longer).
+/// * A model that answered busy (`ModelError::ModelBusy`, HTTP `429` with a `Retry-After`): the run parks on a
+///   timer for exactly that wait and makes the same call again, at most [`ModelParking::busy_attempts`] times
+///   and [`ModelParking::busy_cap`] in all; with no wait, or past a bound, it fails with "the model is busy ...;
+///   try again in a moment". [`Conversation::model_wait`] holds `busy` while it waits (README, *A busy model*).
 /// * A refusal whose provider parks the run (`ModelError::Refused`), and, with
 ///   [`ModelParking::when_unreachable`], an endpoint that cannot be reached once the step's retries
 ///   are spent: the run parks on the model (below), and fails only past [`ModelParking::limit`], or

@@ -26,6 +26,27 @@ pub const DEFAULT_MODEL_PARK_LIMIT: Duration = Duration::from_secs(24 * 60 * 60)
 /// longer (`Retry-After`) is that long.
 pub const MAX_MODEL_BACKOFF: Duration = Duration::from_secs(15 * 60);
 
+/// The most times a run asks again of a model that answered busy (`429` with a `Retry-After`): 5.
+pub const DEFAULT_MODEL_BUSY_ATTEMPTS: u32 = 5;
+
+/// The most time a run spends waiting on a busy model in all, from the first busy answer to the
+/// last wait's end: 2 minutes.
+pub const DEFAULT_MODEL_BUSY_CAP: Duration = Duration::from_secs(120);
+
+/// What a person reads while the run waits on a busy model ([`ModelWait::reason`]).
+pub const BUSY_REASON: &str = "busy, you're in the queue";
+
+/// What a run parked on a busy model shows ([`ModelWait::busy`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusyWait {
+    /// Which wait this is: 1 for the first answer of busy, 2 for the second, and so on.
+    pub attempt: u32,
+    /// The most waits a run makes ([`ModelParking::busy_attempts`]).
+    pub max_attempts: u32,
+    /// How long this wait is, in whole seconds, rounded up: what the gateway asked.
+    pub retry_after_secs: u64,
+}
+
 /// How a run waits on a model that refused it, or could not be reached
 /// ([`LlmAgentBuilder::model_parking`](crate::LlmAgentBuilder::model_parking)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +59,13 @@ pub struct ModelParking {
     /// on a timer once the step's retries are spent, instead of failing it: for a provider that
     /// parks (`MODEL_AUTH=injector`), whose gateway may be away for longer than a retry waits.
     pub when_unreachable: bool,
+    /// How many times a run asks again of a model that answered busy ([`ModelError::ModelBusy`]
+    /// with a wait), each time after exactly the wait the gateway said. `0` asks again never.
+    /// [`DEFAULT_MODEL_BUSY_ATTEMPTS`] by default.
+    pub busy_attempts: u32,
+    /// The most time the waits on a busy model take in all, from the first busy answer: a wait that
+    /// would pass it is not started, and the run fails. [`DEFAULT_MODEL_BUSY_CAP`] by default.
+    pub busy_cap: Duration,
 }
 
 impl Default for ModelParking {
@@ -45,6 +73,8 @@ impl Default for ModelParking {
         Self {
             limit: DEFAULT_MODEL_PARK_LIMIT,
             when_unreachable: false,
+            busy_attempts: DEFAULT_MODEL_BUSY_ATTEMPTS,
+            busy_cap: DEFAULT_MODEL_BUSY_CAP,
         }
     }
 }
@@ -54,8 +84,22 @@ impl ModelParking {
     pub fn new(limit: Duration) -> Self {
         Self {
             limit,
-            when_unreachable: false,
+            ..Self::default()
         }
+    }
+
+    /// How many times a run asks again of a busy model (see [`busy_attempts`](Self::busy_attempts)).
+    #[must_use]
+    pub fn busy_attempts(mut self, attempts: u32) -> Self {
+        self.busy_attempts = attempts;
+        self
+    }
+
+    /// The most time the waits on a busy model take in all (see [`busy_cap`](Self::busy_cap)).
+    #[must_use]
+    pub fn busy_cap(mut self, cap: Duration) -> Self {
+        self.busy_cap = cap;
+        self
     }
 
     /// Whether an unreachable endpoint parks the run (see [`when_unreachable`](Self::when_unreachable)).
@@ -103,6 +147,11 @@ pub struct ModelWait {
     /// When a park on a timer wakes; `None` for a park until woken.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake_at: Option<Timestamp>,
+    /// Present when the wait is for a model that answered busy (`429` with a `Retry-After`): the
+    /// run asks again after exactly the wait, and a front shows "busy, you're in the queue". The
+    /// A2A task is `working` with `adam.wait: "model_busy"` while it lasts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy: Option<BusyWait>,
 }
 
 /// [`Conversation::model_wait`](crate::Conversation) read leniently: a wait this build cannot read

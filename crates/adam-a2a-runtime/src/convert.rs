@@ -246,6 +246,17 @@ pub(crate) fn status_of(view: &RunView, prompt: &PromptFn) -> TaskStatus {
         };
         let mut message = Message::new(Role::Agent, parts);
         message.message_id = status_message_id(&view.id.to_string(), state_name(&state), &id_text);
+        // A model that answered busy: the task is `working`, and says what it waits on and for how
+        // long, so a host can show "busy, you're in the queue". Gone when the model answers.
+        if let Some(secs) = crate::model_park::busy_retry_after_secs(view) {
+            message.metadata = Some(HashMap::from([
+                (
+                    adam_a2a::WAIT_METADATA_KEY.to_owned(),
+                    Value::String(adam_a2a::WAIT_MODEL_BUSY.to_owned()),
+                ),
+                (adam_a2a::RETRY_AFTER_METADATA_KEY.to_owned(), json!(secs)),
+            ]));
+        }
         // An answer that was streamed says so: its text is the whole of the chunks that a client
         // which activated `text-stream/v1` has read, and the stream's id is the message's.
         if let Some(stream) = streamed {
@@ -800,6 +811,53 @@ mod tests {
         assert!(
             json.contains(r#""timestamp":"2026-01-02T03:04:05.120Z""#),
             "{json}"
+        );
+    }
+
+    /// A run parked on a busy model (`429` with a `Retry-After`) is `working`, says why, and carries
+    /// `adam.wait: "model_busy"` with the wait on its status message; once it works again, or when
+    /// it waits on something else, the metadata is gone.
+    #[test]
+    fn a_busy_model_is_working_with_the_wait_in_the_status_metadata() {
+        let silent: PromptFn = Arc::new(|_| None);
+        let mut v = view(RunStatus::Parked);
+        v.waiting = false;
+        v.state = json!({"model_wait": {
+            "reason": "busy, you're in the queue", "status": 429, "park": "timer",
+            "busy": {"attempt": 2, "max_attempts": 5, "retry_after_secs": 7},
+        }});
+        assert_eq!(task_state(&v), TaskState::Working);
+        let status = status_of(&v, &silent);
+        let message = status.message.expect("a message");
+        assert_eq!(message.text(), Some("busy, you're in the queue"));
+        let metadata = message.metadata.expect("metadata");
+        assert_eq!(metadata.get("adam.wait"), Some(&json!("model_busy")));
+        assert_eq!(metadata.get("adam.retry_after_secs"), Some(&json!(7)));
+
+        // Through a parent that waits on the busy child: the same.
+        let mut parent = view(RunStatus::Parked);
+        parent.waiting = false;
+        parent.state = json!({"pending_wait": {"model_wait": v.state["model_wait"].clone()}});
+        let message = status_of(&parent, &silent).message.expect("a message");
+        assert_eq!(
+            message.metadata.expect("metadata").get("adam.wait"),
+            Some(&json!("model_busy"))
+        );
+
+        // Woken, the model answered: nothing of the wait is said.
+        let mut woken = v.clone();
+        woken.status = RunStatus::Runnable;
+        assert!(status_of(&woken, &silent).message.is_none());
+        // Any other park on the model carries no wait metadata.
+        let mut other = view(RunStatus::Parked);
+        other.waiting = false;
+        other.state = json!({"model_wait": {"reason": "why", "status": 503, "park": "timer"}});
+        assert!(
+            status_of(&other, &silent)
+                .message
+                .unwrap()
+                .metadata
+                .is_none()
         );
     }
 

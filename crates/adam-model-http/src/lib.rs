@@ -47,7 +47,9 @@ use reqwest::header::HeaderMap;
 pub use client::{
     BoundedBody, HttpEndpoint, MAX_BODY_BYTES, Method, Post, Settings, read_body, transport_error,
 };
-pub use errors::{from_error_object, from_http, parse_retry_after, problem_type, refusal_code};
+pub use errors::{
+    busy_wait, from_error_object, from_http, parse_retry_after, problem_type, refusal_code,
+};
 pub use sse::SseDecoder;
 
 /// `url` as a log line may show it: its scheme, host and port, nothing else. A gateway's address is

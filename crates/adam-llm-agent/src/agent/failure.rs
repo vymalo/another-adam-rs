@@ -54,6 +54,11 @@ pub(super) struct ModelFailure {
     /// written before, and for every other failure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) job: Option<Box<RecordedJob>>,
+    /// The gateway answered busy ([`ModelError::ModelBusy`], a `429`): the run waits the
+    /// `retry_after_ms` and asks again, within its bounds, and fails when there is none. Absent
+    /// from journals written before, and for every other failure.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) busy: bool,
 }
 
 impl ModelFailure {
@@ -81,6 +86,7 @@ impl ModelFailure {
             unreachable: false,
             locked: None,
             job: None,
+            busy: false,
         }
     }
 
@@ -114,6 +120,7 @@ impl ModelFailure {
             unreachable: false,
             locked: None,
             job: None,
+            busy: false,
         }
     }
 }
@@ -145,6 +152,7 @@ impl From<ModelError> for ModelFailure {
                 _ => None,
             },
             job: None,
+            busy: matches!(e, ModelError::ModelBusy { .. }),
         }
     }
 }
