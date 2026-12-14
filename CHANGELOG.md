@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.38.0](https://github.com/vymalo/another-adam-rs/compare/v0.37.0...v0.38.0) (2026-12-14)
+
+
+### Features
+
+* **a2a-runtime:** schedules/v1 calls go through the person gate; a firing carries the person ([#973](https://github.com/vymalo/another-adam-rs/issues/973)) ([2faa174](https://github.com/vymalo/another-adam-rs/commit/2faa174cd8b35b8a4e0c62073cee99396b7e60b1))
+* adopt stranded pinned runs, overlap subagent starts, cancel remote tasks ([#970](https://github.com/vymalo/another-adam-rs/issues/970)) ([1432478](https://github.com/vymalo/another-adam-rs/commit/1432478d50e65a26a3a05e668cfdbc810158d27e))
+* **audit:** the chat profile registers audit, and audit lines go out as OTLP logs ([#971](https://github.com/vymalo/another-adam-rs/issues/971)) ([45874fb](https://github.com/vymalo/another-adam-rs/commit/45874fbfe7d06482140a5dad208bac9e4eb7c2c3))
+* **coder:** opt-in barman-cloud backups of the chart's own database ([#972](https://github.com/vymalo/another-adam-rs/issues/972)) ([f39b091](https://github.com/vymalo/another-adam-rs/commit/f39b0918351dcba370e1115da5c0ccd71f15a5d4))
+* **model:** wait out a busy model gateway and ask again ([#979](https://github.com/vymalo/another-adam-rs/issues/979)) ([8be1677](https://github.com/vymalo/another-adam-rs/commit/8be167796ccd8a1b95aad88840f978829dc70b71))
+* **workspace:** sweep idle mirrors with MIRROR_IDLE_TTL (off by default) ([#978](https://github.com/vymalo/another-adam-rs/issues/978)) ([90baf53](https://github.com/vymalo/another-adam-rs/commit/90baf53d44e5128d2c0656b1d9660d7bc24462d0))
+
+
+### Bug Fixes
+
+* **store-postgres:** activity reads the epoch counts in one statement ([#977](https://github.com/vymalo/another-adam-rs/issues/977)) ([8690952](https://github.com/vymalo/another-adam-rs/commit/8690952c15168d7c272a5d8fd1c7d5a62a25edf3)), closes [#968](https://github.com/vymalo/another-adam-rs/issues/968)
+* **store-postgres:** probe the killed-consumer test on its own pool ([#980](https://github.com/vymalo/another-adam-rs/issues/980)) ([605ec9f](https://github.com/vymalo/another-adam-rs/commit/605ec9f5d01e65b2011463d4550a3c9003db8170))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-1432478 ([4458ff2](https://github.com/vymalo/another-adam-rs/commit/4458ff236b5fd97638dab408c27ce7839bc2a341))
+* **deploy:** bump coder to sha-45874fb ([1840901](https://github.com/vymalo/another-adam-rs/commit/184090131bd875e8945bf43539ac30a4cb343be9))
+* **deploy:** bump coder to sha-605ec9f ([92b1d34](https://github.com/vymalo/another-adam-rs/commit/92b1d3423391684ecebb6a35a17a98bbf4278980))
+* **deploy:** bump coder to sha-8690952 ([8d77dee](https://github.com/vymalo/another-adam-rs/commit/8d77deea08203a88ec90998acdd6d685c2bfbdf0))
+* **deploy:** bump coder to sha-abdbd67 ([1a34964](https://github.com/vymalo/another-adam-rs/commit/1a34964146e7d8107bc58fcceb4ee9c5e62284fd))
+
 ## [0.37.0](https://github.com/vymalo/another-adam-rs/compare/v0.36.0...v0.37.0) (2026-12-14)
 
 
