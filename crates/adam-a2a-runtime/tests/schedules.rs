@@ -246,6 +246,8 @@ async fn a_bad_request_is_refused_by_its_class() {
         json!({"op": "create", "cron": "0 9 * * *", "prompt": "x".repeat(2000)}),
         json!({"op": "nope"}),
         json!({"op": "delete"}),
+        json!({"op": "pause"}),
+        json!({"op": "resume", "id": 7}),
     ] {
         let e = rig.call(&alice(), entry.clone()).await.unwrap_err();
         assert!(
@@ -287,6 +289,77 @@ async fn with_the_setting_off_the_calls_are_refused() {
         tasks_of(&rig, &alice()).await.is_empty(),
         "no run was started"
     );
+}
+
+#[tokio::test]
+async fn pause_and_resume_answer_by_id_and_a_record_says_paused_only_while_it_is() {
+    let rig = Rig::new(true);
+    let made = rig.call(&alice(), create()).await.unwrap();
+    let id = made["schedule"]["id"].as_str().unwrap().to_owned();
+    assert!(
+        made["schedule"].get("paused").is_none(),
+        "absent, not false"
+    );
+
+    let paused = rig
+        .call(&alice(), json!({"op": "pause", "id": id}))
+        .await
+        .unwrap();
+    assert_eq!(paused, json!({"paused": id}));
+    let listed = rig.call(&alice(), json!({"op": "list"})).await.unwrap();
+    assert_eq!(listed["schedules"][0]["paused"], true);
+    assert!(listed["schedules"][0].get("next").is_none());
+    // Idempotent: the same answer again.
+    let again = rig
+        .call(&alice(), json!({"op": "pause", "id": id}))
+        .await
+        .unwrap();
+    assert_eq!(again, json!({"paused": id}));
+
+    let resumed = rig
+        .call(&alice(), json!({"op": "resume", "id": id}))
+        .await
+        .unwrap();
+    assert_eq!(resumed, json!({"resumed": id}));
+    let listed = rig.call(&alice(), json!({"op": "list"})).await.unwrap();
+    assert!(listed["schedules"][0].get("paused").is_none());
+    assert!(listed["schedules"][0]["next"].is_string());
+    let again = rig
+        .call(&alice(), json!({"op": "resume", "id": id}))
+        .await
+        .unwrap();
+    assert_eq!(again, json!({"resumed": id}));
+}
+
+#[tokio::test]
+async fn pause_and_resume_of_an_unknown_or_anothers_id_are_invalid_params() {
+    let rig = Rig::new(true);
+    let made = rig.call(&alice(), create()).await.unwrap();
+    let id = made["schedule"]["id"].as_str().unwrap().to_owned();
+    for (who, op, id) in [
+        (alice(), "pause", "no-such-id".to_owned()),
+        (alice(), "resume", RunId::new().to_string()),
+        (bob(), "pause", id.clone()),
+        (bob(), "resume", id.clone()),
+    ] {
+        let e = rig
+            .call(&who, json!({"op": op, "id": id}))
+            .await
+            .unwrap_err();
+        assert!(matches!(e, BackendError::InvalidParams(_)), "{op}: {e:?}");
+    }
+    // Another caller's attempt changed nothing.
+    let listed = rig.call(&alice(), json!({"op": "list"})).await.unwrap();
+    assert!(listed["schedules"][0].get("paused").is_none());
+    // A deleted schedule is no longer one to pause.
+    rig.call(&alice(), json!({"op": "delete", "id": id}))
+        .await
+        .unwrap();
+    let e = rig
+        .call(&alice(), json!({"op": "pause", "id": id}))
+        .await
+        .unwrap_err();
+    assert!(matches!(e, BackendError::InvalidParams(_)), "{e:?}");
 }
 
 fn refused(error: &BackendError) -> bool {

@@ -1,13 +1,18 @@
-//! `schedules/v1`: a caller creates, lists and deletes schedules of their own.
+//! `schedules/v1`: a caller creates, lists, pauses, resumes and deletes schedules of their own.
 //!
 //! * A message that **activated** the extension carries `metadata[<URI>] = {"op": "create" | "list" |
-//!   "delete", ..}` and **starts no run**. The answer is a task that is already `completed`, in the
+//!   "pause" | "resume" | "delete", ..}` and **starts no run**. The answer is a task that is already `completed`, in the
 //!   message's context (`schedules` when it names none), with one artifact named `schedules` whose
 //!   data part is the result: `{"schedule": {..}}` for `create`, `{"schedules": [..]}` for `list`,
-//!   `{"deleted": "<id>"}` for `delete`. That task is the answer only: it is not stored, so `GetTask`
+//!   `{"deleted": "<id>"}` for `delete`, `{"paused": "<id>"}` for `pause`, `{"resumed": "<id>"}` for
+//!   `resume`. A record in `create` and `list` carries `"paused": true` while the schedule is paused.
+//!   That task is the answer only: it is not stored, so `GetTask`
 //!   does not return it.
 //! * `create` takes exactly one of `cron`, `at`, `after`, an optional `timezone`, and a `prompt`;
-//!   `delete` takes `id`. Every schedule is the authenticated caller's ([`Caller::subject`]): another
+//!   `delete`, `pause` and `resume` take `id`. `pause` and `resume` are idempotent: a paused schedule
+//!   fires nothing and counts no slot as missed; `resume` arms the first slot after the call, a slot
+//!   that fell while paused never fires, and a one-time schedule whose time passed while paused is
+//!   spent without firing. Every schedule is the authenticated caller's ([`Caller::subject`]): another
 //!   caller's id is "no such schedule", and the anonymous caller, who is every client at once, may
 //!   make none.
 //! * A metadata member under the URI that is not honoured (the deployment has the extension off, or
@@ -82,7 +87,9 @@ impl Schedules {
             ));
         }
         let op = entry.get("op").and_then(Value::as_str).ok_or_else(|| {
-            BackendError::InvalidParams("`op` is a string: create, list or delete".into())
+            BackendError::InvalidParams(
+                "`op` is a string: create, list, pause, resume or delete".into(),
+            )
         })?;
         // The person the gate verified for this call: the facts a `create` records, and the
         // pseudonym `list` and `delete` are scoped by. `None` when the gate did not look or the call
@@ -115,23 +122,45 @@ impl Schedules {
                 )
             }
             "delete" => {
-                let id = entry.get("id").and_then(Value::as_str).ok_or_else(|| {
-                    BackendError::InvalidParams("`id` is the schedule's id, text".into())
-                })?;
+                let id = schedule_id(entry)?;
                 self.owned
                     .delete(&caller.subject, sub, id)
                     .await
                     .map_err(refuse)?;
                 ("Schedule deleted.".to_owned(), json!({ "deleted": id }))
             }
+            "pause" => {
+                let id = schedule_id(entry)?;
+                self.owned
+                    .pause(&caller.subject, sub, id)
+                    .await
+                    .map_err(refuse)?;
+                ("Schedule paused.".to_owned(), json!({ "paused": id }))
+            }
+            "resume" => {
+                let id = schedule_id(entry)?;
+                self.owned
+                    .resume(&caller.subject, sub, id)
+                    .await
+                    .map_err(refuse)?;
+                ("Schedule resumed.".to_owned(), json!({ "resumed": id }))
+            }
             _ => {
                 return Err(BackendError::InvalidParams(
-                    "`op` is create, list or delete".into(),
+                    "`op` is create, list, pause, resume or delete".into(),
                 ));
             }
         };
         Ok(answer(context_id.unwrap_or(ANSWER_CONTEXT), &summary, data))
     }
+}
+
+/// The `id` of a call that names a schedule.
+fn schedule_id(entry: &Value) -> Result<&str, BackendError> {
+    entry
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| BackendError::InvalidParams("`id` is the schedule's id, text".into()))
 }
 
 /// A refusal as the A2A error: a wrong request or a schedule that is not the caller's is

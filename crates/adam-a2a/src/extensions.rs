@@ -684,7 +684,8 @@ impl ExtensionConfig {
     }
 
     /// The `schedules/v1` extension: `params` are `{"kinds": ["cron", "at", "after"],
-    /// "maxPerCaller", "minIntervalSecs", "maxPromptBytes"}`. `None` when `max_per_caller` is 0
+    /// "maxPerCaller", "minIntervalSecs", "maxPromptBytes", "pause": true}` (`pause`: the agent takes
+    /// the `pause` and `resume` operations). `None` when `max_per_caller` is 0
     /// (nobody could create one): such an agent does not list the extension.
     pub fn schedules(info: &SchedulesInfo) -> Option<Self> {
         if info.max_per_caller == 0 {
@@ -705,6 +706,7 @@ impl ExtensionConfig {
         extension
             .params
             .insert("maxPromptBytes".into(), json!(info.max_prompt_bytes));
+        extension.params.insert("pause".into(), json!(true));
         Some(extension)
     }
 
@@ -1061,7 +1063,7 @@ mod tests {
         assert_eq!(
             serde_json::Value::Object(e.params.clone().into_iter().collect()),
             json!({"kinds": ["cron", "at", "after"], "maxPerCaller": 20,
-                   "minIntervalSecs": 60, "maxPromptBytes": 16384})
+                   "minIntervalSecs": 60, "maxPromptBytes": 16384, "pause": true})
         );
         let none = SchedulesInfo {
             max_per_caller: 0,

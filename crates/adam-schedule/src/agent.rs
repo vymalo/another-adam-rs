@@ -36,6 +36,14 @@ pub const SCHEDULER_START_KIND: &str = "adam.schedule.start";
 /// prompt in `text`, the trigger beside it under `schedule`.
 pub const FIRING_KIND: &str = "message";
 
+/// The [`Inbound::kind`] of the message that pauses a caller's schedule (`schedules/v1`); its payload
+/// is `{"at": <the time of the call>}`. A scheduler applies it on its next step.
+pub const PAUSE_KIND: &str = "adam.schedule.pause";
+
+/// The [`Inbound::kind`] of the message that resumes a paused schedule; its payload is
+/// `{"at": <the time of the call>}`: the first slot after it is the first to fire.
+pub const RESUME_KIND: &str = "adam.schedule.resume";
+
 /// The firings a scheduler's state keeps, newest last.
 pub const FIRINGS_KEPT: usize = 20;
 
@@ -160,6 +168,14 @@ pub struct SchedulerState {
     /// read as `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<Owner>,
+    /// Whether a caller paused the schedule (`schedules/v1`): a paused scheduler fires nothing and
+    /// counts no slot as missed. Runs written before it existed read as not paused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
+    /// The moment of the last resume: no slot at or before it ever fires. `None` until a schedule
+    /// is resumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_at: Option<Timestamp>,
 }
 
 impl SchedulerState {
@@ -172,7 +188,38 @@ impl SchedulerState {
             last_due: None,
             fired: Vec::new(),
             owner: None,
+            paused: false,
+            resumed_at: None,
         }
+    }
+
+    /// Apply one message of the inbox in order: a pause or a resume (anything else changes
+    /// nothing). Both are idempotent: pausing a paused schedule, or resuming one that is not
+    /// paused, changes nothing. A resume stamps `resumed_at` with the moment of the call, so the
+    /// slots that fell while paused never fire.
+    pub fn apply(&mut self, kind: &str, payload: &Value) {
+        let at = payload
+            .get("at")
+            .and_then(|at| serde_json::from_value::<Timestamp>(at.clone()).ok());
+        match kind {
+            PAUSE_KIND => self.paused = true,
+            RESUME_KIND if self.paused => {
+                self.paused = false;
+                self.resumed_at = self.resumed_at.max(at);
+            }
+            _ => {}
+        }
+    }
+
+    /// The point after which the next slot is looked for: the last due time fired, or what the
+    /// schedule counts from before the first, and never before the last resume.
+    pub(crate) fn since(&self, spec: &ScheduleSpec) -> Timestamp {
+        let base = match self.last_due {
+            Some(last) => last,
+            None if spec.is_one_shot() => Timestamp::MIN,
+            None => self.anchor,
+        };
+        base.max(self.resumed_at.unwrap_or(Timestamp::MIN))
     }
 
     /// This state as a caller's schedule ([`Owner`]).
@@ -238,8 +285,10 @@ impl Agent for SchedulerAgent {
         ctx: &mut Ctx,
         mut state: SchedulerState,
     ) -> Result<Transition<SchedulerState>, AgentError> {
-        // A message is no instruction to a scheduler: it only woke it early.
-        drop(ctx.take_inbox());
+        // A pause or a resume changes the state; any other message only woke the scheduler early.
+        for message in ctx.take_inbox() {
+            state.apply(&message.kind, &message.payload);
+        }
         if state.schedule.agent != self.agent {
             return Err(AgentError::permanent(format!(
                 "the scheduler of `{}` was given a schedule of `{}`",
@@ -249,13 +298,24 @@ impl Agent for SchedulerAgent {
         let spec = ScheduleSpec::from_schedule(&state.schedule.to_schedule())
             .map_err(AgentError::permanent)?;
         let now = ctx.now_journaled().await?;
+        if state.paused {
+            // Nothing fires while paused. A one-shot whose time passes is spent; a repeating
+            // schedule waits for the resume, which looks for the first slot after the call.
+            let since = state.since(&spec).max(now);
+            return Ok(match spec.due_after(since, state.anchor) {
+                None => {
+                    let output = json!({ "fired": state.fired });
+                    Transition::Done { state, output }
+                }
+                Some(next) => Transition::Park {
+                    wake_at: spec.is_one_shot().then_some(next),
+                    state,
+                },
+            });
+        }
         // A one-shot that has not fired is due whenever its time is, even before the anchor: an
         // `at` that passed while nothing ran fires late, once (decision 3).
-        let since = match state.last_due {
-            Some(last) => last,
-            None if spec.is_one_shot() => Timestamp::MIN,
-            None => state.anchor,
-        };
+        let since = state.since(&spec);
 
         if let Some(Due { at, missed }) = spec.latest_due(since, now, state.anchor) {
             let run = fired_run_id(spec.agent(), spec.name(), at);
@@ -325,7 +385,7 @@ impl Agent for SchedulerAgent {
             state.fired.drain(..drop_count);
         }
 
-        match spec.due_after(state.last_due.unwrap_or(since), state.anchor) {
+        match spec.due_after(state.since(&spec), state.anchor) {
             Some(next) => Ok(Transition::Park {
                 state,
                 wake_at: Some(next),
