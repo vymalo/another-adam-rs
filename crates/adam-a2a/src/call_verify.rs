@@ -21,7 +21,7 @@ use crate::call::{
 };
 
 /// The kinds of key that may sign a prompt envelope: a closed list, as the record's `kind` is a word of the identity provider.
-const PROMPT_KINDS: [&str; 4] = ["phone", "desktop", "web", "webhook"];
+const PROMPT_KINDS: [&str; 5] = ["phone", "phone-direct", "desktop", "web", "webhook"];
 /// The longest `Prompt-User-Signature` read (base64url characters). An envelope is about 180.
 const MAX_ENVELOPE_B64: usize = 1024;
 /// The longest `Prompt-Binding` read (base64url characters): [`MAX_BINDING`] bytes.
