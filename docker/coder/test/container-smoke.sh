@@ -110,6 +110,13 @@ if docker exec "$name" bash -lc 'test -z "$(command -v npm)" && test -z "$(comma
 else
   bad "the image has npm or npx, or lost node, corepack or a language server"
 fi
+# The six language servers of ADR 0091 and the pinned Python came with another-agentic-images#41 and #42: they are on
+# PATH in a login shell, and python3 is the one under /opt/python.
+if docker exec "$name" bash -lc 'for c in taplo yaml-language-server vscode-json-language-server bash-language-server docker-langserver clangd shellcheck; do command -v "$c" >/dev/null || exit 1; done; test "$(command -v python3)" = /opt/python/bin/python3 && python3 --version' >/dev/null; then
+  ok "taplo, yaml, json, bash and docker language servers, clangd, shellcheck and /opt/python/bin/python3 are on PATH"
+else
+  bad "a language server of ADR 0091 or the pinned python3 is missing from PATH"
+fi
 # ADR 0052: the image carries no devcontainer CLI and no container engine's client, and nothing
 # needs them: the coder runs a repository's commands in this container or in a run pod.
 for binary in adam-agent adam-kube-exec adam-egress adam-git-sandbox adam-git github-mcp-server; do

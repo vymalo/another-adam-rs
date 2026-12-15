@@ -32,6 +32,11 @@ Stage 2 is the workspace image
 uid 10001, keeps its files in `/work` and its entrypoint is `tini -- adam-agent`. The base stays a glibc
 image because the tools in it need one; the binaries do not.
 
+The base brings the ten language servers the coder's tools start (rust-analyzer, typescript-language-server, pyright, gopls,
+the Dart server, taplo, yaml-language-server, vscode-json-language-server, bash-language-server with shellcheck,
+docker-langserver and clangd; ADR 0044, ADR 0091) and a pinned CPython at `/opt/python`. The `image` job of
+`coder.yml` runs the real-server tests in the built image and fails when one is missing.
+
 Static linking brings no certificates: the binaries that speak HTTPS (`adam-agent`,
 `adam-kube-exec`) read the system's CA bundle, so an image that runs them without one cannot reach an HTTPS
 gateway, GitHub or a git remote.

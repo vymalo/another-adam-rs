@@ -655,18 +655,19 @@ runPods:
   # workers; config.extraEnv may not set it.
   allowCommandsNextToSecrets: false
   # The run container's image: the workspace image of another-agentic-images (the toolchains, user 10001, /work),
-  # by tag AND digest. *Verified 2026-12-08*: an anonymous ghcr.io token and a manifest request for the tag
-  # returned this digest (a single linux/amd64 manifest of 3.15 GB compressed), and `cosign verify` (2.5.3) passed with the
+  # by tag AND digest. *Verified 2026-12-14*: an anonymous ghcr.io token and a manifest request for the tag
+  # returned this digest (a single linux/amd64 manifest), and CI's `workspace-signature` job runs `cosign verify` with the
   # certificate identity https://github.com/vymalo/another-agentic-images/.github/workflows/workspace.yml@refs/heads/main
   # and the OIDC issuer https://token.actions.githubusercontent.com (the command is in docker/coder/Dockerfile).
-  # The tag is the merge of another-agentic-images#36 (Debian 13.8 with `apt-get upgrade`; no pnpm release, corepack
-  # fetches a project's own; no npm and no npx, #35). It keeps the user `agent`, `Entrypoint: [tini, --]` and the package
-  # caches under /cache (`CARGO_HOME=/cache/cargo`, ADR 0040). It is the image the coder is built on, and the one with the four
-  # language servers (another-agentic-images#15, ADR 0044 slice 17). A node pulls it once: `readyTimeoutSecs`.
+  # The tag is the merge of another-agentic-images#43 (the six language servers of ADR 0091, #41, and a pinned CPython
+  # 3.14.11 at /opt/python, #42, on the Debian 13.8 base of #36; no pnpm release, corepack fetches a project's own; no
+  # npm and no npx, #35). It keeps the user `agent`, `Entrypoint: [tini, --]` and the package
+  # caches under /cache (`CARGO_HOME=/cache/cargo`, ADR 0040). It is the image the coder is built on, and the one with the ten
+  # language servers (another-agentic-images#15 and #41, ADR 0044 slice 17, ADR 0091). A node pulls it once: `readyTimeoutSecs`.
   image:
     repository: ghcr.io/vymalo/another-agentic-images/workspace
-    tag: 1.100.0-ff349ed
-    digest: sha256:c659c6c6f04de5c47b311662a924a1a8117f2f8e0c0e44c88f470946dedae77a
+    tag: 1.100.0-ad9df5b
+    digest: sha256:b7cb08718ab9e960d0b3e5af253d34ea9cef4156c0962eca01dfd786c3b7f507
     pullPolicy: IfNotPresent
   # The init container copies adam-exec out of the coder's image (/opt/adam/bin) into the
   # pod: empty is `image.repository:image.tag` of the coder above.
