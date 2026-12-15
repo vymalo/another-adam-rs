@@ -71,7 +71,7 @@ pub const MAX_REFERENCES: usize = 8;
 ///
 /// # A run parked on the model
 ///
-/// A run whose model call was refused, under a provider that parks ([ADR 0067]), keeps its
+/// A run whose model call was refused, under a provider that parks (ADR 0067), keeps its
 /// conversation and waits to make the call again. Its task says so from the run's
 /// `state.model_wait`, with the reason as the status message:
 ///
@@ -89,7 +89,6 @@ pub const MAX_REFERENCES: usize = 8;
 /// ends the park as it ends any wait. This is a contract, written in
 /// `docs/reference/a2a-server.md`.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 ///
 /// # Idempotent submission
 ///

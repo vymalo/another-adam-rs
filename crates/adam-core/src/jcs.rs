@@ -5,13 +5,11 @@
 //! make the same bytes: object members sorted by the UTF-16 code units of their names, no
 //! insignificant whitespace, strings escaped minimally, numbers as ECMAScript's `Number::toString`
 //! prints them (via `ryu-js`). An agent card's signature (`adam-a2a`, A2A §8.4) and a turn's
-//! ([ADR 0068], [`turn`](crate::turn)) are made over it.
+//! (ADR 0068, [`turn`](crate::turn)) are made over it.
 //!
 //! A number is read as `serde_json` holds it: an integer of at most 2^53 in magnitude prints as an
 //! integer, any other number as the double it rounds to, so a store that gives an integer back as a
 //! double (or the reverse) gives the same bytes.
-//!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 use serde_json::Value;
 

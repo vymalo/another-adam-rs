@@ -269,11 +269,9 @@ impl BoundDef {
     }
 
     /// How every agent waits on a model that refused it or could not be reached
-    /// ([`LlmAgentBuilder::model_parking`], [ADR 0067]): the deployment's `MODEL_PARK_LIMIT`, and
+    /// ([`LlmAgentBuilder::model_parking`], ADR 0067): the deployment's `MODEL_PARK_LIMIT`, and
     /// whether an unreachable endpoint parks (`MODEL_AUTH=injector`). Without it the loop's
     /// default: a limit of 24 hours, and an unreachable endpoint that fails the run.
-    ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[must_use]
     pub fn model_parking(mut self, parking: ModelParking) -> Self {
         self.model_parking = Some(parking);
@@ -281,10 +279,8 @@ impl BoundDef {
     }
 
     /// Whether every agent asks its person before it calls another model, gateway or wire than its
-    /// last call's ([`LlmAgentBuilder::model_switch_confirm`], [ADR 0097]): the deployment's
+    /// last call's ([`LlmAgentBuilder::model_switch_confirm`], ADR 0097): the deployment's
     /// `MODEL_SWITCH_CONFIRM`. Without it the loop's default: `on`.
-    ///
-    /// [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
     #[must_use]
     pub fn model_switch_confirm(mut self, confirm: adam_model::SwitchConfirm) -> Self {
         self.switch_confirm = Some(confirm);
@@ -292,20 +288,16 @@ impl BoundDef {
     }
 
     /// What the deployment allows of a model call's urgency ([`LlmAgentBuilder::urgency_policy`],
-    /// [ADR 0098]): its `MODEL_URGENCY_CEILING`, `_FALLBACK` and `_RETENTION`, given to every agent
+    /// ADR 0098): its `MODEL_URGENCY_CEILING`, `_FALLBACK` and `_RETENTION`, given to every agent
     /// built here. Without it the policy that asks nothing ([`adam_model::UrgencyPolicy::default`]).
-    ///
-    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
     #[must_use]
     pub fn urgency_policy(mut self, policy: adam_model::UrgencyPolicy) -> Self {
         self.urgency_policy = Some(policy);
         self
     }
 
-    /// The process's pools ([`adam_budget::Admission`], [ADR 0065]): every agent built here asks it
+    /// The process's pools ([`adam_budget::Admission`], ADR 0065): every agent built here asks it
     /// for every model call and every tool call. Without one, nothing is admitted.
-    ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     #[must_use]
     pub fn admission(mut self, admission: DynAdmission) -> Self {
         self.admission = Some(admission);
@@ -1260,8 +1252,6 @@ pub struct RemoteInfo {
 /// a session, a durable child run on the runtime that steps the parent ([ADR 0089]: no tool is
 /// named after a subagent), so **every agent of the assembly must be registered on that runtime**,
 /// which [`register`](Self::register) does.
-///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 #[derive(Debug)]
 pub struct Assembly {
     manifest: AgentManifest,
@@ -1284,14 +1274,12 @@ impl Assembly {
         self.session_limits
     }
 
-    /// The bounds of each subagent the root may start a session on ([ADR 0054] decision 2), by the
+    /// The bounds of each subagent the root may start a session on (ADR 0054 decision 2), by the
     /// name the model writes in `agent`, in the order of the root's manifest: what the five
     /// session tools' [`SessionBounds::admit`] holds a `subagent_start`'s `config` to. Each is
     /// what the subagent's folder declares, narrowed by what the deployment allows; read from the
     /// [`SessionTools`] the root was built with, so a card and a client see what the tool enforces.
     /// Empty when the root has no subagent.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn session_bounds(&self) -> &[(String, SessionBounds)] {
         &self.session_bounds
     }

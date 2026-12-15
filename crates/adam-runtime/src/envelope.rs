@@ -19,13 +19,12 @@ pub(crate) const VERSION: u32 = 1;
 pub(crate) struct Envelope {
     /// Layout version.
     pub v: u32,
-    /// The journal epoch the run started on ([ADR 0076]): the step list its journal was written
+    /// The journal epoch the run started on (ADR 0076): the step list its journal was written
     /// against, as the agent that started it declared it ([`Agent::replay_epoch`]).
     ///
     /// `0` for a run stored before the field existed, and for an agent that never bumps it: a
     /// stored envelope without the field decodes as `0`, so an old run reads as the oldest epoch.
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     /// [`Agent::replay_epoch`]: crate::Agent::replay_epoch
     #[serde(default, skip_serializing_if = "is_zero")]
     pub epoch: u32,
@@ -90,10 +89,8 @@ pub(crate) struct Envelope {
     /// that is not the agent's own wake only looks at the parent and the deadline, and parks again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hb: bool,
-    /// The runtime's signature of this document ([ADR 0068] decision 4, `crate::seal`): present
+    /// The runtime's signature of this document (ADR 0068 decision 4, `crate::seal`): present
     /// only when the runtime has turn keys. It is not a member of what it signs.
-    ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
 }
@@ -128,9 +125,7 @@ impl Envelope {
         }
     }
 
-    /// Record the journal epoch the run starts on ([ADR 0076]), as its agent declares it.
-    ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// Record the journal epoch the run starts on (ADR 0076), as its agent declares it.
     pub fn with_epoch(mut self, epoch: u32) -> Self {
         self.epoch = epoch;
         self
@@ -399,9 +394,7 @@ mod tests {
     }
 }
 
-/// The journal epoch of a run ([ADR 0076]): written once at start, read by every worker.
-///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// The journal epoch of a run (ADR 0076): written once at start, read by every worker.
 #[cfg(test)]
 mod epoch_tests {
     use super::Envelope;

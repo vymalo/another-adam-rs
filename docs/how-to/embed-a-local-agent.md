@@ -2,7 +2,7 @@
 
 Part of [Embed adam in an application](embed-in-an-app.md).
 
-[ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md) slice 7 part 2: the engine can give the
+ADR 0047 slice 7 part 2: the engine can give the
 agent the file and command tools over a person's own directory. A hook asks before every write or command, and the
 host answers with the same `approve` as for any other hook.
 

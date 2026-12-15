@@ -87,7 +87,7 @@ another `v`, or one that does not parse, is ignored (debug log).
 * a `Step` without input or output is bounded by its constructors (an id of at most 128 bytes, a label of at most 200
   characters, a detail of at most 1000: about 5 KiB at four bytes a character, a unit test builds the largest), so it
   always fits. A tool call's step can also carry its `input` (up to 4 KiB) and `output` (up to 8 KiB;
-  [ADR 0011](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0011-a-tool-calls-step-carries-its-input-and-output.md)): one that does not fit
+  ADR 0011): one that does not fit
   crosses **without them** (`Encoded::Truncated`, debug log), the step, its state and its label whole, so that an end that
   lost its output is still an end. In a single process (`ROLE=all`) nothing is lost;
 * a `TextDelta` (a piece of the model's answer as it is written) holds at most `MAX_TEXT_DELTA_BYTES` of `adam-runtime`

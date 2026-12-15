@@ -3019,13 +3019,11 @@ pub mod cases {
         );
     }
 
-    /// Open runs are counted by the journal epoch they started on ([ADR 0076], ANR-1575): a run at
+    /// Open runs are counted by the journal epoch they started on (ADR 0076, ANR-1575): a run at
     /// epoch 1 and one at epoch 2 give both counts, a run with no epoch is epoch 0, a parked run
     /// with no wake time counts, a finished run and another agent's run do not, and a commit that
     /// keeps the epoch keeps the count. A store never answers unknown (`None`): a drain reads that
     /// as permission to retire the old workload.
-    ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     pub async fn activity_counts_open_runs_by_epoch(store: DynStore) {
         let agent = agent();
         let agents = vec![agent.clone()];

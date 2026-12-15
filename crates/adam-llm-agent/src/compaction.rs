@@ -224,7 +224,7 @@ fn is_true(b: &bool) -> bool {
     *b
 }
 
-/// The window the budget is taken from ([ADR 0054]): the model's, narrowed by a session's own
+/// The window the budget is taken from (ADR 0054): the model's, narrowed by a session's own
 /// `context_window`. **The minimum with the model's window, never instead of it**: with no known
 /// window the session's alone applies, and a model's smaller window wins over a larger ask.
 ///
@@ -237,8 +237,6 @@ fn is_true(b: &bool) -> bool {
 /// history none (a budget of one token compacts at every turn) and never reach what
 /// [`SessionBounds::admit`](adam_runtime::SessionBounds::admit) refuses. A model whose own window is
 /// smaller than that floor keeps its own.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub(crate) fn effective_window(
     model: Option<u64>,
     session: Option<u32>,

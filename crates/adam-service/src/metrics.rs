@@ -1,4 +1,4 @@
-//! The process's pools as metrics ([ADR 0065] decision 9).
+//! The process's pools as metrics (ADR 0065 decision 9).
 //!
 //! A server exposes one series per pool for what it holds, its ceiling and what waits, and the
 //! token bucket when the process meters tokens per minute. It names no person, no run and no
@@ -11,8 +11,6 @@
 //! `adam_admission_refusals_total`, `adam_process_stopped_total` and `adam_disk_bytes` are
 //! counters and sizes the admission does not keep. [`Usage`] carries what is held now, not a
 //! running total, so this renders gauges only.
-//!
-//! [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
 
 use std::fmt::Write as _;
 

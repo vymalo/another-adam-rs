@@ -1,6 +1,6 @@
 # Writing docs: the rules and the checks
 
-For people: [Writing docs](../../../docs/how-to/write-these-docs.md). For agents, this page. The convention is [ADR 0079](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md);
+For people: [Writing docs](../../../docs/how-to/write-these-docs.md). For agents, this page. The convention is ADR 0079;
 the short version for people is [Writing these docs](../../../docs/README.md#writing-these-docs).
 
 ## Two audiences, two trees
@@ -76,7 +76,7 @@ node tools/docs-check/check-docs.mjs
    cited path exists;
 5. checks the split: each pair links both ways, and no page for people outside `docs/decisions` and [`docs/reviews`](https://github.com/vymalo/another-adam-rs/tree/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reviews)
    cites a `path:line`. [`docs/reference/parity.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) is listed in the checker as mixed until it is split.
-6. checks that `CLAUDE.md` is within the context budget: it runs `aa-context-budget --strict` ([ADR 0100](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md)).
+6. checks that `CLAUDE.md` is within the context budget: it runs `aa-context-budget --strict` (ADR 0100).
 7. checks that no page is over 2,400 words, a ten-minute read. Changelogs, licences, agent folders, bench tasks and
    test fixtures do not count. Three pages that a test reads whole are listed in the checker. Split a longer page, or
    move its long form to the maintainers' context repository.

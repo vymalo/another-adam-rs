@@ -1,6 +1,6 @@
 # The coder agent
 
-Adam (the `coder` profile of `adam-agent`) is a general agent that answers and explains, researches with the tools it is given, writes documents and files, and plans before it acts on a large request ([ADR 0021](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0021-the-coder-is-adam-a-general-agent-that-can-code.md)). Its strongest path, and the one this page describes, turns a coding task into a pull request. A client sends "in repository X, do Y"; the agent
+Adam (the `coder` profile of `adam-agent`) is a general agent that answers and explains, researches with the tools it is given, writes documents and files, and plans before it acts on a large request (ADR 0021). Its strongest path, and the one this page describes, turns a coding task into a pull request. A client sends "in repository X, do Y"; the agent
 makes the change in a private git worktree (a slot of the run's workspace), runs the project's own checks
 and opens a pull request. It is an `LlmAgent` with 20 tools of its own plus the screen's `questions`,
 `show` and `ui_catalog`, the plan's `plan_work`, `plan_check` and `plan_add` (the plan is the conversation's state; tier `plan`) and, unless `LANGUAGE_SERVERS=off`, the three tools that ask a language server ([below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#language-servers)), one extra completion rule, running on the durable runtime and served over A2A.
@@ -8,7 +8,7 @@ Crate README with every detail: [`crates/adam-coder`](../../crates/adam-coder/RE
 
 Two read-only subagents, `explorer` and `reviewer` (`crates/adam-coder/agent/subagents/`), look at the same worktree
 for it: tools find the workspace and the budgets of the **root run** (`ToolCtx::root_run_id`), so a child run shares them
-([ADR 0021](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0021-the-coder-is-adam-a-general-agent-that-can-code.md)).
+(ADR 0021).
 
 The model decides the order of the tools. **The tools enforce the rules**, so they hold even if the model
 ignores its prompt.

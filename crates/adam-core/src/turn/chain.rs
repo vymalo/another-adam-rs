@@ -1,7 +1,5 @@
-//! What a turn signature binds a message to ([ADR 0068] decision 3): its run, its conversation, its
+//! What a turn signature binds a message to (ADR 0068 decision 3): its run, its conversation, its
 //! position and every message before it.
-//!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 use std::fmt;
 
@@ -156,14 +154,12 @@ fn without_adam(message: &Value) -> Value {
     message
 }
 
-/// The bytes a head signature covers ([ADR 0068] decision 4): the RFC 8785 form of
+/// The bytes a head signature covers (ADR 0068 decision 4): the RFC 8785 form of
 /// `{typ: "adam-head/v1", run, cnv, len, chain, head}`. `len` is the number of body rows, `chain` is
 /// `h(len - 1)` over them ([`ChainHash::over`]) and `head` is the run's state document **as the
 /// runtime wrote it, without its signature** (the caller decides which members that is: see the
 /// runtime's `seal` module). A changed head member, a row appended or dropped (`len`, `chain`), and
 /// a run moved to another run id or conversation (`run`, `cnv`) each change these bytes.
-///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 pub fn head_payload(
     run: RunId,
     cnv: &ConversationHash,

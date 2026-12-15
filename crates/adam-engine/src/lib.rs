@@ -1,4 +1,4 @@
-//! adam-rs embedded in an application ([ADR 0047]): the runtime on the host's tokio runtime, a
+//! adam-rs embedded in an application (ADR 0047): the runtime on the host's tokio runtime, a
 //! store and a model client the host gives, no server, no protocol and nothing on the network of
 //! its own.
 //!
@@ -37,11 +37,9 @@
 //! allowance, the policy the server surfaces build from `MCP_ALLOW_*`; without it an agent that
 //! names a server is refused at `start`.
 //!
-//! **Secrets** ([ADR 0047] decision 5): an embedded agent reads none of the person's environment.
+//! **Secrets** (ADR 0047 decision 5): an embedded agent reads none of the person's environment.
 //! [`default_secrets`] refuses every name, and a host that has secrets for the agent's files gives
 //! a source of its own ([`EngineBuilder::secrets`]).
-//!
-//! [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

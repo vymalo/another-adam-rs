@@ -6,8 +6,8 @@ One part of the [environment variables](../environment.md) reference.
 ### Optional A2A features (roles that serve A2A: `all`, `control-plane`)
 
 Nothing here is on by default but the docs; a role that does not serve A2A reads none of it. A bad value is a startup
-problem (exit 78). [ADR 0030](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0030-a2a-push-notifications-list-tasks-extended-card-signatures.md),
-[ADR 0031](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0031-swagger-ui-and-the-a2a-rest-binding.md), [what a client sees](../a2a-server.md).
+problem (exit 78). ADR 0030,
+ADR 0031, [what a client sees](../a2a-server.md).
 
 | Variable | Meaning | Default |
 |---|---|---|
@@ -96,7 +96,7 @@ The `coder-signed` image and the `run-signer` sidecar are gone. A deployment tha
 
 ## Traces (`adam-otel`)
 
-The OTel layer of [ADR 0075](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md):
+The OTel layer of ADR 0075:
 OTLP/HTTP spans, **off unless an endpoint is set**. `adam-coder`, `adam-agent`, `adam-egress` and
 `adam-git-sandbox` compose the layer beside their JSON log layer (ANR-1412). The chart renders both variables
 from its `otel` block (`otel.endpoint`, `otel.serviceName`; ANR-1413) and renders nothing when the endpoint is
@@ -142,4 +142,4 @@ cross-process listener: SQLite's notifier is always in-process, and MongoDB has 
 |---|---|---|
 | `NOTIFY_LOCAL_ONLY` | `true`/`1` or `false`/`0` (any case): keep this process's events local. `emit` delivers them to the in-process sink and does not encode, queue or `NOTIFY` them; every process's listener drops an event of its own origin anyway. Signals (wake-ups, cancels) still cross. One **process** (`ROLE=all`, one pod): with `topology: split` (a front and its workers, even one replica each) it silences the live events between them, whose state changes still reach a subscriber's 2 s fallback poll. A deployment choice, never detected. Anything else: a startup problem, exit 78 | `false` |
 | `UPLOADS_INLINE_MAX_BYTES` | the largest file the agent sends inline (`uploads/v1`: a larger one asks the orchestrator for an upload slot), a whole number of bytes from 1 to 268435456 (256 MiB); set it to the orchestrator's `artifacts.maxFileBytes`. The card lists the extension with no `params`. The same number decides, in `adam-coder`, `share_file`, and in `adam-agent`, `share_text` and the files of a `files: true` MCP result: over it they go by reference when the run can upload, else they are refused. The agent folder's `limits.max_inline_upload_bytes` wins over it; the chart value is `uploads.inlineMaxBytes`. A malformed or out-of-range value: a startup problem, exit 78. Read by every role that serves A2A | 10 MiB |
-| `DEFAULT_LOCALE` | the agent's default language, one well-formed BCP 47 tag (at most 64 bytes): the card lists `locale/v1` with it ([ADR 0069](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0069-the-interface-language-is-a-hint-and-a-hint-is-all-it-is.md)). Unset: the card lists nothing. A malformed tag: a startup problem, exit 78. Read by every role that serves A2A. In the chart: `config.extraEnv` | unset |
+| `DEFAULT_LOCALE` | the agent's default language, one well-formed BCP 47 tag (at most 64 bytes): the card lists `locale/v1` with it (ADR 0069). Unset: the card lists nothing. A malformed tag: a startup problem, exit 78. Read by every role that serves A2A. In the chart: `config.extraEnv` | unset |

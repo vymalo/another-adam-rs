@@ -68,27 +68,25 @@ use uuid::Uuid;
 ///
 /// * 1: the first schema, the same tables as PostgreSQL's schema version 6 (runs with their head
 ///   and version, the journal, push configurations, blobs and their references, and the body).
-/// * 2: `<prefix>journal.signature`, the runtime's signature of a journal entry ([ADR
-///   0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md), decision 2), nullable so a
+/// * 2: `<prefix>journal.signature`, the runtime's signature of a journal entry (ADR
+///   0068, decision 2), nullable so a
 ///   journal written before it replays as it is. SQLite has no `ADD COLUMN IF NOT EXISTS`, so a
 ///   file of an earlier version gets the column from an `ALTER TABLE` when it is missing; a fresh
 ///   file gets it from its `CREATE TABLE`.
-/// * 3: `<prefix>runs.last_write_key`, the idempotency key of a run's last commit ([ADR
-///   0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md),
+/// * 3: `<prefix>runs.last_write_key`, the idempotency key of a run's last commit (ADR
+///   0094,
 ///   K1), nullable. Added by `ALTER TABLE` to a fresh file as to an old one, so both end with the
 ///   same columns in the same order.
-/// * 4: the rules move into the database ([ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
-///   decision 8, [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+/// * 4: the rules move into the database (ADR 0082
+///   decision 8, ADR 0094
 ///   S1, S2): the view `<prefix>runs_served` and the triggers that set `sched_at`, refuse a
 ///   version that is not the next, collect superseded body generations, refuse a journal entry
 ///   of another name, a body slot a live attempt holds and a blob digest that is not hex. A file
 ///   of an earlier version gets them from the migration; no data changes.
-/// * 5: `<prefix>runs.replay_epoch` (ANR-1575, [ADR 0076]), the journal epoch a run started on, a
+/// * 5: `<prefix>runs.replay_epoch` (ANR-1575, ADR 0076), the journal epoch a run started on, a
 ///   virtual generated column read from the run's head and state, so the per-epoch counts of
 ///   [`Store::activity`] come from the schema and no write path can forget it. Added by `ALTER
 ///   TABLE` to a fresh file as to an old one; no data changes.
-///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 pub const SCHEMA_VERSION: i32 = 5;
 
 /// The expression of `<prefix>runs.replay_epoch`: the `epoch` member of the head, else of the state

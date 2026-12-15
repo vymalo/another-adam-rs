@@ -146,15 +146,13 @@ pub const SESSION_CLOSE_KIND: &str = "adam.session.close";
 pub const SESSION_CLOSE_ROUND_KEY: &str = "close_session";
 
 /// [`Inbound::kind`](crate::Inbound) of the message that delivers an edit of a working round's
-/// config ([ADR 0054], decision 11): the round reads it at its next step, applies the options the
+/// config (ADR 0054, decision 11): the round reads it at its next step, applies the options the
 /// ADR marks *next model call*, and journals the whole edit in its header. A round that has ended
 /// before reading it leaves it in its inbox, where a reader of the session finds it and the next
 /// round carries it ([`SessionHeader::edits`]), as a close request is found.
 ///
 /// Its payload is a [`SessionEditRequest`]. It is **not counted as unread input**: it does not
 /// reopen a round that is finishing, exactly like [`SESSION_CLOSE_KIND`].
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub const SESSION_EDIT_KIND: &str = "adam.session.edit";
 
 /// The key of a round's first message that asks for a round which only edits its session
@@ -187,13 +185,11 @@ pub fn editing_round_payload(header: &SessionHeader) -> Value {
     Value::Object(payload)
 }
 
-/// Who may write to a session after it started, chosen when it starts ([ADR 0089] decision 2).
+/// Who may write to a session after it started, chosen when it starts (ADR 0089 decision 2).
 /// Ordered from the narrowest to the widest, as ADR 0054 narrows an option: `OneShot` is narrower
 /// than `Sealed`, which is narrower than `Open`.
 ///
 /// The enum is closed on purpose (Rule 3): a new mode must fail to compile in every consumer.
-///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
@@ -280,12 +276,10 @@ pub struct SessionHeader {
     pub agent: String,
     /// What the session is for, in the words of whoever started it (a line, at most 80 characters).
     pub description: String,
-    /// Who may write to the session after its first round ([ADR 0089] decision 2): it closes when
+    /// Who may write to the session after its first round (ADR 0089 decision 2): it closes when
     /// its round has ended ([`SessionMode::OneShot`], the default of the tools), or it waits for a
     /// message of its agent only ([`SessionMode::Sealed`]) or of the person too
     /// ([`SessionMode::Open`]).
-    ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     pub mode: SessionMode,
     /// The session takes no more messages: set by the round that closes it, or by a close request
     /// that a working round has read. Absent when `false`.
@@ -295,32 +289,26 @@ pub struct SessionHeader {
     /// when `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closing: bool,
-    /// This round only **edits** the session ([ADR 0054], decision 11): it calls no model and its
+    /// This round only **edits** the session (ADR 0054, decision 11): it calls no model and its
     /// report is not a report either, so a read still gives the last round that worked. Written by
     /// the round an edit of an idle session starts; a working round takes its edit in a step of its
     /// own and never says `editing`. Absent when `false`.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub editing: bool,
-    /// The session was **deleted** ([ADR 0054] decision 10): it is gone from every listing and every
+    /// The session was **deleted** (ADR 0054 decision 10): it is gone from every listing and every
     /// tool refuses it with `no_such_session`, while its runs stay in the store. Written by the
     /// closing round a `subagent_close` with `delete: true` starts. Absent when `false`.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
     /// The round's number, from 1: what orders the rounds of a session (timestamps tie, ids are
     /// hashes). `0` for a header written before it existed.
     #[serde(default)]
     pub round: u32,
-    /// The run this round's model calls name ([ADR 0067], amended): the root run of the task that
+    /// The run this round's model calls name (ADR 0067, amended): the root run of the task that
     /// opened the session for round one, and of the task that sent it for a round a task sends,
     /// since that is the task the orchestrator bound for the round; a person's round keeps what the
     /// latest header says. `None` for a session a person opened directly (its rounds name their own
     /// task) and in a header written before it existed. Absent when `None`.
-    ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<RunId>,
     /// The run whose workspace this session's rounds work in: the task a session a **task** opened
@@ -346,44 +334,34 @@ pub struct SessionHeader {
     /// header written before it existed reads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub visible: bool,
-    /// The configuration the session runs with ([ADR 0054], decision 3): what its starter asked,
+    /// The configuration the session runs with (ADR 0054, decision 3): what its starter asked,
     /// as [`SessionBounds::admit`] accepted it, so a replay reads it and never recomputes it. An
     /// absent option means the folder's. Absent when `None`, which is what a header written before
     /// it existed reads.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<SessionConfig>,
-    /// The tokens the session has spent so far ([ADR 0054], decision 6): the earlier rounds' and
+    /// The tokens the session has spent so far (ADR 0054, decision 6): the earlier rounds' and
     /// this round's, input and output, as `usage/v1` counts them. Each round's agent writes it into
     /// the state it commits, so a listing reads it from the round's record like the rest of the
     /// header, and a send refuses a session that spent its
     /// [`config.token_budget`](SessionConfig::token_budget) without another store read. Absent when
     /// `0`, which is what a header written before it existed reads.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub spent: u64,
-    /// The last [`MAX_SESSION_EDITS`] edits of the session's config ([ADR 0054], decision 11): the
+    /// The last [`MAX_SESSION_EDITS`] edits of the session's config (ADR 0054, decision 11): the
     /// round each took effect in, who made it, and the options it set or returned to the folder's.
     /// Written by the round that reads an edit (a working one, at its next step) or by the editing
     /// round of an idle session, and carried by every later round, which copies the header. Absent
     /// from state written before it existed, and not written while empty.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<SessionEdit>,
 }
 
-/// The most edits a session's header keeps ([ADR 0054], decision 11): the oldest is dropped.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// The most edits a session's header keeps (ADR 0054, decision 11): the oldest is dropped.
 pub const MAX_SESSION_EDITS: usize = 16;
 
-/// Who edited a session's config ([ADR 0054], decision 11): the parent agent through
+/// Who edited a session's config (ADR 0054, decision 11): the parent agent through
 /// `subagent_edit`, or a person through the A2A front's `edit`. A closed enum on purpose (Rule 3).
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SessionEditor {
@@ -394,10 +372,8 @@ pub enum SessionEditor {
 }
 
 /// One edit of a session's config, as the header's [`edits`](SessionHeader::edits) keeps it
-/// ([ADR 0054], decision 11): the round it took effect in, who made it, and the options the patch
+/// (ADR 0054, decision 11): the round it took effect in, who made it, and the options the patch
 /// named — those it set, and those it returned to the folder's.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionEdit {
@@ -413,15 +389,13 @@ pub struct SessionEdit {
     pub members: Vec<String>,
 }
 
-/// The payload of a [`SESSION_EDIT_KIND`] message ([ADR 0054], decision 11): the config the session
+/// The payload of a [`SESSION_EDIT_KIND`] message (ADR 0054, decision 11): the config the session
 /// runs with from then on (absent: every option is the folder's), who edited it, and the options
 /// the patch named.
 ///
 /// The **whole** config travels, already admitted against the bounds of the time of the edit, so the
 /// round that reads it applies it and never merges or admits anything again: a replay reads the same
 /// bytes and decides the same.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 // No `Eq`: the edit carries a `SessionConfig`, whose `temperature` is an `f32`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -490,13 +464,11 @@ fn is_zero_u64(n: &u64) -> bool {
 }
 
 impl SessionHeader {
-    /// Whether a person may write to the session ([ADR 0089] decision 2): a session an agent
+    /// Whether a person may write to the session (ADR 0089 decision 2): a session an agent
     /// started takes the person's messages only when it is [`SessionMode::Open`]; a session a
     /// person started is theirs, whatever its mode. A person's session names no root run
     /// ([`root`](Self::root) is `None`), and neither does a header written before `root` existed,
     /// which therefore reads as a person's, as every session did before modes.
-    ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     pub fn takes_person_messages(&self) -> bool {
         self.mode.takes_person_messages() || self.root.is_none()
     }
@@ -628,7 +600,7 @@ struct RoundFacts {
     header: Option<SessionHeader>,
     /// A close request waits in the round's inbox.
     close_asked: bool,
-    /// Edits the round was delivered and has not read ([ADR 0054], decision 11): they sit in the
+    /// Edits the round was delivered and has not read (ADR 0054, decision 11): they sit in the
     /// stored inbox, which a commit empties of what the run read, so a reader of the session finds
     /// them and the next round carries them — a round that ended first does not lose its edit, as
     /// it does not lose a close request.
@@ -728,10 +700,8 @@ impl RoundFacts {
     }
 
     /// `header` with the edits this round was delivered and never read applied, in the order they
-    /// arrived ([ADR 0054], decision 11): what a listing and a view read, so an edit a round ended
+    /// arrived (ADR 0054, decision 11): what a listing and a view read, so an edit a round ended
     /// before reading is not lost, and the next round carries it.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn with_pending_edits(&self, mut header: SessionHeader) -> SessionHeader {
         for edit in &self.edits {
             header.apply_edit(edit);
@@ -756,14 +726,12 @@ impl RoundFacts {
     }
 }
 
-/// Whether any of `rounds` carries the session's tombstone ([ADR 0054] decision 10): the session is
+/// Whether any of `rounds` carries the session's tombstone (ADR 0054 decision 10): the session is
 /// deleted, gone from every listing and from every `view`. A tombstone on **any** round counts, not
 /// only the latest: a send that raced the delete lands a round after it whose header was built from
 /// the view it read before, and that round must not resurrect the session. `page_of_sessions`
 /// applies the same rule to the facts it already read, and [`SessionView::from_rounds`] and
 /// `Runtime::session_deleted` to the records they hold.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub(crate) fn rounds_deleted(rounds: &[RunRecord]) -> bool {
     rounds
         .iter()
@@ -1053,83 +1021,59 @@ impl SessionLimits {
     }
 }
 
-/// The least `max_output_tokens` a session may ask for ([ADR 0054], decision 4): below it an answer
+/// The least `max_output_tokens` a session may ask for (ADR 0054, decision 4): below it an answer
 /// is not worth the request, and `0` would leave the cap to the model, which widens.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub const MIN_SESSION_MAX_OUTPUT_TOKENS: u32 = 256;
 
 /// The most `max_output_tokens` a session may ask for when its folder leaves the cap to the model
-/// (`limits.max_output_tokens: 0`, [ADR 0054] decision 4): the model's own ceiling is not known
+/// (`limits.max_output_tokens: 0`, ADR 0054 decision 4): the model's own ceiling is not known
 /// here, so the decision gives one.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub const MAX_SESSION_MAX_OUTPUT_TOKENS: u32 = 1_048_576;
 
 /// What a session's `context_window` must leave for the prompt before compaction can start:
-/// 20,000 tokens ([ADR 0054], decision 4).
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// 20,000 tokens (ADR 0054, decision 4).
 pub const CONTEXT_WINDOW_PROMPT_TOKENS: u32 = 20_000;
 
 /// What a session's `context_window` must leave beside the prompt and the answer: 8,000 tokens
-/// ([ADR 0054], decision 4). A smaller window would make the compaction budget zero or less, which
+/// (ADR 0054, decision 4). A smaller window would make the compaction budget zero or less, which
 /// turns compaction **off**.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub const CONTEXT_WINDOW_HEADROOM_TOKENS: u32 = 8_000;
 
-/// The least `token_budget` a session may ask for ([ADR 0054], decision 4): below it a session is
+/// The least `token_budget` a session may ask for (ADR 0054, decision 4): below it a session is
 /// not worth the tokens of the answer.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub const MIN_SESSION_TOKEN_BUDGET: u64 = 1_000;
 
-/// The most `token_budget` a session may ask for ([ADR 0054], decision 4): 2^53 − 1, the largest
+/// The most `token_budget` a session may ask for (ADR 0054, decision 4): 2^53 − 1, the largest
 /// whole number a JSON number carries without losing one.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub const MAX_SESSION_TOKEN_BUDGET: u64 = (1 << 53) - 1;
 
-/// The most entries of a session's `tools` or of its `deny_tools` ([ADR 0054], decision 4).
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// The most entries of a session's `tools` or of its `deny_tools` (ADR 0054, decision 4).
 pub const MAX_SESSION_TOOL_ENTRIES: usize = 32;
 
-/// The most characters of one entry of a session's `tools` or `deny_tools` ([ADR 0054], decision 4).
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// The most characters of one entry of a session's `tools` or `deny_tools` (ADR 0054, decision 4).
 pub const MAX_SESSION_TOOL_ENTRY_CHARS: usize = 200;
 
 /// The most names a refusal lists before it says `and N more`: tool entries, and skill names.
 const REFUSAL_LIST_NAMES: usize = 50;
 
-/// The most entries of a session's `skills` ([ADR 0054], decision 4).
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// The most entries of a session's `skills` (ADR 0054, decision 4).
 pub const MAX_SESSION_SKILLS: usize = 32;
 
-/// The most characters of one entry of a session's `skills` ([ADR 0054], decision 4): a skill
+/// The most characters of one entry of a session's `skills` (ADR 0054, decision 4): a skill
 /// name's bound. The folder's own names are at most 64 characters
 /// (`adam_agent_fs::is_skill_name`); the bound here leaves room for a name a deployment renders.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub const MAX_SESSION_SKILL_CHARS: usize = 128;
 
-/// The most bytes of a session's `report_schema` as compact JSON: 16 KiB ([ADR 0054], decision 4).
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// The most bytes of a session's `report_schema` as compact JSON: 16 KiB (ADR 0054, decision 4).
 pub const MAX_REPORT_SCHEMA_BYTES: usize = 16 * 1024;
 
-/// The configuration a session runs with ([ADR 0054]): every option optional, and each one only
+/// The configuration a session runs with (ADR 0054): every option optional, and each one only
 /// ever **narrows** what the subagent's folder and the deployment allow ([`SessionBounds::admit`]).
 ///
 /// An absent option stays absent and means "the folder's": nothing is filled in. The type is
 /// `#[non_exhaustive]` because the decision adds options slice by slice (`tools`, `model`, …), and
 /// an option added must not break a builder. It serialises camelCase, which is how it crosses the
 /// wire in `start.config` and how it is journaled in a [`SessionHeader`].
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 // `Eq` is gone on purpose: `temperature` is an `f32`, and a float has no total equality. Every
 // comparison this type needs is `PartialEq` (`assert_eq!` in the tests, a value read back from the
 // journal), so nothing was lost; a container that needs `Eq` must not hold a `SessionConfig`.
@@ -1153,10 +1097,8 @@ pub struct SessionConfig {
     /// [`CONTEXT_WINDOW_HEADROOM_TOKENS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u32>,
-    /// The most tool calls of one model turn that run at the same time ([ADR 0049]), 1 to the
+    /// The most tool calls of one model turn that run at the same time (ADR 0049), 1 to the
     /// agent's `max_parallel`.
-    ///
-    /// [ADR 0049]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_parallel_tool_calls: Option<u32>,
     /// The minutes one round may take, 1 to the folder's `limits.max_minutes` (any when the folder
@@ -1184,32 +1126,26 @@ pub struct SessionConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deny_tools: Option<Vec<String>>,
     /// A JSON Schema (draft 2020-12) the round's final answer must match: one JSON value, checked
-    /// by the loop at the final answer ([ADR 0054], slice 9). At most [`MAX_REPORT_SCHEMA_BYTES`],
+    /// by the loop at the final answer (ADR 0054, slice 9). At most [`MAX_REPORT_SCHEMA_BYTES`],
     /// no `$ref` outside itself, and it must compile ([`SessionBounds::admit`]). Local subagents
     /// only.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report_schema: Option<Value>,
     /// Text the parent agent (or the person) adds to this session, **after** the folder's own
     /// instructions and never replacing them: at most [`MAX_SESSION_INSTRUCTIONS_CHARS`] characters,
     /// rendered under a fixed heading that says where it comes from and that the text above wins
-    /// ([ADR 0054], decision 4).
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// (ADR 0054, decision 4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
-    /// The skills of the subagent's own selection this session keeps ([ADR 0054], decision 4):
+    /// The skills of the subagent's own selection this session keeps (ADR 0054, decision 4):
     /// each one must be a skill the subagent's `skills:` selects, and the catalog the model sees
     /// offers no other. At most [`MAX_SESSION_SKILLS`] names of at most
     /// [`MAX_SESSION_SKILL_CHARS`] characters, none blank. Preloaded skills stay in the prompt
     /// whatever the session lists: they are the folder's own instructions. Local subagents only.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills: Option<Vec<String>>,
     /// The model alias this session's rounds run on, from the aliases the session may name: its
-    /// folder's `models:` and the deployment's declared aliases ([ADR 0054] slice 11). `None`: the
+    /// folder's `models:` and the deployment's declared aliases (ADR 0054 slice 11). `None`: the
     /// agent's own model, exactly as a session that names none. An alias outside that set is
     /// refused with the set in the message, never silently replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1239,7 +1175,7 @@ pub struct SessionConfig {
     pub session_send: Option<bool>,
 }
 
-/// The most characters a session's `instructions` may hold ([ADR 0054], decision 4).
+/// The most characters a session's `instructions` may hold (ADR 0054, decision 4).
 pub const MAX_SESSION_INSTRUCTIONS_CHARS: usize = 4_000;
 
 impl SessionConfig {
@@ -1265,12 +1201,10 @@ impl SessionConfig {
     }
 
     /// What a round's context carries of this config under `vymalo.session.tools`
-    /// (`adam_llm_agent::SESSION_TOOLS_CONTEXT_KEY`, [ADR 0054] slice 3): `{"tools": [..],
+    /// (`adam_llm_agent::SESSION_TOOLS_CONTEXT_KEY`, ADR 0054 slice 3): `{"tools": [..],
     /// "denyTools": [..]}`, only the members the config sets, and `{}` when it sets neither, so a
     /// round never inherits another round's value. One function for the model's tools and the A2A
     /// front, so the two write the same bytes.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[must_use]
     pub fn tools_context(&self) -> Value {
         let mut entry = serde_json::Map::new();
@@ -1283,27 +1217,23 @@ impl SessionConfig {
         Value::Object(entry)
     }
 
-    /// Read a `config` object ([ADR 0054], decision 1). **An unknown member is refused**, unlike the
+    /// Read a `config` object (ADR 0054, decision 1). **An unknown member is refused**, unlike the
     /// members of `start` itself: an ignored narrowing fails open.
     ///
     /// # Errors
     ///
     /// A [`Refusal`] naming the member that is not an option, or the one whose value is not of its
     /// type: a number, or for `tools` and `deny_tools` a list of strings.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn from_value(value: Value) -> Result<Self, Refusal> {
         serde_json::from_value(value).map_err(|e| Refusal::new(None, e.to_string()))
     }
 
-    /// The config a round that is running adopts from `edit` ([ADR 0054], decision 11): every option
+    /// The config a round that is running adopts from `edit` (ADR 0054, decision 11): every option
     /// takes the edit's value, **except** the ones decision 4's table marks *next round*
     /// ([`next_round_only`](Self::next_round_only)), which stay as the round has them — the header
     /// carries the edit's, so the next round applies those.
     ///
     /// `self` is the config the round runs with, `edit` the one the header now holds.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[must_use]
     pub fn adopted_mid_round(&self, edit: &Self) -> Self {
         let mut adopted = edit.clone();
@@ -1324,8 +1254,6 @@ impl SessionConfig {
     ///
     /// A slice that adds an option with *next round* in that column adds it here, and to
     /// [`adopted_mid_round`](Self::adopted_mid_round), or an edit would apply it mid-round.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[must_use]
     pub fn next_round_only(&self) -> Self {
         Self {
@@ -1339,7 +1267,7 @@ impl SessionConfig {
     }
 }
 
-/// A **patch** of a [`SessionConfig`] ([ADR 0054], decision 11): `subagent_edit`'s `config`, where a
+/// A **patch** of a [`SessionConfig`] (ADR 0054, decision 11): `subagent_edit`'s `config`, where a
 /// member set to `null` returns that option to the folder's and a member left out is not touched.
 ///
 /// It is a type of its own because [`SessionConfig`] cannot say the difference: an absent option is
@@ -1350,8 +1278,6 @@ impl SessionConfig {
 ///
 /// It is `#[non_exhaustive]` for the same reason as [`SessionConfig`]: a slice that adds an option
 /// adds it here.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[non_exhaustive]
@@ -1555,12 +1481,10 @@ impl SessionPatch {
     }
 }
 
-/// Why a [`SessionConfig`] was not admitted ([ADR 0054], decision 2).
+/// Why a [`SessionConfig`] was not admitted (ADR 0054, decision 2).
 ///
 /// The sentence names the option, the value asked and what is allowed, so a caller can say what to
 /// ask instead: `config.max_turns is 500; at most 200`.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct Refusal {
@@ -1588,7 +1512,7 @@ impl Refusal {
     }
 }
 
-/// The most a session of one subagent may ask of each option ([ADR 0054], decision 2): computed
+/// The most a session of one subagent may ask of each option (ADR 0054, decision 2): computed
 /// once at startup by the assembly from the subagent's file and the deployment, and never raised by
 /// a request. The starter's own grant (its tier) is added at the call.
 ///
@@ -1599,8 +1523,6 @@ impl Refusal {
 /// literal, once, where the folder and the deployment meet. A slice that adds an option adds its
 /// bound and a default in [`Default`], so code that builds one says what it wants and the break is
 /// the literal's (the ADR's consequences say so).
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionBounds {
     /// The folder's `limits.max_turns`.
@@ -1618,13 +1540,11 @@ pub struct SessionBounds {
     /// The root's effective `max_session_rounds`.
     pub max_rounds: u32,
     /// The folder's own cap on the session's tokens, when it ever sets one: **no folder does
-    /// today** ([ADR 0054], decision 4, "none today: any value narrows"), so this is `None` and
+    /// today** (ADR 0054, decision 4, "none today: any value narrows"), so this is `None` and
     /// [`admit`](Self::admit) holds a request to the ADR's own ceiling.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub token_budget: Option<u64>,
     /// The aliases a session of this subagent may name: the folder's `models:` and the
-    /// deployment's declared aliases ([ADR 0054] slice 11). A `model` outside it is refused with
+    /// deployment's declared aliases (ADR 0054 slice 11). A `model` outside it is refused with
     /// the set, never replaced.
     pub models: Vec<String>,
     /// The names of the tools the folder and the deployment can offer the subagent (its own, an MCP
@@ -1691,15 +1611,13 @@ impl Default for SessionBounds {
 }
 
 impl SessionBounds {
-    /// Admit `requested` against these bounds ([ADR 0054], decision 2): the same config when every
+    /// Admit `requested` against these bounds (ADR 0054, decision 2): the same config when every
     /// option is within them, a [`Refusal`] otherwise. **It never raises a bound and it fills
     /// nothing in**: an option the request leaves out stays out and means the folder's.
     ///
     /// # Errors
     ///
     /// The sentence naming the first option outside its bound.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn admit(&self, requested: SessionConfig) -> Result<SessionConfig, Refusal> {
         if let Some(v) = requested.max_turns {
             within("max_turns", v, 1, self.max_turns)?;
@@ -2057,7 +1975,7 @@ fn relayed_shape(entry: &str) -> bool {
 }
 
 impl SessionBounds {
-    /// `config` narrowed to these bounds **as they are now** ([ADR 0054], decision 3): what a later
+    /// `config` narrowed to these bounds **as they are now** (ADR 0054, decision 3): what a later
     /// round copies, so a deployment that lowered a limit since the session started is obeyed and
     /// nothing is raised back. Unlike [`admit`](Self::admit) it refuses nothing: a value above its
     /// bound becomes the bound, and an absent option stays absent. A value below the least an option
@@ -2065,8 +1983,6 @@ impl SessionBounds {
     /// `time_limit` never `0`, which would mean no limit; `token_budget` never below
     /// [`MIN_SESSION_TOKEN_BUDGET`]; a `context_window` leaves a budget), but never above the bound
     /// itself.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[must_use]
     pub fn clamp(&self, config: &SessionConfig) -> SessionConfig {
         let max_output_tokens = config.max_output_tokens.map(|v| {
@@ -2151,11 +2067,9 @@ fn outside_ref(schema: &Value) -> Option<&str> {
     }
 }
 
-/// Whether `schema` may be a session's `report_schema` ([ADR 0054], decision 4): a JSON object, at
+/// Whether `schema` may be a session's `report_schema` (ADR 0054, decision 4): a JSON object, at
 /// most [`MAX_REPORT_SCHEMA_BYTES`], no reference outside itself, and a schema of draft 2020-12 that
 /// compiles with nothing fetched.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 fn report_schema_admissible(schema: &Value) -> Result<(), Refusal> {
     let refuse = |message: String| Refusal::new(Some("report_schema"), message);
     if !schema.is_object() {
@@ -2220,10 +2134,8 @@ pub(crate) struct Latest {
 }
 
 /// What a run parked with no timer waits for, from the agent head of its state: the question a
-/// tool asked, or the reason of a model park ([ADR 0067]). The same order the A2A front reads
+/// tool asked, or the reason of a model park (ADR 0067). The same order the A2A front reads
 /// (`adam_a2a_runtime::convert::default_prompt`).
-///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 fn waiting_reason(state: &Value) -> Option<String> {
     let agent = state.get("agent")?;
     agent
@@ -2417,8 +2329,6 @@ pub struct SessionView {
     /// asked (ADR 0045 decision 9) or on a model that refused it until woken (ADR 0067). Its
     /// [`state`](Self::state) is still [`Working`](SessionState::Working): the round's work is not
     /// done, and the person's answer is its next step.
-    ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     pub waiting: bool,
     /// What the latest round waits for, when it does: the question it asked, or the reason of a
     /// model park. `None` for a round that does not wait, and for one whose state names no reason.
@@ -2444,13 +2354,11 @@ impl SessionView {
         self.started_by == Some(self.latest_run)
     }
 
-    /// The header that deletes this session ([ADR 0054] decision 10, amended): the latest round's
+    /// The header that deletes this session (ADR 0054 decision 10, amended): the latest round's
     /// header, closed and deleted, or a minimal one for a session an embedder made with no header.
     /// It is written into the round's agent state by the commit that cancels the round
     /// ([`Runtime::delete_session_round`](crate::Runtime::delete_session_round)), so the session is
     /// gone from every listing at the moment its round stops and no report of it is ever due.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn tombstone(&self) -> SessionHeader {
         let mut header = self.header.clone().unwrap_or_else(|| SessionHeader {
             id: self.id,
@@ -2762,9 +2670,7 @@ mod tests {
     }
 
     /// An editing round says `editing` and carries its header, as a closing round says `closing`:
-    /// the round calls no model and has no report ([ADR 0054], decision 11).
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// the round calls no model and has no report (ADR 0054, decision 11).
     #[test]
     fn an_editing_round_says_edit_and_carries_its_header() {
         let mut header = header(RunId::new(), true, false);
@@ -2785,10 +2691,8 @@ mod tests {
         assert_eq!(header_of(&payload), Some(header));
     }
 
-    /// A patch of a config ([ADR 0054], decision 11): a member set to `null` returns that option to
+    /// A patch of a config (ADR 0054, decision 11): a member set to `null` returns that option to
     /// the folder's, a member left out is not touched, and an unknown one is refused.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[test]
     fn a_patch_sets_resets_and_leaves_the_rest() {
         let base = SessionConfig {
@@ -2828,9 +2732,7 @@ mod tests {
 
     /// An edit of a working round applies the options the ADR marks *next model call* and leaves
     /// the *next round* ones as the round has them, which the header keeps as pending
-    /// ([ADR 0054], decision 11).
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// (ADR 0054, decision 11).
     #[test]
     fn an_edit_of_a_running_round_adopts_next_model_call_options_only() {
         let schema = |kind: &str| Some(serde_json::json!({"type": kind}));
@@ -2861,9 +2763,7 @@ mod tests {
         assert_eq!(adopted.instructions, running.instructions, "next round");
     }
 
-    /// The header keeps the last [`MAX_SESSION_EDITS`] edits ([ADR 0054], decision 11).
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// The header keeps the last [`MAX_SESSION_EDITS`] edits (ADR 0054, decision 11).
     #[test]
     fn a_header_keeps_the_last_sixteen_edits() {
         let mut header = header(RunId::new(), true, false);
@@ -2881,9 +2781,7 @@ mod tests {
 
     /// An edit a round was delivered and never read stays in its inbox, and a reader of the session
     /// applies it: a round that ended first does not lose it, and the next round carries it
-    /// ([ADR 0054], decision 11).
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// (ADR 0054, decision 11).
     #[test]
     fn an_edit_a_round_never_read_is_applied_by_its_reader() {
         let id = RunId::new();
@@ -2917,11 +2815,9 @@ mod tests {
         assert_eq!(header.edits[0].by, SessionEditor::Agent);
     }
 
-    /// The tokens a session spent ([ADR 0054], decision 6) are a field of its header: they
+    /// The tokens a session spent (ADR 0054, decision 6) are a field of its header: they
     /// round-trip, they are absent at `0`, and whether a session is spent is the header's rule
     /// alone, so the tool, the A2A front and the listing cannot disagree.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[test]
     fn a_header_carries_the_tokens_the_session_spent() {
         let mut header = header(RunId::new(), true, false);
@@ -4029,11 +3925,9 @@ mod tests {
         );
     }
 
-    /// `token_budget` is bounded by the ADR alone ([ADR 0054], decision 4: "none today: any value
+    /// `token_budget` is bounded by the ADR alone (ADR 0054, decision 4: "none today: any value
     /// narrows"): 1,000 to 2^53 − 1, with a folder's own cap, when it ever sets one, lowering the
     /// ceiling and never raising it.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[test]
     fn token_budget_has_a_floor_and_the_adrs_ceiling() {
         let ask = |v: u64| SessionConfig {
@@ -4773,7 +4667,7 @@ mod tests {
         );
     }
 
-    /// A bounds whose folder selects `skills`, for the session `skills` tests ([ADR 0054],
+    /// A bounds whose folder selects `skills`, for the session `skills` tests (ADR 0054,
     /// decision 4).
     fn bound_with_skills(skills: &[&str]) -> SessionBounds {
         SessionBounds {
@@ -4789,10 +4683,8 @@ mod tests {
         }
     }
 
-    /// A session keeps only the skills the subagent's folder selects ([ADR 0054], decision 4): a
+    /// A session keeps only the skills the subagent's folder selects (ADR 0054, decision 4): a
     /// name outside it is refused with the selection in the sentence.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[test]
     fn a_skill_outside_the_folders_selection_is_refused_with_the_list() {
         let bound = bound_with_skills(&["alpha", "beta"]);
@@ -4819,9 +4711,7 @@ mod tests {
     }
 
     /// The shape of a `skills` entry is held before its name: none blank, not too long, not too
-    /// many ([ADR 0054], decision 4).
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// many (ADR 0054, decision 4).
     #[test]
     fn a_skills_entry_is_held_to_its_shape() {
         let bound = bound_with_skills(&["alpha"]);
@@ -4850,10 +4740,8 @@ mod tests {
     }
 
     /// A session's `skills` is a set option that survives a clamp, crosses the wire camelCase, and
-    /// is one of the options a working round takes only from its next one ([ADR 0054], decisions 4
+    /// is one of the options a working round takes only from its next one (ADR 0054, decisions 4
     /// and 11).
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[test]
     fn skills_count_as_set_and_survive_a_clamp_and_an_edit() {
         let asked = skills(&["alpha"]);

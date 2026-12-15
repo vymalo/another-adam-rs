@@ -1,6 +1,6 @@
 # Child runs and remote tasks
 
-A subagent is a run started by a tool of another run: `subagent_start`, since [ADR 0089](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md)
+A subagent is a run started by a tool of another run: `subagent_start`, since ADR 0089
 slice C4 the only one the assembly offers (no tool is named after a subagent). This page is the full design of the runtime half:
 the local case, the remote (A2A) case, every failure interleaving and what the design does about it,
 and what the design refuses. The picture is in [Architecture](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md#child-runs); how a
@@ -67,7 +67,7 @@ or move the clock: [child runs, for agents](../../.agents/docs/reference/child-r
 
 ### A park on the model
 
-A child run's model call can park it ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
+A child run's model call can park it (ADR 0067
 decisions 4 and 5, [the A2A contract](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#a-run-parked-on-the-model)). The parent shows the wait and
 wakes the child through itself:
 

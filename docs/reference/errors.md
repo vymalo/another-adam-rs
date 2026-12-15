@@ -140,7 +140,7 @@ and `adam.retry_after_secs`; the metadata is gone once the model answers.
 
 ## Admission refusals
 
-A resource budget ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md))
+A resource budget (ADR 0065)
 refuses an ask with `adam_budget::Refused`, which implements `Classify` and adds **no class**:
 
 | Refusal | Class | What happens |

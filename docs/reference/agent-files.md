@@ -163,13 +163,13 @@ Details: [`adam-agent-fs` README](../../crates/adam-agent-fs/README.md#embedding
 ## Run-time folders
 
 A deployment can change what an agent says and offers (instructions, card, skills, subagents, `mcp.json`)
-without a build: the binary reads a folder when it starts ([ADR 0004](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0004-agent-folders-at-run-time.md)).
+without a build: the binary reads a folder when it starts (ADR 0004).
 `AgentFolder::load(path)` in `adam-assembly` is the mechanism (one agent; warnings returned, errors refused,
 plus the digest), `agent_dir_from_env()` reads `ADAM_AGENT_DIR`, and a binary that embeds a copy falls back to
 it when the variable is unset (`adam-coder`). The folder is read **once**: no watcher, so a release image stays
 as it was and the next start applies an edit.
 
-`adam-agent` ([ADR 0005](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0005-one-binary-serves-any-agent-folder.md)) serves *any* folder: a chat
+`adam-agent` (ADR 0005) serves *any* folder: a chat
 assistant or a researcher on a web-search MCP server is a folder (`dev/agents/assistant/agent/`), not a crate,
 and its only deployment step is mounting it.
 

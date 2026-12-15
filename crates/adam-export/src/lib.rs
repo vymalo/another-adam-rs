@@ -1,4 +1,4 @@
-//! Export adam-rs runs as training records ([ADR 0087]): one JSON Lines record per run, in the
+//! Export adam-rs runs as training records (ADR 0087): one JSON Lines record per run, in the
 //! chat shape most trainers read, with the facets a stack filter needs, the outcome the store
 //! holds, every string scrubbed and every id a pseudonym.
 //!
@@ -16,8 +16,6 @@
 //!   outcome contract ([`PULL_REQUEST_ARTIFACT`], [`CHECKS_ARTIFACT`]), which any agent may emit.
 //! * [`facets`] derives `lang` and `dep` from a transcript; [`Scrub`] and
 //!   [`scrub_known_shapes`] remove secrets; [`Pseudonyms`] hide ids.
-//!
-//! [ADR 0087]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0087-runs-are-exported-as-training-records.md
 
 mod convert;
 mod export;

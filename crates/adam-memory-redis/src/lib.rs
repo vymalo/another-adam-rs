@@ -1,11 +1,10 @@
 //! The L2 [`Memory`] port on Redis: [`RedisMemory`].
 //!
-//! Redis is **L2, a store and not an L1 cache** ([ADR 0081] decision 2): a database reached over
+//! Redis is **L2, a store and not an L1 cache** (ADR 0081 decision 2): a database reached over
 //! the network is L2 even when one agent alone uses it, so this adapter implements [`Memory`] and
 //! never `SiMemory`. The lessons that held across L1 scopes are shared across sessions, keyed
 //! within the adapter's configured [`MemoryScope`] by audience (decision 4).
 //!
-//! [ADR 0081]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md
 //!
 //! # Keys
 //!
@@ -28,7 +27,7 @@
 //! [`Memory`] is an async port (ADR 0093 decision 1), and this adapter uses the client's async API
 //! (`redis` with `tokio-rustls-comp`) directly: it owns no runtime and blocks no thread.
 //!
-//! `record` and `retire` are **one Lua script call each** ([ADR 0094] D1), so a write is atomic on
+//! `record` and `retire` are **one Lua script call each** (ADR 0094 D1), so a write is atomic on
 //! the server and there is no `WATCH`, no retry loop and no read-modify-write in Rust: the script
 //! counts what the audience serves, checks the bound, keeps the creation time and writes one field.
 //! The audience's hash is the script's only key, passed in `KEYS` (so the scripts stay valid on a
@@ -45,7 +44,6 @@
 //! One connection is shared by every call (a multiplexed async connection opened by the first call),
 //! and dropped after a connection error so the next call opens another.
 //!
-//! [ADR 0094]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md
 //!
 //! # Durability
 //!

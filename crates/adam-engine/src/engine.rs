@@ -123,8 +123,8 @@ pub struct Limits {
     /// flight finish.
     pub worker_id: Option<String>,
     /// The runtime's retry policy: what a transient failure that names no policy of its own (a
-    /// model provider's outage, a tool with none) is retried under ([ADR
-    /// 0061](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md)).
+    /// model provider's outage, a tool with none) is retried under (ADR
+    /// 0061).
     /// A folder's `retry:` and a tool's own policy win over it for their tools. Default
     /// [`RetryPolicy::default`]: 5 attempts, 1 s to 60 s.
     pub retry: RetryPolicy,
@@ -240,22 +240,18 @@ impl EngineBuilder {
         self
     }
 
-    /// The process's pools ([`adam_budget::Admission`], [ADR 0065]): every model call and every tool
+    /// The process's pools ([`adam_budget::Admission`], ADR 0065): every model call and every tool
     /// call of every run of this engine asks it for a seat. Without one, nothing is admitted.
-    ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     pub fn admission(mut self, admission: DynAdmission) -> Self {
         self.admission = Some(admission);
         self
     }
 
-    /// The host's own device ([`adam_device_state::DeviceState`], [ADR 0065] decision 8): the
+    /// The host's own device ([`adam_device_state::DeviceState`], ADR 0065 decision 8): the
     /// four readings the resource report carries, and the ones the engine lowers its admission by
     /// under the [`DeviceRules`] (a battery below 20 % or in low-power mode: one run; a hot
     /// device: new steps held). Without one, the report says the host pushed no device and nothing
     /// is lowered. [`Engine::set_device_state`] replaces it later.
-    ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     pub fn device_state(mut self, device: DynDeviceState) -> Self {
         self.device = Some(device);
         self
@@ -269,15 +265,13 @@ impl EngineBuilder {
         self
     }
 
-    /// The turn keys ([`adam_core::TurnKeys`], [ADR 0068]): what the engine signs a run's history
+    /// The turn keys ([`adam_core::TurnKeys`], ADR 0068): what the engine signs a run's history
     /// with, and what it checks a history against when that history comes back from the store. A
     /// store that outlives the process ([`Store::outlives_the_process`](adam_core::Store::outlives_the_process))
     /// needs one and [`start`](Self::start) refuses it without: the host reads it from a keychain, a
     /// KMS or an HSM, and adam never reads the key itself. A store that dies with the process signs
     /// with `<dyn TurnKeys>::ephemeral()`, a key made at start that dies with it, as the history
     /// does.
-    ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     pub fn turn_keys(mut self, keys: DynTurnKeys) -> Self {
         self.turn_keys = Some(keys);
         self
@@ -326,7 +320,7 @@ impl EngineBuilder {
         self
     }
 
-    /// The host's hooks around the agent loop ([ADR 0050]), as
+    /// The host's hooks around the agent loop (ADR 0050), as
     /// [`LlmAgentBuilder::hooks`](adam_llm_agent::LlmAgentBuilder::hooks) takes them: every agent
     /// the engine runs, the root and each subagent, runs them first, in their order and under the
     /// set's limits, then the plugins its file names in `plugins:`. A `before_tool` hook that
@@ -334,8 +328,6 @@ impl EngineBuilder {
     /// [`Decision`]) parks the run for the person's approval
     /// ([`RunState::AwaitingApproval`], [`Engine::approve`]). Default none; a later call replaces
     /// the set, and [`plugin`](Self::plugin) appends to it.
-    ///
-    /// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
     pub fn hooks(mut self, hooks: HookSet) -> Self {
         self.hooks = hooks;
         self
@@ -418,15 +410,13 @@ impl EngineBuilder {
     /// none, and every cap is the folder's, the preset's or the profile's, then clamped to the
     /// model's limit and the window.
     ///
-    /// They also give the model client a profile's `contextWindow` ([ADR 0088]): for an alias the
+    /// They also give the model client a profile's `contextWindow` (ADR 0088): for an alias the
     /// client has no profile of, its [`context_window`](adam_model::ModelClient::context_window) is
     /// the profile's window, over the one the client was configured with
     /// ([`resolve_context_window`](adam_model::resolve_context_window)), for the history budget,
     /// the clamp of the output cap and each `usage/v1` report. The host does not give its client
     /// the same profiles; a client that has its own profile of an alias keeps it, whole (it is the
     /// one its requests are sent by).
-    ///
-    /// [ADR 0088]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md
     pub fn models(mut self, profiles: ModelProfiles) -> Self {
         self.profiles = profiles;
         self
@@ -1731,7 +1721,7 @@ impl Engine {
     }
 
     /// What the process's pools hold and what the host's device says, now: the resource report a
-    /// host shows on request ([ADR 0065] decision 9). A stream of a working run also carries it at
+    /// host shows on request (ADR 0065 decision 9). A stream of a working run also carries it at
     /// most every two seconds ([`EngineEvent::Resources`](crate::EngineEvent::Resources)).
     ///
     /// Without an [`EngineBuilder::admission`], every pool is
@@ -1739,8 +1729,6 @@ impl Engine {
     /// set no limit did not set a limit of zero. Without a
     /// [`device_state`](EngineBuilder::device_state), the report carries no readings, which is not
     /// the same as a device on mains and cool.
-    ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     #[must_use]
     pub fn resources(&self) -> crate::ResourceReport {
         let shared = &self.shared;
@@ -1752,7 +1740,7 @@ impl Engine {
         crate::ResourceReport::new(usage, device)
     }
 
-    /// The host's device, pushed now ([ADR 0065] decision 8): the readings the resource report
+    /// The host's device, pushed now (ADR 0065 decision 8): the readings the resource report
     /// carries from here on, and the ones the rule table lowers the admission by from the next
     /// ask on, never below one run: a battery below 20 % or in low-power mode admits one run at a
     /// time, a hot device holds new model and tool calls. A run already admitted counts, and a
@@ -1760,8 +1748,6 @@ impl Engine {
     ///
     /// What the table cannot say to the admission is not enforced: no new background command on a
     /// low battery, and no clone or large fetch without asking on a metered network.
-    ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     pub fn set_device_state(&self, device: DynDeviceState) {
         self.shared.device.set(device);
     }

@@ -75,10 +75,9 @@ impl LlmAgent {
                 answer: None,
             });
         }
-        // The session's tokens, the earlier rounds' and this one's, reached its budget ([ADR 0054],
+        // The session's tokens, the earlier rounds' and this one's, reached its budget (ADR 0054,
         // decision 6): this model call is the closing turn and the round ends with it.
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         if state.limit.is_none()
             && self
                 .token_budget_of(state)

@@ -1,10 +1,10 @@
-//! A journal entry's signature ([ADR 0068] decision 2): `typ` `adam-step/v1` over the run, the
+//! A journal entry's signature (ADR 0068 decision 2): `typ` `adam-step/v1` over the run, the
 //! step's `seq`, its `name`, `ok` and `payload`.
 //!
 //! The form is the one every history signature uses ([`sign_detached`], [`verify_detached`]): a
 //! compact JWS (RFC 7515 appendix F) whose payload is detached, its header
 //! `{"alg":"EdDSA","kid":"…","typ":"adam-step/v1"}`. Entries are **not** chained: each one is
-//! checked on its own when it is replayed ([ADR 0068] decision 4).
+//! checked on its own when it is replayed (ADR 0068 decision 4).
 //!
 //! The payload is the RFC 8785 form of
 //!
@@ -16,8 +16,6 @@
 //! here, so the bytes signed are the bytes a replay reads whatever wrote the entry.
 //! `recorded_at` is not covered: a store may truncate it, and it says when the entry landed, not
 //! what adam recorded.
-//!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 use serde_json::{Value, json};
 

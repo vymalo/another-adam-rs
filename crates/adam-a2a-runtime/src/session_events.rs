@@ -176,11 +176,9 @@ pub(crate) struct Seen {
     pub closing_round: bool,
     /// Closed on the wire (see `wire_state`).
     pub closed: bool,
-    /// The session was **deleted** ([ADR 0054], decision 10): it is gone from every listing, so the
+    /// The session was **deleted** (ADR 0054, decision 10): it is gone from every listing, so the
     /// only step that says it is the one built from its tombstone, and its `closed` event says
     /// `deleted: true`.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub deleted: bool,
     /// What the session was started with (ADR 0054); `None` when it has no configuration.
     pub config: Option<adam_runtime::SessionConfig>,
@@ -368,12 +366,11 @@ impl SessionsTracker {
             }
             self.known.insert(now.seen.session, now);
         }
-        // A session the listing no longer shows was deleted ([ADR 0054] decision 10): its `closed`
+        // A session the listing no longer shows was deleted (ADR 0054 decision 10): its `closed`
         // event says `deleted: true`, and it is forgotten, since no listing brings it back. A
         // session that vanished for another reason (retention purging its rounds) is forgotten in
         // silence, as before.
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         let vanished: Vec<RunId> = self
             .known
             .keys()
@@ -444,12 +441,10 @@ impl RuntimeTaskBackend {
         Some(out)
     }
 
-    /// The `Seen` of a session the listing no longer shows because it was **deleted** ([ADR 0054]
+    /// The `Seen` of a session the listing no longer shows because it was **deleted** (ADR 0054
     /// decision 10): the step that turns `prev` into a session that is closed and gone, whose
     /// `closed` event says `deleted: true`. `None` when the session vanished for another reason (its
     /// rounds purged by retention), which nothing is said of.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     async fn deleted(&self, caller: &Caller, context: &str, prev: &Seen) -> Option<Seen> {
         if !self
             .session_deleted(caller, context, prev.session)

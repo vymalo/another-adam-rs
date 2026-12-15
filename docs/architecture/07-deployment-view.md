@@ -11,7 +11,7 @@ the third environment, a repository's devcontainer on a container service.
 
 Runs move between workers at every step, but a workspace lives on one worker's disk. The deployer picks
 a **placement** (`adam_host::Placement`, read from `WORKSPACE_PLACEMENT`;
-[ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md)):
+ADR 0002):
 
 | `WORKSPACE_PLACEMENT` | Worker root | Claims | Needs `WORKER_ID` |
 |---|---|---|---|
@@ -27,7 +27,7 @@ Slots, the environments' sequences and states, and the mirror lock are in
 
 The **package caches** (pnpm, cargo) are not part of a workspace: they are one deployment-level volume at `/cache`, mounted
 by every pod that runs toolchains (the coder, its run pods) and shared by all of them, off by default
-([ADR 0040](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0040-a-shared-package-cache-at-cache.md); chart value `cache`). Installed trees (`node_modules`, `target/`) stay in the workspace.
+(ADR 0040; chart value `cache`). Installed trees (`node_modules`, `target/`) stay in the workspace.
 
 The **kept output** of a long command, or of a long MCP result, is a file of the run too:
 `<root>/outputs/<run>/<id>.txt`, written by the coder's own process (never by a pod) after the text is scrubbed

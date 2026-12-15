@@ -31,10 +31,8 @@
 //! What a descriptor cannot cover is `git`: `git apply` (`apply_patch`) writes the paths of a patch
 //! by name, after they are checked here, and `git` finds its work tree by name in its own process.
 //! A name is safe only where nothing can rename it, so that is the workspace's to ensure: the coder
-//! makes each slot of a run pod a mount point of its own ([ADR 0041], decisions 1 and 3), and a host whose
+//! makes each slot of a run pod a mount point of its own (ADR 0041, decisions 1 and 3), and a host whose
 //! directory a command can rename has the same gap.
-//!
-//! [ADR 0041]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md
 
 use std::ffi::OsString;
 use std::fs;

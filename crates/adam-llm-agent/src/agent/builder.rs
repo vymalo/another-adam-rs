@@ -105,8 +105,6 @@ impl LlmAgentBuilder {
     /// The agent's skills section ([`SkillCatalog`]), rendered for each request with the session's
     /// `skills` when it has one (ADR 0054, slice 7): the catalog of the skills left to load, and
     /// the bodies of the preloaded ones.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn skill_catalog(mut self, catalog: impl SkillCatalog + 'static) -> Self {
         self.catalog = Some(Arc::new(catalog));
         self
@@ -121,8 +119,6 @@ impl LlmAgentBuilder {
     /// Text that follows the skills section in every request, after a blank line: the session
     /// tools' guide, when the agent has them. It never varies, so the prefix ADR 0044's cache
     /// relies on holds.
-    ///
-    /// [ADR 0044]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md
     pub fn prompt_tail(mut self, text: impl Into<String>) -> Self {
         self.tail = Some(text.into());
         self
@@ -205,29 +201,25 @@ impl LlmAgentBuilder {
     }
 
     /// Make the agent wait, at the end of a turn, for the sessions it started in this task
-    /// ([ADR 0045]): `agents` are the registration names of the subagents the session tools
+    /// (ADR 0045): `agents` are the registration names of the subagents the session tools
     /// ([`SessionTools`](crate::SessionTools)) can start. A model answer with no tool call, while a
     /// session of one of them that this run started still works, does not end the run: the run
     /// parks on the session as if the model had called `subagent_read` with `wait: true`, and the
     /// report reaches the model before the run ends. The agent needs the tools of
     /// [`SessionTools::tools`](crate::SessionTools::tools) registered, or the wait has nothing to
     /// read the report with and is skipped. The default is none, which waits for nothing.
-    ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[must_use]
     pub fn session_agents(mut self, agents: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.session_agents = agents.into_iter().map(Into::into).collect();
         self
     }
 
-    /// The mode `subagent_start` gives each subagent when a call names none ([ADR 0089] slice C3:
+    /// The mode `subagent_start` gives each subagent when a call names none (ADR 0089 slice C3:
     /// the `session.mode` of its file), by the name the model writes in `agent`:
     /// [`SessionTools::default_modes`](crate::SessionTools::default_modes). Only the
     /// `session.started` event of a start that waits reads it, which is said when the call parks,
     /// from the call's arguments; a subagent not listed here is `one_shot` there. The default is
     /// none.
-    ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     #[must_use]
     pub fn session_default_modes(
         mut self,
@@ -252,7 +244,7 @@ impl LlmAgentBuilder {
     /// [`Tool::access`] allows (a tool that declares nothing runs alone), the ones over the limit wait
     /// in a queue and start in call order, and the results go back to the model in call order. `1`
     /// runs the calls one after another. It is not a field of [`Limits`]: those are built by literals.
-    /// See [ADR 0049](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md).
+    /// See ADR 0049.
     #[must_use]
     pub fn max_parallel(mut self, n: usize) -> Self {
         self.max_parallel = n.clamp(1, MAX_PARALLEL_LIMIT);
@@ -260,19 +252,17 @@ impl LlmAgentBuilder {
     }
 
     /// The retry policy of the tool `name`'s retryable failures, which wins over the tool's own
-    /// ([`Tool::retry_policy`]): what an agent folder's `retry:` sets ([ADR 0061]). A tool that
+    /// ([`Tool::retry_policy`]): what an agent folder's `retry:` sets (ADR 0061). A tool that
     /// another system offers (an MCP server's `<server>__<tool>`) has no policy of its own, so this
     /// is the only way to give it one. The failures count under the key `tool:<name>`
     /// ([`tool_retry_key`]). A policy for a name the agent never calls is never used.
-    ///
-    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md
     #[must_use]
     pub fn tool_retry(mut self, name: impl Into<String>, policy: RetryPolicy) -> Self {
         self.tool_retry.insert(name.into(), policy);
         self
     }
 
-    /// The process's pools ([`Admission`], [ADR 0065]): every model call takes a seat of
+    /// The process's pools ([`Admission`], ADR 0065): every model call takes a seat of
     /// [`Pool::ModelCalls`] and every tool call one of [`Pool::ToolCalls`], so four runs at once
     /// never start more calls than the deployment allows. `None` (the default) admits everything:
     /// a host that sets no ceiling is the ceiling.
@@ -281,17 +271,13 @@ impl LlmAgentBuilder {
     ///   `retry_after`, as it parks on a provider's `429` (ADR 0061, ADR 0067).
     /// * A tool call waits up to `TOOL_ADMISSION_WAIT` and then runs anyway, with a warning: a
     ///   run never fails because a slot was busy (ADR 0065 decision 4).
-    ///
-    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[must_use]
     pub fn admission(mut self, admission: DynAdmission) -> Self {
         self.admission = Some(admission);
         self
     }
 
-    /// Install a compiled hook set around every tool call ([ADR 0050], slice H1): `before_tool` runs
+    /// Install a compiled hook set around every tool call (ADR 0050, slice H1): `before_tool` runs
     /// inside the call's journaled step, after a source's `withhold` and before the tool, and
     /// `after_tool` runs there once the tool answered.
     ///
@@ -306,8 +292,6 @@ impl LlmAgentBuilder {
     /// arguments differs from the one the schedule used, ADR 0049) is refused and the call denied. A
     /// call that takes no step (arguments that are not JSON, a tool nobody has) runs no hook: a
     /// decision is recorded in the step it would have changed, and there is none.
-    ///
-    /// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
     #[must_use]
     pub fn hooks(mut self, hooks: HookSet) -> Self {
         self.hooks = hooks;
@@ -323,14 +307,12 @@ impl LlmAgentBuilder {
         self
     }
 
-    /// The keys that sign every assistant and tool turn this agent commits ([ADR 0068], slice
+    /// The keys that sign every assistant and tool turn this agent commits (ADR 0068, slice
     /// T3a-1): each carries `extra_content.adam.turn_signature`, bound to its run, conversation,
     /// position and the chain of every message before it. A person's message is chained, never
     /// signed. Without keys (the default) nothing is signed and a run commits as it always did.
     /// Nothing is verified here (re-entry is slice T3a-3), and the signature is never sent to a
     /// model.
-    ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     #[must_use]
     pub fn turn_keys(mut self, keys: DynTurnKeys) -> Self {
         self.turn_keys = Some(keys);
@@ -389,11 +371,9 @@ impl LlmAgentBuilder {
         self
     }
 
-    /// How a run waits on a model that refused it or could not be reached ([ADR 0067]): how long
+    /// How a run waits on a model that refused it or could not be reached (ADR 0067): how long
     /// parks on a timer in a row may last (24 hours by default), and whether an unreachable
     /// endpoint parks at all (no, by default). See "A run parked on the model" on [`LlmAgent`].
-    ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[must_use]
     pub fn model_parking(mut self, parking: ModelParking) -> Self {
         self.model_parking = parking;
@@ -401,7 +381,7 @@ impl LlmAgentBuilder {
     }
 
     /// The urgency the **code** that builds this agent asks for, for every run of it, a person's turn
-    /// too ([ADR 0098], slices D3 and D10): [`Urgency::Interactive`] streams as always; a lazier one is
+    /// too (ADR 0098, slices D3 and D10): [`Urgency::Interactive`] streams as always; a lazier one is
     /// served as a **job** the run parks on, when the client can
     /// ([`ModelClient::jobs`](adam_model::ModelClient::jobs)). What the client cannot serve runs more
     /// immediately, with a log line and a note in the usage report ([`adam_model::resolve`]), or fails
@@ -412,21 +392,17 @@ impl LlmAgentBuilder {
     /// [`folder_urgency`](Self::folder_urgency), which never defers a person's turn. Without either, a
     /// person's turn is [`Urgency::Interactive`] and a firing of a schedule is
     /// [`UNATTENDED_URGENCY`].
-    ///
-    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
     #[must_use]
     pub fn urgency(mut self, urgency: Urgency) -> Self {
         self.urgency = Some(urgency);
         self
     }
 
-    /// The urgency the agent's **folder** asks for (`urgency:` of its file, [ADR 0098] decision 2): it
+    /// The urgency the agent's **folder** asks for (`urgency:` of its file, ADR 0098 decision 2): it
     /// applies to a run nobody waits on (a firing of a schedule and its children,
     /// [`is_unattended`]) and replaces [`UNATTENDED_URGENCY`] there. **It never applies to a person's
     /// turn**: that is the floor, a turn is deferred only by the code that builds the agent
     /// ([`urgency`](Self::urgency)), never by a folder. `None` (the default) leaves the default.
-    ///
-    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
     #[must_use]
     pub fn folder_urgency(mut self, urgency: Option<Urgency>) -> Self {
         self.folder_urgency = urgency;
@@ -450,12 +426,10 @@ impl LlmAgentBuilder {
     }
 
     /// Whether a run asks its person before its first call on another model, gateway or wire than
-    /// its last call's ([ADR 0097], decision 5): `On` (the default) parks the run on a question and
+    /// its last call's (ADR 0097, decision 5): `On` (the default) parks the run on a question and
     /// calls the new binding after a yes; `Off` says what the switch costs and goes on. A switch
     /// nobody chose (the locked-model fallback) and a run nobody can answer never wait. See
     /// [`crate::switch`].
-    ///
-    /// [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
     #[must_use]
     pub fn model_switch_confirm(mut self, confirm: adam_model::SwitchConfirm) -> Self {
         self.switch_confirm = confirm;

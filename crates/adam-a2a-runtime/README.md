@@ -58,7 +58,7 @@ unreadable record and a record whose conversation id has no subject are not list
 
 ## A run parked on the model
 
-A run whose model call was refused under a provider that parks ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md))
+A run whose model call was refused under a provider that parks (ADR 0067)
 keeps its conversation and waits to make the call again (`adam-llm-agent`, *A run parked on the model*). Its task reads
 `state.model_wait` (`src/model_park.rs`):
 
@@ -97,7 +97,7 @@ name scopes the claims, so two agents sharing a database never deliver each othe
 given up on (`GaveUp`, "the stored configuration cannot be read") and never returned; a cursor that cannot be read starts
 over (at least once). Run `PushSupport::new(Arc::new(backend.push_store()), policy).deliverer(Arc::new(backend), options)`
 beside the server (`adam-service` does, in the control plane). The mechanism, the guarantees and the lifecycle are in
-[`adam-a2a`](../adam-a2a/README.md) and [ADR 0030](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0030-a2a-push-notifications-list-tasks-extended-card-signatures.md).
+[`adam-a2a`](../adam-a2a/README.md) and ADR 0030.
 
 ## Usage: the urgency of a call (ADR 0098)
 

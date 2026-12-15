@@ -1,4 +1,4 @@
-//! OAuth 2.0 device-grant credentials for adam-rs model calls ([ADR 0058]).
+//! OAuth 2.0 device-grant credentials for adam-rs model calls (ADR 0058).
 //!
 //! [`DeviceGrant`] is a [`ModelCredentials`] provider that signs a process in to an OAuth 2.0
 //! authorization server with the device authorization grant (RFC 8628) and keeps a bearer token
@@ -38,8 +38,6 @@
 //! .with_credentials(Arc::new(grant));
 //! # let _ = model; Ok(()) }
 //! ```
-//!
-//! [ADR 0058]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md
 
 use std::fmt;
 use std::net::IpAddr;

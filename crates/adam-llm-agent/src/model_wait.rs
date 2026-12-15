@@ -1,7 +1,5 @@
 //! A run parked on the model: a call the endpoint refused, or could not reach, and the run that
-//! waits to make it again ([ADR 0067] decisions 4, 6, 7 and 8).
-//!
-//! [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+//! waits to make it again (ADR 0067 decisions 4, 6, 7 and 8).
 
 use std::time::Duration;
 
@@ -10,12 +8,10 @@ use adam_model::{FIRST_PARK, ModelError, Park};
 use serde::{Deserialize, Serialize};
 
 /// The [`Inbound::kind`](adam_runtime::Inbound) of a **resume**: a message that wakes a run parked on
-/// the model and adds nothing to its conversation ([ADR 0067] decision 4). The A2A server delivers
+/// the model and adds nothing to its conversation (ADR 0067 decision 4). The A2A server delivers
 /// one for a message whose metadata holds `adam.resume: true`; the loop reads none of its payload.
 /// It is the runtime's wake-only kind ([`adam_runtime::RESUME_KIND`]): one that lands while the run
 /// works neither counts as a message that arrived nor reopens a run that finishes.
-///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const MODEL_RESUME_KIND: &str = adam_runtime::RESUME_KIND;
 
 /// How long parks on a timer in a row may last, from the first of them, unless

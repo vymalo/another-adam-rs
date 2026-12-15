@@ -1,12 +1,10 @@
-//! The closed label sets the instruments may use ([ADR 0075] decision 3: a metric says nothing about a
+//! The closed label sets the instruments may use (ADR 0075 decision 3: a metric says nothing about a
 //! person — no id, no token, no amount, and no value outside the set its instrument declares).
 //!
 //! A label is a value an instrument attaches to a measurement. The sets are **types**, not strings, so
 //! a label outside its set cannot be constructed: a caller that tries gets an error at the boundary
 //! instead of a new series in the backend that nobody declared, and the backend's cardinality stays
 //! what the deployment planned for.
-//!
-//! [ADR 0075]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md
 
 use std::fmt;
 
