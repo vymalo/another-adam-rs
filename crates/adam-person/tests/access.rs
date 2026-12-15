@@ -3,7 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 use std::io::Write;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use adam_cell::Cell;
 
 use adam_error::{Classify as _, ErrorClass};
 use adam_person::testkit::{
@@ -232,11 +234,11 @@ async fn nothing_is_refused_for_a_reason_that_names_a_secret() {
 
 /// A writer that keeps what the `tracing` events of a test say.
 #[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
+struct Captured(Arc<Cell<Vec<u8>>>);
 
 impl Write for Captured {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
+        self.0.with(|kept| kept.extend_from_slice(bytes));
         Ok(bytes.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -307,7 +309,7 @@ async fn the_token_and_the_assertion_never_reach_a_log() {
 
     // The assertion reached the lease source: the sentinel is the real one.
     assert_eq!(leases.asked()[0].1, assertion);
-    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let log = String::from_utf8(captured.0.get()).unwrap();
     for secret in [
         TOKEN,
         assertion.as_str(),
