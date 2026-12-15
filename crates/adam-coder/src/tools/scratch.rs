@@ -202,6 +202,9 @@ pub async fn publish_scratch(
         )));
     }
 
+    // What the person may write, asked of GitHub as the person, before the remote is touched.
+    env.allow(ctx, url, adam_person::Need::Write).await?;
+
     let workspace = env
         .workspaces_for(ctx)?
         .run(&workspace_run)

@@ -244,6 +244,16 @@ impl Service {
         self
     }
 
+    /// Hold the assertion of each verified message for the lease of the person's GitHub token
+    /// ([`RuntimeTaskBackend::with_person_access`]); `None` changes nothing.
+    #[must_use]
+    pub fn with_person_access(mut self, access: Option<Arc<adam_person::PersonAccess>>) -> Self {
+        if let Some(access) = access {
+            self.backend = self.backend.with_person_access(access);
+        }
+        self
+    }
+
     /// Serve `child-sessions/v1` for an agent whose card lists `sessions`
     /// ([`RuntimeTaskBackend::with_child_sessions`]); `None` changes nothing. A helper that is not
     /// registered on the runtime is refused by the backend: check

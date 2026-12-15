@@ -1117,6 +1117,18 @@
           "type": "string",
           "x-adam-env": "PERSON_JWKS_URL"
         },
+        "lease_key": {
+          "description": "this agent's lease key itself, from the environment. A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+          "pattern": "\\$\\{[^}]+\\}",
+          "type": "string",
+          "x-adam-env": "PERSON_LEASE_KEY",
+          "x-adam-secret": "reference"
+        },
+        "lease_key_file": {
+          "description": "the file that holds this agent's lease key, a secret of 32 to 512 printable ASCII bytes (a trailing newline is cut)",
+          "type": "string",
+          "x-adam-env": "PERSON_LEASE_KEY_FILE"
+        },
         "mode": {
           "default": "off",
           "description": "whether the agent reads the person's signed assertion: `off`, `optional` or `required`",

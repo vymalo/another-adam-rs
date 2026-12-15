@@ -675,3 +675,64 @@ fn an_unknown_role_names_the_variable_and_the_accepted_values() {
         }
     }
 }
+
+/// `PERSON_LEASE_KEY_FILE` and `PERSON_LEASE_KEY` (ADR 0072, the access check): one of them, at least
+/// 32 bytes, only with the mode on, and never printed.
+#[test]
+fn the_lease_key_is_one_secret_of_at_least_32_bytes_and_is_never_printed() {
+    const KEY: &str = "lease-key-0123456789abcdef0123456789abcdef";
+    let on = || {
+        let mut vars = full();
+        vars.insert("PERSON_MODE", "required");
+        vars.insert("PERSON_ISSUER", "https://orchestrator.example.test");
+        vars.insert(
+            "PERSON_AUDIENCE",
+            "https://coder.example.test/.well-known/agent-card.json",
+        );
+        vars.insert(
+            "PERSON_JWKS_URL",
+            "https://orchestrator.example.test/identity/v1/jwks.json",
+        );
+        vars
+    };
+    assert!(parse(&on()).expect("valid").person.lease_key.is_none());
+
+    let mut direct = on();
+    direct.insert("PERSON_LEASE_KEY", KEY);
+    let person = parse(&direct).expect("valid").person;
+    assert!(person.lease_key.is_some());
+    assert!(!format!("{person:?}").contains(KEY), "Debug prints the key");
+
+    // From a file, with the newline a mounted secret has.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("lease-key");
+    std::fs::write(&file, format!("{KEY}\n")).unwrap();
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    let mut from_file = on();
+    from_file.insert("PERSON_LEASE_KEY_FILE", path);
+    assert_eq!(
+        parse(&from_file).expect("valid").person.lease_key,
+        parse(&direct).expect("valid").person.lease_key
+    );
+
+    // Both, a short key, a file that is not there, and a key with the mode off are startup problems.
+    let mut both = from_file.clone();
+    both.insert("PERSON_LEASE_KEY", KEY);
+    assert!(mentions(&problems_of(&both), "PERSON_LEASE_KEY_FILE and"));
+    let mut short = on();
+    short.insert("PERSON_LEASE_KEY", "too-short");
+    let problems = problems_of(&short);
+    assert!(mentions(&problems, "PERSON_LEASE_KEY"), "{problems:?}");
+    assert!(!problems.iter().any(|p| p.contains("too-short")));
+    let mut missing = on();
+    missing.insert("PERSON_LEASE_KEY_FILE", "/nonexistent/lease-key");
+    assert!(mentions(&problems_of(&missing), "PERSON_LEASE_KEY_FILE"));
+    let mut off = full();
+    off.insert("PERSON_LEASE_KEY", KEY);
+    let problems = problems_of(&off);
+    assert!(
+        problems.iter().any(|p| p.contains("needs PERSON_MODE")),
+        "{problems:?}"
+    );
+    assert!(!problems.iter().any(|p| p.contains(KEY)));
+}

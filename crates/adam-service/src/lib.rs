@@ -49,7 +49,7 @@ pub use exit::{
 pub use hooks::{HOOKS_ALLOW, HOOKS_FILE, HooksSettings, Program};
 pub use keys::{DEPRECATED_ALIASES, KEYS, RETIRED_PREFIXES};
 pub use leaf::{LeafConfig, LeafSigned, LeafSource, Signing};
-pub use person::{HttpKeys, PersonSettings};
+pub use person::{HttpKeys, HttpLeases, LeaseKey, PersonSettings};
 pub use profile::{AgentFolder, PROFILE_ENV, Profile, ToolBundle};
 pub use promotion::{PromotionRun, with_promotion};
 #[cfg(feature = "mcp")]

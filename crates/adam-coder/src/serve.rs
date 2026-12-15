@@ -76,6 +76,7 @@ async fn build_agent(
     agent_dir: Option<&std::path::Path>,
     signing: Option<adam_service::Signing>,
     person_mirrors: bool,
+    person_access: Option<Arc<adam_person::PersonAccess>>,
 ) -> anyhow::Result<(
     CoderAgent,
     Janitor,
@@ -277,6 +278,10 @@ async fn build_agent(
         ));
     }
     let mut tool_env = ToolEnv::new(workspaces, code_host, settings).with_environment(environment);
+    // Before a clone or a push the person's own GitHub access is asked, as the person (ADR 0072).
+    if let Some(access) = person_access {
+        tool_env = tool_env.with_person_access(access);
+    }
     // A run pod the cluster cannot give now (the quota is used up) is waited for, not failed at once
     // and not replaced by this container (ADR 0019, decision 6).
     if let RunEnvironment::Kubernetes(pods) = &worker.run_environment {
@@ -603,6 +608,33 @@ fn options_of(worker: &WorkerConfig) -> RuntimeOptions {
     }
 }
 
+/// The check of what the person may do on a repository (`PERSON_LEASE_KEY_FILE`), or `None` when the
+/// deployment names no lease key or this process runs no workers (a control plane asks nothing: its
+/// workers do).
+///
+/// # Errors
+///
+/// A process that has a lease key and cannot build the clients: it does not start.
+fn person_access_of(config: &Config) -> anyhow::Result<Option<Arc<adam_person::PersonAccess>>> {
+    let person = &config.service.person;
+    let (Some(worker), Some(key), Some(issuer)) =
+        (&config.worker, &person.lease_key, &person.issuer)
+    else {
+        return Ok(None);
+    };
+    let leases = adam_service::HttpLeases::new(issuer, key)
+        .context("building the client that leases the person's GitHub token")?;
+    let host = adam_code_host_github::GitHubRepoAccess::new(Some(worker.github_api_url.as_str()))
+        .context("building the client that asks GitHub what the person may do")?;
+    tracing::info!(
+        "what the person may do on a repository is asked of GitHub before a clone or a push"
+    );
+    Ok(Some(Arc::new(adam_person::PersonAccess::new(
+        Arc::new(leases),
+        Arc::new(host),
+    ))))
+}
+
 /// Run the coder until `shutdown` resolves (SIGTERM in the binary).
 ///
 /// Which components run depends on [`ServiceConfig::role`](adam_service::ServiceConfig::role); see the
@@ -655,6 +687,13 @@ pub async fn serve(
     // The files' schedules (ADR 0060), run by the roles that run workers.
     let schedules = helpers.manifest().schedules.clone();
 
+    // What the person may do on a repository, asked before a clone or a push: with a lease key, a
+    // process that runs workers refuses the work of a person GitHub does not allow it for, and
+    // refuses when it cannot ask (ADR 0072, the second slice). Built once: the service holds each
+    // verified message's assertion in it, and the tools check against it. A process that cannot
+    // build it does not start, rather than clone with no check.
+    let person_access = person_access_of(&config)?;
+
     // Only a role that runs workers builds the agent: model, GitHub client, workspaces, MCP
     // servers. A control plane starts, delivers to, cancels and views runs, which needs the
     // agent's name and `init` only (`CoderStarter`), so it takes no model or GitHub configuration.
@@ -674,6 +713,7 @@ pub async fn serve(
                 config.agent_dir.as_deref(),
                 signing.clone(),
                 config.service.person.is_on(),
+                person_access.clone(),
             )
             .await?;
             // The prompts of the MCP servers the deployment adds (`ADAM_EXTRA_MCP_FILE`) are
@@ -788,7 +828,10 @@ pub async fn serve(
 
     adam_service::serve(
         &config.service,
-        agents.card_if(card).signing(signing),
+        agents
+            .card_if(card)
+            .signing(signing)
+            .person_access(person_access),
         shutdown,
     )
     .await?;

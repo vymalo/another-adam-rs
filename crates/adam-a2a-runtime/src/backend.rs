@@ -290,6 +290,8 @@ pub struct RuntimeTaskBackend {
     pub(crate) child_sessions: Option<crate::ChildSessions>,
     /// The gate of `identity/v1`, when the deployment turned it on and the card lists it.
     pub(crate) person: Option<Arc<adam_person::PersonGate>>,
+    /// Holds the assertion of each verified message for the lease of the person's GitHub token.
+    pub(crate) person_access: Option<Arc<adam_person::PersonAccess>>,
 }
 
 impl std::fmt::Debug for RuntimeTaskBackend {
@@ -319,6 +321,7 @@ impl RuntimeTaskBackend {
             schedules: None,
             child_sessions: None,
             person: None,
+            person_access: None,
         }
     }
 
@@ -445,6 +448,15 @@ impl RuntimeTaskBackend {
     #[must_use]
     pub fn with_person_gate(mut self, gate: Arc<adam_person::PersonGate>) -> Self {
         self.person = Some(gate).filter(|gate| gate.is_on());
+        self
+    }
+
+    /// Hold the assertion of each message the gate accepts in `access`, in memory, so that the
+    /// coder can lease the person's GitHub token for the job (ADR 0072). Nothing is held without a
+    /// gate that is on.
+    #[must_use]
+    pub fn with_person_access(mut self, access: Arc<adam_person::PersonAccess>) -> Self {
+        self.person_access = Some(access);
         self
     }
 
@@ -1416,7 +1428,15 @@ impl TaskBackend for RuntimeTaskBackend {
             // A call is settled by the person gate as a message is, before anything is written: the
             // same refusal, the same error. A `create` records the person for its firings.
             let said = match &self.person {
-                Some(gate) => crate::verified_person::read(gate, &caller, &message).await?,
+                Some(gate) => {
+                    crate::verified_person::read(
+                        gate,
+                        self.person_access.as_deref(),
+                        &caller,
+                        &message,
+                    )
+                    .await?
+                }
                 None => None,
             };
             return schedules
@@ -1427,7 +1447,10 @@ impl TaskBackend for RuntimeTaskBackend {
         // is read for anything else: a bad assertion, or none when the agent needs one, is refused
         // here, for a message to a session of the agent as for one to the agent.
         let said = match &self.person {
-            Some(gate) => crate::verified_person::read(gate, &caller, &message).await?,
+            Some(gate) => {
+                crate::verified_person::read(gate, self.person_access.as_deref(), &caller, &message)
+                    .await?
+            }
             None => None,
         };
         if self.child_sessions.is_some()
