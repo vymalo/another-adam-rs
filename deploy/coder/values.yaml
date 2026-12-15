@@ -732,6 +732,35 @@ runPods:
   # is exhausted and no pod goes idle), a tool call stalls the whole 1020 s (17 minutes) before it fails. Lowering idleSecs
   # instead would change the intended idle behaviour.
   waitSecs: 1020
+  # The CPU guard (draft, mining detection; the design of sys#295): a run pod whose CPU stays at or above `highFraction`
+  # of its limit (its request when it has no limit) with no tool activity for `quietSecs`, for `sustainedSecs`, is
+  # flagged, and with `action: stop` its run is cancelled (reason `cpu_guard`, the one line a person sees), its pod
+  # deleted and no pod made for it again. A build inside a tool call is activity, so it is never flagged. It reads the
+  # CPU from the metrics API, from outside the pod: **metrics-server must be installed in the cluster** (this chart does
+  # not ship it), and the coder's Role gets `get` and `list` on `pods` of `metrics.k8s.io` when this is on. With no
+  # metrics-server nothing is judged and nothing is stopped; the coder counts it. Off by default, and then nothing of it
+  # is rendered (the Role, the variables and the goldens are as they were). The thresholds are the deployment's: an
+  # agent's own files cannot lower them. Bounds are checked here and again by the coder at start (exit 78). How to turn
+  # it on: docs/how-to/turn-on-the-cpu-guard.md.
+  cpuGuard:
+    enabled: false
+    # `stop` or `flag` (log and count only). Run `flag` first and read the logs before turning `stop` on.
+    action: stop
+    # Where the CPU is read: `metrics-api`, the only one.
+    source: metrics-api
+    # How often each pod is looked at, 10 to 300.
+    sampleSecs: 30
+    # The fraction of the CPU limit that counts as high, 0.5 to 1.0.
+    highFraction: 0.8
+    # How long no tool may have used the pod to be quiet, 60 to 3600. With `stop`, at most sustainedSecs.
+    quietSecs: 300
+    # How long the pod must be high and quiet, with no gap in the samples, to be flagged, 120 to 7200, at least twice sampleSecs.
+    sustainedSecs: 600
+    # Samples this long after the pod is ready are ignored (the image's pull and unpack), 0 to 900.
+    warmupSecs: 120
+    # Rule R2, warn only: the CPU high for this long, even with tool activity, is logged and counted and never stops a
+    # run. 0 is off; otherwise 600 to 86400.
+    warnSecs: 0
   # The coder pod's own resources while run pods are on, instead of `resources` above (which is untouched when they
   # are off): it holds no build. Empty uses `resources`.
   coderResources:

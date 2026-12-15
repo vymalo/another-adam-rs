@@ -387,6 +387,25 @@ role: "all"
 run_pod:
   # the template container commands run in.
   container: "run"
+  cpu_guard:
+    # `stop` cancels the run with reason `cpu_guard`, deletes its pod and makes no pod for it again; `flag` logs and counts only
+    action: "stop"
+    # with `kubernetes`: `true` turns on the CPU guard (draft, mining detection). Needs metrics-server and the Role rule `get` on `pods` of `metrics.k8s.io`
+    enabled: false
+    # the fraction of the run container's CPU limit (its request with no limit) that counts as high; 0.5 to 1.0
+    high_fraction: 0.8
+    # how long no tool may have used the pod, and no foreground command run in it, to be quiet; 60 to 3600; with `stop` at most the sustained time
+    quiet_secs: 300
+    # how often each pod is looked at; 10 to 300
+    sample_secs: 30
+    # where the CPU is read: `metrics-api`, read from outside the pod, so a process in the pod cannot fake it
+    source: "metrics-api"
+    # how long the pod must be high and quiet, with no gap in the samples, to be flagged; 120 to 7200, at least twice the sample interval
+    sustained_secs: 600
+    # rule R2, warn only: high CPU for this long even with tool activity is logged, never stopped; `0` is off, else 600 to 86400
+    warn_secs: 0
+    # samples this long after the pod is ready are ignored; 0 to 900
+    warmup_secs: 120
   # `local` (this container: on a desktop, the person's own work sandbox) or `kubernetes` (a pod for each run)
   environment: "local"
   # the program that runs a command in a pod.

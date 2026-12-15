@@ -29,6 +29,7 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 | Deploy | [Back up the coder's database](how-to/back-up-the-coder-database.md) | you want the chart's own database backed up to S3, off by default |
 | Operate | [Upgrade an adam deployment](how-to/upgrade-an-adam-deployment.md) | you move a running coder to a newer image: what to read, what needs your hand, what the database does |
 | Operate | [The egress proxy and the network of run pods](how-to/egress-and-run-pod-network.md) | a build in a run pod cannot reach a host, or you want to let it |
+| Operate | [Turn on the CPU guard of run pods](how-to/turn-on-the-cpu-guard.md) (draft) | you want to stop a run pod that burns CPU with no tool activity |
 | Operate | [Read a run's state when it is stuck](how-to/read-a-stuck-run.md) | a task does not finish: is it waiting, or is it stuck, and where to look in the store |
 | Operate | [Troubleshoot by error class](how-to/troubleshoot-by-error-class.md) | a pod exited or a task failed: from the class of the error to what to do |
 | Operate | [Export runs for training](how-to/export-runs-for-training.md) | you want adam's runs as training records (JSON Lines in the chat shape) to fine-tune a small model for one stack, and how to curate and evaluate it |

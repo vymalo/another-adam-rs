@@ -512,6 +512,13 @@ pub(crate) fn settings() -> Settings {
 }
 
 pub(crate) fn fixture(settings: Settings) -> Fixture {
+    fixture_with_cpu(settings, None)
+}
+
+pub(crate) fn fixture_with_cpu(
+    settings: Settings,
+    cpu: Option<Arc<dyn crate::cpu::CpuSource>>,
+) -> Fixture {
     let (client, api) = client();
     let exec = Arc::new(Cell::new(ExecState::default()));
     let pods = kube::Api::namespaced(client, "coder");
@@ -526,6 +533,7 @@ pub(crate) fn fixture(settings: Settings) -> Fixture {
         settings,
         template_at(workspaces.root()),
         Arc::new(FakeExec(Arc::clone(&exec))),
+        cpu,
     );
     Fixture {
         env,

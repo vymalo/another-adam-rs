@@ -35,6 +35,7 @@ use kube::api::{DeleteParams, ListParams, PostParams, WatchEvent, WatchParams};
 use tokio::sync::Mutex;
 
 use crate::cluster::{clip, env_error, is_already_exists, is_not_found};
+use crate::cpu::{CpuSource, MetricsApiSource};
 use crate::exec::{ClusterExec, ExitStatus, PodExec};
 use crate::mounts::WorkspaceMounts;
 use crate::names::{
@@ -43,6 +44,7 @@ use crate::names::{
 };
 use crate::session::KubeSession;
 use crate::settings::Settings;
+use crate::sweep::{RunStopper, Tracked};
 use crate::template::{Placement, PodTemplate};
 
 /// The id of the one step of making a run pod.
@@ -94,6 +96,16 @@ pub(crate) struct Inner {
     /// The variables each run's repository set (`set_variables`, ADR 0052). Values live only here,
     /// in memory, and in the pod's own environment: no annotation, log or error holds one.
     variables: Cell<HashMap<String, Chosen>>,
+    /// Where the CPU of a pod is read, when the guard is on.
+    pub(crate) cpu: Option<Arc<dyn CpuSource>>,
+    /// What cancels a run, when the guard may stop one; set once by the coder after the runtime
+    /// exists ([`KubeEnvironment::set_stopper`]).
+    pub(crate) stopper: tokio::sync::OnceCell<Arc<dyn RunStopper>>,
+    /// What the guard keeps of each pod between two looks (by pod name).
+    pub(crate) tracked: Cell<HashMap<String, Tracked>>,
+    /// The runs the guard stopped, each with whether the cancel went through and when: no pod is made for
+    /// them, and the sweep finishes what a failure left (the cancel, the delete).
+    pub(crate) stopped: Cell<HashMap<String, crate::sweep::StopState>>,
 }
 
 /// What this process knows of the variables a run's pod must have.
@@ -114,7 +126,7 @@ impl Inner {
             .with(|state| state.insert(run.to_owned(), Instant::now()));
     }
 
-    fn lock_of(&self, run: &str) -> Arc<Mutex<()>> {
+    pub(crate) fn lock_of(&self, run: &str) -> Arc<Mutex<()>> {
         self.locks
             .with(|state| Arc::clone(state.entry(run.to_owned()).or_default()))
     }
@@ -128,7 +140,7 @@ impl Inner {
 
     /// What this process holds of a run whose pod is gone and whose run is not (the idle sweep):
     /// the image choice is the run's and outlives the pod, so it stays.
-    fn forget_pod(&self, run: &str) {
+    pub(crate) fn forget_pod(&self, run: &str) {
         self.locks.with(|state| state.remove(run));
         self.used.with(|state| state.remove(run));
     }
@@ -165,7 +177,7 @@ impl Inner {
     }
 
     /// How long the pod of `run` has not been used, counting from now when it was never seen.
-    fn idle_for(&self, run: &str) -> Duration {
+    pub(crate) fn idle_for(&self, run: &str) -> Duration {
         self.used.with(|state| {
             state
                 .entry(run.to_owned())
@@ -174,7 +186,7 @@ impl Inner {
         })
     }
 
-    async fn delete(&self, name: &str) -> Result<(), EnvError> {
+    pub(crate) async fn delete(&self, name: &str) -> Result<(), EnvError> {
         let params = DeleteParams {
             grace_period_seconds: Some(DELETE_GRACE_SECS),
             ..DeleteParams::default()
@@ -264,12 +276,19 @@ impl KubeEnvironment {
     /// An environment over `client`, for the pods `template` describes. Nothing is made and nothing
     /// is read: the first `ensure` talks to the cluster.
     pub fn new(client: Client, settings: Settings, template: PodTemplate) -> Self {
-        let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
+        let pods: Api<Pod> = Api::namespaced(client.clone(), &settings.namespace);
         let exec = Arc::new(ClusterExec {
             api: pods.clone(),
             container: settings.container.clone(),
         });
-        Self::over(pods, settings, template, exec)
+        let cpu: Option<Arc<dyn CpuSource>> = settings.cpu_guard.map(|_| {
+            Arc::new(MetricsApiSource::new(
+                client,
+                settings.namespace.clone(),
+                settings.container.clone(),
+            )) as Arc<dyn CpuSource>
+        });
+        Self::over(pods, settings, template, exec, cpu)
     }
 
     /// An environment over the cluster this process runs in (the ServiceAccount's token and
@@ -300,6 +319,7 @@ impl KubeEnvironment {
         settings: Settings,
         template: PodTemplate,
         exec: Arc<dyn PodExec>,
+        cpu: Option<Arc<dyn CpuSource>>,
     ) -> Self {
         let epoch = format!(
             "{:x}",
@@ -320,6 +340,10 @@ impl KubeEnvironment {
                 used: Cell::default(),
                 images: Cell::default(),
                 variables: Cell::default(),
+                cpu,
+                stopper: tokio::sync::OnceCell::new(),
+                tracked: Cell::default(),
+                stopped: Cell::default(),
             }),
         }
     }
@@ -335,7 +359,7 @@ impl KubeEnvironment {
     }
 
     /// The pods of this deployment, by label.
-    async fn list(&self) -> Result<Vec<Pod>, EnvError> {
+    pub(crate) async fn list(&self) -> Result<Vec<Pod>, EnvError> {
         let params = ListParams::default().labels(&selector(&self.inner.settings.instance));
         self.inner
             .pods
@@ -721,7 +745,7 @@ impl KubeEnvironment {
 
     /// Whether `adam-exec <question>` (`active`, or `active-fg`, which leaves out the commands that
     /// outlive their call) counts a command in the pod.
-    async fn busy_with(&self, pod: &str, question: &str) -> Result<bool, EnvError> {
+    pub(crate) async fn busy_with(&self, pod: &str, question: &str) -> Result<bool, EnvError> {
         let settings = &self.inner.settings;
         let argv = vec![settings.adam_exec.clone(), question.to_owned()];
         let answer = self
@@ -757,7 +781,7 @@ impl KubeEnvironment {
 }
 
 /// An annotation of a pod.
-fn annotation<'a>(pod: &'a Pod, key: &str) -> Option<&'a str> {
+pub(crate) fn annotation<'a>(pod: &'a Pod, key: &str) -> Option<&'a str> {
     pod.metadata
         .annotations
         .as_ref()?
@@ -879,12 +903,15 @@ impl Environment for KubeEnvironment {
         progress: &dyn EnvProgress,
     ) -> Result<Arc<dyn EnvSession>, EnvError> {
         let run = workspace.run().to_owned();
+        self.inner.refuse_if_stopped(&run)?;
         let name = pod_name(&run);
         // Single-flight per run in this process; across workers, the pod's name is the lock (a
         // create that finds the pod there reuses it), and a dropped future leaves nothing but a pod
         // that the next call finds.
         let lock = self.inner.lock_of(&run);
         let _held = lock.lock().await;
+        // A stop may have come while this call waited for the lock.
+        self.inner.refuse_if_stopped(&run)?;
         let mounts = self.inner.template.mounts_for(workspace).await?;
         let pod = self.ready_pod(&run, &name, &mounts, progress).await?;
         let image = annotation(&pod, REPOSITORY_IMAGE_ANNOTATION).map(str::to_owned);
@@ -907,6 +934,7 @@ impl Environment for KubeEnvironment {
         let _held = lock.lock().await;
         self.inner.delete(&pod_name(run)).await?;
         self.inner.forget(run);
+        self.inner.stopped.with(|state| state.remove(run));
         Ok(())
     }
 
@@ -999,6 +1027,10 @@ impl Environment for KubeEnvironment {
     /// left as they are, and the run's directory is not made for a pod that is not there.
     async fn seal(&self, workspace: &RunWorkspace) -> Result<(), EnvError> {
         let run = workspace.run();
+        // A stopped run's pod is the guard's to delete, and none is ever made again for it.
+        if self.inner.is_stopped(run) {
+            return Ok(());
+        }
         let name = pod_name(run);
         // The lock of `ensure` and `release`: a pod that is being made is not looked at half made.
         let lock = self.inner.lock_of(run);

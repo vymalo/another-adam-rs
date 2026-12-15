@@ -819,6 +819,37 @@ from service.yaml, which every render contains, so they always run.
 {{- if and (gt (int64 $rp.idleSecs) 0) (lt (int64 $rp.waitSecs) (add (int64 $rp.idleSecs) 62)) -}}
 {{- fail (printf "runPods.waitSecs (%d) must be at least runPods.idleSecs + 62 (%d): an idle pod's slot frees only after its idle life, the 60 s sweep and the 2 s delete grace, so a smaller wait gives up while a slot is about to free (set runPods.idleSecs=0 to keep the pod until the run ends)" (int64 $rp.waitSecs) (add (int64 $rp.idleSecs) 62)) -}}
 {{- end -}}
+{{- /* The CPU guard (draft): the bounds the coder checks again at start (exit 78), so that a sync fails and keeps the running pods. */ -}}
+{{- with $rp.cpuGuard -}}
+{{- if .enabled -}}
+{{- if not (has (toString .action) (list "flag" "stop")) -}}
+{{- fail (printf "runPods.cpuGuard.action must be flag or stop, got %q" (toString .action)) -}}
+{{- end -}}
+{{- if ne (toString .source) "metrics-api" -}}
+{{- fail (printf "runPods.cpuGuard.source must be metrics-api, got %q" (toString .source)) -}}
+{{- end -}}
+{{- range $name, $b := dict "sampleSecs" (list 10 300) "quietSecs" (list 60 3600) "sustainedSecs" (list 120 7200) "warmupSecs" (list 0 900) -}}
+{{- $v := toString (index $.Values.runPods.cpuGuard $name) -}}
+{{- if or (not (regexMatch "^[0-9]+$" $v)) (lt (int64 $v) (int64 (index $b 0))) (gt (int64 $v) (int64 (index $b 1))) -}}
+{{- fail (printf "runPods.cpuGuard.%s must be a whole number from %d to %d, got %q" $name (int64 (index $b 0)) (int64 (index $b 1)) $v) -}}
+{{- end -}}
+{{- end -}}
+{{- $high := toString .highFraction -}}
+{{- if or (not (regexMatch "^[0-9]+(\\.[0-9]+)?$" $high)) (lt (float64 $high) 0.5) (gt (float64 $high) 1.0) -}}
+{{- fail (printf "runPods.cpuGuard.highFraction must be a number from 0.5 to 1.0, got %q" $high) -}}
+{{- end -}}
+{{- $warn := toString .warnSecs -}}
+{{- if or (not (regexMatch "^[0-9]+$" $warn)) (and (ne $warn "0") (or (lt (int64 $warn) 600) (gt (int64 $warn) 86400))) -}}
+{{- fail (printf "runPods.cpuGuard.warnSecs must be 0 (off) or a whole number from 600 to 86400, got %q" $warn) -}}
+{{- end -}}
+{{- if lt (int64 .sustainedSecs) (mul 2 (int64 .sampleSecs)) -}}
+{{- fail "runPods.cpuGuard.sustainedSecs must be at least 2 x sampleSecs" -}}
+{{- end -}}
+{{- if and (eq (toString .action) "stop") (gt (int64 .quietSecs) (int64 .sustainedSecs)) -}}
+{{- fail "runPods.cpuGuard.quietSecs must not be larger than sustainedSecs with the stop action" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if not (kindIs "map" $rp.extraEnv) -}}
 {{- fail "runPods.extraEnv must be a name -> value map" -}}
 {{- end -}}

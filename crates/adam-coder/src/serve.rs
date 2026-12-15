@@ -82,6 +82,7 @@ async fn build_agent(
     Janitor,
     CommandsSweep,
     Option<adam_service::PromotionRun>,
+    Option<adam_env_kubernetes::KubeEnvironment>,
 )> {
     // The deployment's hook programs that apply to the coder (ADR 0050, slice P2b), started now
     // and before anything connects: a program that cannot start is a mistake in the deployment's
@@ -239,8 +240,8 @@ async fn build_agent(
         registered = protected.registered,
         "variables the MCP servers refer to are hidden from the processes of runs, and their values never reach the model"
     );
-    let environment =
-        crate::mcp_secrets::hiding(environment_for(worker, &root).await?, &protected.hidden);
+    let (environment, guarded) = environment_with_guard(worker, &root).await?;
+    let environment = crate::mcp_secrets::hiding(environment, &protected.hidden);
     // The process's pools (ADR 0065): the tool calls, model calls and processes in flight of every
     // run, one admission per process shared by the agent and its subagents. The folder's `limits:`
     // may only lower the deployment's ceiling (`Budget::lower`).
@@ -356,7 +357,7 @@ async fn build_agent(
     )
     .map_err(|e| *e)
     .context("assembling the coder agent")?;
-    Ok((agent, janitor, sweep, promotion))
+    Ok((agent, janitor, sweep, promotion, guarded))
 }
 
 /// The database `MEMORY_URL` selects when its path names none, as in `bin/adam-agent`.
@@ -545,14 +546,27 @@ pub async fn environment_for(
     worker: &WorkerConfig,
     root: &std::path::Path,
 ) -> anyhow::Result<DynEnvironment> {
+    Ok(environment_with_guard(worker, root).await?.0)
+}
+
+/// [`environment_for`], and the run pod environment again when the CPU guard is on
+/// (`RUN_POD_CPU_GUARD`): the guard runs as a worker component, which gives it its stopper.
+async fn environment_with_guard(
+    worker: &WorkerConfig,
+    root: &std::path::Path,
+) -> anyhow::Result<(DynEnvironment, Option<adam_env_kubernetes::KubeEnvironment>)> {
     match &worker.run_environment {
         RunEnvironment::Local => {
             tracing::info!(
                 "commands run in this container; a repository's own environment is a run pod of its image"
             );
-            Ok(Arc::new(adam_workspace::Local))
+            Ok((Arc::new(adam_workspace::Local), None))
         }
-        RunEnvironment::Kubernetes(pods) => kubernetes_environment(worker, pods, root).await,
+        RunEnvironment::Kubernetes(pods) => {
+            let environment = kubernetes_environment(worker, pods, root).await?;
+            let guarded = pods.cpu_guard.is_some().then(|| environment.clone());
+            Ok((Arc::new(environment), guarded))
+        }
     }
 }
 
@@ -575,7 +589,7 @@ async fn kubernetes_environment(
     worker: &WorkerConfig,
     pods: &RunPodsConfig,
     root: &std::path::Path,
-) -> anyhow::Result<DynEnvironment> {
+) -> anyhow::Result<adam_env_kubernetes::KubeEnvironment> {
     let template =
         adam_env_kubernetes::PodTemplate::from_file(&pods.template_file, &pods.container, root)
             .context("reading the run pod template (RUN_POD_TEMPLATE_FILE)")?;
@@ -590,11 +604,12 @@ async fn kubernetes_environment(
         image = ?image,
         idle_secs = pods.idle.map(|d| d.as_secs()),
         wait_secs = pods.wait.as_secs(),
+        cpu_guard = pods.cpu_guard.map(|g| g.action.as_str()),
         "a run's commands run in a pod of its own"
     );
     // Lives as long as the process: the runtime ends it.
     drop(environment.spawn_reaper());
-    Ok(Arc::new(environment))
+    Ok(environment)
 }
 
 /// The runtime options of a worker: its id, how many runs at once, and whose runs it claims (its own
@@ -699,7 +714,7 @@ pub async fn serve(
     // agent's name and `init` only (`CoderStarter`), so it takes no model or GitHub configuration.
     let (agents, prompts, session_bounds) = match &config.worker {
         Some(worker) => {
-            let (agent, janitor, sweep, promotion) = build_agent(
+            let (agent, janitor, sweep, promotion, guarded) = build_agent(
                 worker,
                 config.max_access_tier,
                 Redactor::from_config(&config),
@@ -729,7 +744,7 @@ pub async fn serve(
             // The reasoning levels of the root's model (`reasoning/v1`), which its card lists and
             // the backend checks a message's effort against.
             let efforts = agent.reasoning_efforts();
-            (
+            let agents = {
                 {
                     let agents = Agents::new(AGENT_NAME, move |builder| {
                         agent
@@ -758,10 +773,18 @@ pub async fn serve(
                     )
                     .await
                     .map_err(Into::into)
+                })
+            };
+            // The CPU guard of the run pods, only when the deployment switched it on (a component
+            // that ends on its own shuts the host down): it reads the pods' CPU and stops a run
+            // through the runtime's own cancel.
+            let agents = match guarded {
+                Some(environment) => agents.worker_component("cpu-guard", move |store, stop| {
+                    crate::cpu_guard::run(environment, store, stop)
                 }),
-                prompts,
-                session_bounds,
-            )
+                None => agents,
+            };
+            (agents, prompts, session_bounds)
         }
         // The starters of the helpers too, so a person's session round can be started here and a
         // worker steps it.

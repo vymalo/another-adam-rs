@@ -18,7 +18,7 @@ used to render, in the same order and under the same conditions. Nothing else de
 
 {{/*
 The table: one row for each variable of the coder profile of adam-agent, "VARIABLE key kind". The kind is s (a string), i (an
-integer), b (a boolean), l (a list: the variable's comma-separated text) and j (a JSON value). It is the
+integer), n (a number), b (a boolean), l (a list: the variable's comma-separated text) and j (a JSON value). It is the
 schema's table (docs/reference/adam-coder.config.schema.json: `x-adam-env`, the path, the type);
 render-check.sh generates it again from the schema and fails when the two differ.
 */}}
@@ -169,6 +169,15 @@ PUBLIC_URL a2a.public_url s
 ROLE role s
 RUN_ENVIRONMENT run_pod.environment s
 RUN_POD_CONTAINER run_pod.container s
+RUN_POD_CPU_GUARD run_pod.cpu_guard.enabled b
+RUN_POD_CPU_GUARD_ACTION run_pod.cpu_guard.action s
+RUN_POD_CPU_GUARD_HIGH_FRACTION run_pod.cpu_guard.high_fraction n
+RUN_POD_CPU_GUARD_QUIET_SECS run_pod.cpu_guard.quiet_secs i
+RUN_POD_CPU_GUARD_SAMPLE_SECS run_pod.cpu_guard.sample_secs i
+RUN_POD_CPU_GUARD_SOURCE run_pod.cpu_guard.source s
+RUN_POD_CPU_GUARD_SUSTAINED_SECS run_pod.cpu_guard.sustained_secs i
+RUN_POD_CPU_GUARD_WARMUP_SECS run_pod.cpu_guard.warmup_secs i
+RUN_POD_CPU_GUARD_WARN_SECS run_pod.cpu_guard.warn_secs i
 RUN_POD_EXEC_BINARY run_pod.exec_binary s
 RUN_POD_IDLE_SECS run_pod.idle_secs i
 RUN_POD_INSTANCE run_pod.instance s
@@ -244,6 +253,8 @@ the file. The argument is a dict, {kind: "worker" or "front", ctx: the chart's c
 {{- $set = true -}}
 {{- if eq $row.kind "i" -}}
 {{- $val = ternary (int64 $t) $t (regexMatch "^-?[0-9]+$" $t) -}}
+{{- else if eq $row.kind "n" -}}
+{{- $val = ternary (float64 $t) $t (regexMatch "^[0-9]+(\\.[0-9]+)?$" $t) -}}
 {{- else if eq $row.kind "b" -}}
 {{- $val = ternary (eq $t "true") $t (has $t (list "true" "false")) -}}
 {{- else if eq $row.kind "l" -}}
@@ -701,6 +712,27 @@ serves A2A reads them, so both lists below include it. Nothing is rendered while
 {{- /* ADR 0052, slice 7b: the workspace image a repository that opted in gets, pinned by digest. */}}
 - name: RUN_POD_WORKSPACE_IMAGE
   value: {{ . | quote }}
+{{- end }}
+{{- if .Values.runPods.cpuGuard.enabled }}
+{{- /* The CPU guard (draft, mining detection): off by default, and then nothing of it is rendered. */}}
+- name: RUN_POD_CPU_GUARD
+  value: "true"
+- name: RUN_POD_CPU_GUARD_ACTION
+  value: {{ .Values.runPods.cpuGuard.action | quote }}
+- name: RUN_POD_CPU_GUARD_SOURCE
+  value: {{ .Values.runPods.cpuGuard.source | quote }}
+- name: RUN_POD_CPU_GUARD_SAMPLE_SECS
+  value: {{ .Values.runPods.cpuGuard.sampleSecs | quote }}
+- name: RUN_POD_CPU_GUARD_HIGH_FRACTION
+  value: {{ .Values.runPods.cpuGuard.highFraction | quote }}
+- name: RUN_POD_CPU_GUARD_QUIET_SECS
+  value: {{ .Values.runPods.cpuGuard.quietSecs | quote }}
+- name: RUN_POD_CPU_GUARD_SUSTAINED_SECS
+  value: {{ .Values.runPods.cpuGuard.sustainedSecs | quote }}
+- name: RUN_POD_CPU_GUARD_WARMUP_SECS
+  value: {{ .Values.runPods.cpuGuard.warmupSecs | quote }}
+- name: RUN_POD_CPU_GUARD_WARN_SECS
+  value: {{ .Values.runPods.cpuGuard.warnSecs | quote }}
 {{- end }}
 {{- /* The git sandbox container below: the coder's git commands that carry no credential run there, and are never run here instead. */}}
 - name: GIT_SANDBOX_SOCKET

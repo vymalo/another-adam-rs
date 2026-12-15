@@ -69,6 +69,7 @@ mod names;
 mod quantity;
 mod session;
 mod settings;
+mod sweep;
 mod template;
 
 #[cfg(test)]
@@ -84,5 +85,8 @@ pub use names::{
     INSTANCE_LABEL, MANAGED_BY, MANAGED_BY_LABEL, MOUNTS_ANNOTATION, RUN_ID_ANNOTATION, RUN_LABEL,
     WORKER_ANNOTATION, is_label_value, pod_name, run_hash, selector,
 };
-pub use settings::{CLIENT_ENV, DEFAULT_CONTAINER, Settings, TOOLS_DIR};
+pub use settings::{
+    CLIENT_ENV, DEFAULT_CONTAINER, GuardAction, GuardSettings, Settings, TOOLS_DIR,
+};
+pub use sweep::{RunStopper, STOP_REASON};
 pub use template::{Placement, PodTemplate};

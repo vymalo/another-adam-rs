@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::guard::Thresholds;
 use crate::invocation::DEFAULT_ADAM_EXEC;
 
 /// The directory the template mounts the tools in (`adam-exec`), read-only, in the run container.
@@ -22,6 +23,34 @@ pub const CLIENT_ENV: &[&str] = &[
     "HOME",
     "PATH",
 ];
+
+/// What the CPU guard does with a pod it flags under rule R1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardAction {
+    /// Log and count; the run goes on.
+    Flag,
+    /// Cancel the run (reason `cpu_guard`), delete the pod, and refuse a pod for the run again.
+    Stop,
+}
+
+impl GuardAction {
+    /// The label, log value and configuration value: `flag`, `stop`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Flag => "flag",
+            Self::Stop => "stop",
+        }
+    }
+}
+
+/// The CPU guard of the run pods (mining detection, draft): off unless [`Settings::cpu_guard`] is set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GuardSettings {
+    /// The numbers the rules use; checked by [`Thresholds::check`].
+    pub thresholds: Thresholds,
+    /// What an R1 flag does.
+    pub action: GuardAction,
+}
 
 /// How the environment is made. [`Settings::new`] has the defaults of the coder's configuration.
 #[derive(Debug, Clone)]
@@ -69,6 +98,9 @@ pub struct Settings {
     /// value, so it is not matched against [`repository_images`](Self::repository_images); the
     /// admission policy must still admit it.
     pub workspace_image: Option<String>,
+    /// The CPU guard (`RUN_POD_CPU_GUARD*`); `None` is off, and then no request is made to the
+    /// metrics API and no pod is asked anything for it.
+    pub cpu_guard: Option<GuardSettings>,
 }
 
 impl Settings {
@@ -101,6 +133,7 @@ impl Settings {
                 .collect(),
             repository_images: Vec::new(),
             workspace_image: None,
+            cpu_guard: None,
         }
     }
 }

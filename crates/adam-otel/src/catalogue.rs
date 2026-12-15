@@ -68,6 +68,21 @@ pub const STORE_POOL_IDLE: &str = "adam.store.pool.idle";
 /// rather than a zero that would read as "no connections allowed".
 pub const STORE_POOL_MAX: &str = "adam.store.pool.max";
 
+/// The counter of what the CPU guard of the run pods flagged, by rule (`R1`, `R2`) and action
+/// (`flag`, `stop`) (draft, mining detection).
+///
+/// Recorded by `adam-env-kubernetes` once per flag. **No run, pod or person label**: a series per
+/// run would be a cardinality bomb and a record of who was flagged.
+pub const RUN_POD_CPU_GUARD_FLAGS: &str = "adam.run_pod.cpu_guard.flags";
+
+/// The counter of the CPU guard's looks at a pod, by result: `ok`, `unavailable` (metrics could not
+/// be read or had no numbers), `no_limit` (the pod has neither a CPU limit nor a request) and
+/// `exec_failed` (the pod could not be asked whether a command runs; counted as busy).
+pub const RUN_POD_CPU_GUARD_SAMPLES: &str = "adam.run_pod.cpu_guard.samples";
+
+/// The counter of runs the CPU guard stopped. No labels.
+pub const RUN_POD_CPU_GUARD_STOPS: &str = "adam.run_pod.cpu_guard.stops";
+
 /// The kind of an instrument, the three ADR 0075 uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -178,6 +193,27 @@ pub const EMITTED: &[Instrument] = &[
         labels: &["model"],
         emitted_by: "adam-llm-agent",
     },
+    Instrument {
+        name: RUN_POD_CPU_GUARD_FLAGS,
+        kind: Kind::Counter,
+        unit: "",
+        labels: &["rule", "action"],
+        emitted_by: "adam-env-kubernetes",
+    },
+    Instrument {
+        name: RUN_POD_CPU_GUARD_SAMPLES,
+        kind: Kind::Counter,
+        unit: "",
+        labels: &["result"],
+        emitted_by: "adam-env-kubernetes",
+    },
+    Instrument {
+        name: RUN_POD_CPU_GUARD_STOPS,
+        kind: Kind::Counter,
+        unit: "",
+        labels: &[],
+        emitted_by: "adam-env-kubernetes",
+    },
 ];
 
 /// The suffix a Prometheus-compatible backend appends for an OTel unit.
@@ -273,6 +309,33 @@ mod tests {
         }
         let declared: Vec<&str> = StorePool::ALL.iter().map(|pool| pool.as_str()).collect();
         assert_eq!(declared, vec!["postgres"]);
+    }
+
+    /// The CPU guard's counters are scraped under the names the draft design gives, and carry no
+    /// label that names a run, a pod or a person.
+    #[test]
+    fn the_cpu_guard_counters_have_closed_labels() {
+        for (name, scraped, labels) in [
+            (
+                RUN_POD_CPU_GUARD_FLAGS,
+                "adam_run_pod_cpu_guard_flags_total",
+                &["rule", "action"][..],
+            ),
+            (
+                RUN_POD_CPU_GUARD_SAMPLES,
+                "adam_run_pod_cpu_guard_samples_total",
+                &["result"][..],
+            ),
+            (
+                RUN_POD_CPU_GUARD_STOPS,
+                "adam_run_pod_cpu_guard_stops_total",
+                &[][..],
+            ),
+        ] {
+            let instrument = emitted(name).expect("emitted");
+            assert_eq!(instrument.prometheus_name(), scraped);
+            assert_eq!(instrument.labels, labels);
+        }
     }
 
     #[test]

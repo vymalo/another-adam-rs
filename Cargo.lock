@@ -679,6 +679,7 @@ version = "0.38.1"
 dependencies = [
  "adam-cell",
  "adam-error",
+ "adam-otel",
  "adam-workspace",
  "async-trait",
  "futures",
@@ -686,6 +687,7 @@ dependencies = [
  "k8s-openapi",
  "kube",
  "mimalloc",
+ "opentelemetry",
  "rustls",
  "serde",
  "serde-saphyr 1.3.0",
