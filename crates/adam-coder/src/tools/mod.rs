@@ -421,7 +421,7 @@ pub struct ToolEnv {
     /// the pod it has now ([`lifecycle`]).
     pub(crate) setups: lifecycle::Setups,
     /// What the person may do on a repository, asked as the person before a clone or a push
-    /// (ADR 0072, [`ToolEnv::allow`]). `None` until [`ToolEnv::with_person_access`]: nothing is
+    /// (ADR 0072, `ToolEnv::allow`). `None` until [`ToolEnv::with_person_access`]: nothing is
     /// asked, as before.
     pub person_access: Option<Arc<adam_person::PersonAccess>>,
 }
