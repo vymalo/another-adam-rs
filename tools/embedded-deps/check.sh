@@ -5,7 +5,8 @@
 #                                             feature alone, clippy -D warnings, and no dev-dependency turns
 #                                             its gate back on; then adam-engine's tree
 #   tools/embedded-deps/check.sh tree         adam-engine's tree only
-#   tools/embedded-deps/check.sh self-test    the tree check fails on a planted crate (axum, then rustls):
+#   tools/embedded-deps/check.sh self-test    the tree check fails on a planted crate (axum, then rustls), and passes on a
+#                                             planted aws-lc-rs, which is allowed:
 #                                             it adds each to adam-engine's manifest in this working tree,
 #                                             expects a failure naming it, and puts the files back; and on
 #                                             a gate turned back on (adam-ui/thread-tools, adam-a2a-runtime/push, adam-engine/remote,
@@ -13,7 +14,8 @@
 #                                             defaults, which turns adam-assembly/remote on in its own tests
 #
 # The forbidden crates: an HTTP server or client, the A2A SDK's server and client, a database driver,
-# the Kubernetes client, a TLS stack (the host has its own), the MCP client.
+# the Kubernetes client, a TLS stack (the host has its own), the MCP client. `aws-lc-rs` and `aws-lc-sys` are allowed
+# (owner decision, 2026-12-15: ML-DSA on phones and in the engine); `ring` is still forbidden.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -22,7 +24,7 @@ FORBIDDEN='axum hyper h2 reqwest ureq curl curl-sys tower-http warp actix-web to
 a2a-server-lf a2a-client-lf utoipa-swagger-ui
 sqlx sqlx-core tokio-postgres postgres mongodb rusqlite libsqlite3-sys diesel redis
 kube k8s-openapi
-rustls aws-lc-rs aws-lc-sys ring openssl openssl-sys native-tls
+rustls ring openssl openssl-sys native-tls
 rmcp'
 
 # crate:feature lists; each crate is also built with no feature at all.
@@ -135,6 +137,13 @@ self_test() {
     grep -q "holds $planted" <<<"$out" || { echo "embedded-deps self-test: the failure does not name $planted: $out" >&2; return 1; }
     echo "embedded-deps self-test: a planted $planted fails the check"
   done
+  # `aws-lc-rs` is allowed (owner decision, 2026-12-15): planted, the check passes and its tree holds it.
+  awk -v dep="aws-lc-rs.workspace = true" '{print} /^\[dependencies\]$/{print dep}' "$backup/Cargo.toml" >"$manifest"
+  grep -qx "aws-lc-rs.workspace = true" "$manifest" || { echo "embedded-deps self-test: could not plant aws-lc-rs" >&2; return 1; }
+  tree adam-engine >/dev/null 2>&1 || { echo "embedded-deps self-test: a planted aws-lc-rs fails the check, but it is allowed" >&2; return 1; }
+  cargo tree --locked -p adam-engine -e normal --target all --prefix none | awk '{print $1}' | grep -qx aws-lc-rs ||
+    { echo "embedded-deps self-test: the planted aws-lc-rs is not in the tree" >&2; return 1; }
+  echo "embedded-deps self-test: a planted aws-lc-rs passes the check"
   # A gate turned back on brings its crates back: the features are what keeps them out.
   cp "$backup/Cargo.toml" "$manifest"
   for gate in adam-ui/thread-tools:rmcp adam-a2a-runtime/push:axum adam-assembly/remote:reqwest adam-engine/mcp:rmcp remote:reqwest; do
