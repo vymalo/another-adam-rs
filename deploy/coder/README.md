@@ -111,6 +111,8 @@ The chart has no value for it yet. Set `PERSON_MODE` (`off` by default, `optiona
 signs for this agent. These are not the `identity.*` values above (ADR 0110's). The settings are in
 [the environment reference](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#who-the-person-is-identityv1-roles-that-serve-a2a).
 
+**What the person may do.** Set `PERSON_LEASE_KEY_FILE` to a mounted secret, in `config.extraEnv`. Not with `topology: split`.
+
 **A mirror for each person.** With the mode on, a run pod mounts only its own person's mirror, `git/p-<label>/<host>/<owner>/<repo>.git`.
 The coder plans the mounts, so the chart needs no value. **The volume grows with people times repositories**: [size it](../../.agents/docs/reference/person-mirrors.md#storage-for-the-chart).
 

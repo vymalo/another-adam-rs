@@ -896,6 +896,33 @@ impl Fixture {
         self
     }
 
+    /// The same fixture for a deployment that asks what the person may do on a repository before it
+    /// clones or pushes (`PERSON_LEASE_KEY_FILE`), through `access`.
+    #[must_use]
+    pub fn asking_what_the_person_may_do(mut self, access: Arc<adam_person::PersonAccess>) -> Self {
+        Arc::get_mut(&mut self.env)
+            .expect("the tools are not shared yet")
+            .person_access = Some(access);
+        self
+    }
+
+    /// A second bare remote with the same history, as another repository the person may or may not
+    /// reach. Its address is the returned path.
+    pub fn another_remote(&self, name: &str) -> PathBuf {
+        let other = self.tmp.path().join(name);
+        git(
+            self.tmp.path(),
+            &[
+                "clone",
+                "--quiet",
+                "--bare",
+                self.remote.to_str().unwrap(),
+                other.to_str().unwrap(),
+            ],
+        );
+        other
+    }
+
     /// The same fixture whose agent and deployment declare `references` (read and never written).
     #[must_use]
     pub fn referencing(mut self, references: Vec<adam::agent_fs::ReferenceDef>) -> Self {

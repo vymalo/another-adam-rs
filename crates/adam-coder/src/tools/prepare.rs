@@ -108,6 +108,8 @@ pub async fn prepare_workspace(
                 .map(str::to_owned);
         }
     }
+    // What the person may read, asked of GitHub as the person, before the remote is touched.
+    env.allow(ctx, url, adam_person::Need::Read).await?;
     let base = match (&recorded_base, base_branch.as_deref().and_then(non_empty)) {
         (Some(recorded), _) => recorded.clone(),
         (None, Some(base)) => base.to_owned(),

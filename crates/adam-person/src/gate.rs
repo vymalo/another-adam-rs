@@ -7,6 +7,9 @@ use adam_core::turn::KeyId;
 use adam_error::{Classify, ErrorClass};
 use serde_json::{Value, json};
 
+use secrecy::SecretString;
+
+use crate::access::Ticket;
 use crate::assertion::{AssertionError, Claims, Expect, GithubLink, verify};
 use crate::keys::{Clock, KeyCache, KeySource, KeysUnavailable, SystemClock};
 
@@ -219,6 +222,38 @@ impl PersonGate {
     ///
     /// [`Refusal`]. Nothing has been written when it is returned.
     pub async fn read(&self, presented: Presented<'_>) -> Result<Option<VerifiedPerson>, Refusal> {
+        Ok(self
+            .read_claims(presented)
+            .await?
+            .map(|(claims, _)| claims.into()))
+    }
+
+    /// As [`read`](Self::read), and with the [`Ticket`] the person's token is leased with: the
+    /// assertion, the thread and when it ends. The caller hands it to
+    /// [`PersonAccess::hold`](crate::PersonAccess::hold) and to nothing else.
+    ///
+    /// # Errors
+    ///
+    /// As [`read`](Self::read).
+    pub async fn read_with_ticket(
+        &self,
+        presented: Presented<'_>,
+    ) -> Result<Option<(VerifiedPerson, Ticket)>, Refusal> {
+        Ok(self.read_claims(presented).await?.map(|(claims, token)| {
+            let ticket = Ticket {
+                sub: claims.sub.clone(),
+                thread: claims.thr.clone(),
+                expires_at: claims.exp,
+                assertion: SecretString::from(token.to_owned()),
+            };
+            (claims.into(), ticket)
+        }))
+    }
+
+    async fn read_claims<'t>(
+        &self,
+        presented: Presented<'t>,
+    ) -> Result<Option<(Claims, &'t str)>, Refusal> {
         if self.mode == PersonMode::Off {
             return Ok(None);
         }
@@ -257,7 +292,7 @@ impl PersonGate {
             tracing::warn!("a person assertion was refused: it is not this message's");
             return Err(Refusal::NotThisMessage);
         }
-        Ok(Some(claims.into()))
+        Ok(Some((claims, token)))
     }
 }
 

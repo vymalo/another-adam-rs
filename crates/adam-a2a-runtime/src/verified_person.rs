@@ -19,11 +19,15 @@
 //!   (`crate::schedules`). A `create` records the verified person with the schedule; each firing
 //!   carries them under [`CONTEXT_VERIFIED_PERSON`], with no assertion made when it fires.
 //!
+//! * With [`with_person_access`](crate::RuntimeTaskBackend::with_person_access) too, the assertion of a
+//!   good message is also held **in this process's memory** for the lease of the person's GitHub
+//!   token (`adam_person::PersonAccess`), until it ends. It is never in the context, the journal or a log.
+//!
 //! With mode `off`, or no gate, nothing here runs and the run's context is as it was.
 
 use a2a::Message;
 use adam_a2a::{BackendError, Caller, IDENTITY_EXTENSION, THREAD_TOOLS_EXTENSION};
-use adam_person::{PersonGate, Presented, Refusal, VerifiedPerson};
+use adam_person::{PersonAccess, PersonGate, Presented, Refusal, VerifiedPerson};
 use adam_runtime::{Inbound, RunView};
 use serde_json::Value;
 
@@ -52,6 +56,7 @@ pub fn verified_person(context: &serde_json::Map<String, Value>) -> Option<Verif
 /// `unavailable` for keys that cannot be had. Nothing has been written.
 pub(crate) async fn read(
     gate: &PersonGate,
+    access: Option<&PersonAccess>,
     caller: &Caller,
     message: &Message,
 ) -> Result<Said, BackendError> {
@@ -80,7 +85,20 @@ pub(crate) async fn read(
         message_id: &message.message_id,
         thread: thread.as_deref(),
     };
-    gate.read(presented).await.map(Some).map_err(refused)
+    match access {
+        // The assertion goes to the access check's memory and nowhere else: not the context, not
+        // the journal, not a log. It lets the coder lease the person's token for this job.
+        Some(access) => Ok(Some(
+            gate.read_with_ticket(presented)
+                .await
+                .map_err(refused)?
+                .map(|(person, ticket)| {
+                    access.hold(ticket);
+                    person
+                }),
+        )),
+        None => gate.read(presented).await.map(Some).map_err(refused),
+    }
 }
 
 fn refused(refusal: Refusal) -> BackendError {

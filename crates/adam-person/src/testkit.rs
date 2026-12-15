@@ -12,8 +12,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signer as _, SigningKey};
 use jiff::Timestamp;
 
+use crate::access::{Lease, LeaseError, LeaseSource, Need, RepoAccess, RepoAccessError, Ticket};
 use crate::assertion::{Claims, TYP};
 use crate::keys::{Clock, KeySource, KeySourceError};
+use secrecy::{ExposeSecret as _, SecretString};
+use std::collections::HashMap;
 
 /// A key source that answers with a set held in memory, counts its fetches and can be made to fail.
 #[derive(Debug, Default)]
@@ -184,5 +187,131 @@ pub fn claims(iss: &str, aud: &str, sub: &str, thr: &str, jti: &str, iat: i64, t
         iat,
         exp: iat + ttl,
         links: None,
+    }
+}
+
+/// A ticket for the assertion text `assertion` of `sub`'s message in `thread`, good until the
+/// unix second `expires_at`: what [`PersonGate::read_with_ticket`](crate::PersonGate::read_with_ticket)
+/// returns, for a test that does not mint an assertion.
+pub fn ticket(sub: &str, thread: &str, expires_at: i64, assertion: &str) -> Ticket {
+    Ticket {
+        sub: sub.to_owned(),
+        thread: thread.to_owned(),
+        expires_at,
+        assertion: SecretString::from(assertion.to_owned()),
+    }
+}
+
+/// A lease source that hands out one token, counts its calls and can be made to refuse.
+#[derive(Debug)]
+pub struct StaticLeases {
+    token: String,
+    lives: i64,
+    clock: Arc<ManualClock>,
+    refusal: Cell<Option<LeaseError>>,
+    asked: Cell<Vec<(String, String)>>,
+}
+
+impl StaticLeases {
+    /// A source of `token`, each lease lasting `lives` seconds from `clock`'s now.
+    pub fn new(token: &str, lives: i64, clock: Arc<ManualClock>) -> Self {
+        Self {
+            token: token.to_owned(),
+            lives,
+            clock,
+            refusal: Cell::new(None),
+            asked: Cell::new(Vec::new()),
+        }
+    }
+
+    /// Refuse every lease with `error` (`Some`), or hand tokens out again (`None`).
+    pub fn refuse_with(&self, error: Option<LeaseError>) {
+        self.refusal.set(error);
+    }
+
+    /// The `(thread, assertion)` of each lease asked for, in order.
+    pub fn asked(&self) -> Vec<(String, String)> {
+        self.asked.get()
+    }
+}
+
+#[async_trait]
+impl LeaseSource for StaticLeases {
+    async fn redeem(&self, thread: &str, assertion: &SecretString) -> Result<Lease, LeaseError> {
+        self.asked.with(|asked| {
+            asked.push((thread.to_owned(), assertion.expose_secret().to_owned()));
+        });
+        if let Some(error) = self.refusal.get() {
+            return Err(error);
+        }
+        let ends = self.clock.now().as_second() + self.lives;
+        Ok(Lease::new(
+            SecretString::from(self.token.clone()),
+            Timestamp::from_second(ends).unwrap_or(Timestamp::MAX),
+        ))
+    }
+}
+
+/// A code host that knows which repositories the holder of one token may read and write, counts the
+/// questions and can be made to fail. A repository it does not list is one the person cannot see.
+#[derive(Debug, Default)]
+pub struct StaticRepos {
+    /// `owner/name` to (may read, may write), for the token this host knows.
+    repos: Cell<HashMap<String, (bool, bool)>>,
+    token: String,
+    down: AtomicBool,
+    asked: Cell<Vec<String>>,
+}
+
+impl StaticRepos {
+    /// A host that answers for the holder of `token` only; any other token is rejected.
+    pub fn new(token: &str) -> Self {
+        Self {
+            token: token.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    /// List `owner/name` with what the person may do on it.
+    pub fn list(&self, owner: &str, name: &str, read: bool, write: bool) {
+        self.repos
+            .with(|repos| repos.insert(format!("{owner}/{name}"), (read, write)));
+    }
+
+    /// Make every question fail (`true`), as a host that is stopped does, or answer again.
+    pub fn set_down(&self, down: bool) {
+        self.down.store(down, Ordering::SeqCst);
+    }
+
+    /// The `owner/name` of each question, in order.
+    pub fn asked(&self) -> Vec<String> {
+        self.asked.get()
+    }
+}
+
+#[async_trait]
+impl RepoAccess for StaticRepos {
+    async fn may(
+        &self,
+        token: &SecretString,
+        owner: &str,
+        name: &str,
+        need: Need,
+    ) -> Result<bool, RepoAccessError> {
+        self.asked
+            .with(|asked| asked.push(format!("{owner}/{name}")));
+        if self.down.load(Ordering::SeqCst) {
+            return Err(RepoAccessError::Unreachable);
+        }
+        if token.expose_secret() != self.token {
+            return Err(RepoAccessError::TokenRejected);
+        }
+        Ok(self
+            .repos
+            .read(|repos| repos.get(&format!("{owner}/{name}")).copied())
+            .is_some_and(|(read, write)| match need {
+                Need::Read => read,
+                Need::Write => write,
+            }))
     }
 }

@@ -127,6 +127,10 @@ pub async fn commit_and_push(
         return with_pull_request(&env, ctx, slot, committed, pull_request).await;
     };
 
+    // What the person may write, asked of GitHub as the person, before anything is committed or pushed.
+    env.allow(ctx, &wt.repo().url, adam_person::Need::Write)
+        .await?;
+
     let committed = match wt.commit_all(message, &env.settings.identity).await {
         Ok(sha) => sha,
         Err(e @ adam_workspace::WorkspaceError::Invalid(_)) => {

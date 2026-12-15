@@ -420,6 +420,10 @@ pub struct ToolEnv {
     /// What each run chose of its repository's environment and whether its lifecycle commands ran in
     /// the pod it has now ([`lifecycle`]).
     pub(crate) setups: lifecycle::Setups,
+    /// What the person may do on a repository, asked as the person before a clone or a push
+    /// (ADR 0072, [`ToolEnv::allow`]). `None` until [`ToolEnv::with_person_access`]: nothing is
+    /// asked, as before.
+    pub person_access: Option<Arc<adam_person::PersonAccess>>,
 }
 
 impl ToolEnv {
@@ -449,7 +453,51 @@ impl ToolEnv {
             inline_upload_threshold: adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES,
             notices: Cell::default(),
             setups: lifecycle::Setups::default(),
+            person_access: None,
         }
+    }
+
+    /// Ask `access` whether the person may read (before a clone) or write (before a push) a
+    /// repository, and refuse when it does not say yes. The check is of the person the newest
+    /// message was verified for; **a run with none is refused**, and the credentials of the
+    /// GitHub App are never used in place of the person's.
+    #[must_use]
+    pub fn with_person_access(mut self, access: Arc<adam_person::PersonAccess>) -> Self {
+        self.person_access = Some(access);
+        self
+    }
+
+    /// Whether the person this run works for may `need` the repository at `url`, before anything
+    /// is cloned, fetched or pushed. `Ok(())` at once when no check is configured.
+    ///
+    /// # Errors
+    ///
+    /// A [`ToolError`] with the reason, never the token, the key or the host: permanent for a
+    /// person who may not (or is not known, or has no link), transient for a lease or GitHub
+    /// that could not be reached. The run does not go on to clone or push.
+    pub(crate) async fn allow(
+        &self,
+        ctx: &ToolCtx,
+        url: &str,
+        need: adam_person::Need,
+    ) -> Result<(), ToolError> {
+        use adam_person::AccessRefusal;
+        let Some(access) = &self.person_access else {
+            return Ok(());
+        };
+        let Some(person) = adam_a2a_runtime::verified_person(ctx.context_map()) else {
+            return Err(refusal_error(AccessRefusal::NoPerson, url));
+        };
+        let location = adam_workspace::RepoRef::new(url, "HEAD").locate();
+        let Ok(location) = location else {
+            return Err(ToolError::Permanent(format!(
+                "{url} is not an address whose access can be checked"
+            )));
+        };
+        access
+            .check(&person.sub, &location.owner, &location.name, need)
+            .await
+            .map_err(|refusal| refusal_error(refusal, url))
     }
 
     /// Declare `references`: the repositories the agent's files and the deployment name. The agent
@@ -2153,5 +2201,20 @@ mod access_forwarding_tests {
         assert!(gated.schema_is_foreign(), "Gated");
         let redacting = Redacting::layer(Redactor::new(["secret-value-0123456789"]))(gated);
         assert!(redacting.schema_is_foreign(), "Redacting over Gated");
+    }
+}
+
+/// An [`AccessRefusal`](adam_person::AccessRefusal) as the tool's error: the sentence is for the
+/// model and the person, and holds no token, key or host. A refusal that may pass is transient,
+/// the others are permanent: either way nothing was cloned or pushed.
+fn refusal_error(refusal: adam_person::AccessRefusal, url: &str) -> ToolError {
+    use adam_error::ErrorClass;
+    let text = format!(
+        "Not done for {url}: {refusal}. Do not try another way to reach this repository; tell the person."
+    );
+    if refusal.class() == ErrorClass::Transient {
+        ToolError::Transient(text)
+    } else {
+        ToolError::Permanent(text)
     }
 }
