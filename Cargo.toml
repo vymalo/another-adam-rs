@@ -117,8 +117,8 @@ bytes = "1"
 ciborium = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4", default-features = false, features = ["std", "derive"] }
-# The turn signature of ADR 0068 (adam-core): pure Rust, so the engine's tree, which may hold no C crypto
-# (`aws-lc-rs` and `ring` are forbidden there, tools/embedded-deps/check.sh), signs and verifies too.
+# The turn signature of ADR 0068 (adam-core): pure Rust, so the engine's tree, which may hold no `ring`
+# (forbidden there, tools/embedded-deps/check.sh; `aws-lc-rs` is allowed since 2026-12-15), signs and verifies too.
 # `fast`: the precomputed tables; `zeroize`: the private key is wiped on drop; `alloc` and `pkcs8`:
 # the SPKI of a run key's CSR (ADR 0086), which x509-cert reads through the same `spki` 0.8 types.
 deadpool-postgres = "0.14"
@@ -223,7 +223,7 @@ webpki-roots = "1"
 wiremock = "0.6"
 # The run's certificate (ADR 0086, adam-core): a PKCS#10 CSR built and a leaf certificate read as DER,
 # signed with the `ed25519-dalek` the workspace already carries. Pure Rust (RFC 5280's types over
-# `der`/`spki`), so the engine's tree keeps holding neither `aws-lc-rs` nor `ring`
+# `der`/`spki`), so the engine's tree keeps holding no `ring` and takes no `aws-lc-rs` on its account
 # (tools/embedded-deps/check.sh); it signs through `signature`'s traits, which `ed25519-dalek`
 # implements, so no second crypto provider arrives.
 x509-cert = { version = "0.3", default-features = false, features = ["std", "builder"] }
