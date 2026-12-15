@@ -43,6 +43,7 @@ adam-lsp.workspace = true
 # database adapters, built from `MEMORY_URL` exactly as `bin/adam-agent` builds them.
 adam-memory.workspace = true
 adam-model.workspace = true
+adam-person.workspace = true
 adam-plugin.workspace = true
 adam-config.workspace = true
 adam-otel = { workspace = true, features = ["aws-lc"] }
@@ -84,6 +85,7 @@ adam-confine.workspace = true
 adam-agent-fs = { workspace = true, features = ["build"] }
 
 [dev-dependencies]
+adam-person = { workspace = true, features = ["testkit"] }
 adam-config = { workspace = true, features = ["testkit"] }
 a2a-client-lf.workspace = true
 a2a-lf.workspace = true

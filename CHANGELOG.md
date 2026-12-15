@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.38.1](https://github.com/vymalo/another-adam-rs/compare/v0.38.0...v0.38.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **a2a:** the phone-direct kind signs a prompt envelope ([#986](https://github.com/vymalo/another-adam-rs/issues/986)) ([3e5dac0](https://github.com/vymalo/another-adam-rs/commit/3e5dac0ef22318dea2b2636a7a5546c71f7eef46))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-62ee567 ([4917fda](https://github.com/vymalo/another-adam-rs/commit/4917fdab25a86dae2b25fbf57cf62ab7dd02f87b))
+
 ## [0.38.0](https://github.com/vymalo/another-adam-rs/compare/v0.37.0...v0.38.0) (2026-12-14)
 
 

@@ -35,11 +35,10 @@ impl LlmAgent {
         mut state: Conversation,
     ) -> Result<Transition<Conversation>, AgentError> {
         // A round that only edits its session calls no model and has no report: the header it
-        // starts with already carries the edit, so there is nothing left to do ([ADR 0054],
+        // starts with already carries the edit, so there is nothing left to do (ADR 0054,
         // decision 11). It is decided **before** a message that arrived can reopen the run: it
         // would read nothing, and asking for the reopen again on every commit would not end.
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         if state.session.as_ref().is_some_and(|h| h.editing) {
             let output = json!({ "text": "", "artifacts": [], "edited": true });
             self.forget_chars(ctx.run_id());
@@ -274,13 +273,12 @@ impl LlmAgent {
         {
             header.closed = true;
         }
-        // An edit of the session this round belongs to ([ADR 0054], decision 11): it is read here,
+        // An edit of the session this round belongs to (ADR 0054, decision 11): it is read here,
         // at this step, and its effect is journaled with this step's state. The options the ADR
         // marks *next model call* are the ones this round adopts; the others wait in the header for
         // the next round. A round that ended before reading one leaves it in its inbox, where a
         // reader of the session finds it.
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         let (edits, inbox): (Vec<_>, Vec<_>) =
             inbox.into_iter().partition(|i| i.kind == SESSION_EDIT_KIND);
         for edit in &edits {

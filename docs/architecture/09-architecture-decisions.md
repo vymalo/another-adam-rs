@@ -5,7 +5,7 @@ repository. The bench's tests read the statements of ADR 0048 that they check fr
 [`bench/decision-0048.json`](../../bench/decision-0048.json).
 
 This page lists each ADR by number and title. The text of each ADR up to 2026-12-03 is in this repository's history,
-at commit `1b32453f`, in [`docs/decisions/`](https://github.com/vymalo/another-adam-rs/tree/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions).
+at commit `1b32453f`, in `docs/decisions/`. That path no longer exists on `main`; the history is unchanged.
 
 | ADR | Title |
 |---|---|

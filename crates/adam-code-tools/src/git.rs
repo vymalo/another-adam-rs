@@ -37,9 +37,7 @@ enum Pin {
     ///
     /// For a slot this is behind `test-util` on purpose — a run's directory must not discover a
     /// repository of its own — and it is always available through [`GitAt::directory`], which is the
-    /// person's own directory ([ADR 0047], slice 7): no pin of a run exists there to honour.
-    ///
-    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
+    /// person's own directory (ADR 0047, slice 7): no pin of a run exists there to honour.
     Plain,
     Pinned(GitPin),
     Refused,
@@ -63,7 +61,7 @@ impl GitAt {
     }
 
     /// A directory the person owns, whose repository `git` finds by itself: the person's own
-    /// directory as a workspace ([ADR 0047], slice 7).
+    /// directory as a workspace (ADR 0047, slice 7).
     ///
     /// Unlike a slot, nothing pins which repository this is: nobody's metadata describes a person's
     /// directory, and a run never owns it, so `git` is asked there as it would be in a terminal.
@@ -71,8 +69,6 @@ impl GitAt {
     /// # Errors
     ///
     /// The directory cannot be opened: it does not exist, is not a directory, or is not readable.
-    ///
-    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
     pub fn directory(dir: &Path) -> std::io::Result<Self> {
         Ok(Self {
             root: Arc::new(SlotDir::open(dir)?),

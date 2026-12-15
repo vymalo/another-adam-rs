@@ -294,7 +294,7 @@ pub struct BodyWrite {
     pub writer: Uuid,
 }
 
-/// The idempotency key of one commit ([ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md),
+/// The idempotency key of one commit (ADR 0094,
 /// K1): the caller's name for the **intended** commit, fixed across its retries.
 ///
 /// A commit that landed and whose acknowledgement was lost is retried at the old version. Without a
@@ -441,7 +441,7 @@ pub struct StoreActivity {
     pub busy: u64,
     /// The earliest due time of an open run no worker holds, if there is one.
     pub next_due_at: Option<Timestamp>,
-    /// Open runs by the journal epoch they started on ([ADR 0076]), ascending: the counts a
+    /// Open runs by the journal epoch they started on (ADR 0076), ascending: the counts a
     /// rolling deploy's drain reads to keep an old workload until its own runs end.
     ///
     /// `None` for a store that cannot project a run's epoch — none of the built-in ones — so the
@@ -449,8 +449,6 @@ pub struct StoreActivity {
     /// retire the old workload. A store that can answer gives `Some`, an empty map included when
     /// nothing is open. The built-in stores read the epoch from the run's head, else its state
     /// (SQLite and PostgreSQL as the generated column `replay_epoch`, ANR-1575).
-    ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     pub open_runs: Option<BTreeMap<u32, u64>>,
 }
 
@@ -549,7 +547,7 @@ pub fn claimed(status: RunStatus, lease_until: Option<Timestamp>, now: Timestamp
 ///
 /// A run has an *owner*: the worker that first claimed it with [`ClaimScope::Pinned`]. The
 /// owner is store-side scheduling data, not part of the run's state, and the pure state machine
-/// never sees it. See ADR 0002 (`https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md`).
+/// never sees it. See ADR 0002.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum ClaimScope {
     /// Any due run, whoever owns it. The owner is neither read nor written. This is how claiming
@@ -582,14 +580,12 @@ pub struct JournalEntry {
     /// Serialized step output (or error).
     pub payload: Value,
     pub recorded_at: Timestamp,
-    /// The runtime's signature of this entry ([ADR 0068] decision 2, `adam-step/v1`), or `None` for
+    /// The runtime's signature of this entry (ADR 0068 decision 2, `adam-step/v1`), or `None` for
     /// an entry written before the feature or by a runtime without turn keys.
     ///
     /// A detached compact JWS (RFC 7515 appendix F) over `{typ, run, seq, name, ok, payload}`
     /// ([`step_payload`](crate::turn::step_payload)); the store keeps the string byte for byte and
     /// never signs or checks it. `recorded_at` is not covered.
-    ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     pub signature: Option<String>,
 }
 
@@ -1062,12 +1058,10 @@ pub trait Store: Send + Sync + 'static {
     /// database or a service, `false` for a store that dies with the process
     /// ([`MemoryStore`](crate::MemoryStore)).
     ///
-    /// The engine reads it at start ([ADR 0068] decision 9): a store that outlives the process
+    /// The engine reads it at start (ADR 0068 decision 9): a store that outlives the process
     /// refuses to start without a turn key, because the history it keeps has to be signed; one that
     /// dies with the process signs with an ephemeral key, as the history does. An adapter that
     /// forgets this method is treated as durable, so the mistake fails closed.
-    ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     fn outlives_the_process(&self) -> bool {
         true
     }
@@ -1228,7 +1222,7 @@ pub fn set_head_body(head: &mut Value, generation: Uuid, len: u32) -> StoreResul
 /// refused it would make a run's bytes depend on the store behind it. Every adapter applies this
 /// one rule before it writes a state, a journal payload or a push configuration, and returns what
 /// it stored, so a tool that printed a NUL (a command's output, an MCP result) neither fails the
-/// run nor replays differently ([ADR 0051](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)).
+/// run nor replays differently (ADR 0051).
 /// Borrowed when there is nothing to replace, so the common path copies nothing.
 pub fn storable(value: &Value) -> Cow<'_, Value> {
     if !holds_a_nul(value) {

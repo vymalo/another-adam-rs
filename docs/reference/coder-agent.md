@@ -1,6 +1,6 @@
 # The coder agent
 
-Adam (the `coder` profile of `adam-agent`) is a general agent that answers and explains, researches with the tools it is given, writes documents and files, and plans before it acts on a large request ([ADR 0021](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0021-the-coder-is-adam-a-general-agent-that-can-code.md)). Its strongest path, and the one this page describes, turns a coding task into a pull request. A client sends "in repository X, do Y"; the agent
+Adam (the `coder` profile of `adam-agent`) is a general agent that answers and explains, researches with the tools it is given, writes documents and files, and plans before it acts on a large request (ADR 0021). Its strongest path, and the one this page describes, turns a coding task into a pull request. A client sends "in repository X, do Y"; the agent
 makes the change in a private git worktree (a slot of the run's workspace), runs the project's own checks
 and opens a pull request. It is an `LlmAgent` with 20 tools of its own plus the screen's `questions`,
 `show` and `ui_catalog`, the plan's `plan_work`, `plan_check` and `plan_add` (the plan is the conversation's state; tier `plan`) and, unless `LANGUAGE_SERVERS=off`, the three tools that ask a language server ([below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#language-servers)), one extra completion rule, running on the durable runtime and served over A2A.
@@ -8,7 +8,7 @@ Crate README with every detail: [`crates/adam-coder`](../../crates/adam-coder/RE
 
 Two read-only subagents, `explorer` and `reviewer` (`crates/adam-coder/agent/subagents/`), look at the same worktree
 for it: tools find the workspace and the budgets of the **root run** (`ToolCtx::root_run_id`), so a child run shares them
-([ADR 0021](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0021-the-coder-is-adam-a-general-agent-that-can-code.md)).
+(ADR 0021).
 
 The model decides the order of the tools. **The tools enforce the rules**, so they hold even if the model
 ignores its prompt.
@@ -21,6 +21,7 @@ ignores its prompt.
 * [Continuing a task](#continuing-a-task)
 * [Where state lives](#where-state-lives)
 * [Images](#images)
+* [What the person may do on a repository](#what-the-person-may-do-on-a-repository)
 * [Secrets](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#secrets)
 * [Limits and cancel](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#limits-and-cancel)
 
@@ -37,6 +38,25 @@ Conversation, journal and run state are in Postgres. Under `WORKSPACE_ROOT` (def
 shared git mirrors (`<root>/git/`), the workspaces of runs (`<root>/workspaces/<run>/<slot>`) and the per-run
 notes (`<root>/coder/<run>.json`: failures counted, last checks, pushed branches, grants), the **kept output** of long commands and MCP results (`<root>/outputs/<run>/<id>.txt`: scrubbed of the process's secrets, read with `read_output`, removed with the run) and the **images** the model sees (`<root>/images/<scope>/<sha256>.<ext>`, per conversation, [below](#images)). **Git is the durable
 artifact**: a lost database loses the run ledger, not the pushed branches or the pull requests.
+
+## What the person may do on a repository
+
+With `PERSON_MODE` on and a lease key (`PERSON_LEASE_KEY_FILE` or `PERSON_LEASE_KEY`, [environment](environment.md)), the coder asks GitHub **as the person** before it touches a repository (ADR 0072, the second slice). The App's credential reaches more than the person does, so it is never the answer to "may they".
+
+| Before | Needs | Tool |
+|---|---|---|
+| a clone, a fetch, the default branch | read (`pull`) | `prepare_workspace`, a reference checked out on first use |
+| a commit and a push | write (`push`) | `commit_and_push`, `publish_scratch` |
+
+1. The message's assertion is held in memory when the gate accepts it (`adam_person::PersonAccess::hold`). It is not in the context, the journal or a log.
+2. The first check of a job redeems a lease of the person's token: `POST {PERSON_ISSUER}/thread-tools/{thread}/person/lease`, the lease key as bearer, the assertion as body. The token is kept in memory until 30 seconds before it ends, then leased again while the assertion lasts.
+3. `GET /repos/{owner}/{name}` with that token says whether the person may. The tool refuses before anything is cloned or pushed, and says why in one sentence that names no token, key or host.
+
+**Every doubt is a refusal, and nothing falls back to the App.** A run with no verified person; an assertion that is gone or was read by another process; a lease the orchestrator refuses (`lease_refused`, `job_over`, `not_linked`, `needs_relink`, `503`); GitHub that cannot be reached or rejects the token; a repository the person cannot see. A lease or GitHub that cannot be reached is `transient` (the run's step is tried again); the rest are permanent tool errors the model reports to the person.
+
+Limits: the check works where the message is read and the tools run in one process (`ROLE=all`). In a split deployment the worker holds no assertion and refuses every check, so leave the lease key unset there until the assertion can travel (an open question in the pull request). `open_pull_request` and `create_repository` are not checked: the first follows a push that was, the second is the person's own consent form. Without a lease key nothing is asked, as before.
+
+Tests: `crates/adam-coder/tests/person_access.rs`, `crates/adam-person/tests/access.rs`.
 
 ## Images
 

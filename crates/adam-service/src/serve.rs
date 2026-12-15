@@ -253,6 +253,10 @@ pub struct Agents {
     /// starts it ([`Signing::start`](crate::Signing::start)) before it builds the model client, which
     /// signs with the same holder.
     pub signing: Option<crate::Signing>,
+    /// Holds the assertion of each verified message for the lease of the person's GitHub token
+    /// (`identity/v1`, ADR 0072), when the binary checks what the person may do on a repository.
+    /// Only a process that serves A2A with `PERSON_MODE` on uses it.
+    pub person_access: Option<Arc<adam_person::PersonAccess>>,
     /// The components the binary adds to the worker tier ([`Agents::worker_component`]).
     components: Vec<(String, StartComponent)>,
 }
@@ -277,6 +281,7 @@ impl Agents {
             child_sessions: None,
             uploads_inline_max_bytes: None,
             signing: None,
+            person_access: None,
             components: Vec::new(),
         }
     }
@@ -286,6 +291,15 @@ impl Agents {
     #[must_use]
     pub fn signing(mut self, signing: Option<crate::Signing>) -> Self {
         self.signing = signing;
+        self
+    }
+
+    /// The process checks what the person may do on a repository with `access`: the assertion of
+    /// each verified message is held in it, in memory. See
+    /// [`Agents::person_access`](struct@Agents#structfield.person_access).
+    #[must_use]
+    pub fn person_access(mut self, access: Option<Arc<adam_person::PersonAccess>>) -> Self {
+        self.person_access = access;
         self
     }
 
@@ -1021,6 +1035,7 @@ async fn run(
         child_sessions,
         uploads_inline_max_bytes,
         signing,
+        person_access,
         components,
     } = agents;
     if role.runs_control_plane() && card.is_none() {
@@ -1080,7 +1095,9 @@ async fn run(
     } else {
         None
     };
-    let service = service.with_person_gate(person_gate.clone());
+    let service = service
+        .with_person_gate(person_gate.clone())
+        .with_person_access(person_access.filter(|_| person_gate.is_some()));
     // The card lists the extension if and only if this process serves it.
     let mut card = card;
     if let (Some(card), Some(_)) = (card.as_mut(), &person_gate)

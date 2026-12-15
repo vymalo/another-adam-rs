@@ -43,7 +43,7 @@ The settings below belong to the `coder` profile of `adam-agent`. Set under the 
 | Variable | Meaning | Default |
 |---|---|---|
 | `RUN_ENVIRONMENT` | `local` (this container: on a desktop, the person's own work sandbox) or `kubernetes` (a pod for each run). With a GitHub App key file, `local` needs `ALLOW_COMMANDS_NEXT_TO_SECRETS=true` (above) | `local` |
-| `RUN_POD_TEMPLATE_FILE` | with `kubernetes`: the Pod every run pod is made from (the chart's ConfigMap). Its run container's `resources.requests` are also the shape a command's time is weighted by in the task's `sandbox` usage ([ADR 0043](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0043-sandbox-time-as-usage.md)); a request that is not a Kubernetes quantity stops the start | required |
+| `RUN_POD_TEMPLATE_FILE` | with `kubernetes`: the Pod every run pod is made from (the chart's ConfigMap). Its run container's `resources.requests` are also the shape a command's time is weighted by in the task's `sandbox` usage (ADR 0043); a request that is not a Kubernetes quantity stops the start | required |
 | `RUN_POD_NAMESPACE` | the namespace of run pods | the ServiceAccount's namespace |
 | `RUN_POD_INSTANCE` | the release's `app.kubernetes.io/instance`, which finds this deployment's pods | required |
 | `RUN_POD_CONTAINER` | the template container commands run in | `run` |
@@ -51,13 +51,13 @@ The settings below belong to the `coder` profile of `adam-agent`. Set under the 
 | `RUN_POD_READY_TIMEOUT_SECS` | how long a pod may take to be ready | `300` (chart: `600`) |
 | `RUN_POD_IDLE_SECS` | idle time before a pod is deleted; `0` keeps it until the run ends | `900` |
 | `RUN_POD_WAIT_SECS` | how long a run retries for a pod the cluster cannot give now | `600` (chart: `1020`) |
-| `RUN_POD_REPOSITORY_IMAGES` | with `kubernetes`: the image prefixes a repository's `devcontainer.json` may name for its run pod (`use_repository_environment`, [ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)), separated by commas or spaces. Each ends with `/` (a registry path such as `ghcr.io/acme/`) or `:` (a tag such as `ghcr.io/acme/tool:`), so that a bare host cannot admit a look-alike; no `*` and no `${...}`. Empty: the tool is never offered and the run pods use the template's image | empty (chart: `runPods.repositoryImages.allowedPrefixes`) |
+| `RUN_POD_REPOSITORY_IMAGES` | with `kubernetes`: the image prefixes a repository's `devcontainer.json` may name for its run pod (`use_repository_environment`, ADR 0052), separated by commas or spaces. Each ends with `/` (a registry path such as `ghcr.io/acme/`) or `:` (a tag such as `ghcr.io/acme/tool:`), so that a bare host cannot admit a look-alike; no `*` and no `${...}`. Empty: the tool is never offered and the run pods use the template's image | empty (chart: `runPods.repositoryImages.allowedPrefixes`) |
 | `RUN_POD_WORKSPACE_IMAGE` | with `kubernetes`: the `workspace` image, pinned by digest as `<name>@sha256:<64 hex digits>` (a tag is refused at startup), that a repository gets as its dev container when it opted in (`.adam/environment.json`, `{"workspace": true}`) and has no `devcontainer.json`. The deployment's own value: not matched against `RUN_POD_REPOSITORY_IMAGES`, but the admission policy must admit it. Empty: a repository that opted in is refused, naming this variable | empty (chart: `runPods.workspaceImage`) |
 
 ### Removed, ignored with a warning
 
-The coder no longer uses OpenCode ([ADR 0038](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0038-the-coder-drops-opencode-and-adam-acp-stays-a-library.md)),
-nor a repository's devcontainer on a container engine ([ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md),
+The coder no longer uses OpenCode (ADR 0038),
+nor a repository's devcontainer on a container engine (ADR 0052,
 a hard cutover). These variables are **not read and not refused**: a deployment rendered from an older chart still sets
 one, and nothing is less safe without it. For each one that is set, the process logs one warning that names the variable
 (never its value), in every role, once the configuration is valid: a start that fails validation (exit 78) does not warn.

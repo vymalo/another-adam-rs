@@ -3,11 +3,9 @@
 use super::*;
 
 impl LlmAgent {
-    /// How this turn's call is made as a job, if it is ([ADR 0098] slice D3): the job the run
+    /// How this turn's call is made as a job, if it is (ADR 0098 slice D3): the job the run
     /// already waits on, or the mechanism [`adam_model::resolve`] picks for this agent's urgency
     /// when that is not the stream. `Err` is a call no mechanism serves (class `Unsupported`).
-    ///
-    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
     pub(super) fn job_plan(
         &self,
         ctx: &Ctx,
@@ -193,7 +191,7 @@ impl LlmAgent {
         Ok(Flow::Sleep(wake_at))
     }
 
-    /// What a model call that failed with `failure` does when it parks the run ([ADR 0067]
+    /// What a model call that failed with `failure` does when it parks the run (ADR 0067
     /// decisions 4, 6 and 8): `None` for a failure that does not park, which the caller handles as
     /// it always has.
     ///
@@ -205,8 +203,6 @@ impl LlmAgent {
     /// on a timer in a row past [`ModelParking::limit`] fail the run; a run nobody can wake (a
     /// schedule's firing) fails on a park until woken. What is recorded is the reason, the status
     /// and the slug, never anything else of the answer.
-    ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     pub(super) async fn parked_on_model(
         &self,
         ctx: &mut Ctx,

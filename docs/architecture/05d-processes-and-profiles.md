@@ -96,4 +96,4 @@ flowchart LR
 
 One binary, `adam-agent`, runs either, chosen by `ADAM_PROFILE` (ADR 0109); the coder image `ghcr.io/vymalo/another-adam-rs/coder` carries it with the toolchains the `coder` profile needs. How the coder works: [The coder agent](../reference/coder-agent.md).
 Deploying it: [guide](../how-to/deploy-the-coder.md). `adam-agent` has no embedded agent
-([ADR 0005](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0005-one-binary-serves-any-agent-folder.md)).
+(ADR 0005).

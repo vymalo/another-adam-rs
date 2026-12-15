@@ -7,7 +7,7 @@ cluster.
 
 The image (`docker/coder/Dockerfile`) carries five static binaries — `adam-agent`, `adam-kube-exec`,
 `adam-egress`, `adam-git-sandbox` and `adam-git` — built for `x86_64-unknown-linux-musl` with `mimalloc` as the
-allocator ([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
+allocator (ADR 0053
 decision 11), so they start in any x86-64 Linux image whatever its C library. The runtime base is still the
 `workspace` image, and the paths are unchanged (`/usr/local/bin`). The entrypoint is `tini -- adam-agent`, and the chart sets
 `ADAM_PROFILE=coder` on the coder container (ADR 0109): there is no `adam-coder` binary any more. A setting of the `chat` profile in
@@ -39,12 +39,12 @@ helm template coder deploy/coder -f deploy/coder/examples/production.values.yaml
 `image.tag` is bumped by `.github/workflows/coder.yml` on every green build of
 main (`deploy/coder/bump-tag.sh`, also run as a dry run on pull requests). The image is built with the commit as
 `ADAM_BUILD_REVISION`, so the agent card's `version` ends in `+<sha7>` and `build/v1` says the commit and the digest of the
-agent's files ([ADR 0028](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0028-the-card-says-which-build-answers.md)): the tag and the card agree.
+agent's files (ADR 0028): the tag and the card agree.
 
 That is development. A **release** `vX.Y.Z` publishes this chart as `oci://ghcr.io/vymalo/another-adam-rs/charts/coder`
 at version `X.Y.Z` with `image.tag: X.Y.Z`, set in the packaged copy and never in `values.yaml`; `Chart.yaml`'s `version` and `appVersion`
 are release-please's, and move with the crates' version
-([Releases](../../docs/how-to/releases.md), [ADR 0084](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md)).
+([Releases](../../docs/how-to/releases.md), ADR 0084).
 Production pins `image.tag: X.Y.Z@sha256:<digest>`. `tests/render-goldens.sh` writes the five goldens again, which a
 release does on its branch (the chart's version is in two labels of every object).
 
@@ -111,6 +111,8 @@ The chart has no value for it yet. Set `PERSON_MODE` (`off` by default, `optiona
 signs for this agent. These are not the `identity.*` values above (ADR 0110's). The settings are in
 [the environment reference](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#who-the-person-is-identityv1-roles-that-serve-a2a).
 
+**What the person may do.** Set `PERSON_LEASE_KEY_FILE` to a mounted secret, in `config.extraEnv`. Not with `topology: split`.
+
 **A mirror for each person.** With the mode on, a run pod mounts only its own person's mirror, `git/p-<label>/<host>/<owner>/<repo>.git`.
 The coder plans the mounts, so the chart needs no value. **The volume grows with people times repositories**: [size it](../../.agents/docs/reference/person-mirrors.md#storage-for-the-chart).
 
@@ -120,7 +122,7 @@ The chart's default keeps every command in the coder's own pod (`RUN_ENVIRONMENT
 [run pods](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#run-pods) on, each run's commands run in a pod of its own. A repository that brings its own
 environment is an **image**, not a build: `use_repository_environment` runs the run's commands in the
 image its `devcontainer.json` names, once the deployment allows the image's registry
-(`runPods.repositoryImages.allowedPrefixes`, empty by default). [ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)
+(`runPods.repositoryImages.allowedPrefixes`, empty by default). ADR 0052
 removed the container engine this chart never turned on; a deployment that still sets
 `DEVCONTAINER_RUNTIME` has it ignored with a warning, and `DEVCONTAINER_RUNTIME=podman` stops the coder
 (exit 78).

@@ -2,7 +2,7 @@
 
 The seam every durable-state backend implements: the `Store` trait, the run
 and journal types, and an in-memory reference store. Also the turn key port
-`TurnKeys` and the turn signature of [ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md)
+`TurnKeys` and the turn signature of ADR 0068
 (slice T1), the COSE and CBOR helpers that check an envelope's shape (`turn::cose_header`), and RFC 8785
 canonical JSON (`jcs`). It holds no run-certificate port: adam signs no model call (ADR 0104).
 
@@ -29,7 +29,7 @@ A run's *owner* is scheduling data next to the lease, not part of `RunRecord` or
 `release_lease` and `commit_run` leave it alone, so a released run comes back only to the same
 worker. A lease that *ran out* is different from one that was released: the owner never gave the
 run back, so the next pinned claim after the expiry adopts it and becomes its owner (the run's
-workspace is not there; the new owner rebuilds it; see [ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md)). `adam-core` does not know
+workspace is not there; the new owner rebuilds it; see ADR 0002). `adam-core` does not know
 about `Placement`; the host maps `Placement::pins_runs()` to `ClaimScope::Pinned`
 ([`adam-host`](../adam-host/README.md)). The signature change is breaking for anyone who
 implements `Store`; the conformance cases in
@@ -99,7 +99,7 @@ same sweep. A digest shared by several runs survives until the last one is purge
 
 ## The commit's write key
 
-[ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+ADR 0094
 K1. `RunUpdate` gained the public field `write_key: Option<WriteKey>`, set with `.write_key(WriteKey::new(..))`.
 A commit that landed and whose acknowledgement was lost is retried at the old version; without a
 key that is a `Conflict` with `actual = expected + 1`, indistinguishable from another writer's

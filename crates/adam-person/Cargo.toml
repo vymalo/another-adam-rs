@@ -11,16 +11,17 @@ rust-version.workspace = true
 [features]
 # `testkit`: a key source with keys held in memory, a clock a test moves and an assertion minter, for the tests of
 # a crate that builds on this one (ADR 0072). Never on in a binary.
-testkit = ["dep:adam-cell"]
+testkit = []
 
 [dependencies]
-adam-cell = { workspace = true, optional = true }
+adam-cell.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 ed25519-dalek.workspace = true
 jiff.workspace = true
+secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -28,8 +29,8 @@ tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 
 [dev-dependencies]
-adam-cell.workspace = true
 tokio = { workspace = true }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

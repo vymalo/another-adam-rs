@@ -1,5 +1,5 @@
 //! The catalogue of instruments the service emits: the list a dashboard panel is held to
-//! (ANR-1349, [ADR 0075]).
+//! (ANR-1349, ADR 0075).
 //!
 //! A panel that queries a metric nobody emits is a blank graph nobody notices, and a panel that
 //! groups by a label the instrument does not carry is a series the deployment never planned for.
@@ -14,8 +14,6 @@
 //! rendered as Prometheus text by `adam-service`'s `metrics::render`, from no meter at all, and no
 //! listener serves them yet; they are the next family to move here. Adding a metric means adding its
 //! line here and in the crate that records it, in the same change.
-//!
-//! [ADR 0075]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md
 
 /// The counter of committed run transitions, labelled by the run's state (ANR-1449).
 ///
@@ -70,9 +68,7 @@ pub const STORE_POOL_IDLE: &str = "adam.store.pool.idle";
 /// rather than a zero that would read as "no connections allowed".
 pub const STORE_POOL_MAX: &str = "adam.store.pool.max";
 
-/// The kind of an instrument, the three [ADR 0075] uses.
-///
-/// [ADR 0075]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md
+/// The kind of an instrument, the three ADR 0075 uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// A monotonic sum of events: only its rate or its increase over a window means anything.

@@ -35,15 +35,13 @@ pub const RUN_FINISHED_KIND: &str = "adam.run.finished";
 pub const CHILD_REPORTED_KIND: &str = "adam.child.reported";
 
 /// [`Inbound::kind`] of a message that only **wakes** a parked run and says nothing to it: a resume
-/// of a run parked on the model ([ADR 0067]), which makes the call it waits to make again. A run
+/// of a run parked on the model (ADR 0067), which makes the call it waits to make again. A run
 /// that is working or finishing has nothing to read in it, so one that lands during a step neither
 /// reopens a finishing run nor counts as an arrival ([`Ctx::arrived`](crate::Ctx::arrived)); one
 /// delivered to a parked run wakes it, as any message does. Its payload is not read.
-///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const RESUME_KIND: &str = "adam.resume";
 
-/// [`Inbound::kind`] of the message a child run sends its parent when it **parks** ([ADR 0067]
+/// [`Inbound::kind`] of the message a child run sends its parent when it **parks** (ADR 0067
 /// decision 5): it waits for a message, a question's answer or a model that refused it.
 ///
 /// Its [`Inbound::id`] is the child's run id and its payload is not read: it is a hint that the
@@ -51,8 +49,6 @@ pub const RESUME_KIND: &str = "adam.resume";
 /// ([`Ctx::child_look`](crate::Ctx::child_look)). The runtime sends it after the child's own
 /// commit, like [`RUN_FINISHED_KIND`], and **not** when its own look at a parked child parks it
 /// again ([`Runtime::run_worker`](crate::Runtime::run_worker)): nothing changed then.
-///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const CHILD_PARKED_KIND: &str = "adam.child.parked";
 
 /// How many of the messages in `inbox` after its first `base` a run that is finishing has to read:
@@ -588,7 +584,7 @@ impl ChildStatus {
     }
 }
 
-/// A child run as its parent reads it in **one** read ([ADR 0067] decision 5): the status and
+/// A child run as its parent reads it in **one** read (ADR 0067 decision 5): the status and
 /// result a notice carries, and the head of the child's state, so that a parent sees what its
 /// child waits on without reading the child's history.
 ///
@@ -596,8 +592,6 @@ impl ChildStatus {
 /// head is the child's agent state without its transcript for a v5 run; `None` when the record does
 /// not decode, in which case the status says so for a terminal child, as a [`ChildStatus`] read from
 /// the same record would.
-///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChildLook {
     /// The child's status and result.

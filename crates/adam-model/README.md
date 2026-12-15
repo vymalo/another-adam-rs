@@ -65,7 +65,7 @@ The suite every adapter passes is `model_jobs_conformance!` in [`adam-model-test
 
 `MODEL_ALIASES_FILE` (ADR 0063, ADR 0064) declares, for each model a deployment can call, whether it takes a
 reasoning setting, which levels it accepts, how they are sent, its output cap, its context window
-([ADR 0088](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md))
+(ADR 0088)
 and the members merged into its requests only. The types live here; the file is read by the binary (`adam-service`'s `ModelConfig`), and nothing
 in this crate touches the file system.
 
@@ -102,7 +102,7 @@ ADR 0064 slice 3.
 
 ## Refusals
 
-[ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
+ADR 0067
 decision 3. A client that gets an answer of status 400 or above builds a `Refusal` and asks its provider
 `parks(&refusal)`. `Park::No` keeps the error the call always had (`StaticBearer`, the device grant and
 `RenewingCredentials` answer it, so a wrong key fails as before); any other answer is `Refused { .., park }`.

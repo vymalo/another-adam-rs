@@ -251,7 +251,7 @@ pub use tool_rules::*;
 /// # A run parked on the model
 ///
 /// A model call the endpoint refused, when its provider parks the run on the refusal
-/// ([`ModelCredentials::parks`](adam_model::ModelCredentials::parks), [ADR 0067]), does not fail the
+/// ([`ModelCredentials::parks`](adam_model::ModelCredentials::parks), ADR 0067), does not fail the
 /// run. The conversation is kept as it was before the call, [`Conversation::model_wait`] says why
 /// ([`ModelWait`]: the reason, the status, the slug, how it wakes, and since when), and the run
 /// parks. When it wakes, the **same call** is made again, in a new journaled step; the summary call
@@ -278,7 +278,6 @@ pub use tool_rules::*;
 /// The journal, the run's error and what a front shows hold the reason, the status and the slug,
 /// never a header, a body or a credential.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 ///
 /// # Failure handling
 ///
@@ -661,9 +660,7 @@ impl Agent for LlmAgent {
     }
 
     /// A cancelled run cancels the provider job it waits on, so nobody pays for an answer nobody
-    /// will read ([ADR 0098] slice D3). Best effort, as the hook is: a failure is logged.
-    ///
-    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    /// will read (ADR 0098 slice D3). Best effort, as the hook is: a failure is logged.
     async fn on_cancelled(&self, run: RunId, state: Value) {
         self.cancel_remote_wait(run, &state).await;
         let Some(job) = state

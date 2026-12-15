@@ -44,7 +44,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    `tini -- adam-coder`. The build argument `ADAM_BUILD_REVISION` (CI passes the commit) is baked into the
    binaries and shows on the card as the version's `+<sha7>` and in `build/v1` (ADR 0028). Tool pins carry a "verified <date>" comment: move a tag, its digest and
    the claims next to it together (the GitHub MCP server's are also in
-   `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0009-github-per-installation-read-through-mcp.md` and in
+   ADR 0009 and in
    `.github/workflows/ci.yml`, job `conformance`).
 2. **The tag.** Images are tagged `sha-<first 7 of the commit>`. The `coder` workflow
    (`.github/workflows/coder.yml`) builds the image on every pull request that touches the
@@ -94,7 +94,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      takes an offline major upgrade on the release that brings the pin (back it up first; keep its
      distribution: `deploy/coder/README.md`, "PostgreSQL 18").
    * `workspace.placement`: empty, `isolated`, `affinity` or `shared` (ADR 0002,
-     `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md`); `replicaCount` above 1 needs one.
+     ADR 0002); `replicaCount` above 1 needs one.
    * `github.auth: token` (default) or `app` (`github.app.id`, `.privateKeySecret`, and exactly
      one of `.installationId`, a pin to one installation, or `.owners`, the accounts the App may
      act for, the installation of each found with the App's key: `GITHUB_APP_OWNERS`, ADR 0017;
@@ -119,7 +119,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      Service port `activity`, and a NetworkPolicy rule that gives `activity.allowedNamespace` that port alone. The A2A
      port then stops serving the route; without it the route stays on the A2A port behind the A2A tokens
      (**deprecated**). An activity token that is also an A2A token, or the address without tokens, is exit 78 (ADR 0083,
-     `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0083-the-activity-route-has-a-listener-and-tokens-of-its-own.md`; chart README, "The activity port").
+     ADR 0083; chart README, "The activity port").
      The chart's render is read by another-agentic-platform's parity goldens: say so in the pull request.
    * The model gateway's URL (`MODEL_BASE_URL`) is the literal `config.modelBaseUrl` (a placeholder by
      default). To keep it out of git set `config.modelBaseUrlFromSecret: true`: the workers read it by
@@ -183,12 +183,12 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      (`AgentConfig.environment.cache.existingClaim`), and this value names the claims a **run pod** may mount besides
      the work claim — the admission policy refuses any other. A claim is one trust domain, its root must be writable
      by uid and gid 10001, and cargo takes no lock on NFS (ADR 0040, amended 2026-11-26,
-     `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0040-a-shared-package-cache-at-cache.md`; chart README, "The package cache"). The image must be
+     ADR 0040; chart README, "The package cache"). The image must be
      on the workspace base `1.98.1-8c297d3` or later, which has the caches under `/cache`.
    * No Ingress: the service is cluster-internal and reached over A2A with a bearer token.
    * A repository's own environment is a run pod of its image, never a container engine in the coder
      (ADR 0052). The chart's answer is `runPods.enabled` (off by default and then invisible): each active run's processes run in a pod of its own
-     (`RUN_ENVIRONMENT=kubernetes`, ADR 0019, `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md`). The
+     (`RUN_ENVIRONMENT=kubernetes`, ADR 0019). The
      chart renders the pod template (a ConfigMap; image, resources and volumes are values), a `PriorityClass` and a
      `ResourceQuota` scoped to it (a quota cannot select pods by label), a ServiceAccount with a Role for `pods` and
      `pods/exec`, a `ValidatingAdmissionPolicy` that refuses every pod of that ServiceAccount but the intended one,
@@ -199,7 +199,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      `/opt/adam/bin/adam-exec` for the pod's init container (no `opencode`, ADR 0038) (chart README, "Run pods").
      A repository may bring its own `devcontainer.json`: with `runPods.repositoryImages.allowedPrefixes` (empty by
      default) the coder offers `use_repository_environment` and the policy admits an image under a prefix for the `run`
-     container alone (ADR 0052, `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md`).
+     container alone (ADR 0052).
      `runPods.workspaceImage` (empty by default) is one `<name>@sha256:<64 hex>` reference. A repository with
      `.adam/environment.json` `{"workspace": true}` and no `devcontainer.json` gets that image. The policy admits exactly
      that reference for the `run` container alone. The chart refuses a tag (ADR 0052, slice 7c).

@@ -4,7 +4,7 @@ How a task looks from outside: the methods and the two bindings, Swagger UI, fol
 the extended card, the card's signature, and the three live streams (steps, text, reasoning). The request path itself is in
 [Architecture](../architecture/06-runtime-view.md#request-in-events-out). Code: `crates/adam-a2a` (server),
 `crates/adam-a2a-runtime` (backend over the runtime). Extensions: the `adam-a2a-extensions` skill and
-[ADR 0006](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0006-a2ui-and-the-vymalo-extensions-in-adam-rs.md).
+ADR 0006.
 
 ## On this page
 
@@ -65,7 +65,7 @@ docs are off. The card lists exactly the interfaces served: `JSONRPC` and `HTTP+
 
 With `A2A_BINDINGS=standard`, every method is served over JSON-RPC (`POST /`, the method in the body) and over HTTP+JSON (A2A 1.0 §11, *verified
 2026-10-07* against <https://a2a-protocol.org/latest/specification/>), by the SDK's `rest_router` over the same handler
-([ADR 0031](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0031-swagger-ui-and-the-a2a-rest-binding.md)). The card lists `JSONRPC` first, then `HTTP+JSON`,
+(ADR 0031). The card lists `JSONRPC` first, then `HTTP+JSON`,
 at the same URL (`PUBLIC_URL`): the REST paths are relative to it.
 
 | Method | HTTP+JSON |

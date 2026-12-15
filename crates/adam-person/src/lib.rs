@@ -10,7 +10,8 @@
 //!   `jti` equal to the message id and `thr` equal to the thread of the thread-tools grant. It
 //!   returns the [`VerifiedPerson`], the facts the run keeps. The assertion itself is never kept.
 //!
-//! What a deployment does with the facts (the GitHub check, the lease of a token) is not here.
+//! * [`PersonAccess`] asks, before a clone or a push, whether the person may read or write the
+//!   repository: it leases the person's token ([`LeaseSource`]) and asks the host ([`RepoAccess`]).
 //!
 //! With the `testkit` feature, the `testkit` module holds a key source in memory, a clock a test
 //! moves and a minter of assertions, for tests of a crate that builds on this one.
@@ -18,12 +19,17 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod access;
 mod assertion;
 mod gate;
 mod keys;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
+pub use access::{
+    AccessRefusal, Lease, LeaseError, LeaseSource, MAX_HELD, Need, PersonAccess, RENEW_BEFORE,
+    RepoAccess, RepoAccessError, Ticket,
+};
 pub use assertion::{
     AssertionError, Claims, Expect, GithubLink, Links, MAX_ASSERTION_BYTES, MAX_CLAIM_BYTES,
     SKEW_SECS, TYP, verify,

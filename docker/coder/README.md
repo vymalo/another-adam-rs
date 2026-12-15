@@ -1,6 +1,6 @@
 # The coder image
 
-A folder agent that needs no toolchain runs from the much smaller [agent image](../agent/README.md) ([ADR 0102](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0102-one-image-per-class-of-binary-a-slim-agent-image-for-folder-agents.md)); this image still carries `adam-agent`.
+A folder agent that needs no toolchain runs from the much smaller [agent image](../agent/README.md) (ADR 0102); this image still carries `adam-agent`.
 
 `ghcr.io/vymalo/another-adam-rs/coder` is built from this directory, from the **repository root**:
 
@@ -14,7 +14,7 @@ and its binding travel with each call and the gateway checks them. The binaries 
 
 Stage 1 compiles five binaries for `x86_64-unknown-linux-musl` on the pinned `rust:1.98-trixie` (with
 `musl-tools`), so each is **statically linked** and starts in any x86-64 Linux image whatever its C library
-([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
+(ADR 0053
 decision 11). Every one sets `mimalloc` as its global allocator (`#[global_allocator]`), because musl's own
 is slow under many threads:
 

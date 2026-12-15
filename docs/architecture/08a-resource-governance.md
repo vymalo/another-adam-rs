@@ -5,7 +5,7 @@ What a process may use at once, and what the operating system holds a command to
 ## Admission: the budget, the pools and the permit
 
 Before a unit of work starts, it asks the process's `Admission` for a seat of its
-[`Pool`](../../crates/adam-budget/README.md) ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)):
+[`Pool`](../../crates/adam-budget/README.md) (ADR 0065):
 `Pool::ModelCalls` around a model call, `Pool::ToolCalls` around a tool call, and the pools the later
 slices add for processes, git, MCP servers and command memory. The **`Permit` is released by dropping
 it**, so a cancelled, failed or panicking holder frees its share and nothing releases a permit twice.
@@ -44,7 +44,7 @@ admit up to the whole budget (counting them in the store is `StoreAdmission`, un
 
 Admission says whether a command may start; the operating system holds it to what it was given. A
 command of this container takes a seat, then `Confine::confine` limits it before it starts, and
-`Confined::finish` says afterwards whether the OS stopped it ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+`Confined::finish` says afterwards whether the OS stopped it (ADR 0065
 decision 6). **A command stopped for a limit is not an error**: the tool result says `stopped: memory limit 2 GB` and the
 run goes on, so the model can change approach. adam itself is never stopped.
 

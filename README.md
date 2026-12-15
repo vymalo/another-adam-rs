@@ -15,7 +15,7 @@ OpenAI-compatible model. Every piece of infrastructure (database, model, code ho
 | [`adam-egress`](bin/adam-egress/README.md) | an HTTPS-only forward proxy with an allow-list, for the sandboxes that run an agent's commands | its README |
 | The library | [`crates/`](docs/architecture/05-building-block-view.md#the-crate-map): host adam agents in your own Rust program | [embed adam](docs/how-to/embed-adam.md) |
 
-Two images, one per class of binary ([ADR 0102](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0102-one-image-per-class-of-binary-a-slim-agent-image-for-folder-agents.md)):
+Two images, one per class of binary (ADR 0102):
 
 | Image | For | What is in it |
 |---|---|---|
@@ -103,7 +103,7 @@ no credential. The optional key `a2a.catalog` sets what it lists. See [the refer
 | Guides | [write an agent](docs/how-to/write-an-agent.md), [deploy the coder](docs/how-to/deploy-the-coder.md), [embed adam](docs/how-to/embed-adam.md), [embed in an application](docs/how-to/embed-in-an-app.md) |
 | Reference | [the A2A server](docs/reference/a2a-server.md), [environment variables](docs/reference/environment.md), [agent files](docs/reference/agent-files.md), [errors](docs/reference/errors.md), [the local stack](docs/reference/dev-stack.md) |
 | [Architecture](docs/architecture/README.md) | how it works inside |
-| [Decisions](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/README.md) | ADRs: why it is the way it is |
+| Decisions | ADRs: why it is the way it is |
 | [Benchmark](bench/README.md) | the coder against OpenCode on the same tasks and model |
 
 ## Roadmap and contributing

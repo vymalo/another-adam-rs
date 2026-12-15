@@ -389,6 +389,13 @@ pub const KEYS: &[Key] = &[
     k("person.issuer", "PERSON_ISSUER", Kind::String),
     k("person.audience", "PERSON_AUDIENCE", Kind::String),
     k("person.jwks_url", "PERSON_JWKS_URL", Kind::String),
+    // The agent's lease key (ADR 0072, the access check): a file path, or the secret itself.
+    k(
+        "person.lease_key_file",
+        "PERSON_LEASE_KEY_FILE",
+        Kind::String,
+    ),
+    k("person.lease_key", "PERSON_LEASE_KEY", Kind::String).secret(),
     // The agent folder, the memory and the export, read by both binaries.
     k("agent.dir", "ADAM_AGENT_DIR", Kind::String),
     k("agent.extra_mcp_file", "ADAM_EXTRA_MCP_FILE", Kind::String),

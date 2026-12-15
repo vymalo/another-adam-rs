@@ -13,9 +13,7 @@ use crate::ctx::Ctx;
 /// What starting a run needs: a name and the initial state.
 pub(crate) trait ErasedStarter: Send + Sync {
     fn name(&self) -> &str;
-    /// The journal epoch this starter writes into a run it starts ([ADR 0076]).
-    ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// The journal epoch this starter writes into a run it starts (ADR 0076).
     fn replay_epoch(&self) -> u32;
     fn init(&self, input: Inbound) -> Result<Value, AgentError>;
     /// The initial state of a run that continues `prior_run`, whose stored agent state is
@@ -41,10 +39,8 @@ pub(crate) trait ErasedStarter: Send + Sync {
 /// What stepping a run needs on top of starting it.
 #[async_trait]
 pub(crate) trait ErasedAgent: ErasedStarter {
-    /// The oldest journal epoch this agent can still replay ([ADR 0076]); a run below it ends
+    /// The oldest journal epoch this agent can still replay (ADR 0076); a run below it ends
     /// `Failed` naming both epochs.
-    ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     fn min_replay_epoch(&self) -> u32;
     /// Step `state` and, when the agent splits it, return the head and the transcript it would
     /// keep beside it. `state` stays the whole state: the read path still serves the v4 format in

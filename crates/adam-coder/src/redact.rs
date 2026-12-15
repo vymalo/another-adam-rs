@@ -29,6 +29,15 @@ impl RedactorFromConfig for Redactor {
             secrets.push(worker.model.api_key.expose_secret().to_owned());
             secrets.extend(worker.github.secrets());
         }
+        // The agent's lease key: never in a tool's output either.
+        secrets.extend(
+            config
+                .service
+                .person
+                .lease_key
+                .iter()
+                .map(|key| key.expose_secret().to_owned()),
+        );
         secrets.extend(
             config
                 .service

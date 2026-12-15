@@ -1,7 +1,7 @@
 # adam-lsp
 
 The language-server client of the adam-rs coder
-([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-the-coder-is-a-github-pull-request-agent.md), slice 17):
+(ADR 0044, slice 17):
 start a language server per run, slot, language and project root, keep it between calls, speak the protocol to it and map
 what a model says (a line and a symbol) to what a server wants (a line and a column).
 

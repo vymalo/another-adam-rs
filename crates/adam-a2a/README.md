@@ -39,7 +39,7 @@ with the caller's own leaf on the compact signed wire (a single message up to 4 
 
 ## The API catalogue
 
-`catalog` serves `GET` and `HEAD /.well-known/api-catalog` ([ADR 0103](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0103-the-a2a-server-serves-a-public-api-catalogue.md),
+`catalog` serves `GET` and `HEAD /.well-known/api-catalog` (ADR 0103,
 [the reference](../../docs/reference/api-catalog.md)). `Catalog::from_section(section, prefix, defaults)` checks a `CatalogSection`
 over the `CatalogDefaults` the host derives and writes the answer once. `ServerOptions::with_catalog` mounts it: the path is public
 for every method, and the route answers `405` to what it does not serve. A refusal is a `CatalogError` of class `invalid`, naming the key
@@ -75,7 +75,7 @@ answered as described under *Protocol notes*, not through `BackendError`.
 
 | Feature | Default | Effect |
 |---|---|---|
-| `server` | **yes** | the A2A server (`A2aServer`, `ServerOptions`, `AuthConfig`, the REST binding, Swagger UI, the extended card), card signing (`CardSigner`, `VerifyingKey`, …) and the `push` module; pulls in `axum`, `a2a-server-lf`, `utoipa-swagger-ui`, `reqwest` and `rustls` with `aws-lc-rs`. Without it ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), the embedded set) the crate is the `TaskBackend` port, the card's configuration, the extension constants (`REPLACEABLE_ARTIFACT` among them, also re-exported from `push`), `AccessTier`, `Locale`, `ReasoningEfforts`, `ModelChoices`, `AgentModes` and the page types: data, no HTTP, no TLS |
+| `server` | **yes** | the A2A server (`A2aServer`, `ServerOptions`, `AuthConfig`, the REST binding, Swagger UI, the extended card), card signing (`CardSigner`, `VerifyingKey`, …) and the `push` module; pulls in `axum`, `a2a-server-lf`, `utoipa-swagger-ui`, `reqwest` and `rustls` with `aws-lc-rs`. Without it (ADR 0047, the embedded set) the crate is the `TaskBackend` port, the card's configuration, the extension constants (`REPLACEABLE_ARTIFACT` among them, also re-exported from `push`), `AccessTier`, `Locale`, `ReasoningEfforts`, `ModelChoices`, `AgentModes` and the page types: data, no HTTP, no TLS |
 | `client` | no | the generated client of `schema/a2a.cstack` (`rpc::client`), the signing transport (`signed`: `SigningTransport`, `SignerSource`) and the conversion of SDK values (`rpc::convert`); pulls in `cratestack-api`, `adam-leaf`, `adam-cose-stream`, `reqwest` and `http`; needs no server |
 | `test-util` | no | ships `InMemoryBackend`, `InMemoryPushStore` and `generate_signing_key_pem` (pulls in `tokio-stream`; the last two need `server`); also useful to other repositories' tests |
 

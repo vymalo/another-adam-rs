@@ -1,5 +1,5 @@
 //! The turn key and the turn signature: adam signs the history it produces and verifies every
-//! history that comes back ([ADR 0068]).
+//! history that comes back (ADR 0068).
 //!
 //! * [`TurnKeys`] is the port: it **signs** bytes with the key that signs now and gives the
 //!   [`KeySet`] of public keys a signature is verified with. It never hands out a private key, so
@@ -22,8 +22,6 @@
 //! journal entry by the runtime's `Ctx` when it writes one, checked when it replays one
 //! ([`sign_step`], [`verify_step`]). A model request is no longer signed by adam: the person's
 //! envelope and its binding travel with each call instead (ADR 0104).
-//!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 mod chain;
 mod cose;
@@ -56,7 +54,7 @@ pub use form::{
 pub use key_set::{KeySet, KeySetError, PublicKey};
 pub use step::{sign_step, step_payload, verify_step};
 
-/// Signs with the turn key and gives the keys a turn signature is verified with ([ADR 0068]
+/// Signs with the turn key and gives the keys a turn signature is verified with (ADR 0068
 /// decision 7). The host provides it, adam asks: as `ModelCredentials` does for a model call, and
 /// no value is ever logged, journaled or put in an error.
 ///
@@ -66,8 +64,6 @@ pub use step::{sign_step, step_payload, verify_step};
 /// or answer [`TurnKeyError::NotSigning`], and the caller asks for the current key again.
 ///
 /// `Debug` of a `dyn TurnKeys`, and of what holds one, shows [`kind`](Self::kind) only.
-///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 #[async_trait]
 pub trait TurnKeys: Send + Sync + 'static {
     /// The key that signs now: how it is named, and whether it is being renewed.
@@ -110,13 +106,11 @@ pub type DynTurnKeys = Arc<dyn TurnKeys>;
 
 impl dyn TurnKeys {
     /// A key made now, that dies with the process, as a history in memory does: what an engine or a
-    /// test on a `MemoryStore` uses ([ADR 0068] decision 9). Its key set is its own public key.
+    /// test on a `MemoryStore` uses (ADR 0068 decision 9). Its key set is its own public key.
     ///
     /// # Errors
     ///
     /// [`TurnKeyConfigError::NoRandomness`] when the system has no random numbers to give.
-    ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     pub fn ephemeral() -> Result<DynTurnKeys, TurnKeyConfigError> {
         Ok(Arc::new(Ed25519TurnKeys::ephemeral()?))
     }

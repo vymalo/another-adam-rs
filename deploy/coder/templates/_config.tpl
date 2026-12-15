@@ -160,6 +160,8 @@ OTEL_SERVICE_NAME otel.service_name s
 PERSON_AUDIENCE person.audience s
 PERSON_ISSUER person.issuer s
 PERSON_JWKS_URL person.jwks_url s
+PERSON_LEASE_KEY person.lease_key s
+PERSON_LEASE_KEY_FILE person.lease_key_file s
 PERSON_MODE person.mode s
 PERSON_REQUIRED person.required b
 PR_DRAFT coder.pr_draft b

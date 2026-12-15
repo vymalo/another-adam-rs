@@ -5,9 +5,9 @@ it met, the attempts it made, and what it observed; its only adapter is a folder
 deployment gives the agent. **L2** is `Memory`: the lessons that held across L1 scopes, shared across
 sessions and reached over the network, keyed within the adapter's configured scope by audience.
 
-[ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
+ADR 0081
 decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adapters are M2b). The `Evidence`
-port is slice S2, and the pure promotion rule slice S3, and the `Reviewer` port slice S4, of [ADR 0093](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
+port is slice S2, and the pure promotion rule slice S3, and the `Reviewer` port slice S4, of ADR 0093.
 
 ## Bounds
 

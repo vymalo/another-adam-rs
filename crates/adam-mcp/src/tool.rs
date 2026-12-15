@@ -778,7 +778,7 @@ fn base64_len(data: &str) -> usize {
 }
 
 /// The files of one result of a server with `files: true`, shared as they are met
-/// ([ADR 0033](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0033-files-from-mcp-results-are-shared-files.md))
+/// (ADR 0033)
 /// by [`ReceivedFiles`]: named `<tool>-<hash>.<ext>`, the media type the server declared checked
 /// against the bytes, at most 4 MiB a file, 16 a result and what the run may still share.
 ///

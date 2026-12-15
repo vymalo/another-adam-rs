@@ -1,4 +1,4 @@
-//! Signing the turns a step commits ([ADR 0068], slice T3a-1).
+//! Signing the turns a step commits (ADR 0068, slice T3a-1).
 //!
 //! The one seam is [`sign_messages`], called by [`LlmAgent::sign_transition`](crate::LlmAgent)
 //! over the state a step hands the runtime, so every site of the loop that pushes a message is
@@ -6,8 +6,6 @@
 //! signature is signed at its position (`idx`, and `prv`, the chain over every message before it,
 //! a person's included), and the chain is folded once, in order, over the messages **as stored**
 //! (with the signature just set). A person's message is chained, never signed.
-//!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 use std::collections::BTreeMap;
 

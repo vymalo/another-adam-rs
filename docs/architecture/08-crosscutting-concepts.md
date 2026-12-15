@@ -70,8 +70,8 @@ classDiagram
 | Port | Defined in | Real implementations | Doubles |
 |---|---|---|---|
 | `Store` | `adam-core` | `PgStore`, `MongoStore`, `SqliteStore` | `MemoryStore` (reference), `FaultyStore` and `CountingStore` (testkit) |
-| `ModelClient` | `adam-model` | `OpenAiCompatible` (`adam-model-openai`, the chat-completions wire), `ResponsesClient` ([`adam-model-responses`](../../crates/adam-model-responses/README.md), the Responses wire, the default of `MODEL_WIRE` since slice W6; `MODEL_WIRE=chat` keeps the other), `AnthropicClient` ([`adam-model-anthropic`](../../crates/adam-model-anthropic/README.md), the Messages wire, `MODEL_WIRE=anthropic`; [ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)), over the HTTP they share in [`adam-model-http`](../../crates/adam-model-http/README.md) | `MockModel`; the suite every wire passes is [`adam-model-testkit`](../../crates/adam-model-testkit/README.md) |
-| `ModelCredentials` | `adam-model` | `StaticBearer` (`MODEL_API_KEY`), `DeviceGrant` (`adam-model-oauth`, `MODEL_AUTH=device`); a host's own: a renewed token, a proof, an injector's tag ([ADR 0058](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)) | `RenewingCredentials` |
+| `ModelClient` | `adam-model` | `OpenAiCompatible` (`adam-model-openai`, the chat-completions wire), `ResponsesClient` ([`adam-model-responses`](../../crates/adam-model-responses/README.md), the Responses wire, the default of `MODEL_WIRE` since slice W6; `MODEL_WIRE=chat` keeps the other), `AnthropicClient` ([`adam-model-anthropic`](../../crates/adam-model-anthropic/README.md), the Messages wire, `MODEL_WIRE=anthropic`; ADR 0097), over the HTTP they share in [`adam-model-http`](../../crates/adam-model-http/README.md) | `MockModel`; the suite every wire passes is [`adam-model-testkit`](../../crates/adam-model-testkit/README.md) |
+| `ModelCredentials` | `adam-model` | `StaticBearer` (`MODEL_API_KEY`), `DeviceGrant` (`adam-model-oauth`, `MODEL_AUTH=device`); a host's own: a renewed token, a proof, an injector's tag (ADR 0058) | `RenewingCredentials` |
 | `TaskBackend` | `adam-a2a` | `RuntimeTaskBackend` (`adam-a2a-runtime`) | `InMemoryBackend` (feature `test-util`) |
 | `PushStore` | `adam-a2a` | `StorePushStore` (`adam-a2a-runtime`, over the `Store`) | `InMemoryPushStore` (feature `test-util`) |
 | `Notifier`, `EventSink` | `adam-runtime` | `PgNotifier`, `PgEventSink` (`adam-notify-postgres`), `BroadcastSink` (in process) | `LocalNotifier`, `NoopSink`, `CollectingSink` |
@@ -85,8 +85,8 @@ classDiagram
 | `CallBearer` | `adam-mcp` | `GitHubReadBearer` (`adam-coder`) | test bearers |
 | `Admission` | `adam-budget` | `LocalAdmission` (`adam-admission-local`): semaphores per pool and per conversation, one token bucket | the conformance suite `admission_conformance!` is the reference |
 | `Confine` | `adam-workspace` | `Rlimits`, `SystemdScope` (`adam-confine`, Unix); `best_effort()` picks | `NoConfine`; the suite `confine_conformance!` (`adam-confine-testkit`) is the reference |
-| `DeviceState` | `adam-device-state` | none yet: the host pushes its readings, and `adam_budget::Throttled` lowers the admission by them ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md) decision 8) | `FakeDevice`, the reference of `device_state_conformance!` |
-| `SiMemory` (L1) | `adam-memory` | `FolderSiMemory`, the in-folder store and L1's only one ([ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md) decision 2) | `InProcessSiMemory` (reference); `ScopeBlindSiMemory` and `DoubleWritingSiMemory` (testkit, which the suite rejects) |
+| `DeviceState` | `adam-device-state` | none yet: the host pushes its readings, and `adam_budget::Throttled` lowers the admission by them (ADR 0065 decision 8) | `FakeDevice`, the reference of `device_state_conformance!` |
+| `SiMemory` (L1) | `adam-memory` | `FolderSiMemory`, the in-folder store and L1's only one (ADR 0081 decision 2) | `InProcessSiMemory` (reference); `ScopeBlindSiMemory` and `DoubleWritingSiMemory` (testkit, which the suite rejects) |
 | `Memory` (L2) | `adam-memory` | `PgMemory` (`adam-store-postgres`, feature `memory`), `MongoMemory` (`adam-store-mongodb`, feature `memory`) and `RedisMemory` (`adam-memory-redis`), ADR 0081 M2b/M2c/M2d | `InProcessMemory` (reference); `ScopeBlindMemory` and `DoubleWritingMemory` (testkit, which the suite rejects) |
 | `RunSource` | `adam-export` | `RuntimeSource` (any `Store` through a `Runtime`) | the suite `source_conformance!` (`adam-export-testkit`); `RuntimeSource` over `MemoryStore` is the reference |
 | `RecordSink` | `adam-export` | `JsonLines` (any `std::io::Write`: a file, standard output) | the suite `sink_conformance!` (`adam-export-testkit`); `JsonLines` is the reference |
@@ -107,7 +107,7 @@ The two ports with a longer story, `Admission` and `Confine`, are on [resource g
 
 ## Synchronization
 
-Only `tokio::sync` synchronizes state ([ADR 0101](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0101-only-tokio-sync-no-std-locks.md)). `clippy.toml` lists `std::sync` locks, `std::sync::mpsc`, `parking_lot` and `once_cell::sync` as disallowed types, in code, tests, test kits and build scripts, so `cargo clippy -D warnings` fails on one.
+Only `tokio::sync` synchronizes state (ADR 0101). `clippy.toml` lists `std::sync` locks, `std::sync::mpsc`, `parking_lot` and `once_cell::sync` as disallowed types, in code, tests, test kits and build scripts, so `cargo clippy -D warnings` fails on one.
 
 | The state is | Use |
 |---|---|

@@ -1,4 +1,4 @@
-//! The port the file and search tools work through: [`CodeWorkspace`] ([ADR 0047], decision 7).
+//! The port the file and search tools work through: [`CodeWorkspace`] (ADR 0047, decision 7).
 //!
 //! A tool asks its workspace for the [`Place`] it works in (the directory a `repo` argument names,
 //! or the only one), and for what depends on whose workspace it is: the project instructions a path
@@ -21,8 +21,6 @@
 //! `GitAt::worktree`). A host's directory, which no workspace metadata describes, gets a
 //! constructor of its own when a host implementation exists (slice 7); adding it changes nothing
 //! here.
-//!
-//! [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
 
 use std::any::Any;
 use std::fmt;

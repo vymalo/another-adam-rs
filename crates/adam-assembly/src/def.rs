@@ -204,12 +204,10 @@ pub struct AgentDef {
     files: SkillFiles,
     /// What the deployment decides about remote (`a2a:`) subagents.
     remote: RemoteSettings,
-    /// The deployment's declared model aliases ([ADR 0054] slice 11): a control plane that admits
+    /// The deployment's declared model aliases (ADR 0054 slice 11): a control plane that admits
     /// a person's `start.config` without binding the agent checks a session's `model` against
     /// them. Empty until [`model_aliases`](Self::model_aliases) says otherwise, and then every
     /// pick is refused.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     aliases: Vec<String>,
     /// The values and the source of the secrets the files name.
     secrets: Secrets,
@@ -617,12 +615,10 @@ impl AgentDef {
         )
     }
 
-    /// The deployment's declared model aliases ([ADR 0054] slice 11), which a session's `model`
+    /// The deployment's declared model aliases (ADR 0054 slice 11), which a session's `model`
     /// is checked against. Give the same list to the worker's
     /// [`BoundDef::model_aliases`](crate::BoundDef::model_aliases) so both roles admit the same
     /// configs.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[must_use]
     pub fn model_aliases<I, S>(mut self, aliases: I) -> Self
     where
@@ -633,7 +629,7 @@ impl AgentDef {
         self
     }
 
-    /// What a person's `start.config` on a helper of the root is held to ([ADR 0054] decision 2),
+    /// What a person's `start.config` on a helper of the root is held to (ADR 0054 decision 2),
     /// as `(name, bounds)` in the order the card lists the helpers: the very bounds
     /// [`Assembly::session_bounds`](crate::Assembly::session_bounds) gives the session tools of a
     /// worker, **without binding the agent**. `max_parallel_tool_calls` is the deployment's
@@ -654,8 +650,6 @@ impl AgentDef {
     /// would admit what a worker then narrows at run time, never the reverse. The model's window is
     /// a fact of the model, which neither role knows here: `context_window` is `None`, `admit`
     /// applies only its floor and the run takes the minimum with the model's window.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn session_bounds(&self) -> Vec<(String, adam_runtime::SessionBounds)> {
         let max_rounds = self.effective_session_limits().max_rounds();
         session_targets(
@@ -681,13 +675,11 @@ impl AgentDef {
         .collect()
     }
 
-    /// What each subagent's file says of its sessions (`session:`, [ADR 0089] decision 4), by the
+    /// What each subagent's file says of its sessions (`session:`, ADR 0089 decision 4), by the
     /// name the model writes in `agent`, in the order of the root's manifest: the `mode` and `wait`
     /// a `subagent_start` naming none gets, and the widest `mode` one may name. A subagent whose
     /// file has no block is [`SessionDefaults::default`]. The same list the session tools are made
     /// with, and made without binding, as [`session_bounds`](Self::session_bounds) is.
-    ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     pub fn session_defaults(&self) -> Vec<(String, SessionDefaults)> {
         session_targets(
             &self.manifest,
@@ -957,7 +949,6 @@ impl AgentDef {
     ///
     /// Nothing is built yet: the model and the state come next ([`BoundDef`]).
     ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     ///
     /// # Errors
     ///
@@ -1125,7 +1116,7 @@ pub(crate) struct Node {
     pub(crate) modes: Option<std::sync::Arc<crate::modes::Modes>>,
 }
 
-/// One subagent a session may be started on, as `bind` found it ([ADR 0054] slice 1 part 2). What
+/// One subagent a session may be started on, as `bind` found it (ADR 0054 slice 1 part 2). What
 /// [`BoundDef::build`](crate::BoundDef) still needs to make its [`SessionBounds`]: the values of
 /// the folder's own are on the subagent's [`Node`], and the rest is the deployment's, known only
 /// once the model is.
@@ -1133,7 +1124,6 @@ pub(crate) struct Node {
 /// The same list makes the helpers of `child-sessions/v1` ([`AgentDef::child_sessions`]), so the
 /// card, the A2A front and the session tools cannot disagree about who a session may run on.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 /// [`SessionBounds`]: adam_runtime::SessionBounds
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionTarget {
@@ -1805,8 +1795,6 @@ struct AgentSkills {
 /// preloaded names and the catalog, `None` for an agent without skills — is an [`AgentSkills`].
 /// The catalog is **not** appended to the prompt here: the run renders it, with the session's
 /// selection when it has one (ADR 0054, slice 7).
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 fn add_skills(
     origin: &Origin,
     manifest: &AgentManifest,

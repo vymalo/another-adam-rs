@@ -46,12 +46,10 @@ pub(crate) fn parse_root_run(payload: &Value) -> Option<RunId> {
 }
 
 /// The key of the payload of a child's first message that names the run its model calls name
-/// ([`Conversation::model_run`], [ADR 0067]): the run its parent's calls name, so the whole tree
+/// ([`Conversation::model_run`], ADR 0067): the run its parent's calls name, so the whole tree
 /// under a task, or under a session's round, names one run. Only code in the process writes it
 /// ([`ToolCtx::start_child`](crate::ToolCtx::start_child) and the session tools), like
 /// [`ROOT_RUN_KEY`].
-///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub(crate) const MODEL_RUN_KEY: &str = "model_run";
 
 /// The run named by [`MODEL_RUN_KEY`] in an inbound payload, if it is there and is a run id.
@@ -118,11 +116,9 @@ pub(crate) fn asks_to_close(payload: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Whether a round's first message asks for a round that only **edits** its session ([ADR 0054],
+/// Whether a round's first message asks for a round that only **edits** its session (ADR 0054,
 /// decision 11): it calls no model and has no report either, so it carries the header and no
 /// message.
-///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub(crate) fn asks_to_edit(payload: &Value) -> bool {
     payload
         .get(adam_runtime::SESSION_EDIT_ROUND_KEY)
@@ -349,7 +345,7 @@ pub struct PendingRun {
     pub tool: String,
     /// The child run.
     pub run: RunId,
-    /// The model wait the child had when this run last looked ([ADR 0067] decision 5), copied
+    /// The model wait the child had when this run last looked (ADR 0067 decision 5), copied
     /// from the child's head: `Some` while the child is parked on the model. The run waits on an
     /// until-woken child with **no timer**, as it waits on a question, and keeps its 60 s look at
     /// a timer park. Cleared when the run forwards a resume to the child, and rewritten at the
@@ -358,8 +354,6 @@ pub struct PendingRun {
     ///
     /// **Breaking:** a new public field of a struct that is not `#[non_exhaustive]`: a
     /// `PendingRun` built with a struct literal outside the workspace names it.
-    ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[serde(
         default,
         deserialize_with = "crate::model_wait::lenient",
@@ -389,7 +383,7 @@ pub struct PendingRemote {
     pub deadline: Option<Timestamp>,
 }
 
-/// A tool call that waits for the round of a child session to end ([ADR 0045]).
+/// A tool call that waits for the round of a child session to end (ADR 0045).
 ///
 /// One kind of [`PendingWait`]. The run is parked with a timer. The round's end tells the run
 /// ([`CHILD_REPORTED_KIND`](adam_runtime::CHILD_REPORTED_KIND)), which only wakes it: what it
@@ -397,8 +391,6 @@ pub struct PendingRemote {
 /// ([`Tool::poll_remote`](crate::Tool::poll_remote), with the session id as the `task`), in a
 /// journaled step `poll:<call id>`, until the tool answers with the report. The timer is the
 /// guarantee, as for a child run.
-///
-/// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingSession {
     /// The tool call the report will be returned for.
@@ -408,15 +400,13 @@ pub struct PendingSession {
     /// The session: the run id of its first round.
     pub session: RunId,
     /// The model wait of round 1 when this run last looked, for a `subagent_start` that waits
-    /// ([ADR 0067] decision 5, as [`PendingRun::model_wait`]; ADR 0089 slice C4): `Some` while the
+    /// (ADR 0067 decision 5, as [`PendingRun::model_wait`]; ADR 0089 slice C4): `Some` while the
     /// round is parked on the model. The run waits on an until-woken round with **no timer**, and
     /// forwards a resume to it. In the head at `/pending_wait/model_wait`; absent from state
     /// written before it existed, and not written while `None`. A read that waits keeps none.
     ///
     /// **Breaking:** a new public field of a struct that is not `#[non_exhaustive]`: a
     /// `PendingSession` built with a struct literal outside the workspace names it.
-    ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[serde(
         default,
         deserialize_with = "crate::model_wait::lenient",
@@ -489,10 +479,8 @@ pub enum LimitKind {
     /// The model called the same tool, with the same arguments and the same result before, over
     /// and over (`doom_loop`): the third call in a row was refused twice.
     RepeatedCall,
-    /// The session spent its `token_budget` ([ADR 0054], decision 6): the next model call was its
+    /// The session spent its `token_budget` (ADR 0054, decision 6): the next model call was its
     /// closing turn.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     TokenBudget,
 }
 
@@ -807,15 +795,13 @@ pub struct Conversation {
     /// [`usage_totals`](Self::usage_totals)).
     #[serde(default)]
     pub usage: Usage,
-    /// The tokens of the session this run is a round of, so far ([ADR 0054], decision 6): the
+    /// The tokens of the session this run is a round of, so far (ADR 0054, decision 6): the
     /// earlier rounds', carried by the header ([`SessionHeader::spent`](adam_runtime::SessionHeader)),
     /// plus this round's own model calls, input and output as `usage/v1` counts them. The loop
     /// writes it into the header at every commit, so the runtime's listing reads it from the
     /// round's record, and a send refuses a session that spent its budget without another store
     /// read. `0` for a run that is no round of a session, and what state written before it existed
     /// reads; not written while `0`.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub spent: u64,
     /// The tokens of every model call of the task, one entry per provider and model: this run's own
@@ -896,14 +882,13 @@ pub struct Conversation {
     /// only a question; state stored under that name still loads.
     #[serde(default, alias = "pending_question")]
     pub pending_wait: Option<PendingWait>,
-    /// Set while the run is parked on the model ([ADR 0067] decision 4): the model call the endpoint
+    /// Set while the run is parked on the model (ADR 0067 decision 4): the model call the endpoint
     /// refused (or could not reach) is made again when the run wakes, from the conversation as it
     /// was before it. Beside [`pending_wait`](Self::pending_wait), not one of its kinds: it is tied
     /// to no tool call. Cleared by the next call that is answered. In the head, so a front reads
     /// it at `/model_wait`. Not carried to a later task; absent from state written before it
     /// existed, and not written while `None`.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     ///
     /// A wait this build cannot read (a kind of park a later build added) reads as `None`, and the
     /// rest of the state still loads.
@@ -1045,13 +1030,11 @@ pub struct Conversation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_run: Option<RunId>,
     /// The run this run's model calls name ([`ModelRequest::run`](adam_model::ModelRequest::run),
-    /// [ADR 0067]), when the run that started it said one: the run its parent's calls name, put in
+    /// ADR 0067), when the run that started it said one: the run its parent's calls name, put in
     /// its first message by in-process code only. `None` for a run nobody started that way; its
     /// calls then name its session's root, else [`root_run`](Self::root_run), else itself. Absent
     /// from state written before it existed, and not written while it is `None`; a run that
     /// continues another does not inherit it.
-    ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_run: Option<RunId>,
     /// The person's envelope and its binding, which every model call of this run carries
@@ -1078,33 +1061,27 @@ pub struct Conversation {
     /// `None`; a run that continues another does not inherit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_step: Option<String>,
-    /// What this round says about its session, when it is a round of one ([ADR 0045]): the header the
+    /// What this round says about its session, when it is a round of one (ADR 0045): the header the
     /// parent's `subagent_start` put in the round's first message, carried into every later round.
     /// **The truth about a session is its latest round's header.** Absent from state written before
     /// it existed, and not written while it is `None`.
-    ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionHeader>,
     /// The config **this round** runs with, when an edit changed it after the round started
-    /// ([ADR 0054], decision 11): the header's config with the edit's *next model call* options
+    /// (ADR 0054, decision 11): the header's config with the edit's *next model call* options
     /// applied and the *next round* ones still the round's own, which the header holds as pending.
     /// `None` when the round read no edit, and what state written before it existed reads: the
     /// round then runs with [`session`](Self::session)'s config.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round_config: Option<adam_runtime::SessionConfig>,
     /// The call ids of the `subagent_start` and `subagent_send` calls of **this task** whose round's
-    /// tokens are not yet in [`usage_totals`](Self::usage_totals) ([ADR 0045]): the round of a call
+    /// tokens are not yet in [`usage_totals`](Self::usage_totals) (ADR 0045): the round of a call
     /// is `child_run_id(run, call id)`, so a replay names the same ones. A round is counted once,
     /// when the report of it is read or, at the latest, when the run ends, in a journaled step
     /// `usage:<call id>`, and then leaves this list: a report read twice, or never, counts once.
     /// A call that started no round (a refusal, a steer) names a run that does not exist and leaves
     /// the list uncounted. Not carried to a later task, which counts afresh. Absent from state
     /// written before it existed, and not written while empty.
-    ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds_started: Vec<String>,
     /// The ids (`Inbound::id`, an A2A `messageId`) of the messages the run has read after its first,
@@ -1191,14 +1168,12 @@ pub struct Conversation {
     /// written while empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_calls: Vec<String>,
-    /// The rounds of sessions whose report the model has been given ([ADR 0045], slice 3), in the
+    /// The rounds of sessions whose report the model has been given (ADR 0045, slice 3), in the
     /// order it was, the last [`MAX_REPORTED_ROUNDS`]: by a read of its own or by the loop, which
     /// tells the model of a round that ended while it worked. A round in it is not reported
     /// again. **Carried** by [`continued`](Self::continued), so a later task of the conversation
     /// does not repeat a report. Absent from state written before it existed, and not written
     /// while empty.
-    ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reported_rounds: Vec<RunId>,
     /// Whether a round of a session of this conversation may still end and be reported: the last
@@ -1574,10 +1549,8 @@ fn shorten_outputs(
 }
 
 impl Conversation {
-    /// The config this round runs with ([ADR 0054], decision 11): [`round_config`](Self::round_config)
+    /// The config this round runs with (ADR 0054, decision 11): [`round_config`](Self::round_config)
     /// when an edit changed it, else the header's. A run that is no round of a session has none.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[must_use]
     pub fn config(&self) -> Option<&adam_runtime::SessionConfig> {
         self.round_config

@@ -1,4 +1,4 @@
-//! The tools a session's `config` narrows ([ADR 0054], slice 3): `tools`, an allow-list, and
+//! The tools a session's `config` narrows (ADR 0054, slice 3): `tools`, an allow-list, and
 //! `deny_tools`, a deny-list applied after it.
 //!
 //! **The loop applies it, not a source**, so every agent has it, an assembled one and one an embedder
@@ -21,15 +21,12 @@
 //! could not finish. A run that is no round of a configured session has no narrowing.
 //!
 //! **A group's loader goes with the tools of its server** (ANR-1304). A lazy MCP server's group is
-//! loaded by an own tool named [`GROUP_LOADER_PREFIX`]`<server>` ([ADR 0066]), a name an allow-list
+//! loaded by an own tool named [`GROUP_LOADER_PREFIX`]`<server>` (ADR 0066), a name an allow-list
 //! such as `github__*` does not match, so the list would keep the server's tools out of the request
 //! and its loader too: a session could never load the group those tools belong to. A session whose
 //! `tools` names any tool of that server keeps the loader; a session whose `tools` names none of
 //! them keeps none, because a loader that can load nothing is not handed out. Nothing widens: once
 //! the group is loaded, its members go through this narrowing like every other tool.
-//!
-//! [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
-//! [ADR 0066]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0066-a-first-request-is-lean-and-tools-load-in-groups.md
 
 use adam_model::ToolSpec;
 use adam_runtime::{SessionConfig, glob};

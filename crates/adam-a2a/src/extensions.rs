@@ -287,9 +287,7 @@ pub struct ChildSessionInfo {
     /// helper sets no upper bound), or a **set of names** for `tools`, `denyTools`, `models` and
     /// `skills`. `None` when the helper takes no option a client may ask for, which leaves the
     /// member off the card. A malformed one is **no config at all**, never a shorter one: the helper
-    /// is still offered and a client draws no form from it (fail closed, [ADR 0008]).
-    ///
-    /// [ADR 0008]: https://github.com/vymalo/another-agentic-system/blob/main/docs/decisions/0008-platform-integration-via-a2a-extension.md
+    /// is still offered and a client draws no form from it (fail closed, ADR 0008).
     pub config: Option<serde_json::Value>,
 }
 
@@ -348,12 +346,10 @@ const CONFIG_OPTIONS: [(&str, bool); 14] = [
 /// numbers are not whole or past 2^53 or whose `max` is below its `min`, a range with another
 /// member, a set that is empty or holds a blank or over-long name, or more options than
 /// [`MAX_SESSION_CONFIG_OPTIONS`] — is no config at all, never a shorter one: the helper is still
-/// offered and a client draws no form from it (fail closed, [ADR 0008]).
+/// offered and a client draws no form from it (fail closed, ADR 0008).
 ///
 /// The count can only trip once the page names more than 32 options (it names 14 today): the bound
 /// is the page's, kept for the day it grows.
-///
-/// [ADR 0008]: https://github.com/vymalo/another-agentic-system/blob/main/docs/decisions/0008-platform-integration-via-a2a-extension.md
 fn card_config(config: &serde_json::Value) -> Option<serde_json::Value> {
     let object = config.as_object()?;
     let mut kept = serde_json::Map::new();

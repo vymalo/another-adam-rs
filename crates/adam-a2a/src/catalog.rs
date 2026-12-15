@@ -1,4 +1,4 @@
-//! `GET` and `HEAD /.well-known/api-catalog`: the public catalogue of the APIs this server serves ([ADR 0103], RFC 9727).
+//! `GET` and `HEAD /.well-known/api-catalog`: the public catalogue of the APIs this server serves (ADR 0103, RFC 9727).
 //!
 //! The service reads the `a2a.catalog` key of its file ([`CatalogSection`]) or derives one from the card, and gets a
 //! [`Catalog`]: the whole answer, built once at start. [`ServerOptions::with_catalog`](crate::ServerOptions::with_catalog)
@@ -6,8 +6,6 @@
 //! `405` to what it does not serve), and it lists links and never data. The rules of [`Catalog::from_section`] refuse a link
 //! that names an operator path, carries credentials or a fragment, or an anchor with a query. A refusal names the key and
 //! never the value.
-//!
-//! [ADR 0103]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0103-the-a2a-server-serves-a-public-api-catalogue.md
 
 use std::collections::BTreeSet;
 use std::fmt;

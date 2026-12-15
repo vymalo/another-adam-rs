@@ -62,3 +62,17 @@ and passes without doing anything otherwise. The port's own tests, and `MemoryCo
 
 *Verified 2026-10-01 and 2026-10-03* against docs.github.com for the App's JWT and installation endpoints;
 the details, and what is unverified, are in the module comment of `src/github_app.rs`.
+
+## `GitHubRepoAccess`: what a person may do on a repository
+
+An `adam_person::RepoAccess` (ADR 0072, the second slice). `may(token, owner, name, need)` sends `GET /repos/{owner}/{name}` with **the person's own token** and reads `permissions.pull` (for `Need::Read`) or `permissions.push` (for `Need::Write`) of the answer. It follows no redirect, takes 20 seconds at most and reads at most 256 KiB.
+
+| Answer | Result |
+|---|---|
+| `200` with the permission, and the same `full_name` | `Ok(true)` |
+| `200` without the permission, without `permissions`, or for another name | `Ok(false)` |
+| `404`, `403`, `410`, a redirect, any other `4xx` | `Ok(false)`: a repository the person cannot see is the same answer as one that is not there |
+| `401` | `Err(TokenRejected)` |
+| a transport failure, a timeout, a `5xx`, a body that is not the answer | `Err(Unreachable)` |
+
+The caller refuses on every case but the first. An owner or name that is not `A-Za-z0-9._-`, or is `.` or `..`, is never sent. The token appears in no error and no log. The API root is the deployment's (`GITHUB_API_URL`), so the token goes to one host. Tests: `src/person_access.rs`, on a mock.

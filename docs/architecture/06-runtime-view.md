@@ -148,7 +148,7 @@ stateDiagram-v2
   `retry_after` (capped at 24 h). The policy is the failing step's own when it names one, else the
   runtime's, and the failures are counted per step's key: at that key's `max_attempts`, at 100
   consecutive failures whatever their keys, or for a class the policy does not retry, the run is `Failed`
-  ([ADR 0061](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md)).
+  (ADR 0061).
 * **A lease that lapses under a step.** The worker passes the run as `busy` in every `claim_due`, so the
   store never leases it to the same worker twice. Another worker may claim it; the CAS rejects the
   commit that comes second.

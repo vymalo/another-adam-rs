@@ -1,7 +1,7 @@
 # Environment variables
 
 The one binary, `adam-agent`, is configured by the environment (the profile `ADAM_PROFILE=chat|coder` picks which settings it reads, ADR 0109: a setting of the other profile is exit 78, and so is any other profile name), and optionally by a file under it
-([ADR 0099](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)).
+(ADR 0099).
 `--config <path>`, else `ADAM_CONFIG`, else `/etc/adam/adam.yaml` when it exists, names a YAML or JSON file; each variable
 below is also a key in it (dotted snake_case, `MAX_PROCESSES` is `limits.max_processes`), the environment wins, a blank
 variable is unset, and a secret is written as `${VAR}` or `${file:/path}`. With no file, nothing changes. The keys are
@@ -26,7 +26,7 @@ A `control-plane` reads only `ROLE`, `DATABASE_URL`, the `ADAM_DATABASE_*` setti
 
 ### The store `DATABASE_URL` selects
 
-`adam-service` chooses the adapter from the scheme ([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md),
+`adam-service` chooses the adapter from the scheme (ADR 0053,
 decision 3). Every adapter is built into the binaries; a library build can take only the one it
 needs (`store-postgres`, `store-sqlite`, `store-mongodb` features of `adam-service`).
 
@@ -51,6 +51,7 @@ The variables are on these pages, in this order:
 3. [Model profiles, images, MCP servers and logs](environment/03-model-profiles-images-mcp-and-logs.md)
 4. [Optional A2A features, signing, traces and notifications](environment/04-a2a-features-signing-traces-and-notifications.md)
    - [The check of a call on `/rpc`, and who the user is](environment/04-the-check-of-a-call-on-rpc.md)
+   - [The person's lease key](environment/04-the-person-lease-key.md)
 5. [The agent folder and export](environment/05-the-agent-folder-and-export.md)
 6. [The coder](environment/06-the-coder.md)
 7. [The egress proxy, the git sandbox and the local stack](environment/07-the-egress-proxy-git-sandbox-and-local-stack.md)

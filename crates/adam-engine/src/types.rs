@@ -260,13 +260,11 @@ pub enum RunState {
     /// It asked the person a question ([`RunInfo::question`]) and waits for
     /// [`answer`](crate::Engine::answer).
     Waiting,
-    /// A hook asked the person to approve a tool call before it runs ([ADR 0047] slice 5, ADR 0050
+    /// A hook asked the person to approve a tool call before it runs (ADR 0047 slice 5, ADR 0050
     /// slice H8): [`RunInfo::approval`] says which call, and the run waits for
     /// [`approve`](crate::Engine::approve). Not [`Waiting`](Self::Waiting): a free-text answer is
     /// read as a yes only when it is a clear one (`yes`, `ok`, ...), so a host shows a yes and a no
     /// rather than a text box.
-    ///
-    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
     AwaitingApproval,
     /// It finished with its answer ([`RunInfo::output`]).
     Done,

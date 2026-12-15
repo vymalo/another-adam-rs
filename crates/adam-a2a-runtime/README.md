@@ -58,7 +58,7 @@ unreadable record and a record whose conversation id has no subject are not list
 
 ## A run parked on the model
 
-A run whose model call was refused under a provider that parks ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md))
+A run whose model call was refused under a provider that parks (ADR 0067)
 keeps its conversation and waits to make the call again (`adam-llm-agent`, *A run parked on the model*). Its task reads
 `state.model_wait` (`src/model_park.rs`):
 
@@ -97,7 +97,7 @@ name scopes the claims, so two agents sharing a database never deliver each othe
 given up on (`GaveUp`, "the stored configuration cannot be read") and never returned; a cursor that cannot be read starts
 over (at least once). Run `PushSupport::new(Arc::new(backend.push_store()), policy).deliverer(Arc::new(backend), options)`
 beside the server (`adam-service` does, in the control plane). The mechanism, the guarantees and the lifecycle are in
-[`adam-a2a`](../adam-a2a/README.md) and [ADR 0030](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0030-a2a-push-notifications-list-tasks-extended-card-signatures.md).
+[`adam-a2a`](../adam-a2a/README.md) and ADR 0030.
 
 ## Usage: the urgency of a call (ADR 0098)
 
@@ -141,10 +141,8 @@ extension and carries a bad assertion is `invalid params`, in every mode. So is 
 `required`, and one that did not activate the extension in that mode. Keys that cannot be had are `unavailable`, which a
 client retries: the backend never serves a message it could not check. The facts of a good assertion, `{"sub", "links"?}`,
 are the context key `CONTEXT_VERIFIED_PERSON` (`vymalo.verifiedPerson`, a protected key of the loop; `verified_person`
-reads it). The newest message wins, and a message with no assertion, in `optional` mode, clears it. The assertion itself
-is never stored, logged or put in a context. A message to a task of another person is refused and delivers nothing, and a
-referenced task of another person is not continued. A message to a child session is checked, and the child's run does not
-take the facts yet. With the mode `off` or no gate the run's context is as it was. Tests: `tests/identity.rs`. The entry and
+reads it). The newest message wins, and a message with no assertion, in `optional` mode, clears it. `with_person_access` also holds the assertion in memory, for the lease of the person's token, and nowhere else. A message to a task of another person is refused and delivers nothing, and a
+referenced task of another person is not continued. A message to a child session is checked; its run takes no facts yet. With the mode `off` or no gate the run's context is as it was. Tests: `tests/identity.rs`. The entry and
 its checks: [Extensions](../../docs/reference/extensions.md#the-identity-entry).
 
 ## Schedules (`schedules/v1`)

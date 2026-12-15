@@ -491,9 +491,8 @@ pub(super) fn continue_conversation(
         return Ok(conversation);
     }
     // A round that only edits its session has no message either: it carries the header, which
-    // already says what the session runs with, and nothing else ([ADR 0054], decision 11).
+    // already says what the session runs with, and nothing else (ADR 0054, decision 11).
     //
-    // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     if asks_to_edit(&input.payload) {
         let session = parse_session(&input.payload).or_else(|| prior.session.clone());
         return Ok(Conversation {

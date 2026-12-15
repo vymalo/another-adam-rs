@@ -71,7 +71,7 @@ pub const MAX_REFERENCES: usize = 8;
 ///
 /// # A run parked on the model
 ///
-/// A run whose model call was refused, under a provider that parks ([ADR 0067]), keeps its
+/// A run whose model call was refused, under a provider that parks (ADR 0067), keeps its
 /// conversation and waits to make the call again. Its task says so from the run's
 /// `state.model_wait`, with the reason as the status message:
 ///
@@ -89,7 +89,6 @@ pub const MAX_REFERENCES: usize = 8;
 /// ends the park as it ends any wait. This is a contract, written in
 /// `docs/reference/a2a-server.md`.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 ///
 /// # Idempotent submission
 ///
@@ -290,6 +289,8 @@ pub struct RuntimeTaskBackend {
     pub(crate) child_sessions: Option<crate::ChildSessions>,
     /// The gate of `identity/v1`, when the deployment turned it on and the card lists it.
     pub(crate) person: Option<Arc<adam_person::PersonGate>>,
+    /// Holds the assertion of each verified message for the lease of the person's GitHub token.
+    pub(crate) person_access: Option<Arc<adam_person::PersonAccess>>,
 }
 
 impl std::fmt::Debug for RuntimeTaskBackend {
@@ -319,6 +320,7 @@ impl RuntimeTaskBackend {
             schedules: None,
             child_sessions: None,
             person: None,
+            person_access: None,
         }
     }
 
@@ -445,6 +447,15 @@ impl RuntimeTaskBackend {
     #[must_use]
     pub fn with_person_gate(mut self, gate: Arc<adam_person::PersonGate>) -> Self {
         self.person = Some(gate).filter(|gate| gate.is_on());
+        self
+    }
+
+    /// Hold the assertion of each message the gate accepts in `access`, in memory, so that the
+    /// coder can lease the person's GitHub token for the job (ADR 0072). Nothing is held without a
+    /// gate that is on.
+    #[must_use]
+    pub fn with_person_access(mut self, access: Arc<adam_person::PersonAccess>) -> Self {
+        self.person_access = Some(access);
         self
     }
 
@@ -1416,7 +1427,15 @@ impl TaskBackend for RuntimeTaskBackend {
             // A call is settled by the person gate as a message is, before anything is written: the
             // same refusal, the same error. A `create` records the person for its firings.
             let said = match &self.person {
-                Some(gate) => crate::verified_person::read(gate, &caller, &message).await?,
+                Some(gate) => {
+                    crate::verified_person::read(
+                        gate,
+                        self.person_access.as_deref(),
+                        &caller,
+                        &message,
+                    )
+                    .await?
+                }
                 None => None,
             };
             return schedules
@@ -1427,7 +1446,10 @@ impl TaskBackend for RuntimeTaskBackend {
         // is read for anything else: a bad assertion, or none when the agent needs one, is refused
         // here, for a message to a session of the agent as for one to the agent.
         let said = match &self.person {
-            Some(gate) => crate::verified_person::read(gate, &caller, &message).await?,
+            Some(gate) => {
+                crate::verified_person::read(gate, self.person_access.as_deref(), &caller, &message)
+                    .await?
+            }
             None => None,
         };
         if self.child_sessions.is_some()

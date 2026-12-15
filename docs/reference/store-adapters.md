@@ -6,7 +6,7 @@ transcript (body), and the listing of a caller's runs. Two adapters ship, and ev
 the same conformance suite ([`adam-store-testkit`](../../crates/adam-store-testkit/README.md)). The
 PostgreSQL one runs on `tokio-postgres`, pooled by `deadpool-postgres`, with `rustls` on `aws-lc-rs`;
 `sqlx` left the workspace with
-[ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
+ADR 0053
 decision 1, and the schema and statements did not change. The model they implement is in
 [Architecture](../architecture/01-introduction-and-goals.md#the-mental-model); the schema is in
 [Data: the run store](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md#data-the-run-store).
@@ -105,7 +105,7 @@ read direction. A store that keeps no bodies (`keeps_bodies()` is `false`, the d
 `body_list` empty and ignores both fields, exactly as before. **A hand-built `RunUpdate { .. }`
 literal stops compiling**: add `head: None, body: None` or use `RunUpdate::new`.
 
-`RunUpdate` has a third public field, `write_key: Option<WriteKey>` (the commit's idempotency key, [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) K1): a store keeps the key of the run's last commit and, when a commit names that key at `expected + 1`, returns the recorded record instead of a `Conflict`. **A store that destructures `RunUpdate`, and a hand-built literal, stop compiling**: name the field or use `RunUpdate::new`. The testkit's two K1 cases prove it.
+`RunUpdate` has a third public field, `write_key: Option<WriteKey>` (the commit's idempotency key, ADR 0094 K1): a store keeps the key of the run's last commit and, when a commit names that key at `expected + 1`, returns the recorded record instead of a `Conflict`. **A store that destructures `RunUpdate`, and a hand-built literal, stop compiling**: name the field or use `RunUpdate::new`. The testkit's two K1 cases prove it.
 
 Creating a run with a deterministic id gives idempotent "fire once" semantics, for example one run per
 cron tick across all replicas. A second message on a conversation that has an open run gets

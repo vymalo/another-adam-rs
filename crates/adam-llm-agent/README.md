@@ -39,14 +39,14 @@ labels, and that a refused name produces no point.
 ## Steps
 
 Every tool call is a **step** ([`RunEvent::Step`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-runtime/README.md#steps), the vocabulary of the orchestration
-layer's `steps/v1`; [ADR 0007](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0007-progress-as-steps-and-streamed-text.md)). The agent reports the
+layer's `steps/v1`; ADR 0007). The agent reports the
 step `tool:<call id>` as `running` before the tool runs and, after it, `completed`, `failed` (an error
 result, a `Permanent` error, an unknown tool, a call whose arguments are not JSON, or a `Transient` failure the run retries) or `waiting` (the tool asked
 the person with `NeedsInput`, or the run parked on a child run or a remote task); a `waiting` step ends when the
 answer, the child's outcome or the remote task's result arrives (`completed`, or `failed`). The
 step's `detail` never holds a tool's result.
 
-The result and the arguments have members of their own ([ADR 0011](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0011-a-tool-calls-step-carries-its-input-and-output.md)):
+The result and the arguments have members of their own (ADR 0011):
 the `running` report carries the call's arguments as `input`, and the report that ends the step carries what the tool
 answered, or the error it ended with, as `output` (`{text, truncated?, bytes?, error?}`), so that a screen can open a step
 and show "params, then output". The agent's [`StepIo`](src/step_io.rs) says how:
@@ -64,7 +64,7 @@ them, never raise them). The default sends both with no redactor, so **an agent 
 `StepIo::off()` sends neither. What the model is told is not touched: the copy for the observer is the cut one. A tool that
 says how it is called (`Tool::step_style`'s label) is labelled so in the step; an MCP tool's `title` is its label
 (`adam-mcp`). **Give every tool a label**: a step called `edit_file` is a name for the model, not a word for the person
-([ADR 0027](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0027-every-tool-has-a-title-for-its-step.md)).
+(ADR 0027).
 
 A tool chooses how its call is drawn with `Tool::step_style` (`StepStyle { kind, label, icon }`; the default is kind
 `tool`, the tool's name as the label, no icon) and says more while it runs:

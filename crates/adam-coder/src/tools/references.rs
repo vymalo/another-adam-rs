@@ -845,6 +845,10 @@ pub(super) async fn check_out(
             description: declared.description.clone(),
         }
     };
+    // A reference is cloned for the person: they must be able to read it.
+    env.allow(ctx, &def.url, adam_person::Need::Read)
+        .await
+        .map_err(Err)?;
     let workspace = env
         .workspaces_for(ctx)
         .map_err(Err)?

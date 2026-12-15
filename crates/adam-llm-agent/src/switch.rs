@@ -1,4 +1,4 @@
-//! A run that goes on at another model, gateway or wire ([ADR 0097], decision 5, amended
+//! A run that goes on at another model, gateway or wire (ADR 0097, decision 5, amended
 //! 2026-11-29).
 //!
 //! The loop records the binding of each model call it makes ([`LastCall`]). Before the next call it
@@ -7,8 +7,6 @@
 //! a yes before it calls ([`SwitchConfirm`](adam_model::SwitchConfirm)). Every switch is a journal
 //! record ([`SwitchRecord`]): the notice is a journaled step and so is the person's answer, so a
 //! replay after a crash neither asks twice nor calls the model before the decision.
-//!
-//! [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
 
 use adam_model::Wire;
 use serde::{Deserialize, Serialize};

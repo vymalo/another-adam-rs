@@ -31,7 +31,7 @@ pub const STAMP_AHEAD_SECS: i64 = 60;
 
 /// The kinds of record whose key may carry a call in `envelope` mode. A person's own device may call directly there; its
 /// record's owner must then be the envelope's.
-const DEVICE_KINDS: [&str; 3] = ["phone", "desktop", "web"];
+const DEVICE_KINDS: [&str; 4] = ["phone", "phone-direct", "desktop", "web"];
 
 /// `identity.mode` (`IDENTITY_MODE`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

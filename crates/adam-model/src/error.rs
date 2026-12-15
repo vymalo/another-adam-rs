@@ -72,15 +72,13 @@ pub enum ModelError {
         source: Option<BoxError>,
     },
     /// The endpoint refused the call and its provider parks the run on it
-    /// ([`ModelCredentials::parks`](crate::ModelCredentials::parks), [ADR 0067] decision 3): a
+    /// ([`ModelCredentials::parks`](crate::ModelCredentials::parks), ADR 0067 decision 3): a
     /// refusal cured outside the run (a lease not bound yet, a usage limit reached). It holds **no
     /// body and no header**; its `Display` is the status and the slug. Classed by its status: `401`
     /// and `403` [`Unauthenticated`](ErrorClass::Unauthenticated), `402`
     /// [`Rejected`](ErrorClass::Rejected), `429` [`RateLimited`](ErrorClass::RateLimited) (with its
     /// `retry_after`), `503` [`Transient`](ErrorClass::Transient), any other
     /// [`Rejected`](ErrorClass::Rejected).
-    ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[error("the model endpoint refused the call: HTTP {status}{}", .slug.as_deref().map(|s| format!(" {s}")).unwrap_or_default())]
     Refused {
         /// The status code.
@@ -101,9 +99,7 @@ pub enum ModelError {
     )]
     OutputInvalid,
     /// The endpoint does not allow this model at all (the problem type `model_locked`, for every
-    /// provider, [ADR 0067] decision 7): waiting cures nothing.
-    ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// provider, ADR 0067 decision 7): waiting cures nothing.
     #[error("the model endpoint does not allow the model `{model}`")]
     ModelLocked {
         /// The model the request named (its alias, [`ModelRequest::model`](crate::ModelRequest::model)).
@@ -125,13 +121,11 @@ pub enum ModelError {
         message: String,
     },
     /// A cheaper service tier (flex, spot) had no capacity for the call: DeepInfra's flex that waited
-    /// and then answered `429`, a Fireworks spot answer of `429` or `503` ([ADR 0098] slice D7).
+    /// and then answered `429`, a Fireworks spot answer of `429` or `503` (ADR 0098 slice D7).
     /// Not an ordinary rate limit and not the call's fault, so it is classed
     /// [`Transient`](ErrorClass::Transient): a client that made a tier call retries it within its
     /// budget and then makes the call again without the tier. It was **not billed**, and it never
     /// carries usage.
-    ///
-    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
     #[error("the service tier has no capacity for the call{}", .retry_after.map(|d| format!(" (retry after {d:?})")).unwrap_or_default())]
     NoCapacity {
         /// How long the provider asked us to wait, when it said.

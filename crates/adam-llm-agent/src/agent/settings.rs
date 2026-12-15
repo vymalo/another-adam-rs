@@ -57,10 +57,8 @@ impl LlmAgent {
         live
     }
 
-    /// What this run's session asked for ([ADR 0054]): the `config` of the header of the round, an
+    /// What this run's session asked for (ADR 0054): the `config` of the header of the round, an
     /// empty one for a run that is no round of a session.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub(super) fn session_config<'a>(
         &self,
         state: &'a Conversation,
@@ -68,7 +66,7 @@ impl LlmAgent {
         state.config()
     }
 
-    /// Apply an edit of the session this round belongs to ([ADR 0054], decision 11), at the step
+    /// Apply an edit of the session this round belongs to (ADR 0054, decision 11), at the step
     /// that read it: the header carries the config the session runs with from then on and the edit
     /// joins its history at this round, while the round itself adopts the options the ADR marks
     /// *next model call* and keeps its own of the others, which wait in the header for the next
@@ -76,8 +74,6 @@ impl LlmAgent {
     /// and makes no second call.
     ///
     /// A run that is no round of a session ignores it: it has no header to change.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub(super) fn apply_edit(state: &mut Conversation, request: &SessionEditRequest) {
         let current = state.config().cloned().unwrap_or_default();
         let Some(header) = &mut state.session else {
@@ -91,11 +87,9 @@ impl LlmAgent {
         state.round_config = (adopted != pending).then_some(adopted);
     }
 
-    /// The cap on the tokens of this run's session ([ADR 0054], decision 6), `None` for a run that
+    /// The cap on the tokens of this run's session (ADR 0054, decision 6), `None` for a run that
     /// is no round of a session or a session that set none. Read at every model call, so a budget
     /// an edit raises applies from the next call.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub(super) fn token_budget_of(&self, state: &Conversation) -> Option<u64> {
         self.session_config(state)
             .and_then(|config| config.token_budget)
@@ -104,9 +98,7 @@ impl LlmAgent {
     /// Count the tokens of a model call of this round: `usage` adds to the round's own
     /// ([`Conversation::usage`]) and, for a round of a session, to the session's so far
     /// ([`Conversation::spent`]), which the header carries so that a listing and a send read it
-    /// from the committed record ([ADR 0054], decision 6).
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// from the committed record (ADR 0054, decision 6).
     pub(super) fn count_tokens(state: &mut Conversation, usage: adam_model::Usage) {
         state.usage = std::mem::take(&mut state.usage).saturating_add(usage.clone());
         // A run that is nobody's round has no session to spend for: it keeps `0`, so its state is
@@ -117,13 +109,11 @@ impl LlmAgent {
         }
     }
 
-    /// The check of a final answer against the `report_schema` of its session ([ADR 0054], slice 9):
+    /// The check of a final answer against the `report_schema` of its session (ADR 0054, slice 9):
     /// `None` when the session has none or the answer matches it, so the answer ends the round as
     /// it would. A mismatch with a correction left (`retry`) puts the problems to the model as a
     /// turn and goes on ([`MAX_REPORT_CORRECTIONS`] times, each a model call counted in
     /// `max_turns`); otherwise the round fails with [`REPORT_MISMATCH`].
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub(super) fn report_gate(
         &self,
         state: &mut Conversation,

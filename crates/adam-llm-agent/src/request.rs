@@ -1,4 +1,4 @@
-//! The request a model call was given, recorded as content-addressed blobs ([ADR 0087] decision 7).
+//! The request a model call was given, recorded as content-addressed blobs (ADR 0087 decision 7).
 //!
 //! The model step stores the final request's system prompt (its UTF-8 bytes) and its tool list (the
 //! RFC 8785 canonical JSON of the `Vec<ToolSpec>`, so equal lists are equal bytes) with
@@ -11,8 +11,6 @@
 //! **Fail-open.** This is training metadata, not the run's truth: a store that keeps no blobs, or a
 //! put that fails, never fails the model call. The turn records no request (logged once), and the
 //! state's `request` is `None` for it.
-//!
-//! [ADR 0087]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0087-runs-are-exported-as-training-records.md
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

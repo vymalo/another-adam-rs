@@ -930,9 +930,6 @@ mod session_instructions_tests {
     /// the tail, then the session's `instructions` under their heading (ADR 0054, slice 7). A
     /// root names no selection, so its prompt is the whole folder's; a narrowed session changes
     /// only the catalog, and the folder's part stays first (ADR 0044's prefix).
-    ///
-    /// [ADR 0044]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[test]
     fn a_sessions_skills_narrow_the_catalog_and_the_text_follows_it() {
         let model: DynModel = Arc::new(adam_model::MockModel::new());

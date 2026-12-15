@@ -1,4 +1,4 @@
-//! Signing a run's head at commit and checking it on decode ([ADR 0068] decision 4, slice T3a-2).
+//! Signing a run's head at commit and checking it on decode (ADR 0068 decision 4, slice T3a-2).
 //!
 //! The runtime signs the document it commits as a run's state: the v5 head, or the v4 envelope of a
 //! run whose state is not split. The payload is [`head_payload`]: `{typ, run, cnv, len, chain,
@@ -37,8 +37,6 @@
 //! signature was stripped is refused as `Corrupt` rather than downgraded to a legacy one. The write
 //! path refuses the same thing after `journal_put`: a signed entry that comes back unsigned lost it
 //! in the store.
-//!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 use adam_cell::OnceCell;
 use std::sync::atomic::{AtomicBool, Ordering};
