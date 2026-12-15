@@ -260,6 +260,7 @@ dependencies = [
  "adam-memory-redis",
  "adam-model",
  "adam-otel",
+ "adam-person",
  "adam-postgres",
  "adam-runtime",
  "adam-schedule",
