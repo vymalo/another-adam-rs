@@ -45,6 +45,7 @@ const sidebar = [
         items: pages("how-to", [], [
           "upgrade-an-adam-deployment.md",
           "egress-and-run-pod-network.md",
+          "turn-on-the-cpu-guard.md",
           "read-a-stuck-run.md",
           "troubleshoot-by-error-class.md",
           "export-runs-for-training.md",
