@@ -63,6 +63,15 @@
 //! | `RUN_POD_WAIT_SECS` | how long a run waits, trying again with a growing pause, for a pod the cluster cannot give now (the quota is used up, no node has room), before the tool fails | `600` |
 //! | `RUN_POD_REPOSITORY_IMAGES` | with `kubernetes`: the image prefixes a repository's `devcontainer.json` may name (`use_repository_environment`, ADR 0052), comma- or space-separated; each ends with `/` (a registry path) or `:` (a tag), never a bare host. Empty: the tool is never offered and the run pods use the template's image | empty |
 //! | `RUN_POD_WORKSPACE_IMAGE` | with `kubernetes`: the `workspace` image, pinned by digest as `<name>@sha256:<64 hex digits>` (a tag is refused at startup, exit 78), that a repository gets as its dev container when it opted in (`.adam/environment.json`, `{"workspace": true}`) and has no `devcontainer.json` (`use_repository_environment`, ADR 0052 slice 7b). The deployment's own value: not matched against `RUN_POD_REPOSITORY_IMAGES`, but the admission policy must admit it. Empty: a repository that opted in is refused, naming this variable, and a repository that did not is unchanged | empty |
+//! | `RUN_POD_CPU_GUARD` | with `kubernetes`: `true` turns the CPU guard on (draft, mining detection): a run pod whose CPU stays high with no tool activity is flagged, and its run stopped with the action `stop`. It reads the pods' CPU from the metrics API, so **metrics-server must be installed** and the coder's Role must allow `get` on `pods` of `metrics.k8s.io`; without them nothing is judged and nothing is stopped. `true`, `1`, `false`, `0` | `false` |
+//! | `RUN_POD_CPU_GUARD_ACTION` | `stop` cancels the run (reason `cpu_guard`), deletes its pod and makes no pod for it again; `flag` logs and counts only | `stop` |
+//! | `RUN_POD_CPU_GUARD_SOURCE` | where the CPU is read: `metrics-api` (the only one) | `metrics-api` |
+//! | `RUN_POD_CPU_GUARD_SAMPLE_SECS` | how often each pod is looked at; 10 to 300 | `30` |
+//! | `RUN_POD_CPU_GUARD_HIGH_FRACTION` | the fraction of the run container's CPU limit (its request when it has no limit) that counts as high; 0.5 to 1.0 | `0.8` |
+//! | `RUN_POD_CPU_GUARD_QUIET_SECS` | how long no tool may have used the pod, and no foreground command run in it, for the pod to be quiet; 60 to 3600; with `stop` at most `RUN_POD_CPU_GUARD_SUSTAINED_SECS` | `300` |
+//! | `RUN_POD_CPU_GUARD_SUSTAINED_SECS` | how long the pod must be high and quiet, with no gap in the samples, to be flagged; 120 to 7200, and at least twice the sample interval | `600` |
+//! | `RUN_POD_CPU_GUARD_WARMUP_SECS` | samples this long after the pod is ready are ignored (image pull and unpack); 0 to 900 | `120` |
+//! | `RUN_POD_CPU_GUARD_WARN_SECS` | rule R2, warn only: the CPU high for this long **even with tool activity** is logged and counted, never stopped; `0` is off, else 600 to 86400 | `0` |
 //! | `ADAM_EXTRA_MCP_FILE` | roles that run workers: a file of extra MCP servers, in the shape of `mcp.json`, added to the agent's own (the folder's, or the embedded copy's) before they connect; it must be an existing file, and a server name the agent already has is refused at startup (exit 78). A variable it names as `${VAR}` is hidden from every process the coder starts and its value is redacted from tool output, like the `mcp.json`'s own | unset: only the agent's own servers |
 //! | `ADAM_REFERENCES_FILE` | roles that run workers: a file of references, `{"references": [{"name", "url", "branch"?, "description"}]}`: repositories the agent may **read** beside the one it works on and never write, **added** to the `references:` of the agent's own files; it must be an existing file of valid references, and a name the agent already declares is refused at startup (exit 78). See [`tools::references`](crate::tools::references) | unset: only the agent's own references |
 //! | `ADAM_AGENT_DIR` | the folder that holds `agent/` (or `agent/` itself): the coder's instructions, card, skills and subagents, read once at startup by every role ([`AgentFiles`](crate::AgentFiles)); it must exist | unset: the copy embedded in the binary |
@@ -341,6 +350,55 @@ const CODER_KEYS: &[Key] = &[
         "RUN_POD_WORKSPACE_IMAGE",
         Kind::String,
     ),
+    Key::new("run_pod.cpu_guard.enabled", "RUN_POD_CPU_GUARD", Kind::Bool).default_value("false"),
+    Key::new(
+        "run_pod.cpu_guard.action",
+        "RUN_POD_CPU_GUARD_ACTION",
+        Kind::String,
+    )
+    .default_value("stop"),
+    Key::new(
+        "run_pod.cpu_guard.source",
+        "RUN_POD_CPU_GUARD_SOURCE",
+        Kind::String,
+    )
+    .default_value("metrics-api"),
+    Key::new(
+        "run_pod.cpu_guard.sample_secs",
+        "RUN_POD_CPU_GUARD_SAMPLE_SECS",
+        Kind::Int,
+    )
+    .default_value("30"),
+    Key::new(
+        "run_pod.cpu_guard.high_fraction",
+        "RUN_POD_CPU_GUARD_HIGH_FRACTION",
+        Kind::Float,
+    )
+    .default_value("0.8"),
+    Key::new(
+        "run_pod.cpu_guard.quiet_secs",
+        "RUN_POD_CPU_GUARD_QUIET_SECS",
+        Kind::Int,
+    )
+    .default_value("300"),
+    Key::new(
+        "run_pod.cpu_guard.sustained_secs",
+        "RUN_POD_CPU_GUARD_SUSTAINED_SECS",
+        Kind::Int,
+    )
+    .default_value("600"),
+    Key::new(
+        "run_pod.cpu_guard.warmup_secs",
+        "RUN_POD_CPU_GUARD_WARMUP_SECS",
+        Kind::Int,
+    )
+    .default_value("120"),
+    Key::new(
+        "run_pod.cpu_guard.warn_secs",
+        "RUN_POD_CPU_GUARD_WARN_SECS",
+        Kind::Int,
+    )
+    .default_value("0"),
 ];
 
 /// Where the committed JSON Schema of this binary's file is published (its `$id`; the first line of a file
@@ -554,6 +612,9 @@ pub struct RunPodsConfig {
     /// `RUN_POD_WORKSPACE_IMAGE`: the `workspace` image pinned by digest (ADR 0052 slice 7b);
     /// `None` when unset, and then a repository that opted in is refused naming the variable.
     pub workspace_image: Option<String>,
+    /// `RUN_POD_CPU_GUARD*`: the CPU guard (mining detection, draft); `None` when it is off,
+    /// which is the default.
+    pub cpu_guard: Option<adam_env_kubernetes::GuardSettings>,
 }
 
 /// Where a pod finds the namespace it runs in.
@@ -575,7 +636,86 @@ impl RunPodsConfig {
             .repository_images
             .clone_from(&self.repository_images);
         settings.workspace_image.clone_from(&self.workspace_image);
+        settings.cpu_guard = self.cpu_guard;
         settings
+    }
+
+    /// `RUN_POD_CPU_GUARD*`. Read only when the guard is on: a deployment that leaves it off is
+    /// not held to the numbers. An out-of-bounds number, an unknown action or source, and `stop`
+    /// with `quietSecs` larger than `sustainedSecs` are problems (exit 78).
+    fn parse_cpu_guard(
+        get: &impl Fn(&str) -> Option<String>,
+        problems: &mut Vec<String>,
+    ) -> Option<adam_env_kubernetes::GuardSettings> {
+        use adam_env_kubernetes::{GuardAction, GuardSettings, Thresholds};
+        if !parse_flag(get, "RUN_POD_CPU_GUARD", problems) {
+            return None;
+        }
+        let action = match get("RUN_POD_CPU_GUARD_ACTION")
+            .map(|v| v.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("stop") => GuardAction::Stop,
+            Some("flag") => GuardAction::Flag,
+            Some(other) => {
+                problems.push(format!(
+                    "RUN_POD_CPU_GUARD_ACTION must be flag or stop, got {other:?}"
+                ));
+                GuardAction::Stop
+            }
+        };
+        match get("RUN_POD_CPU_GUARD_SOURCE")
+            .map(|v| v.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("metrics-api") => {}
+            Some(other) => problems.push(format!(
+                "RUN_POD_CPU_GUARD_SOURCE must be metrics-api (the only source built), got {other:?}"
+            )),
+        }
+        let secs = |name: &str, default: u64, problems: &mut Vec<String>| {
+            Duration::from_secs(parse_or(get, name, default, problems))
+        };
+        let defaults = Thresholds::default();
+        let warn = secs("RUN_POD_CPU_GUARD_WARN_SECS", 0, problems);
+        let thresholds = Thresholds {
+            sample: secs(
+                "RUN_POD_CPU_GUARD_SAMPLE_SECS",
+                defaults.sample.as_secs(),
+                problems,
+            ),
+            high_fraction: parse_or(
+                get,
+                "RUN_POD_CPU_GUARD_HIGH_FRACTION",
+                defaults.high_fraction,
+                problems,
+            ),
+            quiet: secs(
+                "RUN_POD_CPU_GUARD_QUIET_SECS",
+                defaults.quiet.as_secs(),
+                problems,
+            ),
+            sustained: secs(
+                "RUN_POD_CPU_GUARD_SUSTAINED_SECS",
+                defaults.sustained.as_secs(),
+                problems,
+            ),
+            warmup: secs(
+                "RUN_POD_CPU_GUARD_WARMUP_SECS",
+                defaults.warmup.as_secs(),
+                problems,
+            ),
+            warn: (!warn.is_zero()).then_some(warn),
+        };
+        if let Err(why) = thresholds.check() {
+            problems.push(format!("RUN_POD_CPU_GUARD_*: {why}"));
+        } else if action == GuardAction::Stop && thresholds.quiet > thresholds.sustained {
+            problems.push(
+                "RUN_POD_CPU_GUARD_*: with the stop action quietSecs must not be larger than sustainedSecs"
+                    .to_owned(),
+            );
+        }
+        Some(GuardSettings { thresholds, action })
     }
 
     fn parse(get: &impl Fn(&str) -> Option<String>, problems: &mut Vec<String>) -> Option<Self> {
@@ -645,6 +785,7 @@ impl RunPodsConfig {
         {
             problems.push(format!("RUN_POD_WORKSPACE_IMAGE {image:?} {why}"));
         }
+        let cpu_guard = Self::parse_cpu_guard(get, problems);
         if problems.len() > before {
             return None;
         }
@@ -661,6 +802,7 @@ impl RunPodsConfig {
             wait: Duration::from_secs(wait),
             repository_images,
             workspace_image,
+            cpu_guard,
         })
     }
 }
@@ -3552,6 +3694,122 @@ mod tests {
                 "{bad}: {problems:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_cpu_guard_is_off_by_default_and_then_its_numbers_are_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vars = kubernetes_vars(dir.path());
+        let RunEnvironment::Kubernetes(pods) =
+            parse_dc(&vars).unwrap().worker.unwrap().run_environment
+        else {
+            panic!("kubernetes was asked for");
+        };
+        assert_eq!(pods.cpu_guard, None);
+        assert_eq!(pods.settings("w").cpu_guard, None);
+        // Off: a bad number is not a problem.
+        vars.insert("RUN_POD_CPU_GUARD_QUIET_SECS", "soon".into());
+        vars.insert("RUN_POD_CPU_GUARD", "false".into());
+        assert!(parse_dc(&vars).is_ok());
+    }
+
+    fn guard_of(vars: &HashMap<&'static str, String>) -> adam_env_kubernetes::GuardSettings {
+        let RunEnvironment::Kubernetes(pods) =
+            parse_dc(vars).unwrap().worker.unwrap().run_environment
+        else {
+            panic!("kubernetes was asked for");
+        };
+        pods.cpu_guard.expect("the guard is on")
+    }
+
+    #[test]
+    fn the_cpu_guard_on_defaults_to_stop_with_the_designs_numbers() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vars = kubernetes_vars(dir.path());
+        vars.insert("RUN_POD_CPU_GUARD", "true".into());
+        let guard = guard_of(&vars);
+        assert_eq!(guard.action, adam_env_kubernetes::GuardAction::Stop);
+        assert_eq!(guard.thresholds, adam_env_kubernetes::Thresholds::default());
+        assert_eq!(guard.thresholds.warn, None);
+
+        vars.insert("RUN_POD_CPU_GUARD_ACTION", " Flag ".into());
+        vars.insert("RUN_POD_CPU_GUARD_SOURCE", "metrics-api".into());
+        vars.insert("RUN_POD_CPU_GUARD_SAMPLE_SECS", "60".into());
+        vars.insert("RUN_POD_CPU_GUARD_HIGH_FRACTION", "0.9".into());
+        vars.insert("RUN_POD_CPU_GUARD_QUIET_SECS", "120".into());
+        vars.insert("RUN_POD_CPU_GUARD_SUSTAINED_SECS", "900".into());
+        vars.insert("RUN_POD_CPU_GUARD_WARMUP_SECS", "0".into());
+        vars.insert("RUN_POD_CPU_GUARD_WARN_SECS", "3600".into());
+        let guard = guard_of(&vars);
+        assert_eq!(guard.action, adam_env_kubernetes::GuardAction::Flag);
+        let t = guard.thresholds;
+        assert_eq!(t.sample, Duration::from_secs(60));
+        assert!((t.high_fraction - 0.9).abs() < 1e-9);
+        assert_eq!(t.quiet, Duration::from_secs(120));
+        assert_eq!(t.sustained, Duration::from_secs(900));
+        assert_eq!(t.warmup, Duration::ZERO);
+        assert_eq!(t.warn, Some(Duration::from_secs(3600)));
+    }
+
+    #[test]
+    fn a_cpu_guard_out_of_bounds_stops_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, value, needle) in [
+            ("RUN_POD_CPU_GUARD_SAMPLE_SECS", "5", "sampleSecs"),
+            ("RUN_POD_CPU_GUARD_HIGH_FRACTION", "0.2", "highFraction"),
+            ("RUN_POD_CPU_GUARD_HIGH_FRACTION", "nan", "highFraction"),
+            ("RUN_POD_CPU_GUARD_QUIET_SECS", "10", "quietSecs"),
+            ("RUN_POD_CPU_GUARD_SUSTAINED_SECS", "60", "sustainedSecs"),
+            ("RUN_POD_CPU_GUARD_WARMUP_SECS", "5000", "warmupSecs"),
+            ("RUN_POD_CPU_GUARD_WARN_SECS", "100", "warnSecs"),
+            (
+                "RUN_POD_CPU_GUARD_ACTION",
+                "kill",
+                "RUN_POD_CPU_GUARD_ACTION",
+            ),
+            (
+                "RUN_POD_CPU_GUARD_SOURCE",
+                "cgroup",
+                "RUN_POD_CPU_GUARD_SOURCE",
+            ),
+            (
+                "RUN_POD_CPU_GUARD_QUIET_SECS",
+                "soon",
+                "RUN_POD_CPU_GUARD_QUIET_SECS",
+            ),
+            ("RUN_POD_CPU_GUARD", "maybe", "RUN_POD_CPU_GUARD"),
+        ] {
+            let mut vars = kubernetes_vars(dir.path());
+            vars.insert("RUN_POD_CPU_GUARD", "true".into());
+            vars.insert(name, value.into());
+            let problems = kube_problems(&vars);
+            assert!(
+                problems.iter().any(|p| p.contains(needle)),
+                "{name}={value}: {problems:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn stop_needs_the_quiet_time_to_fit_in_the_sustained_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vars = kubernetes_vars(dir.path());
+        vars.insert("RUN_POD_CPU_GUARD", "true".into());
+        vars.insert("RUN_POD_CPU_GUARD_QUIET_SECS", "900".into());
+        vars.insert("RUN_POD_CPU_GUARD_SUSTAINED_SECS", "600".into());
+        let problems = kube_problems(&vars);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("quietSecs must not be larger")),
+            "{problems:?}"
+        );
+        // `flag` is not held to it.
+        vars.insert("RUN_POD_CPU_GUARD_ACTION", "flag".into());
+        assert_eq!(
+            guard_of(&vars).action,
+            adam_env_kubernetes::GuardAction::Flag
+        );
     }
 
     #[test]

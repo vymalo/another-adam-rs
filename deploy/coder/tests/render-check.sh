@@ -70,7 +70,7 @@ cfgflat() {
 # setting <worker|front> <VAR> [file]: the value the adam.yaml gives the variable; fails when it gives none.
 setting() {
   cfgflat "$1" "${3:-$out}" | awk -F= -v var="$2" -v table="$keytable" '
-    BEGIN { while ((getline l < table) > 0) { n = split(l, f, " "); if (n == 3 && f[1] == var && f[3] ~ /^[sibjl]$/) key = f[2] } }
+    BEGIN { while ((getline l < table) > 0) { n = split(l, f, " "); if (n == 3 && f[1] == var && f[3] ~ /^[sibjln]$/) key = f[2] } }
     $1 == key { sub(/^[^=]*=/, ""); print; found = 1; exit } END { exit !found }'
 }
 # view <worker|front> [file]: the settings of that adam.yaml as the variables they were. A secret is named in the file
@@ -79,7 +79,7 @@ setting() {
 view() {
   cfgflat "$1" "${2:-$out}" | awk -F= -v table="$keytable" '
     BEGIN { while ((getline l < table) > 0) { n = split(l, f, " ")
-              if (n == 3 && f[1] ~ /^[A-Z][A-Z0-9_]+$/ && f[2] ~ /^[a-z_.0-9]+$/ && f[3] ~ /^[sibjl]$/) { var[f[2]] = f[1]; kind[f[2]] = f[3] } } }
+              if (n == 3 && f[1] ~ /^[A-Z][A-Z0-9_]+$/ && f[2] ~ /^[a-z_.0-9]+$/ && f[3] ~ /^[sibjln]$/) { var[f[2]] = f[1]; kind[f[2]] = f[3] } } }
     { k = $1; v = substr($0, length($1) + 2)
       if (!(k in var)) { for (c in var) if (kind[c] == "j" && index(k, c ".") == 1) { k = c; v = "{json}" } }
       if (!(k in var) || (k in seen)) next
@@ -1728,6 +1728,37 @@ check "shared volume: ... mounted at the same path in both" same_work_path
 helm_rp > "$out"
 check "default volume: the sandbox mounts the volume the claim template makes (work)" \
   dhas StatefulSet '^        name: work$'
+# The CPU guard (draft): off, nothing of it; on, the settings and one read-only rule.
+check "cpu guard off: no RUN_POD_CPU_GUARD setting and no metrics.k8s.io rule" \
+  lacks 'RUN_POD_CPU_GUARD|metrics\.k8s\.io'
+helm_rp --set runPods.cpuGuard.enabled=true > "$out"
+check "cpu guard on: the guard is a setting" sts_of 'name: RUN_POD_CPU_GUARD$'
+check "cpu guard on: the action defaults to stop" [ "$(doc StatefulSet | env_value RUN_POD_CPU_GUARD_ACTION)" = "stop" ]
+check "cpu guard on: the numbers are the design's" \
+  [ "$(doc StatefulSet | env_value RUN_POD_CPU_GUARD_HIGH_FRACTION),$(doc StatefulSet | env_value RUN_POD_CPU_GUARD_QUIET_SECS),$(doc StatefulSet | env_value RUN_POD_CPU_GUARD_SUSTAINED_SECS),$(doc StatefulSet | env_value RUN_POD_CPU_GUARD_SAMPLE_SECS),$(doc StatefulSet | env_value RUN_POD_CPU_GUARD_WARMUP_SECS),$(doc StatefulSet | env_value RUN_POD_CPU_GUARD_WARN_SECS)" = "0.8,300,600,30,120,0" ]
+check "cpu guard on: the Role may get and list pods of metrics.k8s.io" \
+  rhas Role coder-run-pods 'apiGroups: \["metrics.k8s.io"\]'
+check "cpu guard on: ... read only, and nothing else new" \
+  rhas Role coder-run-pods 'resources: \["pods"\]
+    verbs: \["get", "list"\]'
+check "cpu guard on: ... the pods rule of the coder is unchanged" \
+  rhas Role coder-run-pods 'verbs: \["create", "delete", "get", "list", "watch"\]'
+helm_rp --set runPods.cpuGuard.enabled=true --set runPods.cpuGuard.action=flag --set runPods.cpuGuard.highFraction=0.9 \
+  --set runPods.cpuGuard.warnSecs=3600 > "$out"
+check "cpu guard: the values reach the coder" \
+  [ "$(doc StatefulSet | env_value RUN_POD_CPU_GUARD_ACTION),$(doc StatefulSet | env_value RUN_POD_CPU_GUARD_HIGH_FRACTION),$(doc StatefulSet | env_value RUN_POD_CPU_GUARD_WARN_SECS)" = "flag,0.9,3600" ]
+check "cpu guard refused: an action that is not flag or stop" fails helm_rp --set runPods.cpuGuard.enabled=true --set runPods.cpuGuard.action=kill
+check "cpu guard refused: a source that is not metrics-api" fails helm_rp --set runPods.cpuGuard.enabled=true --set runPods.cpuGuard.source=cgroup
+check "cpu guard refused: a sample under 10 s" fails helm_rp --set runPods.cpuGuard.enabled=true --set runPods.cpuGuard.sampleSecs=9
+check "cpu guard refused: a fraction under 0.5" fails helm_rp --set runPods.cpuGuard.enabled=true --set runPods.cpuGuard.highFraction=0.4
+check "cpu guard refused: a fraction over 1" fails helm_rp --set runPods.cpuGuard.enabled=true --set runPods.cpuGuard.highFraction=1.5
+check "cpu guard refused: a sustained time under twice the sample" \
+  fails helm_rp --set runPods.cpuGuard.enabled=true --set runPods.cpuGuard.sampleSecs=100 --set runPods.cpuGuard.sustainedSecs=150
+check "cpu guard refused: warnSecs under 600 and not 0" fails helm_rp --set runPods.cpuGuard.enabled=true --set runPods.cpuGuard.warnSecs=100
+check "cpu guard refused: stop with a quiet time over the sustained time" \
+  fails helm_rp --set runPods.cpuGuard.enabled=true --set runPods.cpuGuard.quietSecs=900
+helm_rp --set runPods.cpuGuard.enabled=true --set runPods.cpuGuard.action=flag --set runPods.cpuGuard.quietSecs=900 > "$out"
+check "cpu guard: flag is not held to quiet <= sustained" sts_of 'name: RUN_POD_CPU_GUARD$'
 # Refusals.
 check "refused: a waitSecs below idleSecs + 62 (the idle life, the sweep and the delete grace)" \
   fails helm_rp --set runPods.idleSecs=900 --set runPods.waitSecs=961
@@ -2733,6 +2764,7 @@ jq -r '[ paths(type == "object" and has("x-adam-env")) as $p | getpath($p) as $v
       if $t == "array" then "l" elif $t == "string" then "s"
       elif $t == null and ($v.oneOf == null and $v.anyOf == null) then "j"
       elif ($v.oneOf // $v.anyOf)[0].type == "integer" then "i"
+      elif ($v.oneOf // $v.anyOf)[0].type == "number" then "n"
       elif ($v.oneOf // $v.anyOf)[0].type == "boolean" then "b" else "?" end)" ] | sort | .[]' "$schema" > "$schema_table"
 check "the chart's key table is the schema's (every variable, key and kind of adam-coder)" cmp -s "$chart_table" "$schema_table"
 jq -r '[ paths(type == "object" and has("x-adam-env")) as $p | $p | map(select(. != "properties")) | join(".") ] | sort | .[]' "$schema" > "$schema_keys"

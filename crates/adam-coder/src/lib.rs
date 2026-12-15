@@ -89,6 +89,7 @@ pub mod app;
 pub mod audit;
 pub mod cli;
 pub mod config;
+pub mod cpu_guard;
 pub mod exit;
 pub mod export;
 pub mod files;

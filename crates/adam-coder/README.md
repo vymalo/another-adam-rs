@@ -18,6 +18,8 @@ Given "in repo X, do Y" it
 the snapshot a command takes scans the refs with `git for-each-ref --exclude` (2.42), and an older git makes those calls
 refuse with a message that names the version.
 
+CPU guard (draft): [guide](../../docs/how-to/turn-on-the-cpu-guard.md).
+
 It is durable (every model and tool step is journaled by `adam-runtime`, so a
 restarted worker replays instead of repeating a side effect) and addressable
 (an A2A 1.0 server from `adam-a2a`, backed by `adam-a2a-runtime`). By default one

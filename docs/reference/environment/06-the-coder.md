@@ -53,6 +53,15 @@ The settings below belong to the `coder` profile of `adam-agent`. Set under the 
 | `RUN_POD_WAIT_SECS` | how long a run retries for a pod the cluster cannot give now | `600` (chart: `1020`) |
 | `RUN_POD_REPOSITORY_IMAGES` | with `kubernetes`: the image prefixes a repository's `devcontainer.json` may name for its run pod (`use_repository_environment`, ADR 0052), separated by commas or spaces. Each ends with `/` (a registry path such as `ghcr.io/acme/`) or `:` (a tag such as `ghcr.io/acme/tool:`), so that a bare host cannot admit a look-alike; no `*` and no `${...}`. Empty: the tool is never offered and the run pods use the template's image | empty (chart: `runPods.repositoryImages.allowedPrefixes`) |
 | `RUN_POD_WORKSPACE_IMAGE` | with `kubernetes`: the `workspace` image, pinned by digest as `<name>@sha256:<64 hex digits>` (a tag is refused at startup), that a repository gets as its dev container when it opted in (`.adam/environment.json`, `{"workspace": true}`) and has no `devcontainer.json`. The deployment's own value: not matched against `RUN_POD_REPOSITORY_IMAGES`, but the admission policy must admit it. Empty: a repository that opted in is refused, naming this variable | empty (chart: `runPods.workspaceImage`) |
+| `RUN_POD_CPU_GUARD` | with `kubernetes`: `true` turns on the CPU guard (draft, mining detection). A run pod whose CPU stays high with no tool activity is flagged, and with the action `stop` its run is stopped. **Needs metrics-server** (the chart does not ship it) and the Role rule `get` on `pods` of `metrics.k8s.io`; without them nothing is judged and nothing is stopped | `false` (chart: `runPods.cpuGuard.enabled`) |
+| `RUN_POD_CPU_GUARD_ACTION` | `stop` cancels the run with reason `cpu_guard`, deletes its pod and makes no pod for it again; `flag` logs and counts only | `stop` |
+| `RUN_POD_CPU_GUARD_SOURCE` | where the CPU is read: `metrics-api`, read from outside the pod, so a process in the pod cannot fake it | `metrics-api` |
+| `RUN_POD_CPU_GUARD_SAMPLE_SECS` | how often each pod is looked at; 10 to 300 | `30` |
+| `RUN_POD_CPU_GUARD_HIGH_FRACTION` | the fraction of the run container's CPU limit (its request with no limit) that counts as high; 0.5 to 1.0 | `0.8` |
+| `RUN_POD_CPU_GUARD_QUIET_SECS` | how long no tool may have used the pod, and no foreground command run in it, to be quiet; 60 to 3600; with `stop` at most the sustained time | `300` |
+| `RUN_POD_CPU_GUARD_SUSTAINED_SECS` | how long the pod must be high and quiet, with no gap in the samples, to be flagged; 120 to 7200, at least twice the sample interval | `600` |
+| `RUN_POD_CPU_GUARD_WARMUP_SECS` | samples this long after the pod is ready are ignored; 0 to 900 | `120` |
+| `RUN_POD_CPU_GUARD_WARN_SECS` | rule R2, warn only: high CPU for this long even with tool activity is logged, never stopped; `0` is off, else 600 to 86400 | `0` |
 
 ### Removed, ignored with a warning
 

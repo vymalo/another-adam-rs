@@ -1560,6 +1560,115 @@
           "type": "string",
           "x-adam-env": "RUN_POD_CONTAINER"
         },
+        "cpu_guard": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "default": "stop",
+              "description": "`stop` cancels the run with reason `cpu_guard`, deletes its pod and makes no pod for it again; `flag` logs and counts only.",
+              "type": "string",
+              "x-adam-env": "RUN_POD_CPU_GUARD_ACTION"
+            },
+            "enabled": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": false,
+              "description": "with `kubernetes`: `true` turns on the CPU guard (draft, mining detection)",
+              "x-adam-env": "RUN_POD_CPU_GUARD"
+            },
+            "high_fraction": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 0.8,
+              "description": "the fraction of the run container's CPU limit (its request with no limit) that counts as high; 0.5 to 1.0.",
+              "x-adam-env": "RUN_POD_CPU_GUARD_HIGH_FRACTION"
+            },
+            "quiet_secs": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 300,
+              "description": "how long no tool may have used the pod, and no foreground command run in it, to be quiet; 60 to 3600; with `stop` at most the sustained time.",
+              "x-adam-env": "RUN_POD_CPU_GUARD_QUIET_SECS"
+            },
+            "sample_secs": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 30,
+              "description": "how often each pod is looked at; 10 to 300.",
+              "x-adam-env": "RUN_POD_CPU_GUARD_SAMPLE_SECS"
+            },
+            "source": {
+              "default": "metrics-api",
+              "description": "where the CPU is read: `metrics-api`, read from outside the pod, so a process in the pod cannot fake it.",
+              "type": "string",
+              "x-adam-env": "RUN_POD_CPU_GUARD_SOURCE"
+            },
+            "sustained_secs": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 600,
+              "description": "how long the pod must be high and quiet, with no gap in the samples, to be flagged; 120 to 7200, at least twice the sample interval.",
+              "x-adam-env": "RUN_POD_CPU_GUARD_SUSTAINED_SECS"
+            },
+            "warmup_secs": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 120,
+              "description": "samples this long after the pod is ready are ignored; 0 to 900.",
+              "x-adam-env": "RUN_POD_CPU_GUARD_WARMUP_SECS"
+            },
+            "warn_secs": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 0,
+              "description": "rule R2, warn only: high CPU for this long even with tool activity is logged, never stopped; `0` is off, else 600 to 86400.",
+              "x-adam-env": "RUN_POD_CPU_GUARD_WARN_SECS"
+            }
+          },
+          "type": "object"
+        },
         "environment": {
           "default": "local",
           "description": "`local` (this container: on a desktop, the person's own work sandbox) or `kubernetes` (a pod for each run)",
