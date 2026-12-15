@@ -6,7 +6,8 @@
 #   sh tools/scan-image.sh REF         an image Trivy can pull anonymously, for example a published one
 #
 # Trivy is the pinned release binary, checked against the release's sha256, not a third-party action. The table is
-# printed and, on GitHub Actions, written to the job summary. Change the pin here only: coder.yml, agent.yml and
+# printed and, on GitHub Actions, written to the job summary. The ignore list is .trivyignore at the repository root: one
+# CVE per line, each with its reason and an `exp:` date. Change the pin here only: coder.yml, agent.yml and
 # release.yml call this script.
 set -eu
 
@@ -44,10 +45,11 @@ esac
 
 echo "==> Trivy: fixable HIGH and CRITICAL vulnerabilities in ${target##*/}"
 report=$(mktemp)
+ignorefile="$(cd "$(dirname "$0")/.." && pwd)/.trivyignore"
 status=0
 # shellcheck disable=SC2086
 trivy image --skip-version-check --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 \
-  --format table --output "${report}" ${source_args} || status=$?
+  --ignorefile "${ignorefile}" --format table --output "${report}" ${source_args} || status=$?
 cat "${report}"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {
