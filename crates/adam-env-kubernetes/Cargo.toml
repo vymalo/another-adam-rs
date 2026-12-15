@@ -8,12 +8,17 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# The fake CPU source and the suite every source passes (`cpu::testkit`).
+test-util = []
+
 [dependencies]
 adam-cell.workspace = true
 adam-error.workspace = true
 adam-workspace.workspace = true
 async-trait.workspace = true
 futures.workspace = true
+http.workspace = true
 k8s-openapi = { workspace = true }
 kube = { workspace = true }
 mimalloc.workspace = true
@@ -28,7 +33,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 adam-workspace = { workspace = true, features = ["test-util"] }
-http.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true
 tower-test.workspace = true

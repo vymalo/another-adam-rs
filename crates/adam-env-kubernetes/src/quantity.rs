@@ -12,6 +12,12 @@ pub(crate) fn cpu_millis(quantity: &str) -> Option<u64> {
     whole(quantity, 3)
 }
 
+/// CPU in billionths of a core, which is what the metrics API reports: `123456789n` is 123456789,
+/// `250m` is 250000000, `2` is 2000000000.
+pub(crate) fn cpu_nanos(quantity: &str) -> Option<u64> {
+    whole(quantity, 9)
+}
+
 /// A size in bytes: `512Mi` is 536870912, `1G` is 1000000000.
 pub(crate) fn bytes(quantity: &str) -> Option<u64> {
     whole(quantity, 0)
@@ -136,6 +142,23 @@ mod tests {
         }
         // An exa of cores is out of range for a u64 of thousandths: refused, not wrapped.
         assert_eq!(cpu_millis("1E"), None);
+    }
+
+    #[test]
+    fn cpu_is_exact_in_billionths_of_a_core() {
+        for (quantity, nanos) in [
+            ("123456789n", 123_456_789),
+            ("250m", 250_000_000),
+            ("1500u", 1_500_000),
+            ("2", 2_000_000_000),
+            ("1.5", 1_500_000_000),
+            ("0", 0),
+            ("1n", 1),
+        ] {
+            assert_eq!(cpu_nanos(quantity), Some(nanos), "{quantity}");
+        }
+        assert_eq!(cpu_nanos("1x"), None);
+        assert_eq!(cpu_nanos("-1"), None);
     }
 
     #[test]
