@@ -304,6 +304,17 @@ pub fn view_from_record(rec: RunRecord, claimed: bool) -> Result<RunView, Runtim
     Ok(RunView::new(rec, stored, claimed))
 }
 
+/// The messages delivered to the run `rec` but not yet consumed by its agent, oldest first: the
+/// inbox the record's state holds (head or whole state alike). A reader that must see what a
+/// delivery already changed, before the agent has stepped, reads it here.
+///
+/// # Errors
+///
+/// [`RuntimeError::Corrupt`] when `rec.state` is neither a valid envelope nor a valid head.
+pub fn pending_inbox_of(rec: &RunRecord) -> Result<Vec<Inbound>, RuntimeError> {
+    Ok(Stored::decode(rec.id, &rec.state)?.inbox().to_vec())
+}
+
 pub(crate) struct Config {
     pub worker_id: String,
     pub claim_scope: ClaimScope,

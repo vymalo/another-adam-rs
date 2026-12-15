@@ -23,8 +23,9 @@ mod reconcile;
 
 pub use adam_agent_fs::{At, Cron, When};
 pub use agent::{
-    FIRE_RETRY, FIRING_KIND, FIRINGS_KEPT, Firing, Owner, PERSON_CONTEXT_KEY, SCHEDULER_START_KIND,
-    SCHEDULER_SUFFIX, ScheduleRecord, SchedulerAgent, SchedulerState, scheduler_agent_name,
+    FIRE_RETRY, FIRING_KIND, FIRINGS_KEPT, Firing, Owner, PAUSE_KIND, PERSON_CONTEXT_KEY,
+    RESUME_KIND, SCHEDULER_START_KIND, SCHEDULER_SUFFIX, ScheduleRecord, SchedulerAgent,
+    SchedulerState, scheduler_agent_name,
 };
 pub use due::{Due, MISSED_MAX};
 pub use ids::{Trigger, fired_conversation_id, fired_run_id, schedule_conversation_id, trigger_of};

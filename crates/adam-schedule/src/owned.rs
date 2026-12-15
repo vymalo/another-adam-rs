@@ -10,9 +10,11 @@
 //!   `<subject>:schedule/<id>@<due>` ([`owned_firing_conversation_id`]), the form an A2A backend
 //!   gives the tasks of that caller: their `ListTasks` and `GetTask` serve it.
 //!
-//! [`OwnedSchedules`] validates a request ([`NewSchedule`], [`OwnedLimits`]) and creates, lists and
-//! deletes a caller's schedules on a [`Runtime`] that has [`SchedulerAgent::new`](crate::SchedulerAgent::new)
-//! of the agent registered (or a starter of that name). It needs no store method of its own.
+//! [`OwnedSchedules`] validates a request ([`NewSchedule`], [`OwnedLimits`]) and creates, lists,
+//! pauses, resumes and deletes a caller's schedules on a [`Runtime`] that has [`SchedulerAgent::new`](crate::SchedulerAgent::new)
+//! of the agent registered (or a starter of that name). It needs no store method of its own: a pause or a resume is a message to the
+//! scheduler run ([`PAUSE_KIND`], [`RESUME_KIND`]), and a listing reads the messages it has not yet
+//! applied, so the answer is the same before and after the scheduler steps.
 
 use std::time::Duration;
 
@@ -20,12 +22,14 @@ use adam_core::time::Timestamp;
 use adam_core::{ConversationScope, RunId, RunQuery, RunRecord};
 use adam_runtime::{
     Classify, ErrorClass, Inbound, OWNED_FIRING_CONTEXT_PREFIX, Runtime, RuntimeError,
-    SCHEDULE_CONVERSATION_PREFIX, view_from_record,
+    SCHEDULE_CONVERSATION_PREFIX, pending_inbox_of, view_from_record,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::agent::{Owner, SCHEDULER_START_KIND, SchedulerState, scheduler_agent_name};
+use crate::agent::{
+    Owner, PAUSE_KIND, RESUME_KIND, SCHEDULER_START_KIND, SchedulerState, scheduler_agent_name,
+};
 use crate::{ScheduleError, ScheduleSpec, When};
 
 /// The reason a scheduler run is cancelled with when its owner deletes the schedule.
@@ -128,6 +132,9 @@ pub struct OwnedSchedule {
     /// The last due time it fired for, RFC 3339 UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_fired: Option<String>,
+    /// `true` while the schedule is paused; absent when it is not. A paused schedule has no `next`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
 
 /// Why a request on a caller's schedules failed.
@@ -348,7 +355,7 @@ impl OwnedSchedules {
     ) -> Result<Vec<OwnedSchedule>, OwnedError> {
         let mut out = Vec::new();
         for rec in self.open_runs(subject).await? {
-            let Some((state, spec)) = read(&rec) else {
+            let Some((state, spec)) = effective(&rec) else {
                 continue;
             };
             if is_another_person(&state, person) {
@@ -372,21 +379,98 @@ impl OwnedSchedules {
         person: Option<&str>,
         id: &str,
     ) -> Result<(), OwnedError> {
-        let gone = || OwnedError::NotFound(id.to_owned());
-        let run = RunId(uuid::Uuid::parse_str(id).map_err(|_| gone())?);
-        let view = self.runtime.view(run).await?.ok_or_else(gone)?;
-        let owned = view.agent == scheduler_agent_name(&self.agent)
-            && view.conversation_id.as_deref()
-                == Some(owned_schedule_conversation_id(subject, &run.to_string()).as_str());
-        if !owned || !view.status.is_open() {
-            return Err(gone());
-        }
-        let state: Option<SchedulerState> = serde_json::from_value(view.state.clone()).ok();
-        if state.is_some_and(|state| is_another_person(&state, person)) {
-            return Err(gone());
-        }
+        let (run, _) = self.locate(subject, person, id).await?;
         self.runtime.cancel(run, DELETED_REASON).await?;
         Ok(())
+    }
+
+    /// Pause `subject`'s schedule `id`: it fires nothing until it is resumed, and the slots that
+    /// fall meanwhile never fire. It keeps its timetable. Pausing a paused schedule changes nothing.
+    /// A run it already fired goes on.
+    ///
+    /// # Errors
+    ///
+    /// As [`delete`](Self::delete): [`OwnedError::NotFound`] for an id that is not an open schedule
+    /// of `subject` (a one-shot that fired, or whose time passed while paused, is spent and gone).
+    pub async fn pause(
+        &self,
+        subject: &str,
+        person: Option<&str>,
+        id: &str,
+    ) -> Result<(), OwnedError> {
+        self.set_paused(subject, person, id, true).await
+    }
+
+    /// Resume `subject`'s schedule `id`: the first slot **after this call** is the first to fire; a
+    /// slot that fell while it was paused never does, and a one-shot whose time passed is spent
+    /// without firing. Resuming a schedule that is not paused changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`pause`](Self::pause).
+    pub async fn resume(
+        &self,
+        subject: &str,
+        person: Option<&str>,
+        id: &str,
+    ) -> Result<(), OwnedError> {
+        self.set_paused(subject, person, id, false).await
+    }
+
+    async fn set_paused(
+        &self,
+        subject: &str,
+        person: Option<&str>,
+        id: &str,
+        paused: bool,
+    ) -> Result<(), OwnedError> {
+        let (run, rec) = self.locate(subject, person, id).await?;
+        // What the schedule is, counting the messages the scheduler has not applied yet. Asking for
+        // what it already is delivers nothing, so the inbox does not grow with every repeat.
+        let now = effective(&rec).map(|(state, _)| state.paused);
+        if now == Some(paused) {
+            return Ok(());
+        }
+        let kind = if paused { PAUSE_KIND } else { RESUME_KIND };
+        let inbound = Inbound::new(kind, json!({ "at": self.runtime.now() }));
+        match self.runtime.deliver(run, inbound).await {
+            Ok(()) => Ok(()),
+            // The scheduler ended between the read and the delivery: no such open schedule.
+            Err(RuntimeError::Finished { .. } | RuntimeError::NotFound(_)) => {
+                Err(OwnedError::NotFound(id.to_owned()))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The open scheduler run of `subject`'s schedule `id`, as a record.
+    async fn locate(
+        &self,
+        subject: &str,
+        person: Option<&str>,
+        id: &str,
+    ) -> Result<(RunId, RunRecord), OwnedError> {
+        let gone = || OwnedError::NotFound(id.to_owned());
+        let run = RunId(uuid::Uuid::parse_str(id).map_err(|_| gone())?);
+        let rec = self
+            .runtime
+            .store()
+            .load_run(run)
+            .await
+            .map_err(RuntimeError::from)?
+            .ok_or_else(gone)?;
+        let owned = rec.agent == scheduler_agent_name(&self.agent)
+            && rec.conversation_id.as_deref()
+                == Some(owned_schedule_conversation_id(subject, &run.to_string()).as_str());
+        if !owned || !rec.status.is_open() {
+            return Err(gone());
+        }
+        if let Some((state, _)) = effective(&rec)
+            && is_another_person(&state, person)
+        {
+            return Err(gone());
+        }
+        Ok((run, rec))
     }
 
     /// The open scheduler runs of `subject`, oldest first.
@@ -419,20 +503,21 @@ fn is_another_person(state: &SchedulerState, person: Option<&str>) -> bool {
     matches!((held, person), (Some(held), Some(new)) if held != new)
 }
 
-fn read(rec: &RunRecord) -> Option<(SchedulerState, ScheduleSpec)> {
+/// The scheduler's state as it will be once it has applied the messages in its inbox: a pause or a
+/// resume delivered a moment ago is already in it. `None` for a record that is not a readable
+/// scheduler.
+fn effective(rec: &RunRecord) -> Option<(SchedulerState, ScheduleSpec)> {
     let view = view_from_record(rec.clone(), false).ok()?;
-    let state: SchedulerState = serde_json::from_value(view.state).ok()?;
+    let mut state: SchedulerState = serde_json::from_value(view.state).ok()?;
+    for message in pending_inbox_of(rec).ok()? {
+        state.apply(&message.kind, &message.payload);
+    }
     let spec = ScheduleSpec::from_schedule(&state.schedule.to_schedule()).ok()?;
     Some((state, spec))
 }
 
 fn listed(id: String, state: &SchedulerState, spec: &ScheduleSpec) -> OwnedSchedule {
     let record = &state.schedule;
-    let since = state.last_due.unwrap_or(if spec.is_one_shot() {
-        Timestamp::MIN
-    } else {
-        state.anchor
-    });
     OwnedSchedule {
         id,
         cron: (!record.cron.is_empty()).then(|| record.cron.clone()),
@@ -440,8 +525,12 @@ fn listed(id: String, state: &SchedulerState, spec: &ScheduleSpec) -> OwnedSched
         after: record.after.clone(),
         timezone: record.timezone.clone(),
         prompt: record.prompt.clone(),
-        next: spec.due_after(since, state.anchor).map(|t| t.0.to_string()),
+        next: (!state.paused)
+            .then(|| spec.due_after(state.since(spec), state.anchor))
+            .flatten()
+            .map(|t| t.0.to_string()),
         last_fired: state.last_due.map(|t| t.0.to_string()),
+        paused: state.paused,
     }
 }
 

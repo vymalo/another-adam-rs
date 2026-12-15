@@ -137,7 +137,9 @@ pub use retry::{
     MAX_CONSECUTIVE_FAILURES, MAX_RETRY_AFTER, RUNTIME_RETRY_KEY, RetryClasses, RetryPolicy,
     StepRetry,
 };
-pub use runtime::{RunView, Runtime, RuntimeBuilder, RuntimeError, view_from_record};
+pub use runtime::{
+    RunView, Runtime, RuntimeBuilder, RuntimeError, pending_inbox_of, view_from_record,
+};
 pub use session::{
     CONTEXT_WINDOW_HEADROOM_TOKENS, CONTEXT_WINDOW_PROMPT_TOKENS, DEFAULT_SESSION_IDLE_TTL,
     MAX_REPORT_SCHEMA_BYTES, MAX_SESSION_CONVERSATION_BYTES, MAX_SESSION_EDITS,
