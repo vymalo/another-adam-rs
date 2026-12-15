@@ -118,9 +118,9 @@ async fn a_pool_size_out_of_range_is_refused_before_connecting() {
 /// fixture: a start on a current schema runs no DDL, so such a change would never reach a
 /// database (ADR 0082, decision 10).
 #[test]
-fn the_statements_equal_the_version_15_fixture() {
+fn the_statements_equal_the_version_16_fixture() {
     assert_eq!(
-        SCHEMA_VERSION, 15,
+        SCHEMA_VERSION, 16,
         "a new version gets a fixture of its own"
     );
     let sql = Sql::new("adam_");
@@ -129,16 +129,16 @@ fn the_statements_equal_the_version_15_fixture() {
         "the fixture must hold the whole migration"
     );
     let mut generated = String::from(
-        "-- The schema version 15 that adam-store-postgres emits.\n\
-             -- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_15_fixture\n",
+        "-- The schema version 16 that adam-store-postgres emits.\n\
+             -- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_16_fixture\n",
     );
     generated.push_str(&sql.migrate.join(";\n\n"));
     generated.push_str(";\n");
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema-v15.sql");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema-v16.sql");
     if std::env::var_os("ADAM_WRITE_FIXTURE").is_some() {
         std::fs::write(path, &generated).expect("write the fixture");
     }
-    let fixture = include_str!("../tests/fixtures/schema-v15.sql");
+    let fixture = include_str!("../tests/fixtures/schema-v16.sql");
     assert_eq!(
         normalise(&(sql.migrate.join("; ") + ";")),
         normalise(fixture)
@@ -472,4 +472,19 @@ async fn the_listing_index_upgrade_does_not_wait_for_live_traffic() {
             .batch_execute(&format!("DROP TABLE IF EXISTS {p}{table} CASCADE"))
             .await;
     }
+}
+
+/// `activity` is gated at one statement (ADR 0095, T4, `tests/budgets.toml`). The epoch counts of
+/// ANR-1575 once made it two round trips and turned the stronger budgets red; they ride on the
+/// same statement, joined to the single row of `activity`, so a run reads one snapshot.
+#[test]
+fn activity_is_one_statement_that_reads_the_epoch_counts() {
+    let sql = Sql::new("adam_");
+    let statement: &str = &sql.activity;
+    assert!(statement.contains("adam_activity("), "{statement}");
+    assert!(statement.contains("adam_activity_epochs("), "{statement}");
+    assert!(
+        !statement.contains(';'),
+        "one statement, not a batch: {statement}"
+    );
 }

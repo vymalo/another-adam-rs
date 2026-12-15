@@ -46,6 +46,10 @@
 //! lead to the scope) is removed when nothing in it was written for [`IMAGE_SCOPE_BACKSTOP`] (30
 //! days). When the store cannot answer, the scope stays.
 //!
+//! With `MIRROR_IDLE_TTL` set (days; off by default) the sweep then removes the mirrors nothing has used for that
+//! long ([`Workspaces::sweep_idle_mirrors`], issue 122): never one with a worktree on it, a lock held or a local
+//! `agent/*` commit no `origin` ref has. The next run makes a removed mirror again from the remote.
+//!
 //! After that the sweep asks the environment what it still holds
 //! ([`held_runs`](adam_workspace::Environment::held_runs)) and releases what belongs to a run that is
 //! over or unknown, whether or not the run has a workspace on this volume: what a crash left behind.
@@ -98,6 +102,8 @@ pub struct Sweep {
     pub orphans: Vec<String>,
     /// The scopes of images the sweep removed.
     pub images: Vec<String>,
+    /// How many idle mirrors were removed ([`Janitor::with_mirror_idle`]).
+    pub mirrors: usize,
 }
 
 /// Removes the workspaces of runs that are over. See the [module documentation](self).
@@ -109,6 +115,8 @@ pub struct Janitor {
     every: Option<Duration>,
     environment: DynEnvironment,
     scratch_idle: Option<Duration>,
+    /// `MIRROR_IDLE_TTL`: how long a mirror may go unused before it is removed; `None` never.
+    mirror_idle: Option<Duration>,
     /// The commands that keep running, stopped before what holds them is released.
     commands: Commands,
     /// Runs whose environment was released and whose scratch projects stayed, so that the sweeps
@@ -123,6 +131,7 @@ impl std::fmt::Debug for Janitor {
             .field("workspaces", &self.workspaces)
             .field("every", &self.every)
             .field("scratch_idle", &self.scratch_idle)
+            .field("mirror_idle", &self.mirror_idle)
             .finish_non_exhaustive()
     }
 }
@@ -138,6 +147,7 @@ impl Janitor {
             every,
             environment: Arc::new(Local),
             scratch_idle: None,
+            mirror_idle: None,
             commands: Commands::new(),
             released: Arc::default(),
         }
@@ -153,6 +163,15 @@ impl Janitor {
     #[must_use]
     pub fn with_scratch_idle(mut self, idle: Option<Duration>) -> Self {
         self.scratch_idle = idle;
+        self
+    }
+
+    /// The idle time of a mirror (`MIRROR_IDLE_TTL`): a mirror nothing has locked for this long,
+    /// with no worktree on it, no lock held and no unpushed commit, is removed after the workspaces
+    /// ([`Workspaces::sweep_idle_mirrors`]). `None` (the default) removes none.
+    #[must_use]
+    pub fn with_mirror_idle(mut self, idle: Option<Duration>) -> Self {
+        self.mirror_idle = idle;
         self
     }
 
@@ -292,7 +311,37 @@ impl Janitor {
             .await;
         self.sweep_outputs(store, stop, &seen).await;
         self.sweep_images(store, stop, &mut report).await;
+        self.sweep_mirrors(stop, &mut report).await;
         report
+    }
+
+    /// Remove the mirrors nothing has used for `MIRROR_IDLE_TTL`, after the workspaces, so that the
+    /// mirror of a run that just ended is judged by its use and not kept by that run's worktree.
+    /// Off when the idle time is `None`. See `Workspaces::sweep_idle_mirrors` for what is in use.
+    async fn sweep_mirrors(&self, stop: &CancellationToken, report: &mut Sweep) {
+        let Some(idle) = self.mirror_idle else {
+            return;
+        };
+        if stop.is_cancelled() {
+            return;
+        }
+        match self.workspaces.sweep_idle_mirrors(idle).await {
+            Ok(done) => {
+                if !done.removed.is_empty() || done.failed > 0 {
+                    tracing::info!(
+                        removed = done.removed.len(),
+                        in_use = done.in_use,
+                        fresh = done.fresh,
+                        failed = done.failed,
+                        "swept the idle mirrors"
+                    );
+                }
+                report.mirrors = done.removed.len();
+            }
+            Err(e) => {
+                tracing::warn!(error = %adam_error::report(&e), "cannot list the mirrors to sweep");
+            }
+        }
     }
 
     /// Remove the scopes of images that no conversation wants any more, whatever became of their
@@ -551,12 +600,14 @@ impl Janitor {
             if !report.removed.is_empty()
                 || !report.kept_unpushed.is_empty()
                 || !report.failed.is_empty()
+                || report.mirrors > 0
             {
                 tracing::info!(
                     removed = report.removed.len(),
                     kept = report.kept,
                     kept_unpushed = report.kept_unpushed.len(),
                     failed = report.failed.len(),
+                    mirrors = report.mirrors,
                     "swept the workspaces of finished runs"
                 );
             }

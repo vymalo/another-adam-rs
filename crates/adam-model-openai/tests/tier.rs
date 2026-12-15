@@ -320,7 +320,7 @@ async fn an_ordinary_rate_limit_is_not_no_capacity() {
         .complete(request(Urgency::Deferred))
         .await
         .unwrap_err();
-    assert!(matches!(err, ModelError::RateLimited { .. }), "{err:?}");
+    assert!(matches!(err, ModelError::ModelBusy { .. }), "{err:?}");
     assert_eq!(err.class(), ErrorClass::RateLimited);
     assert_eq!(bodies(&server).await.len(), 1, "no retry, no fallback");
 }

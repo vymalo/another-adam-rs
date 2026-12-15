@@ -398,11 +398,18 @@ impl HttpEndpoint {
         if status.is_success() {
             return Ok(response);
         }
-        let retry_after = response
-            .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| errors::parse_retry_after(v, SystemTime::now()));
+        let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok());
+        let retry_after = if status.as_u16() == 429 {
+            // The wait of a busy model: `Retry-After`, else `RateLimit-Reset`.
+            errors::busy_wait(
+                header("retry-after"),
+                header("ratelimit-reset"),
+                header("ratelimit"),
+                SystemTime::now(),
+            )
+        } else {
+            header("retry-after").and_then(|v| errors::parse_retry_after(v, SystemTime::now()))
+        };
         let content_type = response
             .headers()
             .get(CONTENT_TYPE)

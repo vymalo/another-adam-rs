@@ -1150,7 +1150,7 @@ async fn rate_limit_with_retry_after_http_date() {
     let date = httpdate::fmt_http_date(at);
     let err =
         status_error(ResponseTemplate::new(429).insert_header("Retry-After", date.as_str())).await;
-    let ModelError::RateLimited {
+    let ModelError::ModelBusy {
         retry_after: Some(d),
     } = err
     else {
@@ -1166,7 +1166,7 @@ async fn rate_limit_with_retry_after_http_date() {
 async fn rate_limit_without_retry_after() {
     let err = status_error(ResponseTemplate::new(429)).await;
     assert!(
-        matches!(err, ModelError::RateLimited { retry_after: None }),
+        matches!(err, ModelError::ModelBusy { retry_after: None }),
         "{err:?}"
     );
 }

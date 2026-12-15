@@ -128,7 +128,7 @@ stateDiagram-v2
     Leased --> Expired: worker died or hung, or renewal kept failing
     Leased --> Expired: store trouble while stepping, lease kept and not released
     Leased --> Expired: a step outlives its lease, for example a clock that jumped
-    Expired --> Leased: claim_due by any worker (a pinned claim: only by the run's owner)
+    Expired --> Leased: claim_due by any worker (a pinned claim: by the run's owner, or by any pinned worker once the owner's lease ran out)
     Unleased --> [*]: run reached Done or Failed
 ```
 

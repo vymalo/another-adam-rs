@@ -23,12 +23,13 @@ database driver.
 | Scope | Claimable runs | Owner |
 |---|---|---|
 | `Any` (default) | every due run without a live lease | neither read nor written: claiming works as before owners existed |
-| `Pinned` | due runs without a live lease **and** with no owner or with `worker` as owner | the first claim of a run without an owner sets `worker` as the owner |
+| `Pinned` | due runs without a live lease **and** with no owner, with `worker` as owner, or whose owner's lease ran out | the claim sets `worker` as the owner (an adopted run changes owner) |
 
 A run's *owner* is scheduling data next to the lease, not part of `RunRecord` or the run state.
 `release_lease` and `commit_run` leave it alone, so a released run comes back only to the same
-worker. It is never cleared: a pinned run whose owner is gone is stranded (nothing adopts it;
-see [ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md)). `adam-core` does not know
+worker. A lease that *ran out* is different from one that was released: the owner never gave the
+run back, so the next pinned claim after the expiry adopts it and becomes its owner (the run's
+workspace is not there; the new owner rebuilds it; see [ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md)). `adam-core` does not know
 about `Placement`; the host maps `Placement::pins_runs()` to `ClaimScope::Pinned`
 ([`adam-host`](../adam-host/README.md)). The signature change is breaking for anyone who
 implements `Store`; the conformance cases in

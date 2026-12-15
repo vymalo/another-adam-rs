@@ -1,21 +1,38 @@
 //! `schedules/v1` on the A2A backend: a caller creates, lists and deletes schedules of their own; a
 //! firing is a task of that caller's (`ListTasks`, `GetTask`); another caller sees and deletes
-//! nothing of it; with the extension off the calls are refused.
+//! nothing of it; with the extension off the calls are refused. With the person gate on
+//! (`identity/v1`, ADR 0072), a call is verified as a message is, and a firing carries the person
+//! recorded when the schedule was made.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use a2a::{Message, Part, Role, Task, TaskState};
-use adam_a2a::{BackendError, Caller, SCHEDULES_EXTENSION, TaskBackend, TaskQuery};
-use adam_a2a_runtime::{RuntimeTaskBackend, Schedules};
+use adam_a2a::{
+    BackendError, Caller, IDENTITY_EXTENSION, SCHEDULES_EXTENSION, TaskBackend, TaskQuery,
+};
+use adam_a2a_runtime::{CONTEXT_VERIFIED_PERSON, RuntimeTaskBackend, Schedules};
 use adam_core::{DynStore, MemoryStore, RunId};
 use adam_llm_agent::LlmAgent;
 use adam_model::{DynModel, MockModel};
+use adam_person::testkit::{ManualClock, Minter, StaticKeys, claims};
+use adam_person::{PersonGate, PersonMode};
 use adam_runtime::{BroadcastSink, Runtime};
 use adam_schedule::{OwnedLimits, SchedulerAgent};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
+
+const ISS: &str = "https://orchestrator.example.test";
+const AUD: &str = "https://coder.example.test/.well-known/agent-card.json";
+const THR: &str = "4fbcd5b6-5c1e-4d57-9b1e-0a6f4a9d2c11";
+const IAT: i64 = 1_800_000_000;
+const ADA: &str = "ada-pseudonym";
+const BOB: &str = "bob-pseudonym";
+
+fn minter() -> Minter {
+    Minter::new("k1", std::array::from_fn(|i| u8::try_from(i).unwrap()))
+}
 
 struct Rig {
     runtime: Runtime,
@@ -24,6 +41,10 @@ struct Rig {
 
 impl Rig {
     fn new(on: bool) -> Self {
+        Self::with_person(on, None)
+    }
+
+    fn with_person(on: bool, mode: Option<PersonMode>) -> Self {
         let name = format!("sched-{}", RunId::new());
         let store: DynStore = Arc::new(MemoryStore::new());
         let mock = Arc::new(MockModel::new());
@@ -39,6 +60,15 @@ impl Rig {
             .build();
         let mut backend = RuntimeTaskBackend::new(runtime.clone(), events, name.clone())
             .with_poll_interval(Duration::from_millis(10));
+        if let Some(mode) = mode {
+            backend = backend.with_person_gate(Arc::new(PersonGate::with_clock(
+                mode,
+                ISS,
+                AUD,
+                Arc::new(StaticKeys::new(minter().key_set())),
+                ManualClock::at(IAT + 10),
+            )));
+        }
         if on {
             backend = backend.with_schedules(Schedules::new(
                 runtime.clone(),
@@ -67,9 +97,37 @@ impl Rig {
     }
 
     async fn call(&self, who: &Caller, entry: Value) -> Result<Value, BackendError> {
+        self.call_as(who, entry, None).await
+    }
+
+    /// A call that carries an assertion for `person` bound to the message, or none; `raw` replaces
+    /// the assertion with the text given (a bad one).
+    async fn call_as(
+        &self,
+        who: &Caller,
+        entry: Value,
+        person: Option<&str>,
+    ) -> Result<Value, BackendError> {
+        let id = format!("m-{}", RunId::new());
+        let token = person.map(|sub| minter().mint(&claims(ISS, AUD, sub, THR, &id, IAT, 300)));
+        self.call_token(who, entry, &id, token).await
+    }
+
+    async fn call_token(
+        &self,
+        who: &Caller,
+        entry: Value,
+        id: &str,
+        token: Option<String>,
+    ) -> Result<Value, BackendError> {
         let mut m = Message::new(Role::User, vec![Part::text("schedule")]);
-        m.message_id = format!("m-{}", RunId::new());
-        m.metadata = Some([(SCHEDULES_EXTENSION.to_owned(), entry)].into());
+        m.message_id = id.to_owned();
+        let mut metadata: std::collections::HashMap<String, Value> =
+            [(SCHEDULES_EXTENSION.to_owned(), entry)].into();
+        if let Some(token) = token {
+            metadata.insert(IDENTITY_EXTENSION.to_owned(), json!({ "assertion": token }));
+        }
+        m.metadata = Some(metadata);
         let task = self.backend.submit(who.clone(), m, None, None).await?;
         assert_eq!(task.status.state, TaskState::Completed);
         let part = &task.artifacts.unwrap()[0].parts[0];
@@ -79,6 +137,12 @@ impl Rig {
 
 fn alice() -> Caller {
     Caller::new("token-alice").with_extensions([SCHEDULES_EXTENSION])
+}
+
+/// A caller that activated `identity/v1` too: the orchestrator, who speaks for many people under
+/// one subject.
+fn orchestrator() -> Caller {
+    Caller::new("token-orchestrator").with_extensions([SCHEDULES_EXTENSION, IDENTITY_EXTENSION])
 }
 
 fn bob() -> Caller {
@@ -223,4 +287,238 @@ async fn with_the_setting_off_the_calls_are_refused() {
         tasks_of(&rig, &alice()).await.is_empty(),
         "no run was started"
     );
+}
+
+fn refused(error: &BackendError) -> bool {
+    matches!(error, BackendError::InvalidParams(m) if m.contains("not verified")
+        || m.contains("needs to know who you are"))
+}
+
+fn create() -> Value {
+    json!({"op": "create", "cron": "0 9 * * *", "prompt": "p"})
+}
+
+async fn open_schedules(rig: &Rig) -> usize {
+    let listed = rig
+        .call_as(&orchestrator(), json!({"op": "list"}), Some(ADA))
+        .await;
+    // Ada's and the ones made for no person.
+    listed.unwrap()["schedules"].as_array().unwrap().len()
+}
+
+#[tokio::test]
+async fn required_refuses_a_call_with_no_valid_assertion_as_a_message_is_refused() {
+    let rig = Rig::with_person(true, Some(PersonMode::Required));
+    let made = rig
+        .call_as(&orchestrator(), create(), Some(ADA))
+        .await
+        .unwrap();
+    let id = made["schedule"]["id"].as_str().unwrap().to_owned();
+    let ops = [
+        create(),
+        json!({"op": "list"}),
+        json!({"op": "delete", "id": id}),
+    ];
+    for entry in &ops {
+        // No assertion.
+        let e = rig
+            .call_as(&orchestrator(), entry.clone(), None)
+            .await
+            .unwrap_err();
+        assert!(refused(&e), "{entry}: {e:?}");
+        // An assertion of another message, a forged one, and one the request did not activate.
+        let other = minter().mint(&claims(ISS, AUD, ADA, THR, "m-other", IAT, 300));
+        let e = rig
+            .call_token(
+                &orchestrator(),
+                entry.clone(),
+                "m-mine",
+                Some(other.clone()),
+            )
+            .await
+            .unwrap_err();
+        assert!(refused(&e), "{entry}: {e:?}");
+        let e = rig
+            .call_token(
+                &orchestrator(),
+                entry.clone(),
+                "m-mine",
+                Some("x.y.z".into()),
+            )
+            .await
+            .unwrap_err();
+        assert!(refused(&e), "{entry}: {e:?}");
+        let not_activated = alice();
+        let own = minter().mint(&claims(ISS, AUD, ADA, THR, "m-mine", IAT, 300));
+        let e = rig
+            .call_token(&not_activated, entry.clone(), "m-mine", Some(own))
+            .await
+            .unwrap_err();
+        assert!(refused(&e), "{entry}: {e:?}");
+    }
+    // Nothing was created or deleted by the refusals.
+    assert_eq!(open_schedules(&rig).await, 1);
+    // The refusal is the one a message gets: same error, same sentence.
+    let mut message = Message::new(Role::User, vec![Part::text("hi")]);
+    message.message_id = "m-plain".into();
+    let for_message = rig
+        .backend
+        .submit(orchestrator(), message, None, None)
+        .await
+        .unwrap_err();
+    let for_call = rig
+        .call_as(&orchestrator(), create(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(format!("{for_message:?}"), format!("{for_call:?}"));
+    // A valid assertion works for each op.
+    let gone = rig
+        .call_as(
+            &orchestrator(),
+            json!({"op": "delete", "id": id}),
+            Some(ADA),
+        )
+        .await
+        .unwrap();
+    assert_eq!(gone["deleted"], id);
+}
+
+#[tokio::test]
+async fn optional_verifies_a_present_assertion_and_serves_a_call_with_none() {
+    let rig = Rig::with_person(true, Some(PersonMode::Optional));
+    let with = rig
+        .call_as(&orchestrator(), create(), Some(ADA))
+        .await
+        .unwrap();
+    let without = rig.call_as(&orchestrator(), create(), None).await.unwrap();
+    assert!(with["schedule"]["id"].is_string() && without["schedule"]["id"].is_string());
+    // A bad assertion is refused even though none would have been served.
+    let e = rig
+        .call_token(&orchestrator(), create(), "m-mine", Some("x.y.z".into()))
+        .await
+        .unwrap_err();
+    assert!(refused(&e), "{e:?}");
+    let wrong = minter().mint(&claims(ISS, AUD, ADA, THR, "m-other", IAT, 300));
+    let e = rig
+        .call_token(
+            &orchestrator(),
+            json!({"op": "list"}),
+            "m-mine",
+            Some(wrong),
+        )
+        .await
+        .unwrap_err();
+    assert!(refused(&e), "{e:?}");
+    let id = with["schedule"]["id"].as_str().unwrap();
+    let gone = rig
+        .call_as(&orchestrator(), json!({"op": "delete", "id": id}), None)
+        .await
+        .unwrap();
+    assert_eq!(gone["deleted"], id);
+}
+
+#[tokio::test]
+async fn off_reads_no_assertion_and_changes_nothing() {
+    for rig in [
+        Rig::with_person(true, None),
+        Rig::with_person(true, Some(PersonMode::Off)),
+    ] {
+        // A bad assertion is not even looked at.
+        let made = rig
+            .call_token(&orchestrator(), create(), "m-1", Some("x.y.z".into()))
+            .await
+            .unwrap();
+        let id = made["schedule"]["id"].as_str().unwrap().to_owned();
+        let state = rig
+            .runtime
+            .view(RunId(id.parse().unwrap()))
+            .await
+            .unwrap()
+            .unwrap()
+            .state;
+        assert!(state["owner"].get("person").is_none(), "{state}");
+        rig.call_as(&orchestrator(), json!({"op": "list"}), Some(ADA))
+            .await
+            .unwrap();
+        rig.call(&orchestrator(), json!({"op": "delete", "id": id}))
+            .await
+            .unwrap();
+    }
+}
+
+/// The context of the first firing of the caller's, once it is done.
+async fn fired_context(rig: &Rig, who: &Caller) -> Value {
+    for _ in 0..600 {
+        let tasks = tasks_of(rig, who).await;
+        if let Some(task) = tasks
+            .iter()
+            .find(|t| t.status.state == TaskState::Completed)
+        {
+            let run = RunId(task.id.parse().unwrap());
+            return rig.runtime.view(run).await.unwrap().unwrap().state["context"].clone();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the schedule did not fire");
+}
+
+#[tokio::test]
+async fn a_fired_run_carries_the_person_recorded_at_schedule_time() {
+    let rig = Rig::with_person(true, Some(PersonMode::Required));
+    let (stop, handle) = rig.worker();
+    rig.call_as(
+        &orchestrator(),
+        json!({"op": "create", "after": "1s", "prompt": "Say hello."}),
+        Some(ADA),
+    )
+    .await
+    .unwrap();
+    // The firing makes no assertion: the person is the one verified at the call.
+    let context = fired_context(&rig, &orchestrator()).await;
+    assert_eq!(context[CONTEXT_VERIFIED_PERSON], json!({"sub": ADA}));
+    assert_eq!(context["adam.unattended"], true);
+    let _ = stop.send(());
+    let _ = handle.await;
+}
+
+#[tokio::test]
+async fn a_fired_run_of_a_call_with_no_person_acts_as_no_person() {
+    let rig = Rig::with_person(true, Some(PersonMode::Optional));
+    let (stop, handle) = rig.worker();
+    rig.call_as(
+        &orchestrator(),
+        json!({"op": "create", "after": "1s", "prompt": "Say hello."}),
+        None,
+    )
+    .await
+    .unwrap();
+    let context = fired_context(&rig, &orchestrator()).await;
+    assert!(context.get(CONTEXT_VERIFIED_PERSON).is_none(), "{context}");
+    let _ = stop.send(());
+    let _ = handle.await;
+}
+
+#[tokio::test]
+async fn a_person_lists_and_deletes_only_their_own_schedules_under_one_caller() {
+    let rig = Rig::with_person(true, Some(PersonMode::Required));
+    let made = rig
+        .call_as(&orchestrator(), create(), Some(ADA))
+        .await
+        .unwrap();
+    let id = made["schedule"]["id"].as_str().unwrap().to_owned();
+    let listed = rig
+        .call_as(&orchestrator(), json!({"op": "list"}), Some(BOB))
+        .await
+        .unwrap();
+    assert!(listed["schedules"].as_array().unwrap().is_empty());
+    let e = rig
+        .call_as(
+            &orchestrator(),
+            json!({"op": "delete", "id": id}),
+            Some(BOB),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(e, BackendError::InvalidParams(_)), "{e:?}");
+    assert_eq!(open_schedules(&rig).await, 1);
 }

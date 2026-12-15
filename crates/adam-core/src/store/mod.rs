@@ -556,8 +556,10 @@ pub enum ClaimScope {
     /// worked before owners existed, and what workers that share their workspace use.
     #[default]
     Any,
-    /// Only runs without an owner, or owned by the claiming worker. A claimed run without an
-    /// owner gets the claiming worker as its owner and keeps it until the run is deleted.
+    /// Only runs without an owner, or owned by the claiming worker, or whose owner's lease ran
+    /// out (the owner never returned the run: a released run has no lease and stays with its
+    /// owner). A claimed run gets the claiming worker as its owner and keeps it until another
+    /// worker adopts it that way or the run is deleted.
     Pinned,
 }
 
@@ -889,8 +891,8 @@ pub trait Store: Send + Sync + 'static {
     /// the whole state otherwise.
     ///
     /// `scope` decides whose runs are claimable (see [`ClaimScope`]): with
-    /// [`ClaimScope::Pinned`] a run that another worker owns is skipped, and
-    /// the first claim of a run without an owner makes `worker` its owner.
+    /// [`ClaimScope::Pinned`] a run that another worker owns is skipped unless that worker's
+    /// lease on it ran out, and every pinned claim makes `worker` the owner.
     /// [`Store::release_lease`] never clears the owner.
     ///
     /// `busy` names runs the caller is stepping right now. They are never claimed, whatever

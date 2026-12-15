@@ -98,17 +98,7 @@ impl LlmAgent {
                 }
                 continue;
             }
-            // The round this call starts, if it starts one, is this run's to count.
-            if matches!(call.name.as_str(), SUBAGENT_START | SUBAGENT_SEND)
-                && !state.rounds_started.contains(&call.id)
-            {
-                state.rounds_started.push(call.id.clone());
-            }
-            // A round may now end and be reported to the model.
-            if self.session_reports && matches!(call.name.as_str(), SUBAGENT_START | SUBAGENT_SEND)
-            {
-                state.sessions_open = true;
-            }
+            self.note_round_started(state, &call);
             let used = files_kept(&state.artifacts);
             // A call that started while the model wrote: its work is done, and its step records it.
             let started = match early.as_mut() {
@@ -506,6 +496,20 @@ impl LlmAgent {
         }
     }
 
+    /// Note a call that starts a round: the round is this run's to count, and it may now end and be
+    /// reported to the model. The one place both the lone and the segment paths say it.
+    fn note_round_started(&self, state: &mut Conversation, call: &ToolCall) {
+        if !matches!(call.name.as_str(), SUBAGENT_START | SUBAGENT_SEND) {
+            return;
+        }
+        if !state.rounds_started.contains(&call.id) {
+            state.rounds_started.push(call.id.clone());
+        }
+        if self.session_reports {
+            state.sessions_open = true;
+        }
+    }
+
     /// How many of the owed calls, from the first, run together as one segment: `1` when the first
     /// runs by itself (the common case: a tool that declares nothing runs alone).
     pub(super) fn together(&self, state: &Conversation) -> usize {
@@ -756,6 +760,9 @@ impl LlmAgent {
                 }
             };
             state.sandbox_usage.merge(&reported);
+            // Only a start that does not wait runs in a segment; the rest of the session tools run
+            // alone, in the path above.
+            self.note_round_started(state, call);
             let ToolResult::Answered {
                 message,
                 artifacts,

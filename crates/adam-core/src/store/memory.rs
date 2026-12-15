@@ -419,7 +419,11 @@ impl Store for MemoryStore {
                 .filter(|s| s.lease.as_ref().is_none_or(|(_, u)| *u <= now))
                 .filter(|s| match scope {
                     ClaimScope::Any => true,
-                    ClaimScope::Pinned => s.owner.as_deref().is_none_or(|owner| owner == worker),
+                    // An owner whose lease ran out (the filter above) has lost the run: another
+                    // worker adopts it. A released run has no lease and stays with its owner.
+                    ClaimScope::Pinned => {
+                        s.owner.as_deref().is_none_or(|owner| owner == worker) || s.lease.is_some()
+                    }
                 })
                 .map(|s| (s.run.sched_at(), s.run.id))
                 .collect();
@@ -437,7 +441,7 @@ impl Store for MemoryStore {
                     match scope {
                         ClaimScope::Any => {}
                         ClaimScope::Pinned => {
-                            slot.owner.get_or_insert_with(|| worker.to_owned());
+                            slot.owner = Some(worker.to_owned());
                         }
                     }
                     Lease {

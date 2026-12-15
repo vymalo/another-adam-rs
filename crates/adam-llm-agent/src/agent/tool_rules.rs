@@ -6,6 +6,9 @@ use super::*;
 /// [`LlmAgentBuilder::max_parallel`] says otherwise.
 pub const DEFAULT_MAX_PARALLEL: usize = 10;
 
+/// How long a cancelled run waits for its tool to stop a remote task ([`Tool::cancel_remote`]).
+pub(super) const CANCEL_REMOTE_TIME: Duration = Duration::from_secs(10);
+
 /// The most [`LlmAgentBuilder::max_parallel`] accepts: a larger value is this.
 pub const MAX_PARALLEL_LIMIT: usize = 32;
 
@@ -110,7 +113,8 @@ pub(super) fn reports_rounds(output: &ToolOutput) -> bool {
     !output.is_error && !output.reported.is_empty()
 }
 
-/// Whether `name` is one of the session tools, which always run alone.
+/// Whether `name` is one of the session tools, which run alone, except a `subagent_start` that
+/// does not wait: that one says what it shares ([`Tool::access`]).
 pub(super) fn is_session_tool(name: &str) -> bool {
     matches!(
         name,

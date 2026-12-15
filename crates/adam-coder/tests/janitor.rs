@@ -1233,3 +1233,122 @@ async fn a_scope_nobody_can_place_goes_after_thirty_days() {
     }
     assert!(!fx.root.join("images").join(&unnoted).exists());
 }
+
+/// Make the mirrors under the fixture's root look unused for `days`.
+fn age_mirrors(fx: &Fixture, days: u64) {
+    let then = std::time::SystemTime::now() - Duration::from_secs(days * 86_400);
+    let mut stack = vec![fx.root.join("git")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() && name.ends_with(".git") {
+                let lock = fx.root.join("git").join(
+                    path.strip_prefix(fx.root.join("git"))
+                        .unwrap()
+                        .with_extension("git.lock"),
+                );
+                for file in [lock, path.join("HEAD")] {
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(file)
+                        .unwrap()
+                        .set_modified(then)
+                        .unwrap();
+                }
+            } else if path.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+}
+
+fn mirror_count(fx: &Fixture) -> usize {
+    let mut count = 0;
+    let mut stack = vec![fx.root.join("git")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() && path.to_string_lossy().ends_with(".git") {
+                count += 1;
+            } else if path.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    count
+}
+
+/// `MIRROR_IDLE_TTL`: off by default the janitor never removes a mirror, however old. Set, it
+/// removes the mirror of a finished run (the sweep removes the workspace first, so nothing is on
+/// the mirror any more) and keeps the mirror an open run has a worktree on.
+#[tokio::test]
+async fn an_idle_mirror_goes_an_active_one_stays_and_off_removes_none() {
+    let fx = Fixture::new().await;
+    let store: DynStore = Arc::new(MemoryStore::new());
+    let done = run_in(&store, RunStatus::Done).await.to_string();
+    workspace_of(&fx, &done).await;
+    assert_eq!(mirror_count(&fx), 1);
+    age_mirrors(&fx, 400);
+
+    // Off (the default): the workspace goes, the mirror stays however old.
+    let report = Janitor::new(fx.env.workspaces.clone(), None)
+        .sweep(store.as_ref(), &CancellationToken::new())
+        .await;
+    assert_eq!(report.removed, vec![done.clone()], "{report:?}");
+    assert_eq!(report.mirrors, 0);
+    assert_eq!(mirror_count(&fx), 1, "off does nothing to a mirror");
+
+    // A run still open has a worktree on the mirror: it stays whatever its age.
+    let open = run_in(&store, RunStatus::Runnable).await.to_string();
+    workspace_of(&fx, &open).await;
+    age_mirrors(&fx, 400);
+    let janitor = Janitor::new(fx.env.workspaces.clone(), None)
+        .with_mirror_idle(Some(Duration::from_secs(30 * 86_400)));
+    let report = janitor
+        .sweep(store.as_ref(), &CancellationToken::new())
+        .await;
+    assert_eq!(report.mirrors, 0, "{report:?}");
+    assert_eq!(mirror_count(&fx), 1, "the active run's mirror stays");
+    assert!(workspace_dir(&fx, &open).exists());
+
+    // The run ends: its workspace goes, and the idle mirror with it on a later sweep.
+    let record = store
+        .load_run(open.parse().map(RunId).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .commit_run(
+            record.id,
+            record.version,
+            RunUpdate::new(RunStatus::Done, record.state),
+        )
+        .await
+        .unwrap();
+    // Removing the workspace is a use of the mirror (it locks it), so it is fresh at this sweep.
+    let report = janitor
+        .sweep(store.as_ref(), &CancellationToken::new())
+        .await;
+    assert_eq!(report.removed, vec![open.clone()], "{report:?}");
+    assert_eq!(report.mirrors, 0, "{report:?}");
+    assert_eq!(mirror_count(&fx), 1);
+    age_mirrors(&fx, 400);
+    // A `git` child forked under the mirror's lock can hold it an instant after its parent let go,
+    // and the sweep then leaves the mirror for the next one: wait for the removal, at most a second.
+    let mut report = Default::default();
+    for _ in 0..50 {
+        report = janitor
+            .sweep(store.as_ref(), &CancellationToken::new())
+            .await;
+        if report.mirrors > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(report.mirrors, 1, "{report:?}");
+    assert_eq!(mirror_count(&fx), 0, "the idle mirror is removed");
+}

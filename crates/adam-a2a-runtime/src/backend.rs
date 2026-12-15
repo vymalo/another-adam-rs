@@ -1413,7 +1413,15 @@ impl TaskBackend for RuntimeTaskBackend {
                     "a schedules/v1 call names no task".into(),
                 ));
             }
-            return schedules.call(&caller, entry, context_id.as_deref()).await;
+            // A call is settled by the person gate as a message is, before anything is written: the
+            // same refusal, the same error. A `create` records the person for its firings.
+            let said = match &self.person {
+                Some(gate) => crate::verified_person::read(gate, &caller, &message).await?,
+                None => None,
+            };
+            return schedules
+                .call(&caller, &said, entry, context_id.as_deref())
+                .await;
         }
         // Who the message is sent for is settled before anything is written, and before the message
         // is read for anything else: a bad assertion, or none when the agent needs one, is refused

@@ -180,7 +180,7 @@ pub trait Tool: Send + Sync + 'static {
     /// which is what a tool that declares nothing needs, because adam cannot know what it shares.
     /// Declare what the tool really uses (`#[tool(parallel = "read", path = "path")]` writes it
     /// for a function, [`FnTool::with_access`](crate::FnTool::with_access) for a closure). A tool
-    /// whose [`asks_user`](Self::asks_user) is `true`, the session tools, and a tool that can park
+    /// whose [`asks_user`](Self::asks_user) is `true`, the session tools (but a `subagent_start` that does not wait says what it shares), and a tool that can park
     /// the run on a child or a remote task run alone whatever they say here.
     ///
     /// A tool that wraps another (see [`ToolSet::wrap`](crate::ToolSet::wrap)) must forward it, as
@@ -250,6 +250,23 @@ pub trait Tool: Send + Sync + 'static {
             "tool `{}` does not wait on remote tasks",
             self.spec().name
         )))
+    }
+
+    /// Stop a task this tool started on another system, because the run that waits for it was
+    /// cancelled. Only a tool that returns [`ToolError::AwaitRemote`] implements it.
+    ///
+    /// The agent calls it once, after the cancel has committed (see
+    /// [`Agent::on_cancelled`](adam_runtime::Agent::on_cancelled): best effort, on a task of its
+    /// own, not retried, and the process may end first), for a run that was parked on
+    /// [`AwaitRemote`](ToolError::AwaitRemote), with the `task` the tool returned. The tool asks
+    /// the remote system to stop it (a `CancelTask` to an A2A agent). It has no [`ToolCtx`]: the
+    /// run is over, so what it needs to reach the task must be in `task` or in the tool.
+    ///
+    /// **A new method with a default that does nothing**, so no implementer breaks, and a tool that
+    /// never waits on a remote task ignores it. A tool that wraps another (see
+    /// [`ToolSet::wrap`](crate::ToolSet::wrap)) must forward it.
+    async fn cancel_remote(&self, task: &str) {
+        let _ = task;
     }
 }
 
@@ -1190,6 +1207,10 @@ pub struct ToolCtx {
     /// The bytes the run may still keep in its own state ([`kept_left`](Self::kept_left)). Shared by
     /// the clones of the context and spent by whatever the call keeps there, an image included.
     kept_left: Arc<std::sync::atomic::AtomicUsize>,
+    /// Taken by the calls of one segment that check a limit and then act on it (`subagent_start`
+    /// counts the open sessions, then starts one), so that two of them cannot both pass a check
+    /// that only one may. One for the calls that run together, as the budgets are.
+    start_gate: Arc<tokio::sync::Mutex<()>>,
     /// The outputs the run keeps in its own state ([`kept_text`](Self::kept_text)).
     kept: Arc<BTreeMap<String, String>>,
     /// The conversation's plan as the call starts ([`plan`](Self::plan)).
@@ -1277,6 +1298,7 @@ impl ToolCtx {
             session: None,
             scrub: None,
             kept_left: Arc::default(),
+            start_gate: Arc::default(),
             kept: Arc::default(),
             images: None,
             events: None,
@@ -1346,11 +1368,17 @@ impl ToolCtx {
         self
     }
 
+    /// The gate the calls of one segment take around a check of a limit and the act it guards.
+    pub(crate) fn start_gate(&self) -> &tokio::sync::Mutex<()> {
+        &self.start_gate
+    }
+
     /// Make this call spend the budgets of `first`, a call of the same segment: the room for kept
     /// outputs, the room for files and the image gate are one for all the calls that run together.
     #[must_use]
     pub(crate) fn sharing_budgets_of(mut self, first: &ToolCtx) -> Self {
         self.kept_left = Arc::clone(&first.kept_left);
+        self.start_gate = Arc::clone(&first.start_gate);
         self.files_left = Arc::clone(&first.files_left);
         self.images.clone_from(&first.images);
         self

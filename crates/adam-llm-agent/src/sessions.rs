@@ -15,7 +15,7 @@
 //! [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
 //! [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 
-use crate::access::ToolAccess;
+use crate::access::{ToolAccess, Use};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1226,12 +1226,37 @@ pub(crate) async fn start_one_shot(
 // subagent_start
 // ---------------------------------------------------------------------------
 
+/// The scope of the files of a workspace, in the words of the tools that write them (the coder's
+/// `files`): a start reads it, as the subagent it starts may.
+const START_FILES_SCOPE: &str = "files";
+/// The scope of the commands of a workspace (the coder's `commands`).
+const START_COMMANDS_SCOPE: &str = "commands";
+
 struct Start {
     roster: Arc<Roster>,
 }
 
 #[async_trait]
 impl Tool for Start {
+    /// A start that does not wait takes the place of no other start: two `subagent_start` calls of
+    /// one turn run together. It reads the `files` and the `commands` of the workspace the
+    /// subagent will see, so it still waits for a call before it that writes them, and it
+    /// is ordered with every other session tool, which runs alone. A start that waits (`wait: true`,
+    /// or a subagent file that sets it, or an argument the call is refused for) parks the run on
+    /// its round and runs alone.
+    fn access(&self, args: &serde_json::Value) -> ToolAccess {
+        let default = text_arg(args, "agent")
+            .and_then(|name| self.roster.agents.iter().find(|a| a.name == name))
+            .is_some_and(|agent| agent.session.default_wait());
+        match bool_arg(args, "wait", default) {
+            Ok(false) => ToolAccess::Uses(vec![
+                Use::read(START_FILES_SCOPE),
+                Use::read(START_COMMANDS_SCOPE),
+            ]),
+            Ok(true) | Err(_) => ToolAccess::Alone,
+        }
+    }
+
     fn spec(&self) -> ToolSpec {
         let mut description = format!(
             "Start a subagent and get its session id at once; you keep working while it works. With \
@@ -1474,6 +1499,9 @@ impl Tool for Start {
             }
             return Ok(read_output(&self.roster, &view, None, None));
         }
+        // The count of what is open and what works, and the start that count allows, are one
+        // step for the starts of a segment: two that run together would each see room for one.
+        let _gate = ctx.start_gate().lock().await;
         let listed = match starter
             .sessions(&self.roster.registered(), 0, MAX_SESSION_PAGE)
             .await
@@ -2767,6 +2795,55 @@ mod tests {
         assert!(config_of(&json!({"turbo": 1})).is_err(), "unknown refused");
         assert!(config_of(&json!({"max_turns": "many"})).is_err());
         assert!(config_of(&json!({})).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_start_that_does_not_wait_shares_only_what_it_reads_and_one_that_waits_runs_alone() {
+        fn agent(name: &str, wait: Option<bool>) -> SessionAgent {
+            SessionAgent {
+                name: name.into(),
+                agent: name.into(),
+                description: String::new(),
+                within: None,
+                remote: false,
+                bounds: SessionBounds::default(),
+                session: SessionDefaults { mode: None, wait },
+            }
+        }
+        let tools = SessionTools::new([agent("quick", None), agent("patient", Some(true))]).tools();
+        let access = |tool: &str, args: Value| {
+            tools
+                .iter()
+                .find(|t| t.spec().name == tool)
+                .expect("the tool exists")
+                .access(&args)
+        };
+        let reads = access(
+            SUBAGENT_START,
+            json!({"agent": "quick", "description": "d", "prompt": "p"}),
+        );
+        assert_eq!(
+            reads,
+            ToolAccess::Uses(vec![Use::read("files"), Use::read("commands")])
+        );
+        // Two of them do not conflict; a write of the workspace before one does.
+        let (one, two) = (reads.uses().unwrap(), reads.uses().unwrap());
+        assert!(!one.iter().any(|a| two.iter().any(|b| a.conflicts(b))));
+        assert!(
+            one.iter()
+                .any(|a| a.conflicts(&Use::write("files/src/a.rs")))
+        );
+        for waits in [
+            json!({"agent": "quick", "wait": true}),
+            json!({"agent": "patient"}),
+            json!({"agent": "quick", "wait": "yes"}),
+        ] {
+            assert_eq!(access(SUBAGENT_START, waits), ToolAccess::Alone);
+        }
+        assert!(!access(SUBAGENT_START, json!({"agent": "patient", "wait": false})).is_alone());
+        for other in [SUBAGENT_SEND, SUBAGENT_READ, SUBAGENT_CLOSE, SUBAGENT_LIST] {
+            assert_eq!(access(other, json!({})), ToolAccess::Alone, "{other}");
+        }
     }
 
     #[test]

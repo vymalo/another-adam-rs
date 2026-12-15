@@ -466,7 +466,7 @@ pub mod cases {
                 assert!(
                     matches!(
                         error,
-                        ModelError::RateLimited { retry_after: Some(wait) } if wait == Duration::from_secs(7)
+                        ModelError::ModelBusy { retry_after: Some(wait) } if wait == Duration::from_secs(7)
                     ),
                     "{error:?}"
                 );

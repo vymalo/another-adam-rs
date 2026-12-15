@@ -108,6 +108,8 @@ coder:
     idle_days: 7
 
   workspace:
+    # days a mirror may go unused before the janitor removes it (never one with a worktree on it, a lock held or an unpushed `agent/*` commit); `0` is off (mirrors)
+    mirror_idle_ttl: 0
     # `shared`, `affinity` or `isolated` (placement)
     placement: "shared"
     # mirrors, run workspaces, run notes.

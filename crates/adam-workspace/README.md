@@ -20,7 +20,7 @@ authentication behave like the real tool.
 ## Where a run's processes run: the environment port
 
 A run's files are a workspace, and the processes that act on them (the project's checks, a command to look
-around, a coding agent) run somewhere. Until now that was always the caller's own container. `Environment` is the
+around, a coding agent) run somewhere. `Environment` is the
 seam that lets it be somewhere else without the callers changing; `Local` is the one implementation here and
 behaves as the callers always did. A caller describes what to run (`ExecSpec`), asks the run's `EnvSession` to
 `prepare` it, and spawns what comes back (`PreparedCommand`) in its own process group. **Paths are the same in
@@ -120,7 +120,7 @@ stateDiagram-v2
 
 ## A mirror for each person
 
-With `PERSON_MODE` on, a mirror is one person's: `git/p-<label>/...` ([the page](../../.agents/docs/reference/person-mirrors.md)).
+With `PERSON_MODE` on, a mirror is one person's: `git/p-<label>/...`. `Workspaces::sweep_idle_mirrors` removes idle ones, never one in use ([the page](../../.agents/docs/reference/person-mirrors.md)).
 
 ## A slot's directory on each platform
 

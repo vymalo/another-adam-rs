@@ -61,8 +61,8 @@ use crate::images::{
 use crate::kept::{KeptOutput, MAX_RUN_KEPT_BYTES};
 use crate::model_job::{DEFAULT_JOB_POLL, ModelJob, RecordedJob};
 use crate::model_wait::{
-    MODEL_RESUME_KIND, ModelPark, ModelParking, ModelWait, RecordedPark, backoff, detail_of,
-    reason_of,
+    BUSY_REASON, BusyWait, MODEL_RESUME_KIND, ModelPark, ModelParking, ModelWait, RecordedPark,
+    backoff, detail_of, reason_of,
 };
 use crate::order;
 use crate::paging::backstop;
@@ -290,6 +290,10 @@ pub use tool_rules::*;
 ///   `AgentError::Transient` with that hint (`with_retry_after`), so the
 ///   retry waits at least that long
 ///   (the runtime's backoff still applies when it is longer).
+/// * A model that answered busy (`ModelError::ModelBusy`, HTTP `429` with a `Retry-After`): the run parks on a
+///   timer for exactly that wait and makes the same call again, at most [`ModelParking::busy_attempts`] times
+///   and [`ModelParking::busy_cap`] in all; with no wait, or past a bound, it fails with "the model is busy ...;
+///   try again in a moment". [`Conversation::model_wait`] holds `busy` while it waits (README, *A busy model*).
 /// * A refusal whose provider parks the run (`ModelError::Refused`), and, with
 ///   [`ModelParking::when_unreachable`], an endpoint that cannot be reached once the step's retries
 ///   are spent: the run parks on the model (below), and fails only past [`ModelParking::limit`], or
@@ -475,6 +479,28 @@ enum Flow {
 }
 
 impl LlmAgent {
+    /// A cancelled run that was parked on a remote task ([`ToolError::AwaitRemote`]) tells the tool
+    /// that started it to stop the task ([`Tool::cancel_remote`]). Best effort, bounded, and said in
+    /// the log either way. A run that waits on anything else, or whose tool is gone, does nothing.
+    async fn cancel_remote_wait(&self, run: RunId, state: &Value) {
+        let Some(PendingWait::Remote(wait)) = state
+            .get("pending_wait")
+            .and_then(|v| serde_json::from_value::<PendingWait>(v.clone()).ok())
+        else {
+            return;
+        };
+        let Some(tool) = self.tool(&wait.tool).cloned() else {
+            tracing::warn!(%run, "a cancelled run waits on a remote task, and the tool that started it is gone");
+            return;
+        };
+        match tokio::time::timeout(CANCEL_REMOTE_TIME, tool.cancel_remote(&wait.task)).await {
+            Ok(()) => tracing::info!(%run, "the cancelled run's remote task was asked to stop"),
+            Err(_) => {
+                tracing::warn!(%run, "asking the remote task of a cancelled run to stop took too long")
+            }
+        }
+    }
+
     /// Start building an agent called `name` that talks to `model` under the
     /// gateway alias `model_alias`.
     pub fn builder(
@@ -639,6 +665,7 @@ impl Agent for LlmAgent {
     ///
     /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
     async fn on_cancelled(&self, run: RunId, state: Value) {
+        self.cancel_remote_wait(run, &state).await;
         let Some(job) = state
             .get("model_job")
             .and_then(|v| serde_json::from_value::<ModelJob>(v.clone()).ok())
