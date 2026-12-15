@@ -744,7 +744,7 @@ pub async fn serve(
             // The reasoning levels of the root's model (`reasoning/v1`), which its card lists and
             // the backend checks a message's effort against.
             let efforts = agent.reasoning_efforts();
-            (
+            let agents = {
                 {
                     let agents = Agents::new(AGENT_NAME, move |builder| {
                         agent
@@ -763,14 +763,6 @@ pub async fn serve(
                 .worker_component("janitor", move |store, stop| janitor.run(store, stop))
                 // The commands that keep running: stopped with their run, whatever ended it.
                 .worker_component("commands", move |store, stop| sweep.run(store, stop))
-                // The CPU guard of the run pods, when the deployment switched it on: it reads the pods'
-                // CPU, and stops a run through the runtime's own cancel.
-                .worker_component("cpu-guard", move |store, stop| async move {
-                    match guarded {
-                        Some(environment) => crate::cpu_guard::run(environment, store, stop).await,
-                        None => Ok(()),
-                    }
-                })
                 // The scheduler runs made to match the files' schedules at start (ADR 0060).
                 .worker_component("schedules", move |store, stop| async move {
                     adam_schedule::reconcile_until_stopped(
@@ -781,10 +773,18 @@ pub async fn serve(
                     )
                     .await
                     .map_err(Into::into)
+                })
+            };
+            // The CPU guard of the run pods, only when the deployment switched it on (a component
+            // that ends on its own shuts the host down): it reads the pods' CPU and stops a run
+            // through the runtime's own cancel.
+            let agents = match guarded {
+                Some(environment) => agents.worker_component("cpu-guard", move |store, stop| {
+                    crate::cpu_guard::run(environment, store, stop)
                 }),
-                prompts,
-                session_bounds,
-            )
+                None => agents,
+            };
+            (agents, prompts, session_bounds)
         }
         // The starters of the helpers too, so a person's session round can be started here and a
         // worker steps it.
