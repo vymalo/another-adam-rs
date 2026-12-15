@@ -46,24 +46,27 @@
 # published by vymalo/another-agentic-images (merged in #7 as bc97d51). Deployments
 # pin an immutable tag, never `latest`. Bump it when that image changes (the tag
 # of its newest build on main), together with anything here that depends on it.
-# Anonymous pull verified 2026-12-08: the manifest request for this tag with an
-# anonymous ghcr.io token returned 200 and sha256:c659c6c6f04de5c47b311662a924a1a8117f2f8e0c0e44c88f470946dedae77a
-# (a single linux/amd64 manifest, 7 layers, 3.15 GB compressed). The signature was verified the same day, with cosign
-# 2.5.3 (keyless: the image is signed by the workflow that built it, vymalo/another-agentic-images#36):
-#   cosign verify ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-ff349ed \
+# Anonymous pull verified 2026-12-14: the manifest request for this tag with an
+# anonymous ghcr.io token returned 200 and sha256:b7cb08718ab9e960d0b3e5af253d34ea9cef4156c0962eca01dfd786c3b7f507
+# (a single linux/amd64 manifest). The signature of the previous tag was verified on 2026-12-08, with cosign
+# 2.5.3 (keyless: the image is signed by the workflow that built it, vymalo/another-agentic-images#36); CI's
+# `workspace-signature` job verifies this one:
+#   cosign verify ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-ad9df5b \
 #     --certificate-identity https://github.com/vymalo/another-agentic-images/.github/workflows/workspace.yml@refs/heads/main \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
 # The image's config has
 # /opt/obscura/bin on PATH (obscura, a headless browser, vymalo/another-agentic-images#11) and
 # the package caches under /cache (CARGO_HOME=/cache/cargo; pnpm by its own config
-# file; vymalo/another-agentic-images#12, ADR 0040), and the four language servers of the coder's
-# language-server tools (ADR 0044, slice 17). This tag is the merge of
-# vymalo/another-agentic-images#36 (commit ff349ed, 2026-12-08). It keeps Debian 13.8 with `apt-get upgrade` and no
+# file; vymalo/another-agentic-images#12, ADR 0040), and the language servers of the coder's
+# language-server tools (ADR 0044, slice 17; ADR 0091). This tag is the merge of
+# vymalo/another-agentic-images#43 (commit ad9df5b, 2026-12-10). It adds the six language servers of ADR 0091 (taplo,
+# yaml-language-server, vscode-json-language-server, bash-language-server with shellcheck, docker-langserver and clangd,
+# #41) and a pinned CPython 3.14.11 at /opt/python (#42). It keeps Debian 13.8 with `apt-get upgrade` and no
 # pnpm release (corepack fetches a project's own on first use), and it ships no npm and no npx
 # (vymalo/another-agentic-images#35). Trivy 0.70.0 finds no fixable HIGH or CRITICAL finding in it, down from 212 in
 # 1.98.1-8c297d3: the 20 that remained in 1.100.0-1fe0b7d were the `tar` 7.5.22 that npm bundled. The same build is
 # the chart's run pod image (`deploy/coder/values.yaml`, by tag and digest): move both together.
-ARG WORKSPACE_TAG=1.100.0-ff349ed
+ARG WORKSPACE_TAG=1.100.0-ad9df5b
 
 FROM rust:1.98-trixie@sha256:a8a5f0a1e5fe7dfe1d352591e4a1c7dd2c08fd70475cae872cf3458ba0df0546 AS build
 WORKDIR /src
