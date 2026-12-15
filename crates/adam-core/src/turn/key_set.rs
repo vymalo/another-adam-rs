@@ -76,7 +76,7 @@ impl fmt::Debug for PublicKey {
 }
 
 /// The public keys a turn signature is verified with, by `kid`, and the ids no longer accepted
-/// ([ADR 0068] decision 8): a key that leaked is named under `revoked`, and every signature it made
+/// (ADR 0068 decision 8): a key that leaked is named under `revoked`, and every signature it made
 /// is refused, whether its public key is still listed or not.
 ///
 /// It holds public keys only: a JWKS that carries a private member (`d`) is refused.
@@ -93,8 +93,6 @@ impl fmt::Debug for PublicKey {
 /// {"keys": [{"kty": "OKP", "crv": "Ed25519", "x": "…", "kid": "vault:turn#v2"}],
 ///  "revoked": ["vault:turn#v1"]}
 /// ```
-///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeySet {
     keys: BTreeMap<KeyId, PublicKey>,

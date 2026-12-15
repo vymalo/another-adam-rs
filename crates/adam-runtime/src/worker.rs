@@ -40,22 +40,18 @@ use crate::seal::{Seal, Sealer, attach, chain_over};
 
 type InFlight = Arc<Cell<HashSet<RunId>>>;
 
-/// How long a run this worker refused stays out of its claims ([ADR 0076], the claim path): long
+/// How long a run this worker refused stays out of its claims (ADR 0076, the claim path): long
 /// enough that the next poll does not take it again, short enough that a worker of its own epoch
 /// (or a rollout that finishes) finds it quickly.
-///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 const SKIP_PERIOD: Duration = Duration::from_secs(60);
 
 /// The most runs one worker keeps in its skip set: past it the entries held longest are dropped,
 /// so a store that keeps handing back runs of a newer epoch cannot grow it without bound.
 const MAX_SKIPPED: usize = 4096;
 
-/// The runs this worker refused because their journal is a **newer** epoch ([ADR 0076]): handed to
+/// The runs this worker refused because their journal is a **newer** epoch (ADR 0076): handed to
 /// [`Store::claim_due`](adam_core::Store::claim_due) as `busy` for [`SKIP_PERIOD`], so the next
 /// poll does not offer them again and an older worker does not spin on a run it cannot finish.
-///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 #[derive(Debug, Default)]
 pub(crate) struct SkipSet {
     until: std::collections::HashMap<RunId, Timestamp>,
@@ -158,7 +154,7 @@ impl Runtime {
                 // what this worker wrote, and none is cleared by the release of an earlier step.
                 let mut busy: Vec<RunId> = in_flight.read(|state| state.iter().copied().collect());
                 // What this worker refused for its epoch stays out of its claims for a period
-                // ([ADR 0076]): `busy` already means "never offered, not counted against `limit`".
+                // (ADR 0076): `busy` already means "never offered, not counted against `limit`".
                 busy.extend(inner.skip.with(|state| state.busy(inner.clock.now())));
                 let claimed = inner
                     .store
@@ -628,14 +624,12 @@ fn run_span(status: RunStatus, child: bool) -> tracing::Span {
     }
 }
 
-/// What a worker of `worker` epoch does with a run that started on `run` epoch ([ADR 0076]),
+/// What a worker of `worker` epoch does with a run that started on `run` epoch (ADR 0076),
 /// given the oldest epoch it can still replay.
 ///
 /// The three answers the ADR names, as one function so they cannot drift apart: a run of the
 /// worker's own step list, or of an older one it still replays, is stepped; a run of a **newer**
 /// one is left untouched for a worker of that epoch; a run **below** the oldest is failed.
-///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EpochVerdict {
     /// This worker's step list, or an older one it still replays: step the run.
@@ -773,7 +767,7 @@ async fn transition_inner(
         return true;
     };
 
-    // The journal epoch ([ADR 0076]): a worker replays only the step list it knows.
+    // The journal epoch (ADR 0076): a worker replays only the step list it knows.
     let worker_epoch = agent.replay_epoch();
     let oldest = agent.min_replay_epoch();
     match epoch_verdict(env.epoch, worker_epoch, oldest) {
@@ -1586,7 +1580,7 @@ fn build_update(
     Ok(update)
 }
 
-/// Sign the document `update` writes as the run's state ([ADR 0068] decision 4): the v5 head, or
+/// Sign the document `update` writes as the run's state (ADR 0068 decision 4): the v5 head, or
 /// the v4 state of a run that is not split. With no turn keys the document is left as built, which
 /// carries no signature.
 ///
@@ -1597,8 +1591,6 @@ fn build_update(
 ///
 /// A key that cannot sign is the commit's failure, with the keys' class: the run keeps its lease
 /// and is tried again, and nothing is written unsigned by a runtime that has keys.
-///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 async fn seal_update(
     inner: &Inner,
     rec: &RunRecord,
@@ -2439,9 +2431,7 @@ mod run_span_tests {
     }
 }
 
-/// The three answers of the journal epoch ([ADR 0076]), as a table.
-///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// The three answers of the journal epoch (ADR 0076), as a table.
 #[cfg(test)]
 mod epoch_verdict_tests {
     use super::{EpochVerdict, epoch_verdict};
@@ -2469,9 +2459,7 @@ mod epoch_verdict_tests {
     }
 }
 
-/// The skip set ([ADR 0076], the claim path): held for a period, bounded, and nothing else.
-///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// The skip set (ADR 0076, the claim path): held for a period, bounded, and nothing else.
 #[cfg(test)]
 mod skip_set_tests {
     use super::{MAX_SKIPPED, SKIP_PERIOD, SkipSet};

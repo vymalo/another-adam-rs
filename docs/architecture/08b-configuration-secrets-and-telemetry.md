@@ -4,7 +4,7 @@ How a process is configured, where its secrets come from and why they stay out o
 
 ## Configuration
 
-[`adam-config`](../../crates/adam-config/README.md) loads the configuration ([ADR 0099](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)). It knows no setting: the caller gives it a table of `Key`s. The tables are `adam_service::KEYS` and the rows of `adam-coder` and `adam-agent`. The three sidecar binaries read the environment only.
+[`adam-config`](../../crates/adam-config/README.md) loads the configuration (ADR 0099). It knows no setting: the caller gives it a table of `Key`s. The tables are `adam_service::KEYS` and the rows of `adam-coder` and `adam-agent`. The three sidecar binaries read the environment only.
 
 | Layer, lowest first | Source |
 |---|---|
@@ -37,7 +37,7 @@ A redactor replaces exact values. It is not a detector: a secret that was never 
 
 ## Telemetry
 
-[`adam-otel`](../../crates/adam-otel/README.md) sends spans, metrics and logs over OTLP/HTTP ([ADR 0075](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)).
+[`adam-otel`](../../crates/adam-otel/README.md) sends spans, metrics and logs over OTLP/HTTP (ADR 0075).
 
 * **Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.** With no endpoint, `Otel::start` builds no exporter and no thread.
 * **Never a run's failure.** The batch queue is bounded (2048 spans); a full queue drops, and an export failure is a log line.

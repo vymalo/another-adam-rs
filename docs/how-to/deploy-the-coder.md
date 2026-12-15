@@ -73,8 +73,8 @@ flowchart LR
 
 | You need | Why |
 |---|---|
-| Helm 4.3.2 or later | the chart is Helm 4 only ([ADR 0080](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0080-helm-4-and-kubernetes-1-37-a-hard-cutover.md)); `helm install` uses server-side apply |
-| Kubernetes 1.37+ | the chart's floor ([ADR 0080](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0080-helm-4-and-kubernetes-1-37-a-hard-cutover.md)); the GitHub MCP server and, with run pods, the git sandbox are native sidecars, and run pods use a `ValidatingAdmissionPolicy` |
+| Helm 4.3.2 or later | the chart is Helm 4 only (ADR 0080); `helm install` uses server-side apply |
+| Kubernetes 1.37+ | the chart's floor (ADR 0080); the GitHub MCP server and, with run pods, the git sandbox are native sidecars, and run pods use a `ValidatingAdmissionPolicy` |
 | the CloudNativePG operator, **or** an existing Postgres | the run store; `database.enabled: false` + `database.existingSecret.name` for your own |
 | External Secrets (`ExternalSecret`, `external-secrets.io/v1`) | the three secrets below; the defaults point at one owner's `secretStoreRef` and `key`, override them |
 | a StorageClass | the PVC at `/work` (a ReadWriteMany one for `shared` or `affinity` placement) |

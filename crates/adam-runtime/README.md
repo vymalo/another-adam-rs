@@ -17,7 +17,7 @@ over A2A).
 
 ## A session's configuration
 
-`SessionConfig` ([ADR 0054]) is the set of options a round of a session narrows the folder with. It is
+`SessionConfig` (ADR 0054) is the set of options a round of a session narrows the folder with. It is
 `#[non_exhaustive]`, serialises camelCase (the wire's `start.config` and the journal's header), and
 `SessionBounds::admit` checks each option against the bounds. **`SessionConfig` is `PartialEq`, not
 `Eq`**: its `temperature` is an `f32`, and a float has no total equality. `SessionHeader` and
@@ -27,7 +27,6 @@ over A2A).
 card C11): `false` refuses, absent and `true` allow it. `admit` does not range a boolean, and
 `SessionPatch` does not carry it, so an edit cannot change it — it is set when the session starts.
 
-[ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 
 ## A message that arrives while a run finishes
 
@@ -137,7 +136,7 @@ what of an agent's state is worth carrying, so the agent decides:
 
 The A2A side of this (`referenceTaskIds`) is in
 [`adam-a2a-runtime`](../adam-a2a-runtime/README.md), and the decision in
-[ADR 0003](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0003-a-new-task-continues-the-task-it-references.md).
+ADR 0003.
 
 ## Usage events carry the urgency of the call
 

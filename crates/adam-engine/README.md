@@ -1,13 +1,13 @@
 # adam-engine
 
-adam-rs embedded in an application ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md)):
+adam-rs embedded in an application (ADR 0047):
 the runtime on the host's tokio runtime, with a store and a model client the host gives, and no server, no protocol and
 nothing on the network of its own.
 
 ## Approvals
 
-[ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md) slice 5, over [ADR
-0050](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md) slice H8: a hook of
+ADR 0047 slice 5, over ADR
+0050 slice H8: a hook of
 the host's asks the person before a tool call runs, and the host answers with a yes or a no.
 
 ```rust
@@ -103,7 +103,7 @@ engine.send(None, say).await?;
 
 ## Access tier
 
-`access-tier/v1` ([ADR 0036](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md)),
+`access-tier/v1` (ADR 0036),
 for a host that has a person pick how much the agent may do:
 
 ```rust

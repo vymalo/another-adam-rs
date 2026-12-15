@@ -9,7 +9,7 @@ pub const DEFAULT_SESSION_IDLE_DAYS: u64 = 7;
 pub const MAX_SESSION_IDLE_DAYS: u64 = 365;
 
 /// `SESSION_MAX_OPEN`, `SESSION_MAX_WORKING`, `SESSION_MAX_ROUNDS` and `SESSION_IDLE_DAYS`
-/// ([ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md)
+/// (ADR 0045
 /// decision 5): what the deployment allows of the sessions of one conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionSettings {

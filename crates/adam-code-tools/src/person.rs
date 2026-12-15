@@ -1,5 +1,5 @@
 //! The person's own directory as a [`CodeWorkspace`]: a run never owns, cleans or restores it
-//! ([ADR 0047], slice 7, decision 8).
+//! (ADR 0047, slice 7, decision 8).
 //!
 //! The coder's [`ToolEnv`](https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-coder/src/tools/workspace.rs)
 //! owns the directory it works in: it snapshots the slot before a command and **restores** it after.
@@ -23,8 +23,6 @@
 //! The listing here reads names only — it follows no symbolic link, skips `.git`, and stops at
 //! [`MAX_LISTED`] files so a person's home directory cannot make a command's report cost more than
 //! the command.
-//!
-//! [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
 
 use adam_cell::Cell;
 use std::collections::BTreeMap;
@@ -266,7 +264,7 @@ impl CommandWorkspace for PersonDir {
     }
 
     /// A guard that watches the place **to report it, never to undo it**: a person's directory is
-    /// never restored ([ADR 0047], decision 8).
+    /// never restored (ADR 0047, decision 8).
     ///
     /// The guard is **exclusive**: when another guard for the same place is still open, this
     /// returns the refusal the model reads (the tool appends `refusal_note`) and leaves the first
@@ -275,8 +273,6 @@ impl CommandWorkspace for PersonDir {
     /// run — a command that `?`-propagates an error before settling) — exactly one command's life,
     /// and the [`Drop`] impl on `Recorded` keeps the invariant that way: two guards for the same
     /// place would race over the listing's `Seen` and corrupt the report.
-    ///
-    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
     async fn guard(
         &self,
         _ctx: &ToolCtx,

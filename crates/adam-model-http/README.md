@@ -7,7 +7,7 @@ its events; it owns no HTTP.
 ## Where it sits
 
 Below the **wires** of the model port in [`adam-model`](../adam-model/README.md)
-([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
+(ADR 0097,
 slice W0): [`adam-model-openai`](../adam-model-openai/README.md) (chat completions) today, and the
 Responses and Messages wires after it. It was `adam-model-openai`'s HTTP; moving it out changed no
 behaviour. It depends on `adam-model` only (the types, `ModelCredentials`, `ModelError`), never on

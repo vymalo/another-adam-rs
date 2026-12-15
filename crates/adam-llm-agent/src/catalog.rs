@@ -1,11 +1,9 @@
-//! The skills section of an agent's system prompt ([ADR 0054], slice 7).
+//! The skills section of an agent's system prompt (ADR 0054, slice 7).
 //!
 //! The loop knows no skill file. It renders what a [`SkillCatalog`] gives it, and the assembly
 //! implements that from its own skill set. **One function** renders the section for the folder's
 //! own selection and for a session's narrower one ([`SkillCatalog::section`] with `None` or with
 //! the names), so the two can never say different things about the same skill.
-//!
-//! [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 
 use std::sync::Arc;
 
@@ -30,10 +28,8 @@ pub type DynSkillCatalog = Arc<dyn SkillCatalog>;
 ///
 /// It is the one composition of the three parts: the assembly asks it for the prompt it reports,
 /// and the loop asks it again for each request with the session's own selection, so a root's
-/// prompt and a session's are the same bytes for the same parts ([ADR 0044]'s stable prefix
+/// prompt and a session's are the same bytes for the same parts (ADR 0044's stable prefix
 /// included). `None` when every part is empty or absent.
-///
-/// [ADR 0044]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md
 #[must_use]
 pub fn system_prompt(
     base: Option<&str>,

@@ -1,10 +1,10 @@
 # adam-store-postgres
 
 `adam_core::Store` on PostgreSQL 18 or later through `tokio-postgres`, pooled by `deadpool-postgres`
-([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md),
+(ADR 0053,
 decision 1: the driver changed, the schema and the statements did not), and — behind the `memory`
-feature — the PostgreSQL L2 memory adapter `PgMemory` ([ADR
-0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md),
+feature — the PostgreSQL L2 memory adapter `PgMemory` (ADR
+0081,
 slice M2b).
 
 ## Where it sits
@@ -35,7 +35,7 @@ part of `PgStore::migrate` and do not move the schema version. `forget` is one c
   pooler keeps it; `0` adds nothing). `direct` is the database itself: `migrate()` takes its session advisory lock there. The
   minimum, idle timeout and lifetime are enforced by a task that holds the pool weakly (`adam_postgres::spawn_maintenance`).
   A cancelled statement is a transient error (`57014`); `migrate` is exempt. Needs a pooler with `max_prepared_statements` above 0
-  ([ADR 0092](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0092-the-database-pool-is-the-hosts-setting-and-a-pooler-is-supported.md)).
+  (ADR 0092).
 * `PgStore::from_pool(pool)`: reuse your application's `deadpool_postgres::Pool`.
 * `PgStore::with_table_prefix(prefix)`: table-name prefix (default `adam_`,
   only `[a-z0-9_]`, at most 40 characters).
@@ -89,13 +89,13 @@ see [`adam-core`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c75
 index. No transaction is held open while agent code runs. `JSONB` cannot hold
 `\u0000`: the adapter replaces it with U+FFFD before it writes
 (`adam_core::storable`), as every adapter does, so a state or a journal payload is
-the same value in every backend ([ADR 0051](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)).
+the same value in every backend (ADR 0051).
 The guarantee table is in the [store adapters reference](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#how-each-adapter-keeps-the-contract).
 
 Time columns (`wake_at`, `sched_at`, `lease_until`, `created_at`, `updated_at`, `recorded_at` and
 the push scheduling fields) are `TIMESTAMPTZ`. `adam_core::time::Timestamp` is a `jiff::Timestamp`
 newtype, and `postgres-types`' `with-jiff-0_2` feature binds it natively: microseconds since 2000,
-the same bytes chrono wrote ([ADR 0057](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0057-time-is-jiff-with-the-bytes-chrono-wrote.md)).
+the same bytes chrono wrote (ADR 0057).
 There is no bridge type: the store converts at the edge (`t.0` to bind, `Timestamp(at)` to read).
 
 ## Pool

@@ -54,7 +54,7 @@ credential: [Run it locally](docs/how-to/run-locally.md). Every suite and end-to
   `sequenceDiagram` and a `stateDiagram-v2`. A change that alters behaviour updates its page in the same pull request
   ([writing docs](.agents/docs/how-to/write-these-docs.md#which-page-a-change-updates) says which). `docs/` is for people;
   evidence and procedures go on the agent page of the same path in `.agents/docs/`
-  ([ADR 0079](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)). Comments in code only where the reason is not obvious.
+  (ADR 0079). Comments in code only where the reason is not obvious.
 - **Every crate has a `README.md`** next to its `Cargo.toml`. Update it in the same pull request as any change to the
   crate's public API, environment variables or tests. `docs-check` fails on a missing one.
 - **A new required trait method breaks implementers.** Say so in the pull request and in the crate README.

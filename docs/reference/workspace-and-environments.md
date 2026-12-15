@@ -11,7 +11,7 @@ A run moves between workers at every step: a `Continue` is committed, the lease 
 claim may go to any worker. The coder keeps a workspace per run under a local root, so with two workers on
 two disks a run can land on a worker that has no workspace for it. Nothing fails: `prepare_workspace`
 clones again, a longer branch name is taken, the run notes are gone, and a **second pull request** is
-opened. The deployer therefore chooses a placement ([ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md)),
+opened. The deployer therefore chooses a placement (ADR 0002),
 the closed enum `adam_host::Placement`, read from `WORKSPACE_PLACEMENT`:
 
 | `WORKSPACE_PLACEMENT` | Worker root | Claims | Needs `WORKER_ID` |

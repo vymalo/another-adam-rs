@@ -1,7 +1,7 @@
 # adam-code-tools
 
 The file and command tools of an adam-rs agent, as a library
-([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), decision 7). They move here
+(ADR 0047, decision 7). They move here
 from [`adam-coder`](../../crates/adam-coder/README.md) in steps, behind a `CodeWorkspace` port that the coder
 implements over its worktrees and a host can implement over a person's own directory (slice 7).
 
@@ -80,7 +80,7 @@ against 650 needles). `cargo test -p adam-code-tools` (needs `git`); nothing nee
 [`adam-code-tools-testkit`](../adam-code-tools-testkit/README.md) (the conformance cases of `CodeWorkspace`),
 
 [`adam-coder`](../../crates/adam-coder/README.md) (the tools that use these), [`adam-workspace`](../adam-workspace/README.md)
-(the environment a command runs in), [ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md).
+(the environment a command runs in), ADR 0047.
 
 ## More
 

@@ -7,7 +7,7 @@ and their signatures kept and sent back to the model that made them.
 ## Where it sits
 
 An **adapter** of the model port in [`adam-model`](../adam-model/README.md), and the **Messages
-wire** of [ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)
+wire** of ADR 0097
 (slice W5). It owns the request body, the reading of a message and of its stream events
 (`src/wire.rs`); the HTTP, the credentials asked for each call, the `401` retry, the status mapping,
 the SSE framing and its caps, and the CA roots are [`adam-model-http`](../adam-model-http/README.md).
@@ -19,7 +19,7 @@ runs over this client in `tests/conformance.rs`. Its siblings are
 **Selectable in the binaries.** `MODEL_WIRE=anthropic` builds it in `adam-service`
 (`MODEL_BASE_URL`, `MODEL_API_KEY`, `MODEL_ANTHROPIC_AUTH`, `MODEL_ANTHROPIC_VERSION`); tool search and `thinking`
 are not settings there. A host that embeds adam can use it directly. The agent-side notes are in
-[the evidence page of ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/.agents/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md).
+the evidence page of ADR 0097.
 
 ## API at a glance
 
@@ -104,7 +104,7 @@ same. A stream that ends without `message_stop` is a transient error.
 After `with_message_batches()`, `ModelClient::serves` adds `Mechanism::Batch` (urgency `Bulk`): window 24 h,
 at most 100,000 requests or 256 MB, the Anthropic wire only, retention `Days(29)`, **no lookup by key**
 (the API cannot list batches by `custom_id`, so `find` answers `None` and a submit made twice makes two
-batches), and `jobs()` returns the client as a `ModelJobs` ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md),
+batches), and `jobs()` returns the client as a `ModelJobs` (ADR 0098,
 slice D5). A call is **one request in one batch**; nothing waits here, and dropping a future never cancels.
 
 | Job port | Request |

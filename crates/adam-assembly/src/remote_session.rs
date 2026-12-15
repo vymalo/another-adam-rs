@@ -108,11 +108,9 @@ pub struct RoundState {
     /// What the next send says: the round's message and the messages that waited.
     #[serde(default)]
     queued: Vec<Queued>,
-    /// This round only **edits** its session ([ADR 0054], decision 11): it calls no remote task
+    /// This round only **edits** its session (ADR 0054, decision 11): it calls no remote task
     /// and has no report, and ends at once with the header it was started with. Absent when
     /// `false`.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     editing: bool,
     /// Set on a **timer run**, never on a round: when the session this round ended may have
@@ -769,9 +767,8 @@ impl RemoteRoundAgent {
             return Self::reap(ctx, st, &self.name).await;
         }
         // A round that only edits its session calls no remote task and has no report: the header
-        // it was started with already carries the edit ([ADR 0054], decision 11).
+        // it was started with already carries the edit (ADR 0054, decision 11).
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         if st.editing {
             return Ok(Transition::Done {
                 state: st,

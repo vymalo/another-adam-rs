@@ -360,10 +360,8 @@ pub(crate) struct Inner {
     pub notifier: Option<DynNotifier>,
     /// Cancellation tokens of the transitions this runtime is stepping now.
     pub in_flight: Cell<HashMap<RunId, CancelToken>>,
-    /// The runs this worker refused because their journal is a newer epoch ([ADR 0076]): kept out
+    /// The runs this worker refused because their journal is a newer epoch (ADR 0076): kept out
     /// of its claims for a period, so a rollout does not spin on them.
-    ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     pub skip: Cell<crate::worker::SkipSet>,
     /// The file bytes a view's reader has fetched, bounded and shared by every clone: a poll of a
     /// run whose file was already served does not read the blob again.
@@ -1043,14 +1041,12 @@ impl Inner {
 
     /// `child` just **parked** in a step: tell its parent
     /// ([`CHILD_PARKED_KIND`](crate::CHILD_PARKED_KIND)), so that it reads what the child waits on
-    /// and shows it ([ADR 0067] decision 5).
+    /// and shows it (ADR 0067 decision 5).
     ///
     /// Sent after the child's own commit, like [`notify_parent`](Self::notify_parent), and best
     /// effort the same way: a lost notice costs the parent its next timer, which is what it keeps
     /// for every wait on a child. The runtime's own look at a parked child parks it again without
     /// stepping it, and sends nothing: nothing changed.
-    ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     pub async fn notify_parent_parked(&self, child: &RunRecord) {
         // A run that is its own parent (a person's session round, ADR 0045) has nobody to tell: a
         // notice delivered to itself would wake it, and its next park would send another, for ever.
@@ -1119,7 +1115,7 @@ pub struct RuntimeBuilder {
 }
 
 impl RuntimeBuilder {
-    /// Sign what the runtime commits and check what it reads back ([ADR 0068] decision 4).
+    /// Sign what the runtime commits and check what it reads back (ADR 0068 decision 4).
     ///
     /// At every commit the runtime signs the run's head (`adam-head/v1`: the run, its conversation,
     /// the number of transcript rows, the chain over them, and the state document without its
@@ -1138,8 +1134,6 @@ impl RuntimeBuilder {
     /// signature already in a state is not read. A run with no signature at all is **adopted** when
     /// keys are given (release N of decision 11): it is signed at its next commit. One with a signed
     /// turn and no head signature is refused.
-    ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     #[must_use]
     pub fn turn_keys(mut self, keys: DynTurnKeys) -> Self {
         self.turn_keys = Some(keys);
@@ -1231,7 +1225,7 @@ impl RuntimeBuilder {
     /// it: no other worker steps it, not even after the owner's lease expired.
     /// Use it when a run's files live on one worker (workspace placements
     /// `affinity` and `isolated`). A run whose owner never returns is stranded;
-    /// see [ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md).
+    /// see ADR 0002.
     /// Set a stable [`worker_id`](Self::worker_id) with it.
     pub fn claim_scope(mut self, scope: ClaimScope) -> Self {
         self.cfg.claim_scope = scope;
@@ -1410,13 +1404,11 @@ impl Runtime {
         self.inner.cfg.claim_scope
     }
 
-    /// The journal epochs the agents this runtime serves replay ([ADR 0076]): the **intersection**
+    /// The journal epochs the agents this runtime serves replay (ADR 0076): the **intersection**
     /// of what each declares — the newest epoch any of them replays and the oldest any still
     /// replays — because one image serves them all. A starter, which never replays a run, offers
     /// the one epoch it writes. `None` when nothing is registered, or when the registrations do not
     /// intersect: the answer is then unknown, which keeps an old workload rather than retiring it.
-    ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     pub fn epoch_range(&self) -> Option<(u32, u32)> {
         let mut range: Option<(u32, u32)> = None;
         for registered in self.inner.agents.values() {
@@ -1995,7 +1987,7 @@ impl Runtime {
         ))
     }
 
-    /// Whether `session` of `parent_conversation` was **deleted** ([ADR 0054] decision 10): one of
+    /// Whether `session` of `parent_conversation` was **deleted** (ADR 0054 decision 10): one of
     /// its rounds carries the session's tombstone, which is why [`session_view`](Self::session_view)
     /// answers `None`, exactly as it does for an unknown session. `false` for a session that does
     /// not exist at all, and for a conversation that is not the session's.
@@ -2009,8 +2001,6 @@ impl Runtime {
     /// [`RuntimeError::TooManyRounds`] when the session has more than
     /// [`MAX_SESSION_ROUNDS_SCANNED`](crate::MAX_SESSION_ROUNDS_SCANNED) rounds, and the store's
     /// errors.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[tracing::instrument(skip(self))]
     pub async fn session_deleted(
         &self,
@@ -2221,7 +2211,7 @@ impl Runtime {
         self.inner.cancel_run(run, reason).await
     }
 
-    /// Delete a session whose latest round is working ([ADR 0054] decision 10, amended): cancel
+    /// Delete a session whose latest round is working (ADR 0054 decision 10, amended): cancel
     /// that round and write the session's tombstone ([`SessionView::tombstone`]) **in the same
     /// commit**, so from the moment the round stops the session is gone from every listing and no
     /// report of it can reach the parent. Its runs stay in the store.
@@ -2235,8 +2225,6 @@ impl Runtime {
     ///
     /// As [`cancel`](Self::cancel), and [`RuntimeError::Corrupt`] when the round's agent state is
     /// not an object or the header does not encode.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[tracing::instrument(skip(self, session))]
     pub async fn delete_session_round(
         &self,

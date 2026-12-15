@@ -416,10 +416,8 @@ pub(super) fn compaction_call_id(run: RunId, n: usize) -> String {
 }
 
 /// The id of the resume a run forwards to the child `child` when the inbound `waking` woke it
-/// ([ADR 0067] decision 5): derived from both, so a step that runs again writes the same id, and a
+/// (ADR 0067 decision 5): derived from both, so a step that runs again writes the same id, and a
 /// child that receives the copy drops it (its `read_ids`) and makes no call.
-///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub(super) fn forwarded_resume_id(waking: &str, child: RunId) -> String {
     format!("{}:{waking}:{child}", crate::MODEL_RESUME_KIND)
 }

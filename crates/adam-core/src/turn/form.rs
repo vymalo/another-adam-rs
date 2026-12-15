@@ -13,12 +13,10 @@ use crate::jcs::canonicalize;
 /// certificate chain fits; anything longer is refused before it is decoded.
 pub const MAX_SIGNATURE_LEN: usize = 16 * 1024;
 
-/// What a signature covers: its header's `typ` ([ADR 0068] decisions 3 and 4). A signature made
+/// What a signature covers: its header's `typ` (ADR 0068 decisions 3 and 4). A signature made
 /// for one never verifies as another.
 ///
 /// Closed on purpose: each is its own payload.
-///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SignatureType {
     /// An assistant or tool message at its place in a run (`adam-turn/v1`, [`turn_payload`](super::turn_payload)).
@@ -195,10 +193,8 @@ fn read_x5c(x5c: &Value) -> Result<CertificateChain, TurnSignatureError> {
 }
 
 /// Why a signature does not verify. Every one is class `Corrupt`: a stored row, a journal entry or a
-/// history that does not verify was not made by adam, or was changed ([ADR 0068] decision 6). It
+/// history that does not verify was not made by adam, or was changed (ADR 0068 decision 6). It
 /// names the key by its id, never by its bytes, and holds nothing of the signed content.
-///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TurnSignatureError {

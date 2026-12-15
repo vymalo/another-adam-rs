@@ -95,6 +95,6 @@ The loop also calls the ports of [governance](05c-governance-and-support.md): ad
 | Binary | What it is |
 |---|---|
 | [`adam-agent`](../../bin/adam-agent/README.md) | The one agent binary, with the profiles `chat` and [`coder`](../../crates/adam-coder/README.md). `adam-coder` is the library of the `coder` profile. Both run over `adam-service`. |
-| [`adam-egress`](../../bin/adam-egress/README.md) | The HTTPS-only egress proxy for run pods. It uses `adam-error` and `adam-otel`, and is in the same image. The chart deploys it with the run pods, whose network policy allows nothing else out ([ADR 0042](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)). |
+| [`adam-egress`](../../bin/adam-egress/README.md) | The HTTPS-only egress proxy for run pods. It uses `adam-error` and `adam-otel`, and is in the same image. The chart deploys it with the run pods, whose network policy allows nothing else out (ADR 0042). |
 
 [Processes, roles and profiles](05d-processes-and-profiles.md) shows what `serve` builds.

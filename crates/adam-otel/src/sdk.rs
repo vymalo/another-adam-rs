@@ -386,10 +386,8 @@ pub type OtelLayer<S> = Filtered<OpenTelemetryLayer<S, SdkTracer>, SpansOnly, S>
 
 /// A layer filter that passes spans and nothing else.
 ///
-/// An event is never a span event ([ADR 0075] decision 3: no span events), and the process's
+/// An event is never a span event (ADR 0075 decision 3: no span events), and the process's
 /// events stay with `tracing_subscriber::fmt()`.
-///
-/// [ADR 0075]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpansOnly;
 

@@ -63,7 +63,7 @@ stateDiagram-v2
 ```
 
 * `ExecSpec.env` is **never a secret**, so no secret is ever in an argument list, and an environment gives its processes none
-  ([ADR 0038](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0038-the-coder-drops-opencode-and-adam-acp-stays-a-library.md)). **Breaking change of the port
+  (ADR 0038). **Breaking change of the port
   (Rule 2):** `EnvSession::tool_path`, `EnvSession::secret_ref` and `SecretRef` are gone; their only use was to bring the coder's
   OpenCode and the model key into an environment. An implementation that still has them stops compiling until it removes them.
 * `ExecSpec.background` (a **public field**: a struct literal of `ExecSpec` stops compiling; the constructors set it `false`) says the process is meant to outlive its call. The `ExecId` an environment makes for it starts with `bg-` (`ExecId::is_background`, `BACKGROUND_PREFIX`, `exec_id_for`), and a pod's `adam-exec active-fg` does not count it, so a development server never keeps the pod from being made again for a new slot. `LocalSession` ids are `local-<n>`, `bg-local-<n>`.
@@ -113,7 +113,7 @@ stateDiagram-v2
 * An implementation that runs processes elsewhere is a crate of its own (ADR 0009 of the orchestration layer: swapped at
   build time); this crate holds the port, `Local` and the reader of a `devcontainer.json` (`devcontainer`, public: the
   specification's lookup and the image a configuration names). [`adam-env-kubernetes`](../adam-env-kubernetes/README.md)
-  is the implementation that makes something: a run pod of the run's own ([ADR 0019](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)).
+  is the implementation that makes something: a run pod of the run's own (ADR 0019).
   **Breaking change (Rule 2):** `Environment::rebuild(run, use_default)` is gone (ADR 0052): an implementation stops
   compiling until it removes its override, and a caller uses `set_image` or makes the run's environment again through
   `release` and the next `ensure`.

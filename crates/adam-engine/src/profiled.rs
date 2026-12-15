@@ -1,12 +1,10 @@
-//! The host's model client with the engine's profiles behind it ([ADR 0088], slice W1 amended).
+//! The host's model client with the engine's profiles behind it (ADR 0088, slice W1 amended).
 //!
 //! [`EngineBuilder::models`](crate::EngineBuilder::models) gives the deployment's profiles to the
 //! assembly, which resolves a folder's effort, preset and cap against them; the window of a model
 //! is the client's answer ([`ModelClient::context_window`]). [`Profiled`] makes the two one source:
 //! a client that has no profile for an alias answers with the engine's, through the same rule
 //! ([`resolve_context_window`]), so the host does not give its client the profiles a second time.
-//!
-//! [ADR 0088]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md
 
 use std::sync::Arc;
 

@@ -3,8 +3,8 @@
 A run's processes in a Kubernetes pod of its own: the cluster-backed
 [`Environment`](../adam-workspace/README.md#where-a-runs-processes-run-the-environment-port) of `adam-workspace`.
 The decision, the facts it rests on, and the lifecycle of a run pod are
-[ADR 0019](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md); what a run pod can see of the
-volume is [ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md) (proposed).
+ADR 0019; what a run pod can see of the
+volume is ADR 0041 (proposed).
 
 ## Where it sits
 
@@ -21,7 +21,7 @@ coder `prepare`s a command and spawns it. The files, the paths and all git work 
 **A run pod sees only its own run** ([below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-env-kubernetes/README.md#what-a-run-pod-mounts)). **No GitHub credential, database URL or bearer token is ever in a run pod.**
 
 **The session says what its pod reserves**: `EnvSession::sandbox_shape()` is the template's requests, which the coder weights each
-command's time by when it reports the run's sandbox usage ([ADR 0043](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0043-sandbox-time-as-usage.md)). This crate
+command's time by when it reports the run's sandbox usage (ADR 0043). This crate
 only says the shape; the coder spawns the commands and times them.
 
 ## API at a glance

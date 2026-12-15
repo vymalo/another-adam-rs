@@ -98,7 +98,7 @@
 //! parent delegates to it through the six session tools of `adam-llm-agent` (`subagent_start`,
 //! `subagent_send`, `subagent_read`, `subagent_edit`, `subagent_close`, `subagent_list`), which
 //! [`AgentDef::bind`] gives every agent that has a subagent: every child is a session
-//! ([ADR 0089]), and `subagent_start` with `mode: one_shot` and `wait: true` is the one-shot call
+//! (ADR 0089), and `subagent_start` with `mode: one_shot` and `wait: true` is the one-shot call
 //! (the child's first report is the result and the parent parks until then). There is no tool named after a subagent.
 //! A subagent may have a tool that asks the person
 //! ([`Tool::asks_user`](adam_llm_agent::Tool::asks_user)): whether it may ask is decided per run by
@@ -106,7 +106,6 @@
 //! is an error at [`AgentDef::bind`]. The tools need no runtime handle: [`Assembly::register`]
 //! registers every agent, and that is all they need.
 //!
-//! [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 //!
 //! # Remote subagents
 //!

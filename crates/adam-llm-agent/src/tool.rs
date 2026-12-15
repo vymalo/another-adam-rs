@@ -148,14 +148,12 @@ pub trait Tool: Send + Sync + 'static {
 
     /// The retry policy of this tool's retryable failures ([`ToolError::Transient`],
     /// [`ToolError::Retryable`]), counted under the key `tool:<name>` apart from the other steps
-    /// of the run ([ADR 0061]). `None`, the default, leaves them to the runtime's policy. A policy
+    /// of the run (ADR 0061). `None`, the default, leaves them to the runtime's policy. A policy
     /// set for the tool by name ([`LlmAgentBuilder::tool_retry`](crate::LlmAgentBuilder::tool_retry),
     /// an agent folder's `retry:`) wins over this one. `#[tool(retry(attempts = 3, backoff = "1s"))]`
     /// writes it for a function. A tool that wraps another (see
     /// [`ToolSet::wrap`](crate::ToolSet::wrap)) must forward it, as it forwards
     /// [`time_limit`](Self::time_limit).
-    ///
-    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md
     fn retry_policy(&self) -> Option<RetryPolicy> {
         None
     }
@@ -503,7 +501,7 @@ pub struct ToolOutput {
     /// Absent from a journal written before it existed, and not written while `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<Box<KeptOutput>>,
-    /// The rounds of child sessions whose reports this result gives the model ([ADR 0045]), as run
+    /// The rounds of child sessions whose reports this result gives the model (ADR 0045), as run
     /// ids. A result that gives one is the moment the loop counts the tokens of the rounds **this
     /// run started** that have ended, in the run's totals, once each
     /// ([`Conversation::rounds_started`](crate::Conversation::rounds_started)); only whether the list
@@ -516,8 +514,6 @@ pub struct ToolOutput {
     /// its own right after the call; beside other calls (ADR 0049) that step has no place between
     /// them, so a call of a segment of several that reports rounds is answered with an error that
     /// tells the model to call the tool alone.
-    ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reported: Vec<adam_core::RunId>,
     /// The result is **pinned**: a compaction that drops it from the history copies it into the
@@ -779,7 +775,7 @@ impl ToolOutput {
 }
 
 /// One decision a hook set made about a call, as the call's step records it
-/// ([ADR 0050](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
+/// (ADR 0050,
 /// decision 2).
 ///
 /// The point and the verdict are words, not closed enums, because the journal is read by whatever
@@ -983,13 +979,11 @@ pub enum ToolError {
     #[error("transient tool error: {0}")]
     Transient(String),
     /// Worth retrying, of a retryable class that is not `Transient`: a rate limit, a lost race
-    /// ([ADR 0061]). The run's step fails with an `AgentError::Transient` of that class, which a
+    /// (ADR 0061). The run's step fails with an `AgentError::Transient` of that class, which a
     /// policy that names its classes may retry or not. [`from_classified`](Self::from_classified)
     /// and [`retryable`](Self::retryable) build it; a class this build does not know reads as
     /// `transient`. A build older than the one that wrote it cannot read the journal entry: roll a
     /// deployment forward, not back.
-    ///
-    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md
     #[error("retryable tool error: {message}")]
     Retryable {
         /// What happened.
@@ -1052,13 +1046,11 @@ pub enum ToolError {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout_ms: Option<u64>,
     },
-    /// The answer is the report of the round a child session is working on ([ADR 0045]). The agent
+    /// The answer is the report of the round a child session is working on (ADR 0045). The agent
     /// parks with a timer, records a [`PendingWait::Session`](crate::PendingWait::Session), and each
     /// time it wakes (the round's end wakes it, the timer is the fallback) asks the tool how the
     /// session stands with [`Tool::poll_remote`], the session id as the `task`, in a journaled step,
     /// until the tool answers [`RemotePoll::Ready`] with the report.
-    ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[error("tool awaits session {session}")]
     AwaitSession {
         /// The session whose round is awaited: the run id of its first round.
@@ -1550,8 +1542,6 @@ impl ToolCtx {
     /// The skills the run's session lists (ADR 0054, slice 7), or `None` when it names none and
     /// the folder's whole selection stands: a skills tool refuses a skill outside this list, so a
     /// session sees the catalog it asked for and nothing more.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn skills(&self) -> Option<&[String]> {
         self.skills.as_deref()
     }
@@ -1920,9 +1910,9 @@ impl ToolCtx {
         Ok(child)
     }
 
-    /// Start `agent` as a **one-shot session** of this run ([ADR 0089] slice C1) and return its
+    /// Start `agent` as a **one-shot session** of this run (ADR 0089 slice C1) and return its
     /// id, what to put in [`ToolError::AwaitRun`]: what a host's own tool that waits on a child does
-    /// (a subagent's own tool did until [ADR 0089] slice C4 removed it). It is
+    /// (a subagent's own tool did until ADR 0089 slice C4 removed it). It is
     /// [`start_child_within`](Self::start_child_within) for a child that is round 1 of a session of
     /// this run's conversation instead of a run with no conversation:
     ///
@@ -1942,8 +1932,6 @@ impl ToolCtx {
     /// # Errors
     ///
     /// As [`start_child`](Self::start_child).
-    ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     pub async fn start_one_shot_session(
         &self,
         agent: &str,

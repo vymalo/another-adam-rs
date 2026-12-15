@@ -352,11 +352,9 @@ pub struct Limits {
         alias = "maxInlineUploadBytes"
     )]
     pub max_inline_upload_bytes: Option<u64>,
-    /// What the command tools show of an output when a call gives no `output` ([ADR 0090]
+    /// What the command tools show of an output when a call gives no `output` (ADR 0090
     /// decision 3): a default per tool. Root agent only (the tools are the process's); read by
     /// `adam-coder`, the agent that has the three tools.
-    ///
-    /// [ADR 0090]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<OutputDef>,
     /// Keys this schema does not know.
@@ -364,13 +362,11 @@ pub struct Limits {
     pub extra: BTreeMap<String, Value>,
 }
 
-/// What a command's result shows of its output (`limits.output.<tool>`, [ADR 0090] decision 3):
+/// What a command's result shows of its output (`limits.output.<tool>`, ADR 0090 decision 3):
 /// the file's word for `adam_code_tools::OutputMode`, which this crate does not depend on.
 ///
 /// The enum is closed on purpose (Rule 3): `adam-coder` maps it onto the tools' with a match that
 /// has no wildcard, so a mode added on either side fails to compile there.
-///
-/// [ADR 0090]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputModeDef {
@@ -399,13 +395,11 @@ impl fmt::Display for OutputModeDef {
 }
 
 /// `limits.output`: the default `output` of each command tool, the one a call that gives none
-/// takes ([ADR 0090] decision 3). A tool the block leaves out keeps its own default (`run_checks`
+/// takes (ADR 0090 decision 3). A tool the block leaves out keeps its own default (`run_checks`
 /// and `run`: `on_error`; `run_command`: `full`), and a call's `output` always wins.
 ///
 /// **Unknown keys are refused** (`deny_unknown_fields`): the keys are the three tools' names, and
 /// a misspelt one would leave a tool showing what the file says it does not.
-///
-/// [ADR 0090]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OutputDef {
@@ -420,14 +414,12 @@ pub struct OutputDef {
     pub run_command: Option<OutputModeDef>,
 }
 
-/// Who may write to a session of a subagent after its first round (`session.mode`, [ADR 0089]
+/// Who may write to a session of a subagent after its first round (`session.mode`, ADR 0089
 /// decision 2): the file's word for `adam_runtime::SessionMode`, which this crate does not depend
 /// on. Narrowest first, as the runtime's: `one_shot`, `sealed`, `open`.
 ///
 /// The enum is closed on purpose (Rule 3): `adam-assembly` maps it onto the runtime's with a match
 /// that has no wildcard, so a mode added on either side fails to compile there.
-///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionModeDef {
@@ -457,7 +449,7 @@ impl fmt::Display for SessionModeDef {
     }
 }
 
-/// `session:` in a subagent's file ([ADR 0089] decision 4): the defaults of a `subagent_start` that
+/// `session:` in a subagent's file (ADR 0089 decision 4): the defaults of a `subagent_start` that
 /// does not say, and the ceiling of one that does. `mode` is both the mode a start gets when it
 /// names none and the widest it may ask (a start only narrows it: `open` is wider than `sealed`,
 /// which is wider than `one_shot`); `wait` is a default only. Both are optional; a file without the
@@ -465,8 +457,6 @@ impl fmt::Display for SessionModeDef {
 ///
 /// **Unknown keys are refused** (`deny_unknown_fields`): a misspelt `mode` would leave a subagent
 /// wider than its file says. A subagent's key: on the root agent it is ignored with a warning.
-///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SessionDef {
@@ -676,12 +666,10 @@ pub struct AgentFrontmatter {
     /// The model alias, or `inherit`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelRef>,
-    /// The aliases a session of this agent may name ([ADR 0054] slice 11), on top of the
+    /// The aliases a session of this agent may name (ADR 0054 slice 11), on top of the
     /// deployment's declared ones: a `config.model` outside both is refused with the set. Absent:
     /// the deployment's aliases alone. The aliases are not resolved here — the assembly checks
     /// them against the deployment's profiles, as it does the agent's own `model`.
-    ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<Vec<String>>,
     /// The reasoning level this agent's model calls ask for by default (ADR 0063): one of

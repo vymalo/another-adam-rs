@@ -1,4 +1,4 @@
-//! The bounds of a session on one of the root's subagents ([ADR 0054] decisions 2 and 3), made
+//! The bounds of a session on one of the root's subagents (ADR 0054 decisions 2 and 3), made
 //! from the folder and the deployment's settings alone.
 //!
 //! **One function, two callers.** [`Assembly::session_bounds`](crate::Assembly::session_bounds)
@@ -17,8 +17,6 @@
 //! ceiling is enforced where the run is, by the minimum with the model's window
 //! (`effective_window` in `adam-llm-agent`). So a control plane and a worker admit the same
 //! `contextWindow`s, and the same ones are narrowed at run time.
-//!
-//! [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 
 use adam_agent_fs::{AgentManifest, Limits as FileLimits, Subagent};
 use adam_llm_agent::{DEFAULT_MAX_PARALLEL, Limits, MAX_PARALLEL_LIMIT};

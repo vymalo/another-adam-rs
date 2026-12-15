@@ -1,4 +1,4 @@
-//! The port the command tools work through: [`CommandWorkspace`] ([ADR 0047], decision 7), and the
+//! The port the command tools work through: [`CommandWorkspace`] (ADR 0047, decision 7), and the
 //! plumbing that `run_command` and `run` share: running a command for a tool ([`run`]) and the tool
 //! errors of a command that did not run ([`environment_error`], [`run_error`]).
 //!
@@ -13,8 +13,6 @@
 //! `guard` and [`after_run`](CommandWorkspace::after_run) are **required** methods (step 5c-1): a
 //! breaking change for every implementation of the trait (the coder's and the testkit's
 //! `DirWorkspace`, the only ones then).
-//!
-//! [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
 
 use std::path::Path;
 use std::sync::Arc;
