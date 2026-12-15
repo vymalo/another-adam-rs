@@ -306,6 +306,34 @@ async fn in_envelope_mode_the_user_is_the_envelope_owner() {
 }
 
 #[tokio::test]
+async fn every_app_a_person_uses_signs_an_envelope() {
+    let w = world(IdentityMode::Envelope).await;
+    let agent = w.client(w.idp.leaf("agent", "agent-x", "chat").await);
+    // the Android app handed out directly signs as `phone-direct`, as the identity provider issues it
+    for (i, kind) in ["phone", "phone-direct", "desktop", "web"]
+        .into_iter()
+        .enumerate()
+    {
+        let person = w.idp.person(&format!("p{i}"), kind).await;
+        let id = format!("m{i}");
+        let answer = sent(
+            &agent,
+            send_input(
+                "",
+                "t",
+                now(),
+                &id,
+                "hello",
+                Some(envelope_of(&person, "t", &id, "hello")),
+            ),
+        )
+        .await;
+        assert!(answer.is_ok(), "{kind}: {answer:?}");
+    }
+    assert_eq!(w.tasks(), 4);
+}
+
+#[tokio::test]
 async fn a_signer_of_any_in_house_kind_carries_an_envelope_call() {
     let w = world(IdentityMode::Envelope).await;
     let alice = w.idp.person("alice", "web").await;
