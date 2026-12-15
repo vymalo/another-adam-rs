@@ -59,8 +59,10 @@
 #![warn(missing_docs)]
 
 mod cluster;
+pub mod cpu;
 mod environment;
 mod exec;
+pub mod guard;
 mod invocation;
 mod mounts;
 mod names;
@@ -72,8 +74,10 @@ mod template;
 #[cfg(test)]
 mod fake;
 
+pub use cpu::{CpuBudget, CpuError, CpuSample, CpuSource, MetricsApiSource};
 pub use environment::{KubeEnvironment, install_crypto_provider};
 pub use exec::{ExecError, ExitStatus, Target, exit_status, stdin_is_null, stream};
+pub use guard::{Activity, Finding, Observation, PodWindow, Rule, Thresholds, Verdict};
 pub use invocation::{DEFAULT_ADAM_EXEC, Invocation, Mode, UsageError, is_env_name, is_exec_id};
 pub use mounts::{Mount, SlotMount, WorkspaceMounts, WorktreeDirs};
 pub use names::{
