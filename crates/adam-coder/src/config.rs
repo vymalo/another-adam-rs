@@ -648,7 +648,22 @@ impl RunPodsConfig {
         problems: &mut Vec<String>,
     ) -> Option<adam_env_kubernetes::GuardSettings> {
         use adam_env_kubernetes::{GuardAction, GuardSettings, Thresholds};
-        if !parse_flag(get, "RUN_POD_CPU_GUARD", problems) {
+        let on = parse_flag(get, "RUN_POD_CPU_GUARD", problems);
+        // Read every variable, on or off (the table and the parsers are held to each other); only
+        // an enabled guard is held to the numbers.
+        for name in [
+            "RUN_POD_CPU_GUARD_ACTION",
+            "RUN_POD_CPU_GUARD_SOURCE",
+            "RUN_POD_CPU_GUARD_SAMPLE_SECS",
+            "RUN_POD_CPU_GUARD_HIGH_FRACTION",
+            "RUN_POD_CPU_GUARD_QUIET_SECS",
+            "RUN_POD_CPU_GUARD_SUSTAINED_SECS",
+            "RUN_POD_CPU_GUARD_WARMUP_SECS",
+            "RUN_POD_CPU_GUARD_WARN_SECS",
+        ] {
+            let _ = get(name);
+        }
+        if !on {
             return None;
         }
         let action = match get("RUN_POD_CPU_GUARD_ACTION")
