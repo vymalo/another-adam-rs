@@ -35,12 +35,12 @@
 # pinned commit with a current Go toolchain: the coder reads GitHub through it, read-only
 # (crates/adam-coder/agent/mcp.json, ADR 0009). The published v1.12.2 binary was built with Go 1.27.1 and links
 # golang.org/x/net v0.55.0 and golang.org/x/text v0.37.0, which carry fixable HIGH findings (the newest release,
-# v2.3.0, still links x/net v0.61.0), so this stage builds it with Go 1.27.4 and moves x/net to v0.62.0 (CVE-2026-78661;
+# v2.3.0, still links x/net v0.61.0), so this stage builds it with Go 1.27.5 and moves x/net to v0.64.0 (CVE-2026-78661, CVE-2026-97044, -97047, -97048, -97049, -97053;
 # `go get` takes x/text to v0.43.0, the version x/net asks for). Drop the `go get` when a release carries them. The result is a static binary
 # (CGO_ENABLED=0, no libc) at /server/. The tag v1.12.2 is commit 85598ba6e1256f7ebf4867b95d63b833c4549264 (verified
 # 2026-12-07, git clone of the tag); the tool list is the one of that tag, which the build below still runs over stdio.
 # The UI assets of the upstream image (MCP apps) are not built: the coder uses the tools only.
-# Go builder pinned by tag and digest (library/golang 1.27.4-trixie, Docker Hub registry API, verified 2026-12-07).
+# Go builder pinned by tag and digest (library/golang 1.27.5-trixie, Docker Hub registry API, verified 2026-12-16).
 
 # Tag of the runtime base image, of the form <rust toolchain>-<sha7>: immutable,
 # published by vymalo/another-agentic-images (merged in #7 as bc97d51). Deployments
@@ -104,13 +104,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       > /tmp/binaries.file \
  && test "$(grep -Ec 'statically linked|static-pie linked' /tmp/binaries.file)" = 5
 
-FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS github-mcp
+FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS github-mcp
 ARG GITHUB_MCP_VERSION=v1.12.2
 ARG GITHUB_MCP_COMMIT=85598ba6e1256f7ebf4867b95d63b833c4549264
 WORKDIR /src
 RUN git clone --quiet https://github.com/github/github-mcp-server . \
  && git checkout --quiet "$GITHUB_MCP_COMMIT" \
- && go get golang.org/x/net@v0.62.0 \
+ && go get golang.org/x/net@v0.64.0 \
  && CGO_ENABLED=0 go build -trimpath \
       -ldflags="-s -w -X main.version=$GITHUB_MCP_VERSION -X main.commit=$GITHUB_MCP_COMMIT -X main.date=1970-01-01T00:00:00Z" \
       -o /server/github-mcp-server ./cmd/github-mcp-server
