@@ -43,8 +43,8 @@ https://github.com/vymalo/another-adam-rs/blob/main/.agents/docs/README.md (ADR 
 2. **List what changed**, from the adam-rs clone:
 
    ```sh
-   git log --oneline A..B -- crates bin dev docs/decisions deploy docker
-   git diff --stat A..B -- 'crates/*/README.md' 'bin/*/README.md' docs/decisions
+   git log --oneline A..B -- crates bin dev deploy docker
+   git diff --stat A..B -- 'crates/*/README.md' 'bin/*/README.md'
    git diff A..B -- crates/adam-core/src/store/mod.rs crates/adam-runtime/src/notify.rs \
      crates/adam-a2a/src/backend.rs crates/adam-host/src/lib.rs
    ```

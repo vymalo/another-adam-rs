@@ -1,5 +1,6 @@
 # Trivy ignore list, read by tools/scan-image.sh (--ignorefile). One entry per line; `exp:` is the day the entry stops
 # applying, so the finding fails the scan again after it. Add an entry only with the reason and an expiry (about 90 days).
+# tools/check-trivyignore.sh warns 30 days before an expiry and fails on an expired or undated entry.
 
 # CVE-2025-47273 (HIGH, setuptools 70.3.0): a false positive on the workspace image. No setuptools is installed. The
 # finding comes from pip's vendored SBOM (`pip/_vendor/bom.cdx.json`), which describes the pkg_resources copy that pip

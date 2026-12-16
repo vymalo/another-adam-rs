@@ -15,7 +15,7 @@ Diátaxis modes of ADR 0100: `how-to/`,
 | [Writing docs](how-to/write-these-docs.md) | [Write these docs](../../docs/how-to/write-these-docs.md) | the split, which page a change updates, how to write a page for people, what `docs-check` checks |
 | [Skills](how-to/install-the-adam-skills.md) | [Install the adam skills](../../docs/how-to/install-the-adam-skills.md) | the skills this repository provides, how consumers install them, how to write and keep one |
 | [Concepts: the evidence](explanation/concepts.md) | [Concepts](../../docs/explanation/concepts.md) | where the code defines each term of the [glossary](../../docs/architecture/12-glossary.md) |
-| [Architecture: the evidence](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/.agents/docs/architecture.md) | [Architecture](../../docs/architecture/README.md) | what was verified, when and how, and what is still unverified |
+| Architecture: the evidence | [Architecture](../../docs/architecture/README.md) | what was verified, when and how, and what is still unverified |
 | [Releases: the procedure and the evidence](how-to/releases.md) | [Deploy and check a release](../../docs/how-to/releases.md), [How a release happens](../../docs/explanation/how-a-release-happens.md), [Release artifacts](../../docs/reference/release-artifacts.md) | the files of the release flow, the invariants to check, how to read a release's digests and rehearse a release, and what stays unverified until a tag |
 | [Upgrade an adam deployment: evidence](how-to/upgrade-an-adam-deployment.md) | [Upgrade an adam deployment](../../docs/how-to/upgrade-an-adam-deployment.md) | the commands to name A and B, the pin by digest, the migration code and the schema versions |
 | [The egress proxy and run-pod network: evidence](how-to/egress-and-run-pod-network.md) | [The egress proxy and the network of run pods](../../docs/how-to/egress-and-run-pod-network.md) | the commands to read the proxy and its policies, and where the chart renders each rule |
@@ -44,5 +44,5 @@ Pages for people that still carry agent evidence, to split one at a time:
 
 | Page | What is still in it |
 |---|---|
-| [`docs/reference/parity.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) | the `repo:path:line` citation of every cell, the pins and *How to keep parity*; it is listed by name in `docs-check` until split |
+| `docs/reference/parity.md` | the `repo:path:line` citation of every cell, the pins and *How to keep parity*; it is listed by name in `docs-check` until split |
 | the crate READMEs | file citations and test lists, for people who change or embed the crate; long ones (`crates/adam-coder`, `adam-llm-agent`, `adam-assembly`) mix guide, reference and evidence |

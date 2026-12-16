@@ -108,7 +108,7 @@ Where each decision is made:
   that cannot be created) is 71. Anything else is 1. The process logs one
   structured line, `adam-agent failed`, with the whole cause chain and none of
   the process's secrets. The values are BSD `sysexits.h` numbers (*unverified*,
-  see [Verified and unverified](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/.agents/docs/architecture.md#verified-and-unverified)).
+  see Verified and unverified).
 
 ## Retry
 

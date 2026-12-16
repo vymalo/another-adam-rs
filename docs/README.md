@@ -53,7 +53,7 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 | Configuration | [The chart](../deploy/coder/README.md) | every value of the coder's Helm chart |
 | Configuration | [Dashboards](../deploy/dashboards/README.md) | the Grafana dashboards of the exported metrics: what each panel shows, how they are generated and checked, and what a deployment needs to import them |
 | Configuration | [Release artifacts](reference/release-artifacts.md) | the image, chart, binaries and notes of a release, and their names |
-| Configuration | [Parity of the surfaces](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) | every setting and feature by surface (coder, folder agent, embedded engine, orchestrator, platform), and the gaps |
+| Configuration | Parity of the surfaces | every setting and feature by surface (coder, folder agent, embedded engine, orchestrator, platform), and the gaps |
 | Errors | [Errors](reference/errors.md) | error classes, the variant-to-class tree, A2A codes and exit codes |
 | Mixed batches | [Mixed batches](reference/mixed-batches.md) | what a gateway checks of an upload that carries several runs' batch lines |
 | Chained responses | [Chained responses](reference/chained-responses.md) | what a Responses request sends, how it recovers when the provider forgot a response, and what it saves |
@@ -86,7 +86,7 @@ decision is a dated *Amended* note, never a silent edit.
 | Page | What it is |
 |---|---|
 | [Roadmap](../ROADMAP.md) | the library's roadmap; it names the other repositories' roadmaps |
-| [Optimisation review, 2026-11-18](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reviews/2026-11-18-optimisation.md) | where the framework's RAM, CPU and I/O go, and the ranked fixes |
+| Optimisation review, 2026-11-18 | where the framework's RAM, CPU and I/O go, and the ranked fixes |
 
 ## Contributing
 

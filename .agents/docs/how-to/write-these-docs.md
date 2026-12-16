@@ -43,10 +43,10 @@ A change that alters behaviour updates its page in the same pull request:
 | the chart or the image | `deploy/coder/README.md`, `docs/how-to/deploy-the-coder.md` |
 | compose, a mock, a scripted model, an e2e script | `docs/reference/dev-stack.md`, `docs/how-to/run-locally.md`, `docs/how-to/testing.md` |
 | a path a first-party skill cites | the skill (docs-check fails on a missing path) |
-| a setting or a feature of any surface (coder, folder agent, engine, the card) | [`docs/reference/parity.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md): fill every column, or list the gap |
+| a setting or a feature of any surface (coder, folder agent, engine, the card) | `docs/reference/parity.md`: fill every column, or list the gap |
 | a failure interleaving of child runs, sessions or remote tasks | both pages of `reference/child-runs.md`, same row number |
 | an error type | [the rules for an error enum](../reference/errors.md#rules-for-an-error-enum) |
-| a claim about a third party | mark it *verified* (date and source) or *unverified*; the architecture's log is [architecture.md](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/.agents/docs/architecture.md) |
+| a claim about a third party | mark it *verified* (date and source) or *unverified*; the architecture's log is architecture.md |
 
 ## How to write a page for people
 
@@ -74,8 +74,8 @@ node tools/docs-check/check-docs.mjs
 3. requires a `README.md` per crate;
 4. checks the first-party skills: frontmatter, mirrors in `.claude/`, `.goose/`, `.kiro/`, no relative link, every
    cited path exists;
-5. checks the split: each pair links both ways, and no page for people outside `docs/decisions` and [`docs/reviews`](https://github.com/vymalo/another-adam-rs/tree/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reviews)
-   cites a `path:line`. [`docs/reference/parity.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) is listed in the checker as mixed until it is split.
+5. checks the split: each pair links both ways, and no page for people outside `docs/decisions` and `docs/reviews`
+   cites a `path:line`. `docs/reference/parity.md` is listed in the checker as mixed until it is split.
 6. checks that `CLAUDE.md` is within the context budget: it runs `aa-context-budget --strict` (ADR 0100).
 7. checks that no page is over 2,400 words, a ten-minute read. Changelogs, licences, agent folders, bench tasks and
    test fixtures do not count. Three pages that a test reads whole are listed in the checker. Split a longer page, or

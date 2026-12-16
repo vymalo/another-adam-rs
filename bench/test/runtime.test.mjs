@@ -1,6 +1,6 @@
 // The host runtime of the bench: one store, one user for both arms, one set of limits, and the runtime in the
 // configuration fingerprint. And the scan that keeps the harness off the old container service: no file under
-// bench/ names it, outside the decision records (which are in docs/decisions).
+// bench/ names it, outside the decision records (which the maintainers keep privately).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -41,7 +41,7 @@ test('the fingerprint has a runtime field, and a change in the runtime changes t
   assert.equal(other.digest, base.digest);
 });
 
-test('no file under bench/ names the container service the harness used to run (the decision records live in docs/decisions)', () => {
+test('no file under bench/ names the container service the harness used to run (the decision records are kept privately)', () => {
   const word = ['pod', 'man'].join('');
   const r = spawnSync('git', ['grep', '-i', '-l', word, '--', 'bench'], { cwd: REPO, encoding: 'utf8' });
   assert.ok(r.status === 0 || r.status === 1, r.stderr);

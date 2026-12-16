@@ -12,7 +12,7 @@
 //      docker/, dev/, tools/ or .github/; spans with a placeholder or a glob are not paths), and
 //   6. the split of ADR 0079 holds: a page of .agents/docs (for agents) and the page of docs/ at the
 //      same relative path (for people) link to each other, and no page for people outside the dated
-//      records (docs/decisions, docs/reviews) cites a `path:line`, and
+//      records cites a `path:line`, and
 //   7. every extension URI the card builder can list (the `*EXTENSION*` constants of
 //      crates/adam-a2a/src/extensions.rs, and any extension URI written as a literal in a non-test
 //      Rust source) has a table row in docs/reference/extensions.md, and the constants in its agent page, and

@@ -55,8 +55,7 @@ sequenceDiagram
 1. **Name A and B.** A is the tag running now. B is a release ([Deploy and check a release](releases.md)) or a commit of
    `main` whose image exists. Not every commit has one, and a commit whose subject only says
    `chore(deploy): bump coder` changes nothing itself. Between two releases, read `CHANGELOG.md` first.
-2. **Read what changed.** Look at the commits between A and B that touch `deploy`, `docker`, `bin`, `crates` and
-   `docs/decisions`. A subject with `!` says it breaks. The pages that change with the code are
+2. **Read what changed.** Look at the commits between A and B that touch `deploy`, `docker`, `bin` and `crates`. A subject with `!` says it breaks. The pages that change with the code are
    [the chart](../../deploy/coder/README.md), [Deploy the coder](deploy-the-coder.md),
    [environment variables](../reference/environment.md) and the README of the crate you touch. Runtime behaviour (leases, claims, A2A
    states) can change with no compile error, so read the decision a commit cites.

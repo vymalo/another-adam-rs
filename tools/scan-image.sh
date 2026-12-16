@@ -7,7 +7,8 @@
 #
 # Trivy is the pinned release binary, checked against the release's sha256, not a third-party action. The table is
 # printed and, on GitHub Actions, written to the job summary. The ignore list is .trivyignore at the repository root: one
-# CVE per line, each with its reason and an `exp:` date. Change the pin here only: coder.yml, agent.yml and
+# CVE per line, each with its reason and an `exp:` date; tools/check-trivyignore.sh runs first, warns 30 days before an
+# entry expires and fails on an expired one. Change the pin here only: coder.yml, agent.yml and
 # release.yml call this script.
 set -eu
 
@@ -18,6 +19,9 @@ TRIVY_SHA256_ARM64=2f6bb988b553a1bbac6bdd1ce890f5e412439564e17522b88a4541b4f364f
 
 [ $# -eq 1 ] || { echo "usage: sh tools/scan-image.sh IMAGE.tar|REF" >&2; exit 2; }
 target=$1
+
+# The ignore list's expiry check: a `::warning` 30 days ahead, a failure once an entry has expired.
+sh "$(dirname "$0")/check-trivyignore.sh"
 
 if command -v trivy >/dev/null 2>&1 && [ "$(trivy --version | sed -n 1p)" = "Version: ${TRIVY_VERSION}" ]; then
   :
