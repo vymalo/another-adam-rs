@@ -8,7 +8,7 @@ repositories of the family keep their own:
 [another-agentic-platform](https://github.com/vymalo/another-agentic-platform/blob/main/ROADMAP.md) and
 [another-agentic-images](https://github.com/vymalo/another-agentic-images/blob/main/ROADMAP.md).
 The feature table by area is in the [README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/README.md#features); every setting by surface is in
-[Parity](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md).
+Parity.
 
 Each row names a card (`ANR-NNN`), a GitHub issue, or says "no card yet". Where a row says *proven*, it says what
 proves it. Everything else is built and not yet proven.
@@ -75,7 +75,7 @@ stands on.
 | Images in | built, off by default; the provider's wire shape is unverified | a real provider's answer | no card yet |
 | The memory (ADR 0081) | the ports, the in-folder adapter, the in-process adapter, the PostgreSQL, MongoDB and Redis adapters and the two tools are built, and the coder serves a prepared repository's approved lessons after its `AGENTS.md` ([Project instructions](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#project-instructions), ANR-1461); the promotion pass (ADR 0096) is built, off by default, and L1 is on by default in `adam-agent` and `adam-coder` | the paired study in the bench | ANR-1461; the rest: no card yet |
 | The engine (`adam-engine`) | a chat agent on SQLite; phones are type-checked only; MCP servers, remote subagents and an access tier are built behind features. Not on Windows yet: `adam-git-sandbox` and `adam-workspace` are ported (#950 to #952); `adam-engine` is not. ADR 0114 (proposed) designs the backend | an application on a phone; `adam-engine` in the Windows check | [#783](https://github.com/vymalo/another-adam-rs/issues/783) |
-| Parity gaps between surfaces | #274, #282 and #284 are closed and built; the table itself was not re-read | the [parity table](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) with no gap | no card yet |
+| Parity gaps between surfaces | #274, #282 and #284 are closed and built; the table itself was not re-read | the parity table with no gap | no card yet |
 | Known gaps in the docs | none left in [Child runs](docs/reference/child-runs.md#overlap-and-cancel) (2026-12-14): a stranded pinned run is adopted, starts of one turn overlap, and a cancel reaches a remote task of a tool's own | a re-read of the other pages | no card yet |
 
 ## Needs more time

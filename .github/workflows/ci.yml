@@ -548,6 +548,10 @@ jobs:
       - run: node --test "tools/release/test/*.test.mjs"
       - run: ruby -c tools/release/test/golden/adam-agent.rb
       - run: sh -n tools/release/homebrew-smoke.sh && shellcheck tools/release/homebrew-smoke.sh
+      # The expiry check of .trivyignore (tools/scan-image.sh runs it): its test, and the list as it stands today.
+      - run: shellcheck tools/check-trivyignore.sh tools/test/check-trivyignore.test.sh
+      - run: sh tools/test/check-trivyignore.test.sh
+      - run: sh tools/check-trivyignore.sh
 
   # Every Mermaid diagram parses (pinned Mermaid), every relative Markdown link
   # and #heading resolves, every crate has a README. See tools/docs-check.

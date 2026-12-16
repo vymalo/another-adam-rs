@@ -29,7 +29,7 @@ commands and the evidence. Checked at `257175c` on 2026-11-26. The skill for a r
 3. **List what changed**, in a clone of this repository:
 
    ```sh
-   git log --oneline A..B -- crates bin dev docs/decisions deploy docker
+   git log --oneline A..B -- crates bin dev deploy docker
    git log --format='%h %s' A..B | grep '!:'
    git diff A..B -- deploy/coder/README.md docs/how-to/deploy-the-coder.md docs/reference/environment.md
    ```
