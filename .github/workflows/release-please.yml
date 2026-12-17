@@ -9,7 +9,7 @@ name: release-please
 # `x-release-please-version` in the files release-please-config.json lists: the workspace version, every
 # path dependency's `version` (a 0.x caret range does not cross a minor, so a requirement left behind
 # stops the workspace resolving), and deploy/coder/Chart.yaml's `version` and `appVersion`.
-# tools/release/check-versions.sh (ci.yml, job fmt) fails a pull request that adds an unmarked one.
+# `cargo xtask check versions` (ci.yml, job fmt) fails a pull request that adds an unmarked one.
 #
 # Two things move with a release and cannot be marked, so this job moves them on the release branch
 # (tools/release/sync.sh): every Cargo.lock (`cargo metadata`, nothing compiled) and the chart's four

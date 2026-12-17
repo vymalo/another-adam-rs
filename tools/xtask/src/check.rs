@@ -3,8 +3,12 @@
 
 mod crate_readmes;
 mod dev_stack;
+mod gate_job;
 mod log_messages;
 mod no_shell;
+mod postgres_pin;
+mod versions;
+mod workflow_pins;
 
 use anyhow::Result;
 use clap::Subcommand;
@@ -19,6 +23,17 @@ pub enum Cmd {
     LogMessages,
     /// Every crate under crates/ and bin/ has a README.md
     CrateReadmes,
+    /// Every workflow action pin is at or above its recorded major, and mise.toml agrees with the workflows
+    WorkflowPins,
+    /// The release's version lines are marked for release-please and agree (ADR 0084); with a tag, every line is that version
+    Versions {
+        /// A release tag, `vX.Y.Z`
+        tag: Option<String>,
+    },
+    /// The coder.yml job that release.yml waits for exists
+    GateJob,
+    /// Every postgres image of the workflows and compose.yaml is the same pinned one
+    PostgresPin,
 }
 
 pub fn run(cmd: Cmd) -> Result<()> {
@@ -27,5 +42,9 @@ pub fn run(cmd: Cmd) -> Result<()> {
         Cmd::DevStack => dev_stack::run(),
         Cmd::LogMessages => log_messages::run(),
         Cmd::CrateReadmes => crate_readmes::run(),
+        Cmd::WorkflowPins => workflow_pins::run(),
+        Cmd::Versions { tag } => versions::run(tag),
+        Cmd::GateJob => gate_job::run(),
+        Cmd::PostgresPin => postgres_pin::run(),
     }
 }

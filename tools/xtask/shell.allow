@@ -65,13 +65,9 @@ tools/check-compose-project.sh
 tools/check-pooler.sh
 tools/check-trivyignore.sh
 tools/check-vendored-catalogs.sh
-tools/check-workflow-pins.sh
 tools/commit-lint.sh
 tools/dashboards/regenerate.sh
 tools/embedded-deps/check.sh
-tools/release/check-gate-job.sh
-tools/release/check-postgres-pin.sh
-tools/release/check-versions.sh
 tools/release/homebrew-smoke.sh
 tools/release/registry-digest.sh
 tools/release/sync.sh

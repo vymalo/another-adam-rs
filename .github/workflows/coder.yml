@@ -606,7 +606,7 @@ jobs:
   # whose layers this rebuild reuses.
   image-push:
     # This name is a contract: release.yml's gate waits for a job so named on the tag's commit, and
-    # tools/release/check-gate-job.sh (ci.yml) fails when the two differ. Rename both together.
+    # `cargo xtask check gate-job` (ci.yml) fails when the two differ. Rename both together.
     name: push the image once the checks pass
     needs: [image, helm, dockerfile, scripts]
     if: needs.image.outputs.ready == 'true'

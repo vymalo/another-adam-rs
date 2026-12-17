@@ -34,6 +34,10 @@ runs the same command; it never keeps a copy of the logic in a workflow file.
 | `cargo xtask check dev-stack` | ADR 0052: the dev stack and CI carry no container engine, and none of the four removed e2e scenarios is named again. It proves each scan on a probe first. `ci.yml` job `fmt`. |
 | `cargo xtask check log-messages` | Every `tracing` message is a static string; a value goes in a field, where the logs allowlist decides. It skips `tests/` folders and test modules. `ci.yml` job `fmt`. |
 | `cargo xtask check crate-readmes` | Every crate under `crates/` and `bin/` has a `README.md`. `ci.yml` job `fmt`. |
+| `cargo xtask check workflow-pins` | Every `uses:` in a workflow or action is at or above the major in `tools/workflow-pins.txt`, and each pin of `mise.toml` equals the version the workflows use. It refuses a shape it cannot read. `ci.yml` job `fmt`. |
+| `cargo xtask check versions [vX.Y.Z]` | Every version a release moves is marked `x-release-please-version` and the Cargo lines agree (ADR 0084); with a tag, every marked line is that version. `ci.yml` job `fmt`, and the gate of `release.yml`. Exit 2 for a tag that is not `vX.Y.Z`. |
+| `cargo xtask check gate-job` | The `coder.yml` job that `release.yml` waits for exists, by its exact name. `ci.yml` job `fmt`. |
+| `cargo xtask check postgres-pin` | Every `image: postgres...` of the workflows and `compose.yaml` is `compose.yaml`'s line, by tag and digest. `ci.yml` job `fmt`. |
 
 Rules for a job:
 

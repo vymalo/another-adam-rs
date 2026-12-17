@@ -15,7 +15,7 @@ Written at `ce99d98` plus this change on 2026-11-27, amended the same day for AN
 | `.release-please-manifest.json` | `{".": "0.5.0"}`: the version the next release counts from |
 | `.github/workflows/release-please.yml` | the App token (`:55-65`), release-please (`:67-73`), then on the release branch `tools/release/sync.sh` (`:94-96`) and one commit of what it moved (`:98-`) |
 | `.github/workflows/release.yml` | on `v*`: `gate` (`:53-122`), `build` (`:125-188`), `publish` (`:192-`), the only job with `id-token: write` |
-| `tools/release/check-versions.sh` | the marks are where a release needs them; with `vX.Y.Z`, every marked line says `X.Y.Z`. `ci.yml` job `fmt` runs it (`:58-59`), `release.yml`'s gate runs it with the tag |
+| `cargo xtask check versions` | the marks are where a release needs them; with `vX.Y.Z`, every marked line says `X.Y.Z`. `ci.yml` job `fmt` runs it (`:58-59`), `release.yml`'s gate runs it with the tag |
 | `tools/release/sync.sh` | `cargo metadata` on every tracked `Cargo.lock` outside `.agents/`, then `deploy/coder/tests/render-goldens.sh` |
 | `tools/release/registry-digest.sh` | the digest of a ghcr.io reference by a `HEAD` of its manifest: exit 0 and the digest, 3 for no such tag or package, 1 otherwise |
 | `deploy/coder/tests/render-goldens.sh` | writes the four goldens with the values `render-check.sh` compares each against |
@@ -24,7 +24,7 @@ Written at `ce99d98` plus this change on 2026-11-27, amended the same day for AN
 | `tools/release/write-homebrew-formula.mjs` | writes `Formula/adam-agent.rb` (four `on_macos`/`on_linux` x `on_arm`/`on_intel` stanzas, a sha256 each from `SHA256SUMS`, `license` from `[workspace.package]`, `bin.install "adam-agent"`, `test do system bin/"adam-agent", "--version" end`) and upserts the tap README's row between `<!-- cli-packages:begin/end -->`; node standard library only |
 | `tools/release/update-homebrew-tap.mjs` | rebuilds `bot/adam-agent` from the tap's default branch, refuses a version older than the base's or the open branch's (`stale`), commits as `release-please[bot]`, pushes with `--force-with-lease`, creates or edits the one pull request |
 | `tools/release/homebrew-smoke.sh` | a throwaway local tap (`brew tap-new --no-git local/adam-smoke`), the formula built from the release's `SHA256SUMS`, `brew install`, `brew test`, `adam-agent --version` says `adam-agent X.Y.Z`, and no configuration exits 78 |
-| `tools/release/check-postgres-pin.sh` | every `image: postgres...` of `.github/workflows/*.yml` and `compose.yaml` is compose.yaml's line (PostgreSQL 18.7 by tag and digest, ADR 0082 decision 11) and there are at least five; `ci.yml` job `fmt` runs it. Broken once in each of coder.yml, release.yml and ci.yml on 2026-11-27 |
+| `cargo xtask check postgres-pin` | every `image: postgres...` of `.github/workflows/*.yml` and `compose.yaml` is compose.yaml's line (PostgreSQL 18.7 by tag and digest, ADR 0082 decision 11) and there are at least five; `ci.yml` job `fmt` runs it. Broken once in each of coder.yml, release.yml and ci.yml on 2026-11-27 |
 | `tools/release/test/` | `homebrew-formula.test.mjs` and its goldens (`golden/adam-agent.rb`, `golden/README.after.md`; `UPDATE_GOLDEN=1` rewrites them); `ci.yml` job `release-tools` runs it with `ruby -c` on the golden |
 | `.github/actionlint.yaml` | adds the labels `macos-26` and `macos-26-intel`, and ignores one message (`unexpected key "queue"`) for `release.yml` alone: the pinned actionlint 1.7.7 knows neither, and no release of it parses `queue` |
 | `tools/commit-lint.sh`, `.github/workflows/commit-lint.yml`, `.githooks/commit-msg` | Conventional Commits on the title and every commit of a pull request, and locally |
@@ -35,7 +35,7 @@ Written at `ce99d98` plus this change on 2026-11-27, amended the same day for AN
    root `[workspace.dependencies]` entry that names a crate of the workspace and carries a `version` (42 lines in `Cargo.toml`),
    `deploy/coder/Chart.yaml:7-8`. A member never writes an internal dependency as a `path`: it says `{ workspace = true }`,
    and the crate is declared once in the root. A new crate with a version in the root needs `# x-release-please-version` on that
-   line. Otherwise `sh tools/release/check-versions.sh` fails. release-please's generic updater replaces the **first** `X.Y.Z`
+   line. Otherwise `cargo xtask check versions` fails. release-please's generic updater replaces the **first** `X.Y.Z`
    of a marked line. A marked line therefore carries only one. Where any member needs `default-features = false` on an internal crate,
    the root entry says it and each member that wants the defaults says `default-features = true`.
 2. **A marker changes no render.** The marks are YAML comments: `helm show chart deploy/coder` still says `version:
@@ -53,7 +53,7 @@ Written at `ce99d98` plus this change on 2026-11-27, amended the same day for AN
    * 404: push;
    * anything else: stop.
 6. **The release image is built from the tag's commit with coder.yml's build arguments** (`ADAM_BUILD_REVISION`, the
-   revision label). It is built only after `coder.yml`'s job `push the image once the checks pass` (`tools/release/check-gate-job.sh` holds the name equal in both files) concluded `success`
+   revision label). It is built only after `coder.yml`'s job `push the image once the checks pass` (`cargo xtask check gate-job` holds the name equal in both files) concluded `success`
    on that commit, from any event (`gate`, `:87-122`). Renaming that job breaks the gate.
    **The run must survive later pushes.** `coder.yml`'s `concurrency.group` is:
    * `coder-<ref>` for a pull request;
@@ -127,7 +127,7 @@ What was run for this change, at `0.6.0`, from the repository root, then undone 
 for f in $(jq -r '.packages["."]["extra-files"][].path' release-please-config.json); do
   awk '/x-release-please-version/ { sub(/[0-9]+\.[0-9]+\.[0-9]+/, "0.6.0") } { print }' "$f" > /tmp/f && cat /tmp/f > "$f"
 done
-sh tools/release/check-versions.sh v0.6.0    # 16 files, every line at 0.6.0
+cargo xtask check versions v0.6.0    # 16 files, every line at 0.6.0
 sh tools/release/sync.sh                     # both Cargo.lock files move 0.1.0 -> 0.6.0 for the workspace crates, nothing else
 sh deploy/coder/tests/render-check.sh        # render checks passed
 cargo metadata --offline --locked --format-version 1 > /dev/null   # the rewritten lock is consistent
@@ -154,7 +154,7 @@ Its tag exists (run 46041005870, job 140721911064 `build and smoke-test the rele
 `postgres:17` as the container smoke test's service, and `adam-coder` exits 78 on a server older than 18 (ADR 0082
 decision 11). `release.yml` has no
 `workflow_dispatch` and runs from the tag's copy, so the tag cannot be re-run green; the next release supersedes it. The pin
-is now the one of coder.yml, ci.yml and compose.yaml, held by `tools/release/check-postgres-pin.sh`.
+is now the one of coder.yml, ci.yml and compose.yaml, held by `cargo xtask check postgres-pin`.
 
 ## Unverified until a tag is pushed
 

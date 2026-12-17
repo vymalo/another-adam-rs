@@ -69,7 +69,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    `X.Y.Z` and `X.Y` (never `latest`); it packages `deploy/coder` with `image.tag` set to `X.Y.Z` in a
    copy (`bump-tag.sh` accepts `X.Y.Z`), pushes it to `oci://ghcr.io/vymalo/another-adam-rs/charts`
    and signs it. A new path dependency with a version needs the mark, or
-   `sh tools/release/check-versions.sh` (CI, job `fmt`) fails. The release needs a GitHub App
+   `cargo xtask check versions` (CI, job `fmt`) fails. The release needs a GitHub App
    (secrets `RELEASE_PLEASE_APP_CLIENT_ID`, `RELEASE_PLEASE_APP_PRIVATE_KEY`): a tag made with
    `GITHUB_TOKEN` starts no workflow. Every pull request title is a Conventional Commit
    (`tools/commit-lint.sh`, workflow `commit-lint.yml`): it is the commit release-please reads.
@@ -244,7 +244,7 @@ helm template coder deploy/coder --namespace <ns> > /dev/null
 sh deploy/coder/tests/render-check.sh        # from the repository root
 sh deploy/coder/tests/config-check-in-image.sh coder:smoke   # the rendered adam.yaml passes `adam-coder config check` in the image (needs helm, docker, jq)
 sh deploy/coder/tests/bump-tag-test.sh
-sh tools/release/check-versions.sh           # every version a release moves is marked, and the Cargo lines agree
+cargo xtask check versions           # every version a release moves is marked, and the Cargo lines agree
 sh deploy/coder/tests/render-goldens.sh && git diff --exit-code deploy/coder/tests/golden   # goldens are the chart's render
 shellcheck deploy/coder/bump-tag.sh deploy/coder/tests/*.sh docker/coder/test/*.sh dev/*.sh
 docker buildx build -f docker/coder/Dockerfile -t coder:smoke --load .

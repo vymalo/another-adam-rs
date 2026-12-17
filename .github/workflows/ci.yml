@@ -119,20 +119,20 @@ jobs:
       # ANR-1427: a pin below the major recorded in tools/workflow-pins.txt is how a node20 action comes
       # back — #495 re-added actions/checkout@v4 after ANR-62 had moved every pin (ANR-1410).
       - name: Every workflow action pin is at or above its recorded major
-        run: sh tools/check-workflow-pins.sh
+        run: cargo xtask check workflow-pins
       # ANR-1456: a log record's body is its format string, which the collector's allowlist cannot
       # drop; a value belongs in a field. Eight sites had it the other way round.
       - name: Every tracing message is static
         run: cargo xtask check log-messages
       # ADR 0084: every version a release moves is marked for release-please, and the Cargo lines agree.
       - name: The release's version lines are marked and agree
-        run: sh tools/release/check-versions.sh
+        run: cargo xtask check versions
       # release.yml's gate waits for a coder.yml job by name: that job must exist.
       - name: The job the release waits for exists in coder.yml
-        run: sh tools/release/check-gate-job.sh
+        run: cargo xtask check gate-job
       # ADR 0082 decision 11: every PostgreSQL of CI, the release workflow and compose is one pinned image.
       - name: Every postgres image is the same pinned one
-        run: sh tools/release/check-postgres-pin.sh
+        run: cargo xtask check postgres-pin
       # ANR-1349: `deploy/dashboards/*.json` is generated from `tools/dashboards/*.py`, so a hand edit
       # is a difference. Regenerating writes the files the scripts produce; a diff is a dashboard that
       # no longer matches its script, and the untracked check catches a dashboard a script writes that
