@@ -36,7 +36,7 @@ is `wt-a`. `docker compose down -v` in one worktree removes only its own volumes
 
 Host ports are shared, so start the second stack with other ports, for example
 `POSTGRES_PORT=15432 MONGODB_PORT=37017 CODER_PORT=18080 docker compose up -d --wait`.
-`sh tools/check-compose-project.sh` checks that two checkouts give two names. CI runs it too.
+`cargo xtask check compose-project` checks that two checkouts give two names. CI runs it too.
 
 ## Send the coder a task
 

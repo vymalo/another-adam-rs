@@ -21,7 +21,7 @@ cargo test -p adam-coder --lib checks::tests --locked                # the check
 cargo test -p adam-coder --test tools --locked -- pull_request       # the pull_request artifact's commit and verified
 cargo clippy --workspace --all-targets --locked -- -D warnings      # the binaries' subcommand
 cargo nextest run -p adam-agent -p adam-coder --locked              # the subcommand's tests
-sh tools/release/check-versions.sh                                  # a new path dependency with a version is marked
+cargo xtask check versions                                  # a new path dependency with a version is marked
 node tools/docs-check/check-docs.mjs
 ```
 

@@ -1,5 +1,5 @@
 # The local toolchain: `mise install` installs the tools CI uses, at CI's versions.
-# tools/check-workflow-pins.sh fails when a pin here differs from the workflow that names the same tool.
+# `cargo xtask check workflow-pins` fails when a pin here differs from the workflow that names the same tool.
 # Every tool is a prebuilt binary; nothing compiles.
 [tools]
 # The first Rust is the one cargo runs (mise sets RUSTUP_TOOLCHAIN to it). CI's fmt, clippy and test

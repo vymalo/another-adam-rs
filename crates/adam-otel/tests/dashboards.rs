@@ -2,7 +2,7 @@
 //! label the instrument does not declare (ANR-1349).
 //!
 //! The generated JSON is the source of truth in the repository: `tools/dashboards/*.py` writes it,
-//! CI regenerates it and fails on a difference (`tools/dashboards/regenerate.sh`), and this test
+//! CI regenerates it and fails on a difference (`cargo xtask ci dashboards`), and this test
 //! holds every query to [`adam_otel::catalogue::EMITTED`] — the instruments the workspace creates
 //! from an OTel meter — and to the closed label sets of [`adam_otel::labels`]. A panel that asks for
 //! a metric nobody emits, or groups by a label no instrument carries, fails here rather than drawing

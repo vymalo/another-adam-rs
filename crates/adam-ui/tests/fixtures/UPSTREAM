@@ -2,7 +2,7 @@
 #   vymalo/another-agentic-system : web/src/features/chat/lib/a2ui/catalog/catalog.json
 # at the commit named here (the commit that set that catalog version), with the digest of its
 # canonical JSON (`catalog_digest`) that `catalog-vN.lock.json` holds.
-# `tools/check-vendored-catalogs.sh` compares each file with the published one (CI, job `docs`);
+# `cargo xtask check vendored-catalogs` compares each file with the published one (CI, job `docs`);
 # `tests/ask_v7.rs` compares each digest with its lock.
 #
 # `catalog-v9.json` is the exception: from `ui-catalog/v2` the catalog is no longer a file of the web but the body of the
@@ -22,7 +22,7 @@ catalog-v9.json  66db4ee5c885c12f28367a4c623f9c97c38e0930  sha256:5f174ee91c5075
 # `whole-answers`, `invalid-questions`, `surfaces`, `questions` and `answers` of
 #   vymalo/another-agentic-system : docs/api/ui-catalog-v1.md
 # at the commit below, under the keys `vectors`, `wholeAnswers`, `invalidQuestions`, `surfaces`,
-# `questions` and `answers`, in that order. `tools/check-vendored-catalogs.sh` reads the blocks from
+# `questions` and `answers`, in that order. `cargo xtask check vendored-catalogs` reads the blocks from
 # the page at that commit again and compares them with the file, value by value.
 #
 # <file>  <commit>  <path of the page>
@@ -30,7 +30,7 @@ choices-v7-vectors.json  5ed8950f09383220cc1bca26c7798b0c7ea135c7  docs/api/ui-c
 
 # `choices-v8-vectors.json` is not a copy either. It holds the `json` block `v8-surfaces` (46 cases:
 # the surfaces a question that shows may make, and what each is) of the same page, under the key
-# `v8Surfaces`, at the commit below; `tools/check-vendored-catalogs.sh` compares it the same way.
+# `v8Surfaces`, at the commit below; `cargo xtask check vendored-catalogs` compares it the same way.
 #
 # <file>  <commit>  <path of the page>
 choices-v8-vectors.json  5cab8fc8216921d0567e1d2bd65a9bdec8d48680  docs/api/ui-catalog-v1.md

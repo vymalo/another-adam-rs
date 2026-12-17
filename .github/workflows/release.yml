@@ -86,12 +86,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: ./.github/actions/xtask
+        with:
+          cache: "false"
       - name: The tag is vX.Y.Z on main, and every marked version says X.Y.Z
         id: tag
         run: |
           set -eu
           tag=${GITHUB_REF#refs/tags/}
-          sh tools/release/check-versions.sh "$tag"
+          cargo xtask check versions "$tag"
           version=${tag#v}
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::$tag points at $GITHUB_SHA, which is not on main; a release is cut from main by release-please"
@@ -107,7 +110,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # The job that pushes the image, after the checks. Its name is a contract with coder.yml
-          # (tools/release/check-gate-job.sh fails CI when coder.yml has no job so named).
+          # (`cargo xtask check gate-job` fails CI when coder.yml has no job so named).
           JOB: push the image once the checks pass
         run: |
           set -eu
@@ -158,7 +161,7 @@ jobs:
       # The coder's database for the container smoke test: PostgreSQL 18.7, the store's floor (ADR 0082,
       # decision 11), by tag and digest (the OCI index of docker.io/library/postgres:18.7, *verified
       # 2026-11-27* from the registry), the same image as coder.yml, ci.yml and compose.yaml
-      # (tools/release/check-postgres-pin.sh holds them equal). v0.6.0 failed here on `postgres:17`.
+      # (`cargo xtask check postgres-pin` holds them equal). v0.6.0 failed here on `postgres:17`.
       postgres:
         image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
@@ -202,13 +205,16 @@ jobs:
           docker pull "$IMAGE@$DIGEST"
           docker tag "$IMAGE@$DIGEST" coder:release
       # The digest is pushed untagged and unsigned. A fixable HIGH or CRITICAL vulnerability fails this job, and
-      # `publish` needs it: the digest is never named X.Y.Z or signed (tools/scan-image.sh).
+      # `publish` needs it: the digest is never named X.Y.Z or signed (`cargo xtask ci scan-image`).
+      - uses: ./.github/actions/xtask
+        with:
+          cache: "false"
       - name: Scan the image with Trivy
         timeout-minutes: 15
         run: |
           set -eu
           docker save coder:release -o "${RUNNER_TEMP}/image.tar"
-          sh tools/scan-image.sh "${RUNNER_TEMP}/image.tar"
+          cargo xtask ci scan-image "${RUNNER_TEMP}/image.tar"
       - name: The six binaries are static and start in a foreign image
         run: sh docker/coder/test/static-smoke.sh coder:release
       - name: Container smoke test
@@ -403,12 +409,15 @@ jobs:
           docker pull "$AGENT_IMAGE@$DIGEST"
           docker tag "$AGENT_IMAGE@$DIGEST" agent:release
       # As for the coder: a failing scan means `agent-image-publish` never names or signs the digest.
+      - uses: ./.github/actions/xtask
+        with:
+          cache: "false"
       - name: Scan the image with Trivy
         timeout-minutes: 15
         run: |
           set -eu
           docker save agent:release -o "${RUNNER_TEMP}/image.tar"
-          sh tools/scan-image.sh "${RUNNER_TEMP}/image.tar"
+          cargo xtask ci scan-image "${RUNNER_TEMP}/image.tar"
       - name: Container smoke test of the agent image
         env:
           EXPECT_REVISION: ${{ github.sha }}

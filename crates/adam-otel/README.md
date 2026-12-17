@@ -199,7 +199,7 @@ a label the instrument does not declare — in any form PromQL has for one (`by`
 A metric a deployment cannot scrape cannot become a graph that quietly draws nothing.
 
 The dashboards are generated, not hand-written: `tools/dashboards/<name>.py` (standard library only)
-writes `deploy/dashboards/<name>.json`, `sh tools/dashboards/regenerate.sh` runs them all, and CI
+writes `deploy/dashboards/<name>.json`, `cargo xtask ci dashboards` runs them all, and CI
 regenerates and fails on a difference. `deploy/dashboards/README.md` says what each one shows and how
 a deployment imports it.
 

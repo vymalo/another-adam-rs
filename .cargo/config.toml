@@ -1,0 +1,4 @@
+# `cargo xtask <group> <job>` is the one entry point for people and CI (docs: how to run the checks).
+# This file holds the alias and nothing else, so it changes no build of the workspace.
+[alias]
+xtask = "run --quiet --locked --manifest-path tools/xtask/Cargo.toml --"

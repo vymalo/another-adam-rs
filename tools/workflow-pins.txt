@@ -1,6 +1,6 @@
 # The oldest major of every action a workflow uses (ANR-1427).
 #
-# `tools/check-workflow-pins.sh` refuses a `uses:` below its line. A floor is the
+# `cargo xtask check workflow-pins` refuses a `uses:` below its line. A floor is the
 # major this repository has moved to, so it is an anti-regression floor: not a
 # claim that every action at it runs on node24 (`Swatinem/rust-cache@v2.0.0` is
 # node16, `hadolint` and `cargo-deny` are Docker actions), and not a check of
