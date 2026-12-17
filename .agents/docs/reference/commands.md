@@ -38,6 +38,14 @@ runs the same command; it never keeps a copy of the logic in a workflow file.
 | `cargo xtask check versions [vX.Y.Z]` | Every version a release moves is marked `x-release-please-version` and the Cargo lines agree (ADR 0084); with a tag, every marked line is that version. `ci.yml` job `fmt`, and the gate of `release.yml`. Exit 2 for a tag that is not `vX.Y.Z`. |
 | `cargo xtask check gate-job` | The `coder.yml` job that `release.yml` waits for exists, by its exact name. `ci.yml` job `fmt`. |
 | `cargo xtask check postgres-pin` | Every `image: postgres...` of the workflows and `compose.yaml` is `compose.yaml`'s line, by tag and digest. `ci.yml` job `fmt`. |
+| `cargo xtask check trivyignore [FILE]` | Every `.trivyignore` entry has an `exp:` date. One that expires within 30 days prints a `::warning`; an expired or undated one prints `::error` and fails. `TRIVYIGNORE_TODAY` replaces today's date, for tests. `ci.yml` job `release-tools`, and `ci scan-image`. |
+| `cargo xtask check compose-project` | Two checkouts get two compose project names (`compose.yaml` pins no `name:`). Needs `docker compose`. `ci.yml` job `compose`. |
+| `cargo xtask check vendored-catalogs` | The vendored UI catalogs, the choices vectors and the A2UI v1.0 schemas of `adam-ui` equal the published files at the commits their `UPSTREAM` files name. Needs `curl` and the network. `ci.yml` job `docs`. |
+| `cargo xtask check workspace-signature [VALUES [DOCKERFILE]]` | The workspace image the coder pins is signed by the workflow that built it (`cosign verify`), and the Dockerfile's tag is the values file's. Needs `cosign` and the network. `ci.yml` job `workspace-signature`. |
+| `cargo xtask ci rustdoc` | Broken or redundant intra-doc links: `cargo doc` with `-D warnings`, with every feature and with the defaults. `ci.yml` job `rustdoc`. |
+| `cargo xtask ci dashboards [--check]` | Regenerates every `deploy/dashboards/*.json` from `tools/dashboards/*.py` (they need `python3` only). `--check` also fails on a diff or an untracked dashboard. An orphan `*.json` fails. `ci.yml` job `fmt`. |
+| `cargo xtask ci scan-image IMAGE.tar\|REF` | Trivy 0.70.0 (the pinned release binary, sha256 checked) on an image: a fixable HIGH or CRITICAL finding fails. The pin lives in `tools/xtask/src/ci/scan_image.rs`. `coder.yml`, `agent.yml` and `release.yml`. |
+| `cargo xtask ci pooler` | The Postgres store behind PgBouncer 1.21 or later in transaction mode (ADR 0092); needs `ADAM_TEST_POSTGRES_URL`. `ci.yml` job `postgres-pooler`. |
 
 Rules for a job:
 
@@ -93,7 +101,7 @@ coder workflow bumps it.
 
 ## The image scan
 
-* `sh tools/scan-image.sh IMAGE.tar|REF`: Trivy 0.70.0 (the release binary, its sha256 checked) on an image saved with `docker save`, or on a published reference. A fixable HIGH or CRITICAL finding exits 1; the table goes to the job summary. `coder.yml`, `agent.yml` and `release.yml` run it on the image before it is pushed (`coder.yml`, `agent.yml`) or named and signed (`release.yml`). Change the pin in the script only.
+* `cargo xtask ci scan-image IMAGE.tar|REF`: Trivy 0.70.0 (the release binary, its sha256 checked) on an image saved with `docker save`, or on a published reference. A fixable HIGH or CRITICAL finding exits 1; the table goes to the job summary. `coder.yml`, `agent.yml` and `release.yml` run it on the image before it is pushed (`coder.yml`, `agent.yml`) or named and signed (`release.yml`). Change the pin in `tools/xtask/src/ci/scan_image.rs` only.
 
 ## The stronger tests (ADR 0095, T5)
 

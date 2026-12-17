@@ -5,7 +5,7 @@
 //! Needs `ADAM_TEST_POSTGRES_URL` (the server itself) and `ADAM_TEST_POOLER_URL` (PgBouncer 1.21 or
 //! later, `pool_mode = transaction`, `max_prepared_statements` above 0, in front of the same server).
 //! Skipped without them; `ADAM_TEST_REQUIRE_DB=1` (CI sets it) fails instead of skipping.
-//! `tools/check-pooler.sh` starts the pooler and runs this target.
+//! `cargo xtask ci pooler` starts the pooler and runs this target.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 use std::sync::Arc;

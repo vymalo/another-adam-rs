@@ -18,7 +18,7 @@ the reference for a dashboard is its JSON.
    instrument does not carry. A run id, a conversation, a token, an amount or a person's address
    cannot pass that check.
 3. **The JSON is generated.** `tools/dashboards/<name>.py` (standard library only, one script per
-   dashboard) writes `deploy/dashboards/<name>.json`; `tools/dashboards/regenerate.sh` runs them
+   dashboard) writes `deploy/dashboards/<name>.json`; `cargo xtask ci dashboards` runs them
    all. A hand edit is a difference and CI's `fmt` job fails on it (`ci.yml`, step "The generated
    dashboards are up to date": regenerate, then `git diff --exit-code -- deploy/dashboards`). The
    script also fails on an orphan `*.json` with no `<name>.py`, and on a run where no script ran at

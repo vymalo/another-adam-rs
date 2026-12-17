@@ -152,6 +152,20 @@ impl Cmd {
         }
     }
 
+    /// Runs it like `run`, with its standard output discarded (a shell's `cmd > /dev/null`).
+    pub fn run_quiet(&self) -> Result<()> {
+        eprintln!("{}", self.line());
+        let st = self
+            .command()
+            .stdout(Stdio::null())
+            .status()
+            .with_context(|| format!("start {}", self.prog))?;
+        if st.success() {
+            return Ok(());
+        }
+        bail!("`{}` failed ({st})", self.line().trim_start_matches("+ "))
+    }
+
     /// Runs it, returns its standard output; its standard error stays on the terminal.
     pub fn output(&self) -> Result<String> {
         eprintln!("{}", self.line());
@@ -216,6 +230,48 @@ pub fn files_with_ext(dir: &str, ext: &str) -> Vec<String> {
     walk(&root().join(dir), dir, ext, &mut out);
     out.sort();
     out
+}
+
+/// Downloads `url` to `path` with curl (`-sSfL`: quiet, show errors, fail on an HTTP error, follow redirects).
+pub fn curl_to(url: &str, path: &Path) -> Result<()> {
+    Cmd::new("curl")
+        .arg("-sSfL")
+        .arg("-o")
+        .arg(path)
+        .arg(url)
+        .run()
+}
+
+/// The lower-case hex sha256 of a file's bytes.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+impl Cmd {
+    /// Runs it with nothing echoed and its standard error discarded: its standard output, or `None`
+    /// when it fails or cannot start (a shell's `cmd 2>/dev/null`).
+    pub fn output_quiet(&self) -> Option<String> {
+        let out = self.command().stderr(Stdio::null()).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
+impl Cmd {
+    /// Runs it with the terminal's streams and returns its exit code (`-1` when a signal stopped it).
+    pub fn exit_code(&self) -> Result<i32> {
+        eprintln!("{}", self.line());
+        let st = self
+            .command()
+            .status()
+            .with_context(|| format!("start {}", self.prog))?;
+        Ok(st.code().unwrap_or(-1))
+    }
 }
 
 #[cfg(test)]

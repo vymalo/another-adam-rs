@@ -6,7 +6,7 @@
 # oracles only: nothing reads them at run time.
 #
 # Never edit them here: take a new commit from upstream and replace the files, the hashes below and this line
-# together. `tools/check-vendored-catalogs.sh` compares them with upstream (CI, job `docs`).
+# together. `cargo xtask check vendored-catalogs` compares them with upstream (CI, job `docs`).
 #
 # <file> <sha256> <path>
 repo=a2ui-project/a2ui

@@ -8,7 +8,7 @@ drops the `otelMetrics`/`otelLabels` keys the test reads, and the next regenerat
 anyway.
 
 ```sh
-sh tools/dashboards/regenerate.sh     # every dashboard, and the assertions below
+cargo xtask ci dashboards     # every dashboard, and the assertions below
 python3 tools/dashboards/runs.py      # one, from any directory
 ```
 

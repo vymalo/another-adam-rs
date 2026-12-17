@@ -3,7 +3,7 @@
 
 Standard library only, on purpose (the owner's ``otel-conventions`` of 2026-11-27): a dashboard is
 data, and data belongs in a script a reviewer can read, not in a Grafana export a person dragged.
-Run it, or ``sh tools/dashboards/regenerate.sh`` for all of them, and commit the result; CI
+Run it, or ``cargo xtask ci dashboards`` for all of them, and commit the result; CI
 regenerates and fails on a difference.
 
 Every panel queries ``adam.runs`` — the counter of committed run transitions — and touches only

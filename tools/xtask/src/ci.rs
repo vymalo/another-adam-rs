@@ -1,0 +1,38 @@
+//! `cargo xtask ci <job>`: the CI jobs that are more than one rule. A workflow runs the command and
+//! nothing else, so a person runs the same thing.
+
+mod dashboards;
+mod pooler;
+mod rustdoc;
+mod scan_image;
+
+use anyhow::Result;
+use clap::Subcommand;
+
+#[derive(Subcommand)]
+pub enum Cmd {
+    /// Broken or redundant intra-doc links, built twice: with every feature on and with the default features
+    Rustdoc,
+    /// Regenerate every dashboard of deploy/dashboards from its script; with --check, fail on a difference
+    Dashboards {
+        /// Also fail when the committed JSON differs from the regenerated one, or a new file is untracked
+        #[arg(long)]
+        check: bool,
+    },
+    /// Trivy on an image saved with `docker save` (IMAGE.tar) or on a reference: a fixable HIGH or CRITICAL finding fails
+    ScanImage {
+        /// IMAGE.tar, or a reference Trivy can pull anonymously
+        target: String,
+    },
+    /// The Postgres store behind PgBouncer in transaction mode (ADR 0092): starts PgBouncer, runs the pooler test
+    Pooler,
+}
+
+pub fn run(cmd: Cmd) -> Result<()> {
+    match cmd {
+        Cmd::Rustdoc => rustdoc::run(),
+        Cmd::Dashboards { check } => dashboards::run(check),
+        Cmd::ScanImage { target } => scan_image::run(&target),
+        Cmd::Pooler => pooler::run(),
+    }
+}

@@ -5,6 +5,7 @@
 //! nothing here. See docs/how-to/run-the-checks.md.
 
 mod check;
+mod ci;
 mod util;
 
 use clap::{Parser, Subcommand};
@@ -27,12 +28,18 @@ enum Group {
         #[command(subcommand)]
         job: check::Cmd,
     },
+    /// The jobs CI runs that are more than one rule: rustdoc, dashboards, the image scan, the pooler test
+    Ci {
+        #[command(subcommand)]
+        job: ci::Cmd,
+    },
 }
 
 fn main() {
     let cli = Cli::parse();
     let result = match cli.group {
         Group::Check { job } => check::run(job),
+        Group::Ci { job } => ci::run(job),
     };
     if let Err(err) = result {
         eprintln!("error: {err:#}");
