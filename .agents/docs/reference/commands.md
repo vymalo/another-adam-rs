@@ -22,6 +22,28 @@ git config core.hooksPath .githooks       # once per clone: the local hooks (Con
 Tests that need a database skip when their variable is unset and fail under `ADAM_TEST_REQUIRE_DB=1`; CI sets it. MSRV is `rust-version` in `Cargo.toml` (CI job `msrv`). Database suites need `ADAM_TEST_POSTGRES_URL` and
 `ADAM_TEST_MONGODB_URI`. The CI jobs are the reference: `.github/workflows/ci.yml` and `coder.yml`.
 
+## The xtask jobs
+
+The repository's checks are Rust, in the crate `tools/xtask`, and run as `cargo xtask <group> <job>` (the alias is in
+`.cargo/config.toml`). A job needs `cargo` and nothing else, so it behaves the same on a laptop and on a runner. CI
+runs the same command; it never keeps a copy of the logic in a workflow file.
+
+| Command | What it checks |
+| --- | --- |
+| `cargo xtask check no-shell` | No `.sh` file that `tools/xtask/shell.allow` does not list, and no listed file that is gone. The list only shrinks: never add a line. |
+
+Rules for a job:
+
+1. Write the test first (`cargo test --manifest-path tools/xtask/Cargo.toml`), and see a planted fault fail the job.
+2. A child process runs with `util::Cmd`. It does not inherit `RUSTUP_TOOLCHAIN` or the `CARGO_*` variables that
+   `cargo run` sets for xtask.
+3. A script stays in bash only when it runs where there is no cargo (inside an image, a pod or a container) or is a
+   third-party file. `shell.allow` says which, in a heading above each group.
+4. Porting a script means: write the job, delete the script, delete its line in `shell.allow`, and change every caller
+   (workflow, `justfile`, Dockerfile, doc), all in one commit.
+
+In a CI job that has no Rust toolchain, use the action `.github/actions/xtask`: it installs the stable toolchain and builds xtask.
+
 ## The live probe
 
 For people: [Testing](../../../docs/how-to/testing.md#live-probe).

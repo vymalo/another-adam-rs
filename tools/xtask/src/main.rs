@@ -1,0 +1,51 @@
+//! `cargo xtask <group> <job>`: the one entry point for people and CI.
+//!
+//! Each group is a module that owns its own subcommand enum, so porting a script means adding a
+//! variant in that group's file (and its own file under the group's folder when it is long), and
+//! nothing here. See docs/how-to/run-the-checks.md.
+
+mod check;
+mod util;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(
+    name = "xtask",
+    about = "The repository's checks and tools (docs/how-to/run-the-checks.md)",
+    version
+)]
+struct Cli {
+    #[command(subcommand)]
+    group: Group,
+}
+
+#[derive(Subcommand)]
+enum Group {
+    /// Small checks that guard one rule
+    Check {
+        #[command(subcommand)]
+        job: check::Cmd,
+    },
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let result = match cli.group {
+        Group::Check { job } => check::run(job),
+    };
+    if let Err(err) = result {
+        eprintln!("error: {err:#}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    #[test]
+    fn the_command_line_is_well_formed() {
+        super::Cli::command().debug_assert();
+    }
+}

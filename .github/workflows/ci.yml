@@ -79,8 +79,8 @@ jobs:
             rust=true; docs=true; compose=true; run_pods=true
           fi
           echo "$changed" | grep -qE '^(crates/|bin/|tools/.*\.rs$|build\.rs$)' && rust=true
-          # The fmt job runs tools/check-workflow-pins.sh, which reads mise.toml and tools/workflow-pins.txt.
-          echo "$changed" | grep -qE '^(\.cargo/|rust-toolchain|mise\.toml$|tools/check-workflow-pins\.sh$|tools/workflow-pins\.txt$|tools/windows-check/)' && rust=true
+          # The fmt job runs `cargo xtask`, whose checks read mise.toml and tools/workflow-pins.txt.
+          echo "$changed" | grep -qE '^(\.cargo/|rust-toolchain|mise\.toml$|tools/xtask/|tools/workflow-pins\.txt$|tools/windows-check/)' && rust=true
           echo "$changed" | grep -qE '^(docs/|\.agents/|README|CONTRIBUTING|SECURITY|.*\.md$|tools/docs-check/)' && docs=true
           echo "$changed" | grep -qE '^(compose\.yaml|dev/|docker/)' && compose=true
           echo "$changed" | grep -qE '^(deploy/|dev/|docker/|tools/verify-workspace-signature\.sh$)' && run_pods=true
@@ -97,7 +97,17 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
+      # The repository's checks are `cargo xtask` jobs (tools/xtask; the list is in
+      # .agents/docs/reference/commands.md). The crate is held to the bar of the rest, and the list of bash
+      # scripts that remain only shrinks.
+      - name: xtask is formatted, lint-clean and tested
+        run: |
+          cargo fmt --manifest-path tools/xtask/Cargo.toml --check
+          cargo clippy --manifest-path tools/xtask/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path tools/xtask/Cargo.toml --locked
+      - name: No new bash script
+        run: cargo xtask check no-shell
       # Every crate documents itself: update its README in the same change as
       # any change to its public API, environment variables or tests.
       - name: Every crate has a README

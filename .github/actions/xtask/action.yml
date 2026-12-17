@@ -1,0 +1,15 @@
+name: the Rust toolchain and xtask
+description: >-
+  Gives a job that has no Rust toolchain of its own what `cargo xtask` needs: the stable toolchain
+  (the one the other jobs use), the cache of xtask's own few dependencies, and a build of xtask. Use it in
+  a job that only runs `cargo xtask`; a job that already installs the toolchain just runs `cargo xtask`.
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: tools/xtask
+    - name: build xtask
+      shell: bash
+      run: cargo build --locked --manifest-path tools/xtask/Cargo.toml

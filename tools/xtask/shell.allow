@@ -1,0 +1,87 @@
+# The bash scripts that still exist. The list only shrinks: `cargo xtask check no-shell` fails
+# on a .sh file that is not listed here, and on a line whose file is gone. Port a script to a
+# `cargo xtask` job, delete the script, delete its line here, in the same commit.
+# A script that is kept for good has its reason in the heading above it. The rest are still to port.
+
+# Kept: vendored third-party skills (`.agents/skills/`). They are never edited by hand.
+.agents/skills/docker-build-strategies/scripts/verify-build.sh
+.agents/skills/docker-compose-patterns/scripts/verify-compose.sh
+.agents/skills/docker-project-foundations/scripts/verify-setup.sh
+.agents/skills/idea-refine/scripts/idea-refine.sh
+.agents/skills/rust-skills/checks/check.sh
+
+# Kept: test fixtures and benchmark task files. A fixture is data a test reads or runs inside its own container.
+bench/tasks/self/fix-add/tests/test.sh
+bench/tasks/self/hello/tests/test.sh
+bench/tasks/self/wrong/tests/test.sh
+crates/adam-agent-fs/tests/fixtures/valid/agent/skills/release-notes/scripts/run.sh
+crates/adam-coder/tests/fixtures/language-servers/shell/main.sh
+
+# Kept: runs inside the run pod, which has a shell and no cargo.
+crates/adam-env-kubernetes/src/adam-exec.sh
+
+# Kept: runs inside the git-server container of the dev stack (nginx, busybox) or is the seed repository it serves.
+dev/git-server/cgi.sh
+dev/git-server/entrypoint.sh
+dev/git-server/seed/local/sandbox/check.sh
+
+# Kept: the dev stack's hook program and the folder maker it mounts; both run where only sh exists.
+dev/hooks/make-agent.sh
+dev/hooks/no-git-push.sh
+
+# To port: the scripts CI and people run on a machine that has cargo.
+bench/dry-run.sh
+deploy/coder/bump-tag.sh
+deploy/coder/tests/bump-tag-test.sh
+deploy/coder/tests/config-check-in-image.sh
+deploy/coder/tests/git-in-run-pod.sh
+deploy/coder/tests/git-sandbox-vector.sh
+deploy/coder/tests/kind-cache-isolation.sh
+deploy/coder/tests/kind-person-mirrors.sh
+deploy/coder/tests/kind-run-pods.sh
+deploy/coder/tests/render-check.sh
+deploy/coder/tests/render-goldens.sh
+dev/agent-cards-e2e.sh
+dev/agent-e2e.sh
+dev/chat.sh
+dev/coder-choices-e2e.sh
+dev/coder-e2e.sh
+dev/gateway-usage-check.sh
+dev/greeting-e2e.sh
+dev/hooks-e2e.sh
+dev/live-probe.sh
+dev/p2-measure.sh
+dev/painter-e2e.sh
+dev/promotion-e2e.sh
+dev/resume-e2e.sh
+dev/uploads-e2e.sh
+docker/agent/test/smoke.sh
+docker/coder/test/agent-smoke.sh
+docker/coder/test/container-smoke.sh
+docker/coder/test/github-mcp-tools.sh
+docker/coder/test/http-smoke.sh
+docker/coder/test/static-smoke.sh
+tools/check-compose-project.sh
+tools/check-dev-stack.sh
+tools/check-log-messages.sh
+tools/check-pooler.sh
+tools/check-trivyignore.sh
+tools/check-vendored-catalogs.sh
+tools/check-workflow-pins.sh
+tools/commit-lint.sh
+tools/dashboards/regenerate.sh
+tools/embedded-deps/check.sh
+tools/release/check-gate-job.sh
+tools/release/check-postgres-pin.sh
+tools/release/check-versions.sh
+tools/release/homebrew-smoke.sh
+tools/release/registry-digest.sh
+tools/release/sync.sh
+tools/rustdoc/check.sh
+tools/scan-image.sh
+tools/stronger-tests.sh
+tools/test/check-trivyignore.test.sh
+tools/tls-provider/check.sh
+tools/verify-workspace-signature.sh
+tools/windows-check/check.sh
+tools/windows-check/test.sh
