@@ -62,8 +62,6 @@ docker/coder/test/github-mcp-tools.sh
 docker/coder/test/http-smoke.sh
 docker/coder/test/static-smoke.sh
 tools/check-compose-project.sh
-tools/check-dev-stack.sh
-tools/check-log-messages.sh
 tools/check-pooler.sh
 tools/check-trivyignore.sh
 tools/check-vendored-catalogs.sh

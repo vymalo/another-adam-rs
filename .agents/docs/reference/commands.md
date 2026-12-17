@@ -31,6 +31,9 @@ runs the same command; it never keeps a copy of the logic in a workflow file.
 | Command | What it checks |
 | --- | --- |
 | `cargo xtask check no-shell` | No `.sh` file that `tools/xtask/shell.allow` does not list, and no listed file that is gone. The list only shrinks: never add a line. |
+| `cargo xtask check dev-stack` | ADR 0052: the dev stack and CI carry no container engine, and none of the four removed e2e scenarios is named again. It proves each scan on a probe first. `ci.yml` job `fmt`. |
+| `cargo xtask check log-messages` | Every `tracing` message is a static string; a value goes in a field, where the logs allowlist decides. It skips `tests/` folders and test modules. `ci.yml` job `fmt`. |
+| `cargo xtask check crate-readmes` | Every crate under `crates/` and `bin/` has a `README.md`. `ci.yml` job `fmt`. |
 
 Rules for a job:
 

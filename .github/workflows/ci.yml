@@ -111,20 +111,11 @@ jobs:
       # Every crate documents itself: update its README in the same change as
       # any change to its public API, environment variables or tests.
       - name: Every crate has a README
-        run: |
-          missing=0
-          for manifest in crates/*/Cargo.toml bin/*/Cargo.toml; do
-            dir=$(dirname "$manifest")
-            if [ ! -f "$dir/README.md" ]; then
-              echo "::error file=$manifest::$dir has no README.md"
-              missing=1
-            fi
-          done
-          exit "$missing"
+        run: cargo xtask check crate-readmes
       # ADR 0052: the dev stack and CI carry no container engine, and the four e2e scenarios that ran on
-      # one are gone. The scan is what keeps them from coming back by habit; the script says what it reads.
+      # one are gone. The scan is what keeps them from coming back by habit; the job says what it reads.
       - name: The dev stack and CI carry no container engine
-        run: sh tools/check-dev-stack.sh
+        run: cargo xtask check dev-stack
       # ANR-1427: a pin below the major recorded in tools/workflow-pins.txt is how a node20 action comes
       # back — #495 re-added actions/checkout@v4 after ANR-62 had moved every pin (ANR-1410).
       - name: Every workflow action pin is at or above its recorded major
@@ -132,7 +123,7 @@ jobs:
       # ANR-1456: a log record's body is its format string, which the collector's allowlist cannot
       # drop; a value belongs in a field. Eight sites had it the other way round.
       - name: Every tracing message is static
-        run: sh tools/check-log-messages.sh
+        run: cargo xtask check log-messages
       # ADR 0084: every version a release moves is marked for release-please, and the Cargo lines agree.
       - name: The release's version lines are marked and agree
         run: sh tools/release/check-versions.sh
