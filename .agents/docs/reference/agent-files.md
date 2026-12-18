@@ -38,7 +38,7 @@ name? The `coder` profile registers `audit` and nothing else (*verified 2026-12-
 `CoderAgent::try_from_def_with_hooks`, `crates/adam-coder/src/agent.rs`; the sink is `crates/adam-coder/src/audit.rs`).
 The `chat` profile of `adam-agent` registers none (no `Plugin`, `HookSet` or `.plugin(` in `bin/adam-agent`), so a
 folder it serves exits 78 on any entry. When a binary registers another name, this page, `docs/reference/agent-files.md`, `docs/how-to/write-an-agent.md`, the
-`adam-agent-folder` skill and `docs/reference/parity.md` row 28 all change together.
+`adam-agent-folder` skill and the parity table (row 28) all change together.
 
 ## `general`: what to check
 
