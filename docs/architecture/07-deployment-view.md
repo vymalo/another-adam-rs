@@ -82,7 +82,7 @@ state (base64, within the 4 MiB it shares with kept outputs) **and** in the jour
 kept output is, within a run's 6 MiB of journaled image bytes. Whether they are sent at all is the deployment's word
 (`MODEL_INPUT_MODALITIES`): an image is admitted or replaced by a line once, when it enters the history, and what a
 request sends about it follows the settings now, so the prompt a request starts with only grows while the settings stay.
-See [Images in](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#images-in) and [the coder](../reference/coder-agent.md#images).
+See [Images in](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#images-in) and [the coder](../reference/coder-agent/images.md).
 
 A **command that keeps running** (`start_command`, a development server) writes into the same file as it prints, line by line,
 after the secrets are scrubbed, and has a record `<id>.cmd` beside it. The coder holds the process (the worker that started it is its

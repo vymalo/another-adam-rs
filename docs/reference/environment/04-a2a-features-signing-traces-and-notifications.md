@@ -28,7 +28,7 @@ ADR 0031, [what a client sees](../a2a-server.md).
 
 ### Who the person is (`identity/v1`, roles that serve A2A)
 
-Off by default. With the mode on, each message carries a short-lived signed assertion of who the person is. The agent checks it against the orchestrator's published keys before anything is written. The facts, not the assertion, reach the run. A bad value is a startup problem (exit 78) that names the variable. [The extension and what the agent does with it](../extensions.md#the-identity-entry).
+Off by default. With the mode on, each message carries a short-lived signed assertion of who the person is. The agent checks it against the orchestrator's published keys before anything is written. The facts, not the assertion, reach the run. A bad value is a startup problem (exit 78) that names the variable. [The extension and what the agent does with it](../extensions/identity.md).
 
 | Variable | Meaning | Default |
 |---|---|---|

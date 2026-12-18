@@ -4,7 +4,7 @@ One part of the [environment variables](../environment.md) reference.
 
 ### What the person may do on a repository (`identity/v1`, roles that run workers)
 
-With the lease key below, the coder asks GitHub **as the person** before it clones or pushes ([the coder](../coder-agent.md#what-the-person-may-do-on-a-repository)). It needs `PERSON_MODE` `optional` or `required`, `PERSON_ISSUER` and, to ask GitHub, `GITHUB_API_URL`. Without a lease key nothing is asked.
+With the lease key below, the coder asks GitHub **as the person** before it clones or pushes ([the coder](../coder-agent/person-access.md)). It needs `PERSON_MODE` `optional` or `required`, `PERSON_ISSUER` and, to ask GitHub, `GITHUB_API_URL`. Without a lease key nothing is asked.
 
 | Variable | What it does | Default |
 |---|---|---|

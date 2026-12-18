@@ -156,7 +156,7 @@ naming it. Every model call also carries the person's `Prompt-User-Signature` an
 
 With `PERSON_MODE` `optional` or `required`, `ToolEnv::workspaces_for(ctx)` gives each verified person their own git mirrors
 (`git/p-<label>/...`). A run with no verified person gets a permanent error, never the shared mirror. With
-`off` nothing changes ([the page](../../.agents/docs/reference/person-mirrors.md)). With `PERSON_LEASE_KEY_FILE` it asks GitHub as the person first ([how](../../docs/reference/coder-agent.md#what-the-person-may-do-on-a-repository)).
+`off` nothing changes ([the page](../../.agents/docs/reference/person-mirrors.md)). With `PERSON_LEASE_KEY_FILE` it asks GitHub as the person first ([how](../../docs/reference/coder-agent/person-access.md)).
 
 ## Errors
 

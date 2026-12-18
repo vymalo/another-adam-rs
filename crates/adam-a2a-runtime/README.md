@@ -131,7 +131,7 @@ A message that activated the extension may carry `{"user": "<envelope>", "bindin
 required; the old shape with a `statement` member is refused, ADR 0104). The run keeps the pair, a steer or a new message
 of the task that brings one replaces it, and every model call of the run sends it as `Prompt-User-Signature` and
 `Prompt-Binding`. Tests: `tests/prompt_statement.rs`. The entry and its refusals:
-[Extensions](../../docs/reference/extensions.md#the-prompt-statement-entry).
+[Extensions](../../docs/reference/extensions/prompt-statement.md).
 
 ## Who the person is (`identity/v1`)
 
@@ -143,7 +143,7 @@ client retries: the backend never serves a message it could not check. The facts
 are the context key `CONTEXT_VERIFIED_PERSON` (`vymalo.verifiedPerson`, a protected key of the loop; `verified_person`
 reads it). The newest message wins, and a message with no assertion, in `optional` mode, clears it. `with_person_access` also holds the assertion in memory, for the lease of the person's token, and nowhere else. A message to a task of another person is refused and delivers nothing, and a
 referenced task of another person is not continued. A message to a child session is checked; its run takes no facts yet. With the mode `off` or no gate the run's context is as it was. Tests: `tests/identity.rs`. The entry and
-its checks: [Extensions](../../docs/reference/extensions.md#the-identity-entry).
+its checks: [Extensions](../../docs/reference/extensions/identity.md).
 
 ## Schedules (`schedules/v1`)
 

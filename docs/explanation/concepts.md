@@ -42,7 +42,7 @@ both. `Role` is a closed enum (`all`, `control-plane`, `worker`) and `adam-host`
 
 **Agent folder.** An agent can be only a folder: `instructions.md` and a card, plus optional `skills/`, `subagents/`,
 `commands/` and `mcp.json`. `adam-agent-fs` parses and validates it, `adam-assembly` binds it to a running agent, and the
-`adam-agent` binary serves any folder. See [Agent files](../reference/agent-files.md#layout).
+`adam-agent` binary serves any folder. See [Agent files](../reference/agent-files/layout.md).
 
 **`#[tool]`, skills and subagents.** A Rust function marked `#[tool]` (the `adam-macros` crate) becomes a tool the model
 can call. A *skill* is an Agent Skills `SKILL.md` the model loads when it needs it. A *subagent* is another agent file the

@@ -23,7 +23,7 @@ A client is told a fixed sentence, never the cause: the cause chain is in the lo
 | Class | What it means | The client sees | Exit | What to do |
 |---|---|---|---|---|
 | `Transient` | it may work later: a network error, a 5xx, a timeout, a full pool, a child process that crashed | `-32603` "backend temporarily unavailable" | 69 | **Wait.** The runtime retries with backoff. If it keeps failing, the dependency is down: the database, the model gateway, the git host. A pod that exits 69 at start cannot reach its database: check `DATABASE_URL` and the database pod |
-| `RateLimited` | a provider or a resource budget said slow down | `-32603` "backend temporarily unavailable" | 69 | **Wait.** A step that meets a provider's limit is retried after at least the time the provider named, and the run fails only when its attempts run out ([retry](../reference/errors.md#retry)). An admission or budget refusal never fails a run. If it is constant, raise the quota at the gateway or lower the load: [admission refusals](../reference/errors.md#admission-refusals) |
+| `RateLimited` | a provider or a resource budget said slow down | `-32603` "backend temporarily unavailable" | 69 | **Wait.** A step that meets a provider's limit is retried after at least the time the provider named, and the run fails only when its attempts run out ([retry](../reference/errors/retry.md)). An admission or budget refusal never fails a run. If it is constant, raise the quota at the gateway or lower the load: [admission refusals](../reference/errors/admission-refusals.md) |
 | `Conflict` | two writers raced and this one lost | `-32603` "backend temporarily unavailable" | 69 | **Usually nothing:** the loser retries at once, up to 16 times, then drops its result with a warning. Many in a row point at contention (*unverified* as to cause): [read the run](read-a-stuck-run.md) and check the clocks and the worker ids |
 | `Invalid` | the input is wrong and never will be right | `-32602` invalid params | 78 | **Fix the input.** At start it is a configuration error: the log names the variable or the file. A request that says it again fails the same way. A resource over its limit is this class too, naming the limit |
 | `NotFound` | the thing is not there, or not visible to this caller | `-32001` task not found | 1 | **Check the id and the caller.** A task of another caller reads as absent. A finished run is deleted after `RUN_RETENTION_DAYS` (90 by default) |
@@ -87,7 +87,7 @@ stateDiagram-v2
 ```
 
 A step retries five times by default, waiting one second and doubling up to a minute. A tool or a folder can set its own
-policy ([retry](../reference/errors.md#retry)). A store error met while stepping is decided by class too: `Corrupt` and
+policy ([retry](../reference/errors/retry.md)). A store error met while stepping is decided by class too: `Corrupt` and
 `Invalid` fail the run, and any other leaves it to its lease. In the coder a permanent **tool** failure is not a failed
 run: the model is told, and goes on.
 
