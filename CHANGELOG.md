@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.2](https://github.com/vymalo/another-adam-rs/compare/v0.39.1...v0.39.2) (2026-12-18)
+
+
+### Documentation
+
+* **agents:** point to the aa-hexagonal skill ([#1008](https://github.com/vymalo/another-adam-rs/issues/1008)) ([d2a136f](https://github.com/vymalo/another-adam-rs/commit/d2a136f25b8e2c7ce9c8eed1d413c7fc289ea205))
+
 ## [0.39.1](https://github.com/vymalo/another-adam-rs/compare/v0.39.0...v0.39.1) (2026-12-18)
 
 
