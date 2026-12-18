@@ -245,6 +245,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/xtask
+        with:
+          cache: "false"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
@@ -274,7 +277,7 @@ jobs:
         run: |
           set -eu
           rc=0
-          current=$(sh tools/release/registry-digest.sh "$IMAGE" "$VERSION") || rc=$?
+          current=$(cargo xtask release registry-digest "$IMAGE" "$VERSION") || rc=$?
           if [ "$rc" -eq 0 ] && [ "$current" != "$DIGEST" ]; then
             echo "::error::$IMAGE:$VERSION is already published at $current; this run built $DIGEST. A released tag is never moved."
             exit 1
@@ -286,7 +289,7 @@ jobs:
           docker buildx imagetools create --prefer-index=false \
             -t "$IMAGE:$VERSION" -t "$IMAGE:$MINOR" "$IMAGE@$DIGEST"
           for tag in "$VERSION" "$MINOR"; do
-            got=$(sh tools/release/registry-digest.sh "$IMAGE" "$tag")
+            got=$(cargo xtask release registry-digest "$IMAGE" "$tag")
             if [ "$got" != "$DIGEST" ]; then
               echo "::error::$IMAGE:$tag is $got, not the signed $DIGEST"
               exit 1
@@ -324,7 +327,7 @@ jobs:
         run: |
           set -eu
           rc=0
-          digest=$(sh tools/release/registry-digest.sh "$CHART" "$VERSION") || rc=$?
+          digest=$(cargo xtask release registry-digest "$CHART" "$VERSION") || rc=$?
           if [ "$rc" -eq 0 ]; then
             if cosign download signature "$CHART@$digest" > /dev/null 2>&1; then
               echo "::error::$CHART:$VERSION is already published and signed ($digest)"
@@ -334,7 +337,7 @@ jobs:
           elif [ "$rc" -eq 3 ]; then
             printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USER" --password-stdin
             helm push "$RUNNER_TEMP/chart/out/coder-$VERSION.tgz" "$CHART_REPO"
-            digest=$(sh tools/release/registry-digest.sh "$CHART" "$VERSION")
+            digest=$(cargo xtask release registry-digest "$CHART" "$VERSION")
           else
             echo "::error::could not tell whether $CHART:$VERSION is published; not pushing past that"
             exit 1
@@ -440,6 +443,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/xtask
+        with:
+          cache: "false"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -460,7 +466,7 @@ jobs:
         run: |
           set -eu
           rc=0
-          current=$(sh tools/release/registry-digest.sh "$AGENT_IMAGE" "$VERSION") || rc=$?
+          current=$(cargo xtask release registry-digest "$AGENT_IMAGE" "$VERSION") || rc=$?
           if [ "$rc" -eq 0 ] && [ "$current" != "$DIGEST" ]; then
             echo "::error::$AGENT_IMAGE:$VERSION is already published at $current; this run built $DIGEST. A released tag is never moved."
             exit 1
@@ -471,7 +477,7 @@ jobs:
           docker buildx imagetools create --prefer-index=false \
             -t "$AGENT_IMAGE:$VERSION" -t "$AGENT_IMAGE:$MINOR" "$AGENT_IMAGE@$DIGEST"
           for tag in "$VERSION" "$MINOR"; do
-            got=$(sh tools/release/registry-digest.sh "$AGENT_IMAGE" "$tag")
+            got=$(cargo xtask release registry-digest "$AGENT_IMAGE" "$tag")
             if [ "$got" != "$DIGEST" ]; then
               echo "::error::$AGENT_IMAGE:$tag is $got, not the signed $DIGEST"
               exit 1
@@ -726,6 +732,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
+      - uses: ./.github/actions/xtask
+        with:
+          cache: "false"
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
       - name: Install adam-agent with Homebrew and run it
         env:
@@ -739,7 +748,7 @@ jobs:
           cosign verify-blob "$RUNNER_TEMP/sums/SHA256SUMS" --bundle "$RUNNER_TEMP/sums/SHA256SUMS.sigstore.json" \
             --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/tags/v${VERSION}$" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
-          sh tools/release/homebrew-smoke.sh "$VERSION" "$RUNNER_TEMP/sums/SHA256SUMS" Cargo.toml
+          cargo xtask release homebrew-smoke "$VERSION" "$RUNNER_TEMP/sums/SHA256SUMS" Cargo.toml
 
   # The tap's pull request: one open branch, `bot/adam-agent`, rebuilt from the tap's default branch, never
   # older than what the tap has. The release App's token is scoped to this repository and the tap.

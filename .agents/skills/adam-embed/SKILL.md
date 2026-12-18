@@ -196,8 +196,8 @@ https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.
   directory as `--dir <path>`.
 * **Keep the embedded set**: anything else you depend on takes `adam-a2a` without `server`, `adam-a2a-runtime` without
   `push`, `adam-assembly` (and `adam`) without `remote`, and `adam-ui` without `thread-tools`, or Cargo turns them back
-  on. adam-rs checks the engine's own tree with `tools/embedded-deps/check.sh`
-  (https://github.com/vymalo/another-adam-rs/blob/main/tools/embedded-deps/check.sh); in yours,
+  on. adam-rs checks the engine's own tree with `cargo xtask check embedded-deps`
+  (https://github.com/vymalo/another-adam-rs/blob/main/tools/xtask/src/check/embedded_deps.rs); in yours,
   `cargo tree -e features -i adam-assembly` shows what turns `remote` back on. Your own model client may bring an HTTP
   client and TLS: that is the host's choice, not adam's.
 * **The worked example** is `crates/adam-engine/examples/chat` (`main.rs` builds the engine, `app.rs` is the loop a

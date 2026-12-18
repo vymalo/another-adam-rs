@@ -17,7 +17,7 @@
 //!
 //! **Seeds.** A case is a pure function of its seed: `ADAM_TEST_SEED=<seed> ADAM_TEST_CASES=1` replays exactly the
 //! case a failure printed (case 0's seed *is* `ADAM_TEST_SEED`). **Counts.** `ADAM_TEST_CASES` (default 32) and
-//! `ADAM_TEST_MAX_OPS` (default 20), the knob of the store suites (`sh tools/stronger-tests.sh --quick|--full|--deep`);
+//! `ADAM_TEST_MAX_OPS` (default 20), the knob of the store suites (`cargo xtask ci stronger --quick|--full|--deep`);
 //! the race load is `ADAM_TEST_RACE_WORKERS` (32) and `ADAM_TEST_RACE_ROUNDS` (20).
 
 pub mod evidence;

@@ -4,7 +4,7 @@
 //
 //   node write-homebrew-formula.mjs [--no-readme] <tap-dir> <version> <SHA256SUMS> <Cargo.toml>
 //
-// release.yml's `adam-agent-tap` job and tools/release/homebrew-smoke.sh call it; the golden test is
+// release.yml's `adam-agent-tap` job and cargo xtask release homebrew-smoke call it; the golden test is
 // tools/release/test/homebrew-formula.test.mjs (ADR 0084, amended 2026-11-27).
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";

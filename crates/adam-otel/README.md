@@ -222,7 +222,7 @@ versions the card measured on 2026-11-27). `opentelemetry-otlp` depends on `reqw
 The workspace takes the crate with `default-features = false`, so each member names what it needs:
 
 * `adam-runtime` names nothing. It records its measurements under `labels::RunState` and links no HTTP client
-  and no TLS stack, which keeps `adam-engine`'s embedded set clean (`tools/embedded-deps/check.sh`, ADR 0047).
+  and no TLS stack, which keeps `adam-engine`'s embedded set clean (`cargo xtask check embedded-deps`, ADR 0047).
 * `adam-egress` and `adam-git-sandbox` take `sdk`: they export, to a plain `http` collector, with no TLS
   provider.
 * `adam-coder` and `adam-agent` take `aws-lc`, so they can export over `https`.

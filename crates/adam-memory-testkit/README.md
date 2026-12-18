@@ -222,7 +222,7 @@ from five runs and three conversations, three successful last outcomes, observed
 
 Behind the cargo feature `stronger` (off by default: a pull request builds none of it) the testkit holds the property and
 race suites of ADR 0095, slice T6, for the three ports. They are in `adam_memory_testkit::stronger`; the commands are
-`sh tools/stronger-tests.sh --only memory` (and `redis`, `postgres`, `mongodb`, which add their adapters' memory suites).
+`cargo xtask ci stronger --only memory` (and `redis`, `postgres`, `mongodb`, which add their adapters' memory suites).
 
 | Port | Model | Property macro | Race macro |
 |---|---|---|---|

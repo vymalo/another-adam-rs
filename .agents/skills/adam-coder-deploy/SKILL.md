@@ -61,7 +61,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    `chore: release main`, open on `main`; merging it tags `vX.Y.Z`. One version for the repository:
    every line marked `# x-release-please-version` (the workspace `version`, every path dependency's
    `version`, `deploy/coder/Chart.yaml`'s `version` and `appVersion`) moves together, and the job
-   then runs `tools/release/sync.sh` on the release branch (`cargo metadata` for the lockfiles,
+   then runs `cargo xtask release sync` on the release branch (`cargo metadata` for the lockfiles,
    `deploy/coder/tests/render-goldens.sh` for the goldens, whose labels and ConfigMap checksums carry
    the chart's version). On the tag, `.github/workflows/release.yml` waits for `coder.yml`'s image
    job to pass on that commit, builds the image again with `provenance: mode=max` and `sbom: true`,

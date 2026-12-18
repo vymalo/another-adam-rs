@@ -11,7 +11,7 @@
 //! message, and **fails** instead under `ADAM_TEST_REQUIRE_PG_STAT=1` (and a missing URL under
 //! `ADAM_TEST_REQUIRE_DB=1`, as everywhere).
 //!
-//! * `ADAM_TEST_BUDGETS=statements` gates statements only (one pass, few calls: `tools/stronger-tests.sh --quick`);
+//! * `ADAM_TEST_BUDGETS=statements` gates statements only (one pass, few calls: `cargo xtask ci stronger --quick`);
 //!   `all` (the default) gates both.
 //! * `ADAM_B1_N` is the timed calls per operation: 500 (the ADR's count), 20 when only statements are gated.
 //! * `ADAM_B1_JSON` is where `b1.json` goes (default: cargo's per-target temporary directory).

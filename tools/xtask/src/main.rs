@@ -6,6 +6,7 @@
 
 mod check;
 mod ci;
+mod release;
 mod util;
 
 use clap::{Parser, Subcommand};
@@ -33,6 +34,11 @@ enum Group {
         #[command(subcommand)]
         job: ci::Cmd,
     },
+    /// What a release does: sync the lockfiles and goldens, read a registry digest, smoke-test Homebrew
+    Release {
+        #[command(subcommand)]
+        job: release::Cmd,
+    },
 }
 
 fn main() {
@@ -40,6 +46,7 @@ fn main() {
     let result = match cli.group {
         Group::Check { job } => check::run(job),
         Group::Ci { job } => ci::run(job),
+        Group::Release { job } => release::run(job),
     };
     if let Err(err) = result {
         eprintln!("error: {err:#}");

@@ -12,7 +12,7 @@ name: release-please
 # `cargo xtask check versions` (ci.yml, job fmt) fails a pull request that adds an unmarked one.
 #
 # Two things move with a release and cannot be marked, so this job moves them on the release branch
-# (tools/release/sync.sh): every Cargo.lock (`cargo metadata`, nothing compiled) and the chart's four
+# (`cargo xtask release sync`): every Cargo.lock (`cargo metadata`, nothing compiled) and the chart's four
 # goldens (two labels of every object carry the chart's versions, and the checksums of the ConfigMaps
 # a pod reads follow them; deploy/coder/tests/render-goldens.sh renders them again, and render-check.sh
 # on the release pull request proves them).
@@ -95,10 +95,15 @@ jobs:
           version: ${{ env.HELM_VERSION }}
 
       # No dependency cache: a restored cache in a job that commits to the release branch is a way to
-      # alter what it commits, and `cargo metadata` compiles nothing.
+      # alter what it commits, and `cargo metadata` compiles nothing. Only xtask itself is built.
+      - uses: ./.github/actions/xtask
+        if: steps.release.outputs.prs_created == 'true'
+        with:
+          cache: "false"
+
       - name: Sync the lockfiles and the chart's goldens
         if: steps.release.outputs.prs_created == 'true'
-        run: sh tools/release/sync.sh
+        run: cargo xtask release sync
 
       - name: Commit the sync, if the version bump moved anything
         if: steps.release.outputs.prs_created == 'true'

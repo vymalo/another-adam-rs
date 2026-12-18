@@ -209,5 +209,5 @@ passes without doing anything unless `ADAM_TEST_MOCK_OPENAI_URL` is set (the moc
 one real tool round trip when `ADAM_TEST_OPENAI_BASE_URL` and `ADAM_TEST_OPENAI_API_KEY` are set,
 else passes doing nothing; it has **not been run** and the nightly workflow does not run it.
 
-The `aws-lc` feature (default) selects the TLS provider; a host with its own builds with
-`default-features = false` (`tools/tls-provider/check.sh`).
+`aws-lc` (default) selects the TLS provider; a host with its own builds with
+`default-features = false` (`xtask check tls-provider`).

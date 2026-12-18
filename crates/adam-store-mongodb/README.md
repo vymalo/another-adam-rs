@@ -192,7 +192,7 @@ conformance, property, race and fault suites took about 15 to 50 percent longer 
 `tests/stronger_proxy_faults.rs` (a toxiproxy between the store and the database; the proxied client runs with `retryReads=false` and a 3 s server selection, so a
 cut read fails at once) and `tests/stronger_kills.rs` (the server killed after acknowledged commits, a client process killed mid-commit), behind the feature
 `stronger`. A commit is several commands (the rows, the references, then the head by compare-and-set), so the reply of one commit is cut at every 8 bytes to land
-between them. They skip without `ADAM_TEST_TOXIPROXY_URL` and `ADAM_TEST_MONGODB_CONTAINER` (and fail under `ADAM_TEST_REQUIRE_TOXIPROXY=1`); `sh tools/stronger-tests.sh
+between them. They skip without `ADAM_TEST_TOXIPROXY_URL` and `ADAM_TEST_MONGODB_CONTAINER` (and fail under `ADAM_TEST_REQUIRE_TOXIPROXY=1`); `cargo xtask ci stronger
 --only faults` runs them.
 
 ## Tests: the memory model and races (ADR 0095, T6)
@@ -200,7 +200,7 @@ between them. They skip without `ADAM_TEST_TOXIPROXY_URL` and `ADAM_TEST_MONGODB
 `tests/stronger_memory.rs` (feature `stronger`, which now also enables `memory`) plays random sequences of `MongoMemory` against the reference model of `Memory`
 and starts 32 writers on two clients of four connections each (the audience limit, the last free slot, a retried record, a record against a retire, concurrent retirements,
 two scopes). The model's cause pool is larger than twice the bound: the adapter keeps every retired lesson, like the others.
-`sh tools/stronger-tests.sh --only mongodb` runs it.
+`cargo xtask ci stronger --only mongodb` runs it.
 
 ## See also
 

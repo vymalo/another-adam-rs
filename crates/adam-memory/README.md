@@ -133,7 +133,7 @@ Feature `stronger`: `tests/stronger_properties.rs` plays random sequences of `Fo
 **A folder belongs to one process** (an agent is a single main process): its gate is the adapter's own, so two `FolderSiMemory` over one directory could
 exceed `problems_per_scope` (9 problems against 8) and lose one writer's attempt to another's. `FolderSiMemory::open` therefore takes an exclusive advisory
 lock on `<root>/.lock` and holds it until the memory is dropped; a second open, in another process or this one, fails with `MemoryError::Locked` (class
-`Invalid`; the binaries exit 78). The races use one adapter. `sh tools/stronger-tests.sh --only memory` runs them.
+`Invalid`; the binaries exit 78). The races use one adapter. `cargo xtask ci stronger --only memory` runs them.
 
 ## More
 

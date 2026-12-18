@@ -130,7 +130,7 @@ first eight and says "and N more".
 (`refuse_what_is_not_embedded`, `mcp_allowed`) an agent that names a server when none was given, then `AgentDef::connect_mcp`
 runs with the engine's secret source (`secrets` is applied before it, so `${VAR}` reads the host's source). Invariants to check:
 the files never allow a kind (Rule 4); the default is refusal; the feature is off by default so the embedded tree has no `rmcp`
-(`tools/embedded-deps/check.sh self-test` plants `adam-engine/mcp` and expects `rmcp`).
+(`cargo xtask check embedded-deps self-test` plants `adam-engine/mcp` and expects `rmcp`).
 
 | Test (`crates/adam-engine/tests/mcp.rs`, feature `mcp`) | Holds | Red against |
 |---|---|---|

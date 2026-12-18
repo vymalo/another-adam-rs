@@ -4,13 +4,16 @@
 mod compose_project;
 mod crate_readmes;
 mod dev_stack;
+mod embedded_deps;
 mod gate_job;
 mod log_messages;
 mod no_shell;
 mod postgres_pin;
+mod tls_provider;
 pub(crate) mod trivyignore;
 mod vendored_catalogs;
 mod versions;
+mod windows_check;
 mod workflow_pins;
 mod workspace_signature;
 
@@ -54,6 +57,21 @@ pub enum Cmd {
         /// The Dockerfile (default: docker/coder/Dockerfile)
         dockerfile: Option<String>,
     },
+    /// The embedded feature set (ADR 0047): each split crate with its defaults off, and adam-engine's tree free of forbidden crates
+    EmbeddedDeps {
+        #[arg(value_enum, default_value_t)]
+        mode: embedded_deps::Mode,
+    },
+    /// A host with its own TLS provider links no aws-lc-rs in the model crates built without their defaults
+    TlsProvider {
+        #[arg(value_enum, default_value_t)]
+        mode: tls_provider::Mode,
+    },
+    /// Every ported crate type-checks, with its tests, for x86_64-pc-windows-gnu (ADR 0114)
+    WindowsCheck {
+        #[arg(value_enum, default_value_t)]
+        mode: windows_check::Mode,
+    },
 }
 
 pub fn run(cmd: Cmd) -> Result<()> {
@@ -72,5 +90,8 @@ pub fn run(cmd: Cmd) -> Result<()> {
         Cmd::WorkspaceSignature { values, dockerfile } => {
             workspace_signature::run(values, dockerfile)
         }
+        Cmd::EmbeddedDeps { mode } => embedded_deps::run(mode),
+        Cmd::TlsProvider { mode } => tls_provider::run(mode),
+        Cmd::WindowsCheck { mode } => windows_check::run(mode),
     }
 }

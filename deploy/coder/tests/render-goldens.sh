@@ -2,7 +2,7 @@
 # Write the five goldens of tests/golden/ from the chart, with the values render-check.sh compares each
 # against. A release moves the chart's version and appVersion, which are in two labels of every object
 # and, through them, in the checksums of the ConfigMaps a pod reads, so release-please.yml runs this on
-# the release branch (tools/release/sync.sh, ADR 0084). Run it by hand only for a deliberate change to a
+# the release branch (cargo xtask release sync, ADR 0084). Run it by hand only for a deliberate change to a
 # render, and read the diff: render-check.sh is what says the goldens are right.
 #
 #   sh deploy/coder/tests/render-goldens.sh       (from the repository root; needs helm 4)

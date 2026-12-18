@@ -36,7 +36,7 @@ job.terminate()?; // or drop `job`
 
 | Check | Runs on |
 |---|---|
-| The crate type-checks for Windows | CI, `tools/windows-check/check.sh` |
+| The crate type-checks for Windows | CI, `cargo xtask check windows-check` |
 | A command runs in the job; the job handle is not inheritable; a child and its grandchild are in the job; a timeout that ends the job kills both; dropping the job kills both | a Windows runner only (tests in `src/windows.rs`, CI job `windows-test`). *Unverified*: not run yet |
 
 Facts about Windows here come from the Microsoft documentation of Job Objects, `CreateProcess` and `AssignProcessToJobObject`
