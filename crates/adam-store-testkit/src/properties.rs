@@ -1611,6 +1611,45 @@ pub fn body_gc_then_retry() -> Vec<Op> {
     ]
 }
 
+/// The shrunk sequence of seed 2222926745299954791 (CI `stronger`, MongoDB, `main` 56c96529): a
+/// pinned claim by one worker, then a pinned claim by another after the first lease ran out. The
+/// store adopts the run (ADR 0076's neighbour, `ClaimScope::Pinned`: an owner whose lease ended has
+/// lost the run, and the claimant becomes its owner); the model once let only the owner take it.
+/// The sequence here adds an `Advance` so the lease has ended without a skewed clock, then checks
+/// that the first worker no longer gets the run while the adopter holds or has released it.
+#[must_use]
+pub fn pinned_adoption_after_a_lapsed_lease() -> Vec<Op> {
+    let create = || Op::Create {
+        reuse: None,
+        agent: 0,
+        conv: None,
+        status: 0,
+        wake: None,
+        parent: None,
+        state: 0,
+    };
+    let claim = |worker| Op::Claim {
+        agents: 0,
+        worker,
+        pinned: true,
+        busy: vec![],
+        ttl: 0,
+        limit: 0,
+    };
+    vec![
+        create(),
+        create(),
+        claim(1),
+        Op::Advance(1),
+        claim(0),
+        claim(1),
+        Op::Release(0, 0),
+        Op::Release(1, 0),
+        claim(1),
+        claim(0),
+    ]
+}
+
 /// The most sequences a skew profile runs unless `ADAM_TEST_SKEW_CASES` asks for more: a quarter
 /// of the main job's 4096 (each skew mutation of T3a was caught at 256).
 pub const MAX_SKEW_CASES: u64 = 1024;
@@ -1741,6 +1780,20 @@ macro_rules! store_properties {
                 $crate::properties::Mode::Main,
                 "store_agrees_with_the_model_on_a_body_collected_then_retried",
                 &$crate::properties::body_gc_then_retry(),
+            )
+            .await;
+        }
+
+        #[tokio::test]
+        async fn store_agrees_with_the_model_on_a_pinned_adoption_after_a_lapsed_lease() {
+            let Some(store) = $make().await else { return };
+            let caps = $crate::properties::caps_of(&store, $leases);
+            $crate::properties::run_fixed(
+                store,
+                caps,
+                $crate::properties::Mode::Main,
+                "store_agrees_with_the_model_on_a_pinned_adoption_after_a_lapsed_lease",
+                &$crate::properties::pinned_adoption_after_a_lapsed_lease(),
             )
             .await;
         }

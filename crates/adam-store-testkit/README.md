@@ -16,7 +16,9 @@ One Cargo feature, `stronger`: the model and property suite (adds `proptest`).
 | `ADAM_TEST_REQUIRE_DB=1` | a skipped suite fails (`adam_core::testing`) |
 
 `store_properties!` also generates `store_agrees_with_the_model_on_a_body_collected_then_retried`: a `gc_body` naming a
-generation other than the head's must leave the head's rows, so a resent append does not find them gone.
+generation other than the head's must leave the head's rows, so a resent append does not find them gone. It also
+generates `store_agrees_with_the_model_on_a_pinned_adoption_after_a_lapsed_lease`: a pinned claim takes a run whose
+owner's lease ran out, and the claimant becomes its owner.
 
 `cargo xtask ci stronger` runs every store crate's stronger targets with one printed seed (`--quick`, `--full`,
 `--only <adapter>`). `.github/workflows/stronger.yml` runs it on `main` and `fix/tests/**`.

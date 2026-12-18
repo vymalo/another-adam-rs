@@ -909,7 +909,11 @@ impl Model {
             .filter(|r| r.lease.as_ref().is_none_or(|(_, until)| *until <= now))
             .filter(|r| match scope {
                 ClaimScope::Any => true,
-                ClaimScope::Pinned => r.owner.as_deref().is_none_or(|o| o == worker),
+                // A lease that is still set here has ended (the filter above): the owner never
+                // gave the run back, so another pinned worker adopts it (`ClaimScope::Pinned`).
+                ClaimScope::Pinned => {
+                    r.owner.as_deref().is_none_or(|o| o == worker) || r.lease.is_some()
+                }
             })
             .filter_map(|r| Self::sched(r).map(|k| (r.id, k)))
             .filter(|(_, k)| Self::due(*k, now))
@@ -928,7 +932,7 @@ impl Model {
         for id in ids {
             if let Some(run) = self.runs.get_mut(id) {
                 run.lease = Some((worker.to_owned(), now + secs_ms(ttl_s)));
-                if scope == ClaimScope::Pinned && run.owner.is_none() {
+                if scope == ClaimScope::Pinned {
                     run.owner = Some(worker.to_owned());
                 }
             }
