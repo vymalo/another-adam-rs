@@ -19,7 +19,7 @@ flowchart LR
 replayed, recorded outcomes are returned and nothing runs twice. A worker takes a due run with a *lease*, a claim for a
 time. The lease only avoids wasted work: correctness is the version check on every commit, so a worker whose lease
 expired cannot overwrite newer state. Specified in [the mental model](../architecture/01-introduction-and-goals.md#the-mental-model),
-[the worker](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md#the-worker-claim-step-journal-commit) and [the run lifecycle](../architecture/06-runtime-view.md#the-run-lifecycle).
+[the worker](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md#the-worker-claim-step-journal-commit) and [the run lifecycle](../architecture/runtime/03-the-run-lifecycle.md).
 
 **One agent, one main process.** An agent is a single main process. It may have subprocesses (a run's commands, an MCP
 server), never a second main process over the same local state. The state of one agent that lives in a folder or a file,
@@ -32,13 +32,13 @@ a memory claim cannot be shared by several replicas ([chart README](../../deploy
 PostgreSQL, MongoDB, SQLite and in-memory stores, and `adam-store-testkit` holds the conformance suite every store must
 pass. A `Notifier` carries hints between processes ("a run is due"); it is never the truth, polling and the store decide,
 and `adam-notify-testkit` holds its suite. Swapping either is a build-time choice. See
-[ports and implementations](../architecture/08-crosscutting-concepts.md#ports-and-implementations), [the run store](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md#data-the-run-store)
-and [signals and events](../architecture/06-runtime-view.md#across-processes-signals-and-events); to write a new store, see the
+[ports and implementations](../architecture/crosscutting/01-ports-of-the-core.md), [the run store](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md#data-the-run-store)
+and [signals and events](../architecture/runtime/06-signals-and-events.md); to write a new store, see the
 [store adapters reference](../reference/store-adapters.md).
 
 **Host roles.** One process can be the control plane (the network front), the workers (the loops that claim runs), or
 both. `Role` is a closed enum (`all`, `control-plane`, `worker`) and `adam-host` supervises the components of the role;
-`adam-service`'s `serve` is the whole process for every binary. See [processes and roles](../architecture/05d-processes-and-profiles.md#processes-and-roles).
+`adam-service`'s `serve` is the whole process for every binary. See [processes and roles](../architecture/05d-processes-and-profiles.md#the-three-roles).
 
 **Agent folder.** An agent can be only a folder: `instructions.md` and a card, plus optional `skills/`, `subagents/`,
 `commands/` and `mcp.json`. `adam-agent-fs` parses and validates it, `adam-assembly` binds it to a running agent, and the
@@ -54,5 +54,5 @@ and [child runs](../reference/child-runs.md).
 **The A2A server and its extensions.** `adam-a2a` serves A2A 1.0 over JSON-RPC and the REST binding, with one handler
 behind both. It hands each request to a `TaskBackend`. An *extension* is an optional feature the agent's card lists by
 URI (steps, streamed text, usage, ...). A client activates it, and a client that does not know one ignores it. See
-[the A2A server](../reference/a2a-server.md), [the path of a task](../architecture/06-runtime-view.md#the-path-of-a-task) and
+[the A2A server](../reference/a2a-server.md), [the path of a task](../architecture/runtime/01-the-path-of-a-task.md) and
 [Extensions](../reference/extensions.md).

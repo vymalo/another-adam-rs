@@ -2,7 +2,7 @@
 
 How a task looks from outside: the methods and the two bindings, Swagger UI, follow-ups, continuing a finished task, push notifications, listing,
 the extended card, the card's signature, and the three live streams (steps, text, reasoning). The request path itself is in
-[Architecture](../architecture/06-runtime-view.md#request-in-events-out). Code: `crates/adam-a2a` (server),
+[Architecture](../architecture/runtime/01-the-path-of-a-task.md). Code: `crates/adam-a2a` (server),
 `crates/adam-a2a-runtime` (backend over the runtime). Extensions: the `adam-a2a-extensions` skill and
 ADR 0006.
 

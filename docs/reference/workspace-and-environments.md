@@ -1,7 +1,7 @@
 # Workspace, placement and environments
 
 Where a run's files live and where its processes run. This is the coder's side of the platform; the
-overview is in [Architecture](../architecture/07-deployment-view.md#where-a-runs-files-and-processes-live). Code:
+overview is in [Architecture](../architecture/deployment/01-workspace-and-placement.md). Code:
 `crates/adam-workspace` (workspaces, `Environment`, credentials), `crates/adam-code-host-github` (the GitHub `CodeHost` and App credentials), `crates/adam-env-kubernetes`,
 `crates/adam-host` (`Placement`), `crates/adam-coder`.
 

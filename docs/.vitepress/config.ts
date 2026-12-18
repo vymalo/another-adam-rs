@@ -76,6 +76,13 @@ const sidebar = [
       { text: "Concepts", link: "/explanation/concepts" },
       { text: "Architecture", link: "/architecture/" },
       ...pages("architecture"),
+      // The parts of the split sections, each under its index page.
+      { text: "Building blocks, by part", collapsed: true, items: pages("architecture/building-blocks") },
+      { text: "Runtime view, by part", collapsed: true, items: pages("architecture/runtime") },
+      { text: "Deployment view, by part", collapsed: true, items: pages("architecture/deployment") },
+      { text: "Cross-cutting concepts, by part", collapsed: true, items: pages("architecture/crosscutting") },
+      { text: "Decisions, by topic", collapsed: true, items: pages("architecture/decisions") },
+      { text: "Glossary, by part", collapsed: true, items: pages("architecture/glossary") },
     ],
   },
   {
