@@ -173,6 +173,30 @@ impl AppOwners {
     }
 }
 
+/// The bot a GitHub App commits as, from [`GitHubApp::bot_identity`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BotIdentity {
+    /// The App's slug.
+    pub slug: String,
+    /// The user ID of `<slug>[bot]`.
+    pub user_id: u64,
+}
+
+impl BotIdentity {
+    /// The author name of a commit: `<slug>[bot]`.
+    #[must_use]
+    pub fn name(&self) -> String {
+        format!("{}[bot]", self.slug)
+    }
+
+    /// The author email of a commit: `<user-id>+<slug>[bot]@users.noreply.github.com`.
+    #[must_use]
+    pub fn email(&self) -> String {
+        format!("{}+{}[bot]@users.noreply.github.com", self.user_id, self.slug)
+    }
+}
+
 /// An installation of the App, as GitHub reported it for an account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -786,6 +810,56 @@ impl GitHubApp {
             })
             .await
             .as_ref()
+    }
+
+    /// The bot the App commits as: its slug (`GET /app`) and the user ID of `<slug>[bot]`
+    /// (`GET /users/<slug>[bot]`), which GitHub's noreply email carries. Not cached: the caller
+    /// asks once, at startup.
+    ///
+    /// *Verified 2026-12-18 against docs.github.com* ("About commit email addresses" and the
+    /// "Get a user" endpoint): a GitHub App acts as `<slug>[bot]`, a user of type `Bot`, and the
+    /// email that links a commit to it is `<user-id>+<slug>[bot]@users.noreply.github.com`.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError::Auth`] when GitHub refuses the App's credentials or does not know the bot
+    /// user, [`WorkspaceError::RateLimited`] and [`WorkspaceError::Transient`] when it could not
+    /// answer, [`WorkspaceError::Invalid`] for a slug that is not a login.
+    #[tracing::instrument(skip(self))]
+    pub async fn bot_identity(&self) -> WorkspaceResult<BotIdentity> {
+        #[derive(Deserialize)]
+        struct AppBody {
+            slug: String,
+        }
+        #[derive(Deserialize)]
+        struct UserBody {
+            id: u64,
+        }
+        let unreadable = |_| {
+            WorkspaceError::transient("GitHub answered with a success status and an unreadable body")
+        };
+        let jwt = self.jwt((self.clock)())?;
+        let response = self
+            .send_as_app(Method::GET, "/app", &jwt, "the GitHub App was not read")
+            .await?;
+        if !response.status().is_success() {
+            return Err(self.refused(response, &jwt).await);
+        }
+        let slug = response.json::<AppBody>().await.map_err(unreadable)?.slug;
+        check_account_name(&slug)?;
+        let response = self
+            .send_as_app(
+                Method::GET,
+                &format!("/users/{slug}%5Bbot%5D"),
+                &jwt,
+                "the GitHub App's bot user was not read",
+            )
+            .await?;
+        if !response.status().is_success() {
+            return Err(self.refused(response, &jwt).await);
+        }
+        let user_id = response.json::<UserBody>().await.map_err(unreadable)?.id;
+        Ok(BotIdentity { slug, user_id })
     }
 
     /// The error for an account the App is not installed on.

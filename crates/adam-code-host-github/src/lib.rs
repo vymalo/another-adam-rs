@@ -33,5 +33,5 @@ mod person_access;
 pub mod testing;
 
 pub use github::GitHub;
-pub use github_app::{AppKey, AppOwners, GitHubApp, Installation, MAX_CACHED_INSTALLATIONS};
+pub use github_app::{AppKey, AppOwners, BotIdentity, GitHubApp, Installation, MAX_CACHED_INSTALLATIONS};
 pub use person_access::GitHubRepoAccess;
