@@ -1,9 +1,38 @@
-# adam-rs
+<h1 align="center">
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/public/brand/hero-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/public/brand/hero-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/brand/hero-dark.svg">
+  <img alt="adam-rs. Durable AI agents. Every step is saved, so a dead worker loses nothing. A2A 1.0, 67 crates, 3 durable stores, Rust 1.98 minimum." src="docs/public/brand/hero-light.svg" width="100%">
+</picture>
+</h1>
 
 adam-rs is a Rust framework for **durable AI agents**. An agent is a state machine whose state and every side
 effect are saved after each step, so a worker that dies loses nothing and another resumes the run. Agents are
 written as **Markdown folders** (plus `#[tool]` functions when you need code), speak **A2A 1.0**, and run on any
 OpenAI-compatible model. Every piece of infrastructure (database, model, code host) is a trait with a test kit.
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/public/brand/strip-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/public/brand/strip-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/brand/strip-dark.svg">
+  <img alt="adam-rs by the numbers: 2 binaries, 2 container images, 3 host roles, 1 file to start an agent." src="docs/public/brand/strip-light.svg" width="100%">
+</picture>
+
+<details>
+<summary>How these numbers were counted</summary>
+
+They are read from the repository, so they can drift. Count again with these commands.
+
+- **67 crates:** `ls crates | wc -l`. The two binaries are in `bin/` and are not counted here.
+- **3 durable stores:** the `adam-store-*` crates, less `adam-store-testkit` (PostgreSQL, MongoDB, SQLite).
+- **2 binaries:** `ls bin | wc -l` (`adam-agent` and `adam-egress`).
+- **2 container images:** the table below (`agent` and `coder`).
+- **3 host roles:** the `Role` enum of [`adam-host`](crates/adam-host/README.md) (`all`, `control-plane`, `worker`).
+- **1 file to start an agent:** `agent/instructions.md`, as [the smallest agent](docs/how-to/write-an-agent.md#the-smallest-agent) says.
+- **Rust 1.98:** `rust-version` in the root `Cargo.toml`.
+
+</details>
 
 ## What is in the box
 
@@ -83,6 +112,33 @@ AGENT_FOLDER=/tmp/my-agent docker compose --profile app up -d --wait agent
 Add `skills/`, `subagents/`, `commands/` or an `mcp.json` for tools: [the agent files](docs/reference/agent-files.md).
 
 ## How it works
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/public/brand/arch-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/public/brand/arch-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/brand/arch-dark.svg">
+  <img alt="Figure 1. Architecture. Clients speak A2A to the control plane (adam-a2a and adam-a2a-runtime). The runtime claims a run, journals each step and commits with a version check. Agents are folders or Rust. Four ports sit below: store, model, notifier and code host." src="docs/public/brand/arch-light.svg" width="100%">
+</picture>
+
+*Fig. 1. One server speaks A2A. The runtime saves every step. Each port is a trait with a test kit.*
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/public/brand/flow-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/public/brand/flow-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/brand/flow-dark.svg">
+  <img alt="Figure 2. A run that survives a dead worker. A client opens a run. Worker A claims it and commits step 1, then dies in step 2. The lease expires. Worker B claims the run, finds step 1 in the journal and does not run it again, then commits step 2 and finishes. The client gets the events." src="docs/public/brand/flow-light.svg" width="100%">
+</picture>
+
+*Fig. 2. The lease only avoids wasted work. The version check on every commit is what keeps the state correct ([concepts](docs/explanation/concepts.md)).*
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/public/brand/matrix-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/public/brand/matrix-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/brand/matrix-dark.svg">
+  <img alt="Table 1. Three state stores side by side. PostgreSQL and MongoDB need a database server; SQLite keeps everything in one file. Only PostgreSQL wakes other processes live, and only PostgreSQL and MongoDB let the control plane and the workers run apart. All three pass the same conformance suite." src="docs/public/brand/matrix-light.svg" width="100%">
+</picture>
+
+*Table 1. From [the environment reference](docs/reference/environment.md): `DATABASE_URL` picks the store.*
 
 - [Architecture](docs/architecture/README.md): the arc42 sections, from the context to the glossary.
 - [Concepts](docs/explanation/concepts.md): the ideas behind the terms.

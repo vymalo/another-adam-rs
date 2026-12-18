@@ -1,3 +1,40 @@
+---
+layout: home
+hero:
+  name: adam-rs
+  text: Durable AI agents
+  tagline: Every step is saved, so a dead worker loses nothing. A Rust framework with agents as Markdown folders, A2A 1.0 and three state stores.
+  actions:
+    - theme: brand
+      text: First success
+      link: /tutorials/getting-started
+    - theme: alt
+      text: Try the agents
+      link: /tutorials/try-the-agents
+    - theme: alt
+      text: GitHub
+      link: https://github.com/vymalo/another-adam-rs
+features:
+  - title: Durable by design
+    details: State and every side effect are saved after each step. A worker that dies loses nothing; another resumes the run.
+    link: /explanation/concepts
+  - title: Agents are folders
+    details: A folder with an instructions.md is an agent. adam-agent serves any folder with no build.
+    link: /how-to/write-an-agent
+  - title: Speaks A2A 1.0
+    details: The server, the agent card and the extensions are documented method by method.
+    link: /reference/a2a-server
+  - title: Traits with test kits
+    details: The database, the model and the code host are each a trait. Every adapter passes the same suite.
+    link: /architecture/
+  - title: Three state stores
+    details: PostgreSQL, MongoDB or SQLite. DATABASE_URL picks one.
+    link: /reference/store-adapters
+  - title: Five minutes on mocks
+    details: Docker Compose runs the whole stack on a scripted model, so no credential is needed.
+    link: /tutorials/try-the-agents
+---
+
 # adam-rs docs
 
 adam-rs is a Rust framework for **durable AI agents**: an agent saves its state after every step, so a worker that

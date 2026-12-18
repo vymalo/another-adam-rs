@@ -158,7 +158,7 @@ export default withMermaid(
     ignoreDeadLinks: [/^(\/|(\.\.\/)*)rust\//],
     srcExclude: ["**/node_modules/**"],
     themeConfig: {
-      md3: { style: "expressive", seed: "#0f766e" },
+      md3: { style: "expressive", seed: "#c6f21a" },
       nav: [
         { text: "Overview", link: "/" },
         { text: "Get started", link: "/tutorials/getting-started" },
