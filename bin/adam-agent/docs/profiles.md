@@ -11,7 +11,7 @@
 
 A setting that belongs only to the other profile is exit 78 (`GITHUB_TOKEN` under `chat`). The message names the variable, never its value.
 
-Both profiles register one plugin, `audit`: one log line per event, plus an OTLP record when an endpoint is set. Any other plugin name is exit 78 ([plugins](../../../crates/adam-coder/README.md#plugins)). Both list `uploads/v1` on the card ([setting](../../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md)).
+Both profiles register one plugin, `audit`: one log line per event, plus an OTLP record when an endpoint is set. Any other plugin name is exit 78 ([plugins](../../../crates/adam-coder/docs/audit-and-images.md)). Both list `uploads/v1` on the card ([setting](../../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md)).
 
 `adam-egress` and the git sandbox are separate processes, sidecars of the coder. There is no `adam-coder` binary: it is `adam-agent` with `ADAM_PROFILE=coder`.
 

@@ -1,6 +1,6 @@
 # OpenAI Batch: what was verified
 
-For the crate: [`adam-model-responses`](../../../crates/adam-model-responses/README.md#batch-one-run-per-batch-adr-0098-slice-d4). This page holds the
+For the crate: [`adam-model-responses`](../../../crates/adam-model-responses/docs/batch.md). This page holds the
 evidence behind the batch rows of its README, moved here from it so the README stays under the word cap. Third-party
 facts are marked *verified* (date and source) or *unverified* (rule 8).
 

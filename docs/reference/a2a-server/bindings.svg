@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 190" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="13">
+<style>text{fill:#1f2328}.s{fill:#57606a;font-size:11px}.b{fill:none;stroke:#6e7781;stroke-width:1.5}.l{fill:none;stroke:#6e7781;stroke-width:1.5}.a{fill:#6e7781}@media (prefers-color-scheme:dark){text{fill:#e6edf3}.s{fill:#9da7b3}.b,.l{stroke:#9da7b3}.a{fill:#9da7b3}}</style>
+<defs><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="a" d="M0 0L10 5L0 10z"/></marker></defs>
+<rect class="b" x="10" y="15" width="230" height="44" rx="6"/>
+<text x="125" y="34" text-anchor="middle">JSON-RPC: POST /</text><text class="s" x="125" y="51" text-anchor="middle">A2A_BINDINGS=standard</text>
+<rect class="b" x="10" y="73" width="230" height="44" rx="6"/>
+<text x="125" y="92" text-anchor="middle">HTTP+JSON: /message:send ...</text><text class="s" x="125" y="109" text-anchor="middle">A2A_BINDINGS=standard</text>
+<rect class="b" x="10" y="131" width="230" height="44" rx="6"/>
+<text x="125" y="150" text-anchor="middle">COMPACT-COSE: POST /rpc</text><text class="s" x="125" y="167" text-anchor="middle">A2A_BINDINGS=signed</text>
+<rect class="b" x="420" y="66" width="210" height="58" rx="6"/>
+<text x="525" y="92" text-anchor="middle">one handler</text><text class="s" x="525" y="109" text-anchor="middle">same result on all three</text>
+<path class="l" d="M240 37 L418 86" marker-end="url(#m)"/>
+<path class="l" d="M240 95 L418 95" marker-end="url(#m)"/>
+<path class="l" d="M240 153 L418 104" marker-end="url(#m)"/>
+</svg>

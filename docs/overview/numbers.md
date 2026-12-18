@@ -9,5 +9,5 @@ They are read from the repository, so they can drift. Count again with these com
 - **2 binaries:** `ls bin | wc -l` (`adam-agent`, `adam-egress`).
 - **2 container images:** `agent` and `coder`, in [what is in the box](whats-in-the-box.md).
 - **3 host roles:** the `Role` enum of [`adam-host`](../../crates/adam-host/README.md) (`all`, `control-plane`, `worker`).
-- **1 file to start an agent:** `agent/instructions.md` ([the smallest agent](../how-to/write-an-agent.md#the-smallest-agent)).
+- **1 file to start an agent:** `agent/instructions.md` ([the smallest agent](../how-to/write-an-agent/the-smallest-agent.md)).
 - **Rust 1.98:** `rust-version` in the root `Cargo.toml`.

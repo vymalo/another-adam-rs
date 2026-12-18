@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.39.1](https://github.com/vymalo/another-adam-rs/compare/v0.39.0...v0.39.1) (2026-12-18)
+
+
+### Documentation
+
+* **crates:** cut the READMEs of adam to adam-env-kubernetes to 400 tokens a page ([#1002](https://github.com/vymalo/another-adam-rs/issues/1002)) ([897d187](https://github.com/vymalo/another-adam-rs/commit/897d187eef904e54e71fe266a9f5d6bc2f54133b))
+* **crates:** short pages for adam-model-testkit to adam-workspace ([#1004](https://github.com/vymalo/another-adam-rs/issues/1004)) ([0eadc0f](https://github.com/vymalo/another-adam-rs/commit/0eadc0f40a48b0c5811b543461345c39436e5886))
+* **crates:** shorten the READMEs of adam-error to adam-model-responses ([#1005](https://github.com/vymalo/another-adam-rs/issues/1005)) ([a581097](https://github.com/vymalo/another-adam-rs/commit/a5810977a0388fd76c13e87693e08dcefa80f1e3))
+* **how-to:** pages of at most 400 tokens for guides, tutorials, explanation and root pages ([#1001](https://github.com/vymalo/another-adam-rs/issues/1001)) ([550a229](https://github.com/vymalo/another-adam-rs/commit/550a2293d3f962604c091acf504cb5940b8245ca))
+* **reference:** every reference page at 400 tokens or less ([#1003](https://github.com/vymalo/another-adam-rs/issues/1003)) ([dc5b955](https://github.com/vymalo/another-adam-rs/commit/dc5b955fc56a7c35708bacca7149d56aad1e6d2f))
+
 ## [0.39.0](https://github.com/vymalo/another-adam-rs/compare/v0.38.1...v0.39.0) (2026-12-18)
 
 

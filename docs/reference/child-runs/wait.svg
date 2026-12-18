@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 200" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="13">
+<style>text{fill:#1f2328}.s{fill:#57606a;font-size:11px}.b{fill:none;stroke:#6e7781;stroke-width:1.5}.l{fill:none;stroke:#6e7781;stroke-width:1.5}.a{fill:#6e7781}@media (prefers-color-scheme:dark){text{fill:#e6edf3}.s{fill:#9da7b3}.b,.l{stroke:#9da7b3}.a{fill:#9da7b3}}</style>
+<defs><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="a" d="M0 0L10 5L0 10z"/></marker></defs>
+<text x="100" y="20" text-anchor="middle">parent</text>
+<text x="520" y="20" text-anchor="middle">child</text>
+<path class="l" d="M100 30V190M520 30V190"/>
+<path class="l" d="M100 60 L518 60" marker-end="url(#m)"/>
+<text x="310" y="52" text-anchor="middle">start (same child id on a retry)</text>
+<path class="l" d="M518 100 L102 100" stroke-dasharray="5 3" marker-end="url(#m)"/>
+<text x="310" y="92" text-anchor="middle">message after child commit: a hint, may be lost</text>
+<path class="l" d="M100 150 L260 150" marker-end="url(#m)"/>
+<text class="s" x="180" y="142" text-anchor="middle">timer wait_poll 60 s</text>
+<text class="s" x="310" y="172" text-anchor="middle">then load_run: the guarantee</text>
+<text class="s" x="505" y="188" text-anchor="end">no timer if parked until woken</text>
+</svg>

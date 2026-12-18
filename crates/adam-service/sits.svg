@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 230" width="720" height="230" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#444"/></marker></defs>
+<rect width="720" height="230" rx="6" fill="#f6f8fa"/>
+<rect x="20" y="90" width="160" height="50" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="100.0" y="112.0" text-anchor="middle" fill="#1f2328">crates/adam-coder</text>
+<text x="100.0" y="126.0" text-anchor="middle" fill="#1f2328">bin/adam-agent</text>
+<rect x="260" y="90" width="150" height="50" rx="5" fill="#cfe3f7" stroke="#58a"/>
+<text x="335.0" y="119.0" text-anchor="middle" fill="#1f2328" font-weight="600">adam-service</text>
+<line x1="180" y1="115" x2="260" y2="115" stroke="#444" marker-end="url(#a)"/>
+<text x="220.0" y="85.0" text-anchor="middle" fill="#1f2328">agent name, card,</text>
+<text x="220.0" y="99.0" text-anchor="middle" fill="#1f2328">register closure</text>
+<rect x="500" y="20" width="200" height="42" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="600.0" y="45.0" text-anchor="middle" fill="#1f2328">adam-a2a, adam-a2a-runtime</text>
+<line x1="410" y1="115" x2="500" y2="41" stroke="#444" marker-end="url(#a)"/>
+<rect x="500" y="72" width="200" height="42" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="600.0" y="97.0" text-anchor="middle" fill="#1f2328">adam-runtime, adam-host</text>
+<line x1="410" y1="115" x2="500" y2="93" stroke="#444" marker-end="url(#a)"/>
+<rect x="500" y="124" width="200" height="42" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="600.0" y="142.0" text-anchor="middle" fill="#1f2328">stores: postgres + notify,</text>
+<text x="600.0" y="156.0" text-anchor="middle" fill="#1f2328">mongodb, sqlite</text>
+<line x1="410" y1="115" x2="500" y2="145" stroke="#444" marker-end="url(#a)"/>
+<rect x="500" y="176" width="200" height="42" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="600.0" y="194.0" text-anchor="middle" fill="#1f2328">adam-model-openai</text>
+<text x="600.0" y="208.0" text-anchor="middle" fill="#1f2328">(ModelConfig::client)</text>
+<line x1="410" y1="115" x2="500" y2="197" stroke="#444" marker-end="url(#a)"/>
+<rect x="20" y="170" width="160" height="40" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="100.0" y="187.0" text-anchor="middle" fill="#1f2328">adam / adam-assembly</text>
+<text x="100.0" y="201.0" text-anchor="middle" fill="#1f2328">(the agent&#x27;s files)</text>
+<line x1="100" y1="170" x2="100" y2="140" stroke="#444" marker-end="url(#a)"/>
+</svg>

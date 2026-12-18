@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 240" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="13">
+<style>text{fill:#1f2328}.s{fill:#57606a;font-size:11px}.b{fill:none;stroke:#6e7781;stroke-width:1.5}.l{fill:none;stroke:#6e7781;stroke-width:1.5}.a{fill:#6e7781}@media (prefers-color-scheme:dark){text{fill:#e6edf3}.s{fill:#9da7b3}.b,.l{stroke:#9da7b3}.a{fill:#9da7b3}}</style>
+<defs><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="a" d="M0 0L10 5L0 10z"/></marker></defs>
+<text x="100" y="20" text-anchor="middle">adam (adam-hook-exec)</text>
+<text x="500" y="20" text-anchor="middle">your program</text>
+<path class="l" d="M100 30V230M500 30V230"/>
+<path class="l" d="M100 58 L498 58" marker-end="url(#m)"/>
+<text x="300" y="50" text-anchor="middle">hello</text>
+<path class="l" d="M498 92 L102 92" stroke-dasharray="5 3" marker-end="url(#m)"/>
+<text x="300" y="84" text-anchor="middle">hello, within 5 s</text>
+<path class="l" d="M100 130 L498 130" marker-end="url(#m)"/>
+<text x="300" y="122" text-anchor="middle">event (id, mode, key, point, deadline, payload)</text>
+<path class="l" d="M498 164 L102 164" stroke-dasharray="5 3" marker-end="url(#m)"/>
+<text x="300" y="156" text-anchor="middle">reply (id, verdict, reason, rewrite), 2 s</text>
+<path class="l" d="M100 210 L498 210" marker-end="url(#m)"/>
+<text x="300" y="202" text-anchor="middle">shutdown</text>
+</svg>

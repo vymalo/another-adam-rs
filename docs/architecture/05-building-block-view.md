@@ -6,7 +6,7 @@ The building blocks are the crates: `crates/*` and `bin/*`. A new crate joins by
 
 ![Core chain of crates, from adam-core up to the binaries. An arrow means depends on.](img/crate-map.svg)
 
-An arrow means "depends on"; the dashed one is an optional Cargo feature. The service enables all three stores by default. The figure leaves out `adam-error` and `adam-cell`, which most crates use, and the test kits. Each kit runs the conformance suite of its port ([testing](../how-to/testing.md#adding-a-backend)): `adam-store-testkit`, `-notify-`, `-model-`, `-mcp-`, `-code-tools-`, `-export-`, `-admission-`, `-confine-`, `-device-state-`, `-memory-`, `-plugin-`, `-session-link-testkit`, and `adam-agent-fixture`.
+An arrow means "depends on"; the dashed one is an optional Cargo feature. The service enables all three stores by default. The figure leaves out `adam-error` and `adam-cell`, which most crates use, and the test kits. Each kit runs the conformance suite of its port ([testing](../how-to/testing/adding-a-backend.md)): `adam-store-testkit`, `-notify-`, `-model-`, `-mcp-`, `-code-tools-`, `-export-`, `-admission-`, `-confine-`, `-device-state-`, `-memory-`, `-plugin-`, `-session-link-testkit`, and `adam-agent-fixture`.
 
 ## The pages
 

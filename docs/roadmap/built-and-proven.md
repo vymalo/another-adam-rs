@@ -1,0 +1,13 @@
+# Roadmap: built and proven
+
+Part of the [roadmap](../../ROADMAP.md). Proven means CI runs it.
+
+| What | Proof |
+|---|---|
+| The durable loop: journaled steps, leases, a run resumed by any worker, state as a head and an append-only transcript (ADR 0055) | the store suite on PostgreSQL 18, MongoDB 5.0 and 8.0, and SQLite |
+| The A2A 1.0 server and its extensions | the dev stack's end-to-end scripts, on a scripted model |
+| Folder agents, `#[tool]`, subagents, MCP servers | CI, on mocks |
+| The coder's tools: paged reads, plan, skills, background commands, language servers (ADR 0044) | CI, on mocks |
+| Run pods, the egress proxy and the git sandbox | the `run-pods` CI job on kind |
+| Crates by concern ([building blocks](../architecture/05-building-block-view.md)) | CI and the store suite |
+| The release flow: a tag publishes the coder and agent images, a chart and `adam-agent` archives with `SHA256SUMS` | the `v0.25.0` run (every job passed); anonymous manifest requests for the three packages answered `200` (2026-12-08). Signatures not verified |
