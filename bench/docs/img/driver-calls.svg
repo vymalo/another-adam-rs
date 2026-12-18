@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1130 496" width="1130" height="496" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#444"/></marker></defs>
+<rect width="1130" height="496" rx="6" fill="#f6f8fa"/>
+<line x1="102" y1="44" x2="102" y2="490" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="18" y="8" width="169" height="26" rx="4" fill="#dde6f0" stroke="#58a"/>
+<text x="102" y="25" text-anchor="middle" fill="#1f2328" font-weight="600">runner</text>
+<line x1="287" y1="44" x2="287" y2="490" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="203" y="8" width="169" height="26" rx="4" fill="#dde6f0" stroke="#58a"/>
+<text x="287" y="25" text-anchor="middle" fill="#1f2328" font-weight="600">driver</text>
+<line x1="472" y1="44" x2="472" y2="490" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="388" y="8" width="169" height="26" rx="4" fill="#dde6f0" stroke="#58a"/>
+<text x="472" y="25" text-anchor="middle" fill="#1f2328" font-weight="600">git server</text>
+<line x1="657" y1="44" x2="657" y2="490" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="573" y="8" width="169" height="26" rx="4" fill="#dde6f0" stroke="#58a"/>
+<text x="657" y="25" text-anchor="middle" fill="#1f2328" font-weight="600">stack</text>
+<line x1="842" y1="44" x2="842" y2="490" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="758" y="8" width="169" height="26" rx="4" fill="#dde6f0" stroke="#58a"/>
+<text x="842" y="25" text-anchor="middle" fill="#1f2328" font-weight="600">agent</text>
+<line x1="1027" y1="44" x2="1027" y2="490" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="943" y="8" width="169" height="26" rx="4" fill="#dde6f0" stroke="#58a"/>
+<text x="1027" y="25" text-anchor="middle" fill="#1f2328" font-weight="600">meter</text>
+<line x1="102" y1="78" x2="285" y2="78" stroke="#444" marker-end="url(#a)"/>
+<text x="194.5" y="73" text-anchor="middle" fill="#1f2328">prepare</text>
+<line x1="287" y1="112" x2="470" y2="112" stroke="#444" marker-end="url(#a)"/>
+<text x="379.5" y="107" text-anchor="middle" fill="#1f2328">adam: push the base</text>
+<line x1="287" y1="146" x2="655" y2="146" stroke="#444" marker-end="url(#a)"/>
+<text x="472.0" y="141" text-anchor="middle" fill="#1f2328">adam: reset slot, start coder</text>
+<line x1="287" y1="180" x2="655" y2="180" stroke="#444" marker-end="url(#a)"/>
+<text x="472.0" y="175" text-anchor="middle" fill="#1f2328">OpenCode: clone base, mount binary</text>
+<line x1="102" y1="214" x2="285" y2="214" stroke="#444" marker-end="url(#a)"/>
+<text x="194.5" y="209" text-anchor="middle" fill="#1f2328">run</text>
+<line x1="287" y1="248" x2="840" y2="248" stroke="#444" marker-end="url(#a)"/>
+<text x="564.5" y="243" text-anchor="middle" fill="#1f2328">adam: SendStreamingMessage, GetTask /10 s</text>
+<line x1="287" y1="282" x2="840" y2="282" stroke="#444" marker-end="url(#a)"/>
+<text x="564.5" y="277" text-anchor="middle" fill="#1f2328">OpenCode: opencode run in task image</text>
+<line x1="842" y1="316" x2="1025" y2="316" stroke="#444" marker-end="url(#a)"/>
+<text x="934.5" y="311" text-anchor="middle" fill="#1f2328">model calls</text>
+<line x1="102" y1="350" x2="285" y2="350" stroke="#444" marker-end="url(#a)"/>
+<text x="194.5" y="345" text-anchor="middle" fill="#1f2328">collect, then stop (confirmed)</text>
+<line x1="287" y1="384" x2="655" y2="384" stroke="#444" marker-end="url(#a)"/>
+<text x="472.0" y="379" text-anchor="middle" fill="#1f2328">read final tree as a tar stream</text>
+<line x1="287" y1="418" x2="104" y2="418" stroke="#444" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="194.5" y="413" text-anchor="middle" fill="#1f2328">the patch</text>
+<line x1="102" y1="452" x2="285" y2="452" stroke="#444" marker-end="url(#a)"/>
+<text x="194.5" y="447" text-anchor="middle" fill="#1f2328">cleanup</text>
+</svg>

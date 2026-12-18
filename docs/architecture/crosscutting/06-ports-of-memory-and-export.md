@@ -1,0 +1,10 @@
+# Ports of memory and export
+
+| Port | Defined in | Implementations | Doubles |
+|---|---|---|---|
+| `SiMemory` (L1) | `adam-memory` | `FolderSiMemory`, L1's only one (ADR 0081 decision 2) | `InProcessSiMemory` (reference) |
+| `Memory` (L2) | `adam-memory` | `PgMemory`, `MongoMemory` (feature `memory`), `RedisMemory` (ADR 0081 M2b to M2d) | `InProcessMemory` (reference) |
+| `RunSource` | `adam-export` | `RuntimeSource`: any `Store` through a `Runtime` | `source_conformance!`; `RuntimeSource` over `MemoryStore` |
+| `RecordSink` | `adam-export` | `JsonLines`: any `std::io::Write` | `sink_conformance!`; `JsonLines` |
+
+The memory testkit adds `ScopeBlindSiMemory`, `DoubleWritingSiMemory` and the same pair for L2. The suite must reject them. The export suites are in `adam-export-testkit`.

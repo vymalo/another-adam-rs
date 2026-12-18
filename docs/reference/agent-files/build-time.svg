@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 150" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="13">
+<style>text{fill:#1f2328}.s{fill:#57606a;font-size:11px}.b{fill:none;stroke:#6e7781;stroke-width:1.5}.l{fill:none;stroke:#6e7781;stroke-width:1.5}.a{fill:#6e7781}@media (prefers-color-scheme:dark){text{fill:#e6edf3}.s{fill:#9da7b3}.b,.l{stroke:#9da7b3}.a{fill:#9da7b3}}</style>
+<defs><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="a" d="M0 0L10 5L0 10z"/></marker></defs>
+<rect class="b" x="5" y="30" width="120" height="52" rx="6"/>
+<text x="65" y="53" text-anchor="middle">agent/ folder</text><text class="s" x="65" y="70" text-anchor="middle">every file watched</text>
+<rect class="b" x="160" y="30" width="130" height="52" rx="6"/>
+<text x="225" y="53" text-anchor="middle">load + validate</text><text class="s" x="225" y="70" text-anchor="middle">Dir source</text>
+<rect class="b" x="325" y="30" width="150" height="52" rx="6"/>
+<text x="400" y="53" text-anchor="middle">OUT_DIR</text><text class="s" x="400" y="70" text-anchor="middle">adam_agent.rs, manifest</text>
+<rect class="b" x="510" y="30" width="90" height="52" rx="6"/>
+<text x="555" y="60" text-anchor="middle">rustc</text>
+<rect class="b" x="635" y="30" width="80" height="52" rx="6"/>
+<text x="675" y="53" text-anchor="middle">embedded</text><text class="s" x="675" y="70" text-anchor="middle">include_agent!</text>
+<path class="l" d="M125 56 L158 56" marker-end="url(#m)"/>
+<path class="l" d="M290 56 L323 56" marker-end="url(#m)"/>
+<path class="l" d="M475 56 L508 56" marker-end="url(#m)"/>
+<path class="l" d="M600 56 L633 56" marker-end="url(#m)"/>
+<text class="s" x="225" y="110" text-anchor="middle">error, or warning under strict: nothing written, build stops</text>
+<text class="s" x="225" y="128" text-anchor="middle">a fixed file reruns the build (its path is watched)</text>
+</svg>

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 160" width="760" height="160" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#555"/></marker><marker id="b" markerWidth="8" markerHeight="8" refX="1" refY="4" orient="auto"><path d="M8,0 L0,4 L8,8 z" fill="#555"/></marker></defs>
+<rect width="760" height="160" rx="6" fill="#f6f8fa"/>
+<line x1="145.0" y1="80.0" x2="275.0" y2="80.0" stroke="#555" marker-start="url(#b)" marker-end="url(#a)"/>
+<rect x="117.1" y="72.0" width="185.8" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="210.0" y="83.0" text-anchor="middle" fill="#1f2328" font-size="11">claim_due; release_lease back</text>
+<line x1="385.0" y1="80.0" x2="545.0" y2="80.0" stroke="#555" marker-end="url(#a)"/>
+<rect x="334.9" y="72.0" width="260.2" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="465.0" y="83.0" text-anchor="middle" fill="#1f2328" font-size="11">worker died, hung, or step outlived lease</text>
+<line x1="545.0" y1="80.0" x2="385.0" y2="80.0" stroke="#555" marker-end="url(#a)"/>
+<rect x="390.7" y="72.0" width="148.6" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="465.0" y="83.0" text-anchor="middle" fill="#1f2328" font-size="11">claim_due by any worker</text>
+<rect x="35.0" y="58.0" width="110" height="44" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="90" y="84.0" text-anchor="middle" fill="#1f2328" font-weight="600">Unleased</text>
+<rect x="275.0" y="58.0" width="110" height="44" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="330" y="84.0" text-anchor="middle" fill="#1f2328" font-weight="600">Leased</text>
+<rect x="545.0" y="58.0" width="110" height="44" rx="6" fill="#f5dede" stroke="#b66"/>
+<text x="600" y="84.0" text-anchor="middle" fill="#1f2328" font-weight="600">Expired</text>
+</svg>

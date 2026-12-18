@@ -1,112 +1,23 @@
 # Roadmap
 
-For agents: [the evidence and how to re-check it](.agents/docs/reference/roadmap.md)
-
-This is the library's own roadmap: what is built, what is missing, what is half done and what is big. The other
-repositories of the family keep their own:
-[another-agentic-system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md) (with the milestones),
-[another-agentic-platform](https://github.com/vymalo/another-agentic-platform/blob/main/ROADMAP.md) and
-[another-agentic-images](https://github.com/vymalo/another-agentic-images/blob/main/ROADMAP.md).
-The feature table by area is in the [README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/README.md#features); every setting by surface is in
-Parity.
-
-Each row names a card (`ANR-NNN`), a GitHub issue, or says "no card yet". Where a row says *proven*, it says what
-proves it. Everything else is built and not yet proven.
+What is built, missing, half done and big. For agents: [the evidence](.agents/docs/reference/roadmap.md). Family roadmaps: [system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md),
+[platform](https://github.com/vymalo/another-agentic-platform/blob/main/ROADMAP.md),
+[images](https://github.com/vymalo/another-agentic-images/blob/main/ROADMAP.md). Features by area:
+[README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/README.md#features).
 
 ## Where it stands (2026-12-13)
 
-* The library is wide and green on mocks: the durable loop, three stores, A2A 1.0, the coder and the folder agent.
-* Almost nothing here has run against a real model, GitHub or cluster.
-* Releases are published: `v0.7.0` (2026-11-28) was the first to pass its release run, and `v0.32.0` to `v0.34.0` passed
-  theirs. `v0.35.0` (2026-12-13) was still running when checked. `v0.26.0` and `v0.27.0` failed (release gate row).
+* Wide and green on mocks (durable loop, three stores, A2A 1.0, coder, folder agent); almost nothing has run against a
+  real model, GitHub or cluster.
+* Releases are published. `v0.7.0` was the first to pass; `v0.32.0` to `v0.34.0` passed; `v0.26.0`, `v0.27.0` failed.
 
-## Built and proven
+* [Built and proven](docs/roadmap/built-and-proven.md)
+* Missing: [runtime and stores](docs/roadmap/missing-runtime.md), [agent and A2A features](docs/roadmap/missing-features.md)
+* Incomplete: [release and coder](docs/roadmap/incomplete-release-and-coder.md),
+  [many people and scale](docs/roadmap/incomplete-people-and-scale.md),
+  [runtime features](docs/roadmap/incomplete-runtime.md), [other](docs/roadmap/incomplete-other.md)
+* [Needs more time, and next](docs/roadmap/needs-more-time-and-next.md)
+* [From the family's roadmap](docs/reference/roadmap-family.md)
 
-Proven means CI runs it. The list of features is in the [README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/README.md#features); these are the parts the rest
-stands on.
-
-| What | Proof |
-|---|---|
-| The durable loop: journaled steps, leases, a run resumed by any worker, state as a head and an append-only transcript (ADR 0055) | the store conformance suite on PostgreSQL 18, MongoDB 5.0 and 8.0, and SQLite |
-| The A2A 1.0 server and its extensions | the dev stack's end-to-end scripts, on a scripted model |
-| Folder agents, `#[tool]`, subagents, MCP servers | CI, on mocks |
-| The coder's tools: paged reads, plan, skills, commands that keep running, language servers (ADR 0044) | CI, on mocks |
-| Run pods, the egress proxy and the git sandbox: the chart's objects on kind | the `run-pods` CI job on kind |
-| Crates by concern; each block in [section 5](docs/architecture/05-building-block-view.md) | CI and the store suite |
-| The release flow: a tag publishes an `X.Y.Z` coder image, an agent image, a chart and the `adam-agent` archives with `SHA256SUMS` | the `v0.25.0` release run (every job passed); anonymous manifest requests for the three packages answered `200` (2026-12-08). Signatures not verified |
-
-## Missing: not started
-
-| What | Why it matters | Card |
-|---|---|---|
-| The store service, so an agent's pod holds no database credential (ADR 0053, slices 4 to 7) | no credential in an agent's pod | no card yet |
-| Replicated SQLite and a run resumed on a new machine (ADR 0078, proposed) | a device that is lost keeps its runs | no card yet |
-| A folder agent that sleeps and waits on a named queue (ADR 0074, proposed) | long waits without a held run | no card yet |
-| Metrics and traces for the whole runtime (ADR 0075, proposed; the OTLP layer is composed by the four binaries and two span kinds are built, no metrics listener yet) | an operator sees what the runtime does | ANR-268 |
-| Which L1 problems the promotion pass reads: every caller's, not only the agent's own (options in the pull request that added this row; no port change decided) | a deployed pass finds a candidate | no card yet |
-| A coder's snapshot plugin (ADR 0050, H11; `ExecHook` (H10) and the chart's volume for hook programs (P3, 2026-12-10) are built) | a run that can be reverted | no card yet |
-| The dev TUI, host adapters (axum/tower), sandboxes as adapters | not planned | no card yet |
-| A folder's own `compaction` subagent (ADR 0044, slice 9) | compaction is a single summary today | no card yet |
-| Images out, made by the model | deferred by the owner until a provider is named | no card yet |
-| Editing workers and sub-agent worktrees | on hold | no card yet |
-| Encrypted webhook credentials and an extended card per caller | A2A push notifications (ADR 0030) | no card yet |
-| Approvals over A2A (`approvals/v1`); in process only today | approve one command of a remote run | no card yet |
-| A plain subagent asks the person; the person talks to a running subagent | reach and steer a helper | no card yet |
-| An answer's sources, as an event | show where an answer comes from | no card yet |
-| The files a run changed, with line counts (`Worktree::diff_stat`, never called) | show what a run changed | no card yet |
-| Code in a question's option (`QuestionOption`) | choose between two fixes by their code | no card yet |
-
-## Incomplete: started but not done, or built but unproven
-
-| What | State | What would prove it | Card |
-|---|---|---|---|
-| The Homebrew path for `adam-agent` (#495) | the `v0.25.0` run passed the four builds, the four Homebrew install jobs and the tap proposal. Not checked: the tap pull request. #495 and #530 were merged without CI (the owner, 2026-11-28) | a `brew install` from the tap on a clean machine | ANR-1203 |
-| The release gate on the newest tags | `v0.26.0`: Trivy found HIGH tar CVEs in the base image (#876 moved the pin). `v0.27.0`: a runner was lost, so no archives were published (#887); its images and chart answer `200` with signature tags (2026-12-10). `v0.32.0` to `v0.34.0` passed | a passing run on the next tag | no card yet |
-| The coder, chat to pull request | proven on a scripted model, a mock GitHub and a local git server; never on GitHub.com, never on a real model | a live run to a real pull request, and the bench on a real model ([bench](bench/README.md)) | [#102](https://github.com/vymalo/another-adam-rs/issues/102) |
-| Model client and credentials | proven on mocks; the nightly live test skips without its secrets; the device sign-in and the injector have never met a real provider | the nightly job with secrets, and the human test of usage and reasoning against a real gateway | [#102](https://github.com/vymalo/another-adam-rs/issues/102) |
-| Run pods | the chart's objects run on kind; a run on a real model through a run pod is not proven | the same run on a real cluster | no card yet |
-| A run pod holds no model key (ADR 0038) | built: a run pod holds no Secret, and the policy refuses any (#401) | done: shown by the render check and kind | [#119](https://github.com/vymalo/another-adam-rs/issues/119) |
-| The coder checks who the person is and their access (ADR 0072, accepted 2026-12-12) | slice 1 built: the person's assertion is verified (`PERSON_*`, off by default). The GitHub check is not built | a person is refused a repository they cannot reach | [#121](https://github.com/vymalo/another-adam-rs/issues/121) |
-| A git mirror per person | built (#960; slice 2 in #961); the sweep of idle and old shared mirrors is built, off by default (`MIRROR_IDLE_TTL`) | a run pod cannot read another person's refs ([`kind-person-mirrors.sh`](deploy/coder/tests/kind-person-mirrors.sh)) | [#122](https://github.com/vymalo/another-adam-rs/issues/122) |
-| The package cache | settled: no shared writable cache; the chart mounts none, and only a named claim is admitted (ADR 0040, amended 2026-11-26) | a run cannot read what another's build wrote ([`kind-cache-isolation.sh`](deploy/coder/tests/kind-cache-isolation.sh)) | [#123](https://github.com/vymalo/another-adam-rs/issues/123) |
-| The Helm chart | renders and goldens only; never applied with more than one worker; no database backups; `flock` on network volumes unverified | a rollout of several workers on a real cluster | [#127](https://github.com/vymalo/another-adam-rs/issues/127) |
-| The coder's database for scale | pruning is built (`RUN_RETENTION_DAYS`, default 90). Pooler CI passes. Not built: backups | backups, cluster pooler check, chart values for several instances | [#127](https://github.com/vymalo/another-adam-rs/issues/127) |
-| The SQL adapters keep their rules in the database (ADR 0082) | every slice is built (PostgreSQL schema version 14, SQLite 4; checked in the code 2026-12-10) | the store suite after each slice | ANR-1148 |
-| The activity route for scaling (ADR 0083) | the listener, its tokens and the revision route (#962) are built and every store answers `openRuns` (ANR-1575); no scaler has used them on a cluster | the platform's operator reads it on a cluster | no card yet |
-| A run's signed requests (ADR 0068, 0086) | turns and heads are signed. adam signs no model request (ADR 0104, 2026-12-03): the run certificate and its ports are gone, and the person's COSE envelope and its binding go with each call; [#445](https://github.com/vymalo/another-adam-rs/issues/445) closed 2026-12-01 | a real gateway checks the pair | [#102](https://github.com/vymalo/another-adam-rs/issues/102) |
-| A subagent in the background, as a session (ADR 0045) | 7 of 8; the coder's kept-open helpers are built in part | the coder keeps a helper open across rounds | no card yet |
-| Hooks (ADR 0050) | the library's hooks, `plugins:`, the `audit` plugin and the program adapter are built, and so are the deployment's hooks file and switch and the chart's `config.hooks.*` values. The coder registers `audit`, and the dev program vetoes every push (2026-12-13) | `dev/hooks-e2e.sh` green on main | no card yet |
-| A repository's own environment (ADR 0052) | the image, the pulled digest, the lifecycle commands (`onCreateCommand`, `postCreateCommand`, `postStartCommand`: once per pod, 10 minutes, a failure refuses), `containerEnv`, `remoteEnv` (never replacing a name the deployment sets) and the reset at the next tool call when `devcontainer.json` changes are built. A restart redoes or resumes the setup from the notes | its acceptance | no card yet |
-| Images in | built, off by default; the provider's wire shape is unverified | a real provider's answer | no card yet |
-| The memory (ADR 0081) | the ports, the in-folder adapter, the in-process adapter, the PostgreSQL, MongoDB and Redis adapters and the two tools are built, and the coder serves a prepared repository's approved lessons after its `AGENTS.md` ([Project instructions](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#project-instructions), ANR-1461); the promotion pass (ADR 0096) is built, off by default, and L1 is on by default in `adam-agent` and `adam-coder` | the paired study in the bench | ANR-1461; the rest: no card yet |
-| The engine (`adam-engine`) | a chat agent on SQLite; phones are type-checked only; MCP servers, remote subagents and an access tier are built behind features. Not on Windows yet: `adam-git-sandbox` and `adam-workspace` are ported (#950 to #952); `adam-engine` is not. ADR 0114 (proposed) designs the backend | an application on a phone; `adam-engine` in the Windows check | [#783](https://github.com/vymalo/another-adam-rs/issues/783) |
-| Parity gaps between surfaces | #274, #282 and #284 are closed and built; the table itself was not re-read | the parity table with no gap | no card yet |
-| Known gaps in the docs | none left in [Child runs](docs/reference/child-runs.md#overlap-and-cancel) (2026-12-14): a stranded pinned run is adopted, starts of one turn overlap, and a cancel reaches a remote task of a tool's own | a re-read of the other pages | no card yet |
-
-## Needs more time
-
-| What | Why it is big |
-|---|---|
-| The first live run of the coder | It needs a real model, a real GitHub and a real cluster at once. Each has its own unknowns: the provider's wire shapes, a GitHub App on every account, the CNI that enforces the network policy. It also waits on the platform's operator and the orchestrator, which are other repositories. |
-| A coder safe for many people (#119, #121, #122, #123) | Four linked pieces: no key in a run pod, the person's identity, a mirror per person and a cache that a run cannot poison. The identity piece depends on the orchestrator (ADR 0072, accepted 2026-12-12). |
-| Running the coder at scale (#127, the store service, replication) | It needs a database that is sized, backed up and pruned, and a load test that names the real limit before the store service is worth building. |
-| The memory (ADR 0081) | What is left is the paired study, which needs a real model to say anything, and the open question above. |
-| The run's observability (ADR 0075) | A new pipeline that must say nothing about a person; the redaction rules are the work. |
-
-## From the family's roadmap
-
-Six items read from the family's roadmap on 2026-11-28 are listed in [From the family's roadmap](docs/reference/roadmap-family.md).
-
-## Next
-
-1. Check the `v0.35.0` release run. The owner decides on re-publishing `v0.26.0` and `v0.27.0`. Then run `cosign verify` on a release.
-2. Run the Homebrew path once for real: merge the tap pull request, and `brew install vymalo/tap/adam-agent` on a clean machine.
-3. Run the person's envelope and its binding through a real gateway ([#102](https://github.com/vymalo/another-adam-rs/issues/102)). A device's COSE envelope is accepted today; a compact JWS is refused.
-4. Run the coder once against a real model and a real GitHub ([#102](https://github.com/vymalo/another-adam-rs/issues/102)), and the bench with it.
-5. Finish [#121](https://github.com/vymalo/another-adam-rs/issues/121) (the access check waits on the orchestrator's lease), then build [#122](https://github.com/vymalo/another-adam-rs/issues/122).
-
-## How this page is kept
-
-It is updated in the same pull request as any change that moves a row: a slice built, a proof run, a gap found.
-A row moves down only with its proof named. The README's feature table and this page must agree; when they do not,
-this page is the one to fix first.
+A row moves down only with its proof named. Rows name a card (`ANR-NNN`), an issue,
+or "no card yet". When this page and the README's feature table differ, fix this page first.

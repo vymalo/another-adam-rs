@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 294" width="780" height="294" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#444"/></marker></defs>
+<rect width="780" height="294" rx="6" fill="#f6f8fa"/>
+<line x1="105" y1="44" x2="105" y2="288" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="18" y="8" width="174" height="26" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="105.0" y="25.0" text-anchor="middle" fill="#1f2328" font-weight="600">host</text>
+<line x1="295" y1="44" x2="295" y2="288" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="208" y="8" width="174" height="26" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="295.0" y="25.0" text-anchor="middle" fill="#1f2328" font-weight="600">Settings / Otel</text>
+<line x1="485" y1="44" x2="485" y2="288" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="398" y="8" width="174" height="26" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="485.0" y="25.0" text-anchor="middle" fill="#1f2328" font-weight="600">tracing</text>
+<line x1="675" y1="44" x2="675" y2="288" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="588" y="8" width="174" height="26" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="675.0" y="25.0" text-anchor="middle" fill="#1f2328" font-weight="600">OTLP collector</text>
+<line x1="105" y1="74" x2="293" y2="74" stroke="#444" marker-end="url(#a)"/>
+<text x="199.0" y="72.0" text-anchor="middle" fill="#1f2328">Settings::from_env(), Otel::start</text>
+<line x1="295" y1="104" x2="107" y2="104" stroke="#444" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="201.0" y="102.0" text-anchor="middle" fill="#1f2328">no endpoint: None</text>
+<path d="M295,126 h28 v16 h-26" fill="none" stroke="#444" marker-end="url(#a)"/>
+<text x="329" y="138.0" text-anchor="start" fill="#1f2328">endpoint set: one client, one bounded queue</text>
+<line x1="295" y1="164" x2="107" y2="164" stroke="#444" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="201.0" y="162.0" text-anchor="middle" fill="#1f2328">Some(Otel)</text>
+<line x1="105" y1="194" x2="483" y2="194" stroke="#444" marker-end="url(#a)"/>
+<text x="294.0" y="192.0" text-anchor="middle" fill="#1f2328">registry + otel.layer() + fmt()</text>
+<line x1="485" y1="224" x2="297" y2="224" stroke="#444" marker-end="url(#a)"/>
+<text x="391.0" y="222.0" text-anchor="middle" fill="#1f2328">span adam.run { state }</text>
+<line x1="295" y1="254" x2="673" y2="254" stroke="#444" marker-end="url(#a)"/>
+<text x="484.0" y="252.0" text-anchor="middle" fill="#1f2328">POST /v1/traces (protobuf)</text>
+</svg>
