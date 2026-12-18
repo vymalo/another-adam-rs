@@ -19,6 +19,7 @@
 //! | `progress_delay_ms` | the begin is sent that long after `initialized` (a client that has not read it yet), the end `progress_ms` after the begin |
 //! | `status_ms` | says it reports `experimental/serverStatus`: not quiescent after `initialized`, quiescent after that long |
 //! | `status_delay_ms` | the "not quiescent" is sent that long after `initialized`, the quiescent `status_ms` after it |
+//! | `check_delay_ms`, `check_ms` | a check run (`$/progress` of the token `rust-analyzer/flycheck/0`) begins that long after the quiescent status, and ends `check_ms` after |
 //! | `diagnostics` | `[{severity, message, line, character}]` for every opened file |
 //! | `echo` | each diagnostic message ends with ` \| held: ` and the text it holds for the file |
 //! | `real_diagnostics_after_ms`, `empty_diagnostics_after_ms` | `diagnostics` are not published when a file is opened or changed: an empty set is, `empty_diagnostics_after_ms` after it (0 by default; as rust-analyzer and gopls do before they have looked at the file), and the `diagnostics` `real_diagnostics_after_ms` after it |
@@ -339,6 +340,24 @@ fn main() {
                             send(&out, &status(true));
                         });
                     }
+                }
+                if let Some(after) = script.u64("check_delay_ms") {
+                    // rust-analyzer's check run: it begins some time after the server says it is
+                    // quiet (which it does not announce) and ends `check_ms` later.
+                    let out = out.clone();
+                    let quiet = script.u64("status_delay_ms").unwrap_or(0)
+                        + script.u64("status_ms").unwrap_or(0);
+                    let ms = script.u64("check_ms").unwrap_or(0);
+                    let progress = |kind: &str| {
+                        json!({"jsonrpc": "2.0", "method": "$/progress", "params": {
+                            "token": "rust-analyzer/flycheck/0", "value": {"kind": kind, "title": "cargo check"}}})
+                    };
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(quiet + after));
+                        send(&out, &progress("begin"));
+                        std::thread::sleep(Duration::from_millis(ms));
+                        send(&out, &progress("end"));
+                    });
                 }
                 if let Some(list) = script.json.get("server_requests").and_then(Value::as_array) {
                     for item in list {
