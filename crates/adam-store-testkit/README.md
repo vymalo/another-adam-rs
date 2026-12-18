@@ -5,7 +5,7 @@ other counts calls and the state bytes that cross it.
 
 The **testkit** of the store port in [`adam-core`](../adam-core/README.md). Adapter crates list it as a
 dev-dependency and run the same cases, so "passes the testkit" means "behaves like every other store". It is used from
-tests, not at run time. To add a backend, see [the testing guide](../../docs/how-to/testing.md#adding-a-backend).
+tests, not at run time. To add a backend, see [the testing guide](../../docs/how-to/testing/adding-a-backend.md).
 
 One Cargo feature, `stronger`: the model and property suite (adds `proptest`).
 

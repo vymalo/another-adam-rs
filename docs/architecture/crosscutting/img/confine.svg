@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 326" width="860" height="326" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#444"/></marker></defs>
+<rect width="860" height="326" rx="6" fill="#f6f8fa"/>
+<line x1="115" y1="44" x2="115" y2="320" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="18" y="8" width="194" height="26" rx="4" fill="#dde6f0" stroke="#58a"/>
+<text x="115" y="25" text-anchor="middle" fill="#1f2328" font-weight="600">commands::run</text>
+<line x1="325" y1="44" x2="325" y2="320" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="228" y="8" width="194" height="26" rx="4" fill="#dde6f0" stroke="#58a"/>
+<text x="325" y="25" text-anchor="middle" fill="#1f2328" font-weight="600">Admission</text>
+<line x1="535" y1="44" x2="535" y2="320" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="438" y="8" width="194" height="26" rx="4" fill="#dde6f0" stroke="#58a"/>
+<text x="535" y="25" text-anchor="middle" fill="#1f2328" font-weight="600">Confine</text>
+<line x1="745" y1="44" x2="745" y2="320" stroke="#9aa" stroke-dasharray="3 3"/>
+<rect x="648" y="8" width="194" height="26" rx="4" fill="#dde6f0" stroke="#58a"/>
+<text x="745" y="25" text-anchor="middle" fill="#1f2328" font-weight="600">the command</text>
+<line x1="115" y1="78" x2="323" y2="78" stroke="#444" marker-end="url(#a)"/>
+<text x="220.0" y="73" text-anchor="middle" fill="#1f2328">admit(Processes), waits up to a minute</text>
+<line x1="325" y1="112" x2="117" y2="112" stroke="#444" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="220.0" y="107" text-anchor="middle" fill="#1f2328">Permit</text>
+<line x1="115" y1="146" x2="533" y2="146" stroke="#444" marker-end="url(#a)"/>
+<text x="325.0" y="141" text-anchor="middle" fill="#1f2328">confine(cmd, limits)</text>
+<line x1="115" y1="180" x2="743" y2="180" stroke="#444" marker-end="url(#a)"/>
+<text x="430.0" y="175" text-anchor="middle" fill="#1f2328">spawn</text>
+<line x1="745" y1="214" x2="117" y2="214" stroke="#444" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="430.0" y="209" text-anchor="middle" fill="#1f2328">ends, or the OS stops it</text>
+<line x1="115" y1="248" x2="533" y2="248" stroke="#444" marker-end="url(#a)"/>
+<text x="325.0" y="243" text-anchor="middle" fill="#1f2328">finish(how it ended)</text>
+<line x1="535" y1="282" x2="117" y2="282" stroke="#444" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="325.0" y="277" text-anchor="middle" fill="#1f2328">Stopped (memory, cpu, size) or none</text>
+</svg>

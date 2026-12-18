@@ -19,6 +19,6 @@ read as `None`.
 
 ## The write key
 
-`RunUpdate::write_key` (ADR 0094 K1, [`adam-core`](../../adam-core/README.md#the-commits-write-key)) is stored as
+`RunUpdate::write_key` (ADR 0094 K1, [`adam-core`](../../adam-core/docs/write-key.md)) is stored as
 `last_write_key`, `null` for none. A commit with an equal key, at `version = expected + 1`, returns the record and
 writes nothing. **Breaks code that destructures `RunUpdate`.**

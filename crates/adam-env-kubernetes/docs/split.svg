@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 170" width="560" height="170" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#444"/></marker></defs>
+<rect width="560" height="170" rx="6" fill="#f6f8fa"/>
+<rect x="10" y="12" width="200" height="146" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="110" y="32" text-anchor="middle" fill="#1f2328" font-weight="600">coder</text>
+<text x="110" y="62" text-anchor="middle" fill="#1f2328">files, paths, git</text>
+<text x="110" y="80" text-anchor="middle" fill="#1f2328">credentials</text>
+<text x="110" y="108" text-anchor="middle" fill="#1f2328">prepare(command)</text>
+<text x="110" y="126" text-anchor="middle" fill="#1f2328">adam-kube-exec</text>
+<rect x="350" y="12" width="200" height="146" rx="6" fill="#e3efe3" stroke="#4a8"/>
+<text x="450" y="32" text-anchor="middle" fill="#1f2328" font-weight="600">run pod (one run)</text>
+<text x="450" y="62" text-anchor="middle" fill="#1f2328">adam-exec runs the command</text>
+<text x="450" y="80" text-anchor="middle" fill="#1f2328">mounts its own slots only</text>
+<text x="450" y="108" text-anchor="middle" fill="#8a1f1f">no GitHub token,</text>
+<text x="450" y="126" text-anchor="middle" fill="#8a1f1f">no database URL, no bearer</text>
+<line x1="212" y1="100" x2="348" y2="100" stroke="#444" marker-end="url(#a)"/>
+<text x="280" y="92" text-anchor="middle" fill="#1f2328">pods/exec</text>
+<line x1="348" y1="140" x2="212" y2="140" stroke="#444" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="280" y="134" text-anchor="middle" fill="#1f2328">same paths, volume</text>
+</svg>

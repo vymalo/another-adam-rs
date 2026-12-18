@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 170" font-family="system-ui,sans-serif" font-size="13">
+<style>.b{fill:#e8eef7;stroke:#4a6fa5;stroke-width:1.5}.r{fill:#fbe9e7;stroke:#c0504d;stroke-width:1.5}.g{fill:#e6f2e6;stroke:#4d8a4d;stroke-width:1.5}.t{fill:#1b1b1b}.a{stroke:#6b7280;stroke-width:1.5;fill:none}@media(prefers-color-scheme:dark){.b{fill:#243447;stroke:#8fb0e0}.r{fill:#4a2a28;stroke:#e08a86}.g{fill:#233a23;stroke:#8fcf8f}.t{fill:#eee}.a{stroke:#aab}}</style>
+<defs><marker id="h" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="#6b7280"/></marker></defs>
+<g class="b"><rect x="5" y="15" width="110" height="46" rx="6"/><rect x="150" y="15" width="130" height="46" rx="6"/><rect x="315" y="15" width="150" height="46" rx="6"/></g>
+<g class="g"><rect x="500" y="15" width="135" height="46" rx="6"/></g>
+<g class="t" text-anchor="middle"><text x="60" y="35">read folder</text><text x="60" y="51" font-size="11">ADAM_AGENT_DIR</text><text x="215" y="35">assemble</text><text x="215" y="51" font-size="11">MCP, tools, model</text><text x="390" y="35">serve</text><text x="390" y="51" font-size="11">adam_service::serve</text><text x="567" y="35">drain, exit 0</text><text x="567" y="51" font-size="11">on SIGTERM</text></g>
+<g class="a" marker-end="url(#h)"><path d="M115 38H148"/><path d="M280 38H313"/><path d="M465 38H498"/><path d="M215 61V98" /><path d="M60 61V98"/></g>
+<text class="t" x="215" y="78" font-size="11" text-anchor="middle">a control plane skips this</text>
+<g class="r"><rect x="5" y="100" width="300" height="50" rx="6"/><rect x="335" y="100" width="300" height="50" rx="6"/></g>
+<g class="t" text-anchor="middle"><text x="155" y="120">refused: no folder, bad files, policy (78)</text><text x="155" y="138">MCP server down (69)</text><text x="485" y="120">failed: a component stops (70)</text><text x="485" y="138">or Postgres is gone (69)</text></g>
+<path class="a" marker-end="url(#h)" d="M390 61V98"/>
+</svg>

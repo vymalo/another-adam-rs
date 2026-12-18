@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 240" width="800" height="240" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#555"/></marker><marker id="b" markerWidth="8" markerHeight="8" refX="1" refY="4" orient="auto"><path d="M8,0 L0,4 L8,8 z" fill="#555"/></marker></defs>
+<rect width="800" height="240" rx="6" fill="#f6f8fa"/>
+<line x1="140.0" y1="98.3" x2="270.0" y2="55.0" stroke="#555" marker-end="url(#a)"/>
+<rect x="189.6" y="68.7" width="30.8" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="205.0" y="79.7" text-anchor="middle" fill="#1f2328" font-size="11">room</text>
+<line x1="140.0" y1="115.0" x2="265.0" y2="115.0" stroke="#555" marker-end="url(#a)"/>
+<rect x="165.4" y="107.0" width="74.2" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="202.5" y="118.0" text-anchor="middle" fill="#1f2328" font-size="11">no room now</text>
+<line x1="330.0" y1="95.0" x2="330.0" y2="55.0" stroke="#555" marker-end="url(#a)"/>
+<rect x="271.2" y="67.0" width="117.6" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="330.0" y="78.0" text-anchor="middle" fill="#1f2328" font-size="11">room frees in time</text>
+<line x1="395.0" y1="130.6" x2="515.0" y2="159.4" stroke="#555" marker-end="url(#a)"/>
+<rect x="414.8" y="137.0" width="80.4" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="455.0" y="148.0" text-anchor="middle" fill="#1f2328" font-size="11">wait ran out</text>
+<line x1="515.0" y1="167.0" x2="140.0" y2="121.1" stroke="#555" marker-end="url(#a)"/>
+<rect x="253.2" y="136.1" width="148.6" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="327.5" y="147.1" text-anchor="middle" fill="#1f2328" font-size="11">retry_after, slot frees</text>
+<line x1="96.7" y1="135.0" x2="113.3" y2="185.0" stroke="#555" marker-start="url(#b)" marker-end="url(#a)"/>
+<rect x="30.7" y="152.0" width="148.6" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="105.0" y="163.0" text-anchor="middle" fill="#1f2328" font-size="11">disk full / space freed</text>
+<line x1="140.0" y1="109.8" x2="565.0" y2="65.7" stroke="#555" marker-end="url(#a)"/>
+<rect x="309.2" y="79.8" width="86.6" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="352.5" y="90.8" text-anchor="middle" fill="#1f2328" font-size="11">can never fit</text>
+<rect x="40.0" y="95.0" width="100" height="40" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="90" y="119.0" text-anchor="middle" fill="#1f2328" font-weight="600">Asked</text>
+<rect x="265.0" y="15.0" width="130" height="40" rx="20.0" fill="#f0e6dd" stroke="#a85"/>
+<text x="330" y="39.0" text-anchor="middle" fill="#1f2328" font-weight="600">Admitted</text>
+<rect x="265.0" y="95.0" width="130" height="40" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="330" y="119.0" text-anchor="middle" fill="#1f2328" font-weight="600">Waiting</text>
+<rect x="515.0" y="155.0" width="130" height="40" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="580" y="179.0" text-anchor="middle" fill="#1f2328" font-weight="600">Parked</text>
+<rect x="45.0" y="185.0" width="150" height="40" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="120" y="209.0" text-anchor="middle" fill="#1f2328" font-weight="600">Needs a person</text>
+<rect x="565.0" y="40.0" width="110" height="40" rx="6" fill="#f5dede" stroke="#b66"/>
+<text x="620" y="64.0" text-anchor="middle" fill="#1f2328" font-weight="600">Refused</text>
+</svg>
