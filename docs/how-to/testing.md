@@ -9,6 +9,3 @@ CI never passes by skipping.
 * [Adding a backend](testing/adding-a-backend.md)
 * [The live probe](testing/live-probe.md)
 * [Other checks](testing/other-checks.md) and [image smoke tests](testing/image-smoke-tests.md)
-
-Two sections left this page on 2026-12-03: the commands CI runs and the end-to-end scenarios. Read them in
-[the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/how-to/testing.md).

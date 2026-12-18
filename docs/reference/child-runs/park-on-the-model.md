@@ -1,6 +1,6 @@
 # A park on the model
 
-A child's model call can park it (ADR 0067, decisions 4 and 5; [the A2A contract](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#a-run-parked-on-the-model)).
+A child's model call can park it (ADR 0067, decisions 4 and 5; the A2A contract).
 The parent shows the wait and wakes the child through itself.
 
 - **The notice.** The child sends `adam.child.parked` after its own park commit (never from the runtime's look at a parked

@@ -11,4 +11,4 @@ Part of [the egress proxy and the network of run pods](../egress-and-run-pod-net
 * **IPv6 is denied**: no rule names a range, and the proxy connects over IPv4 only.
 * **curl** is tried to read the variables; git, cargo, pip and go are documented to (*unverified*). The run image has no npm.
 
-The rest of the pod's isolation: [run pods](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/how-to/deploy-the-coder.md#run-pods).
+The rest of the pod's isolation: run pods.

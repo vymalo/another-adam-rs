@@ -14,4 +14,3 @@
   are stored verbatim, so `state.messages.0.role` stays a valid query path.
 
 Sections that left the README on 2026-12-03 (schema 5, owner field, errors, properties) are in
-[the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md).

@@ -20,5 +20,3 @@ It sits on [`adam-service`](../../crates/adam-service/README.md). Two [profiles]
 - [Files from a server](docs/mcp-files.md) and [large uploads](docs/uploads.md)
 - [Signing](docs/signing.md)
 - [The process and its exit codes](docs/process.md)
-
-Sections moved out earlier (configuration, export, library, image, tests) are in [the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-agent/README.md).

@@ -16,4 +16,3 @@ fires. `adam-agent-fs` reads and checks `schedules/<name>.md`. This crate evalua
 [A firing](docs/firing.md) · [`reconcile`](docs/reconcile.md) · [Caller schedules](docs/owned.md) ·
 [Pause and resume](docs/pause.md) · [Ownership](docs/ownership.md)
 
-Older sections: [last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-schedule/README.md).

@@ -8,7 +8,7 @@ An upgrade does not change that: a run you want to keep needs the variable set t
 Every process runs the store's `migrate` at start, whatever its role: the first new pod migrates and the others find
 nothing to do. A migration is idempotent and takes a lock, so replicas starting together are safe. It writes a
 `schema_version` row and **only raises it**. If the store is unreachable the pod exits 69; a failed migration exits by
-its error's class ([exit codes](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/reference/errors.md#exit-codes)).
+its error's class.
 
 | Store | Schema version today |
 |---|---|

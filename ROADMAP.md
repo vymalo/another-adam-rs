@@ -2,8 +2,7 @@
 
 What is built, missing, half done and big. For agents: [the evidence](.agents/docs/reference/roadmap.md). Family roadmaps: [system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md),
 [platform](https://github.com/vymalo/another-agentic-platform/blob/main/ROADMAP.md),
-[images](https://github.com/vymalo/another-agentic-images/blob/main/ROADMAP.md). Features by area:
-[README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/README.md#features).
+[images](https://github.com/vymalo/another-agentic-images/blob/main/ROADMAP.md).
 
 ## Where it stands (2026-12-13)
 

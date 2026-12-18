@@ -28,4 +28,3 @@ servers.shutdown().await;
 - [Endpoint](docs/endpoint.md) and [uploads](docs/uploads.md): thread tools, request signing, `uploads/v1`.
 - [Images](docs/images.md): pictures for the model.
 
-Older sections (files, prompts, security, SDK facts, tests): [last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md).

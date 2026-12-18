@@ -10,7 +10,7 @@ Part of [what goes in the folder](what-goes-in-the-folder.md). Model keys: [mode
 | `limits:` | [see limits](frontmatter-limits.md) |
 | `vars:` | defaults for `{{placeholders}}`; an undeclared or unused one stops startup |
 | `skills:`, `preload_skills:` | which skills the model sees, and which go in the prompt whole |
-| `session:` | subagent only: `mode` (`one_shot`, `sealed`, `open`) is the default and the widest a `subagent_start` may ask; `wait` is a default (ADR 0089; [agent files](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/reference/agent-files.md#agent-and-subagent-files-instructionsmd-subagentsmd-agentmd)) |
+| `session:` | subagent only: `mode` (`one_shot`, `sealed`, `open`) is the default and the widest a `subagent_start` may ask; `wait` is a default (ADR 0089; [agent files](../../reference/agent-files.md)) |
 | `plugins:` | [hooks the deployment compiled in](commands-and-plugins.md) |
 | `tools:` | a selection; `linear__*` takes a server's tools; an unknown name is refused with a suggestion |
 | `tools_loading:` | [see tool loading](tool-loading.md) |

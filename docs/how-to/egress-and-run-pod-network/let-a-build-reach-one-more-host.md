@@ -1,6 +1,6 @@
 # Egress: let a build reach one more host
 
-Part of [the egress proxy and the network of run pods](../egress-and-run-pod-network.md). Values: [the chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/deploy/coder/README.md#the-egress-proxy). Decision: ADR 0042.
+Part of [the egress proxy and the network of run pods](../egress-and-run-pod-network.md). Values: [the chart](../../../deploy/coder/README.md). Decision: ADR 0042.
 
 1. Read the proxy's log: it names the refused host.
 2. Add it to `runPods.egressProxy.extraAllow`. `example.com` is that host; `.example.com` is every subdomain, **not**

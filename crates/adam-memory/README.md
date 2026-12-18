@@ -31,4 +31,3 @@ None. The deployment gives the folder and scrubber.
 
 `adam-llm-agent` depends on this crate (the `si_recall` and `si_record` tools), never the reverse. The redaction marker is a constant here, and a test in `adam-llm-agent` asserts it equals `REDACTED_MARKER`.
 
-Older sections: [the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory/README.md).

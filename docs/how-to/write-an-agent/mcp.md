@@ -11,6 +11,6 @@ Part of [what goes in the folder](what-goes-in-the-folder.md).
 * `timeoutSecs` and `connectTimeoutSecs` are capped by the deployment. `"instructions": false` keeps the server's
   self-description out of the instructions; `"prompts": false` stops its prompts becoming `/<server>__<prompt>`.
 
-[Reference](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/reference/agent-files.md#timeouts-instructions-and-prompts).
+[Reference](../../reference/agent-files.md).
 
 Next: [commands and plugins](commands-and-plugins.md).

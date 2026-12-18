@@ -13,4 +13,4 @@ Implementations **never retry**. `Classify::is_retryable` and `retry_after` ([`a
 - [Profiles](docs/profiles.md) and [their refusals](docs/profile-rules.md): per-model settings, `MODEL_ALIASES_FILE`.
 - [Refusals](docs/refusals.md): parking a run, and the person's signature.
 
-No features, no environment. Every wire passes `model_client_conformance!` ([`adam-model-testkit`](../adam-model-testkit/README.md)). Older sections: [the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model/README.md).
+No features, no environment. Every wire passes `model_client_conformance!` ([`adam-model-testkit`](../adam-model-testkit/README.md)).

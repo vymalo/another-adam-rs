@@ -15,4 +15,3 @@ Code: `crates/adam-a2a` (server), `crates/adam-a2a-runtime` (backend). Extension
 - [The extended card and the document](a2a-server/extended-card.md)
 
 Sections that left this page (push notifications, card signature, follow-ups, steps, extensions, streams) are in
-[the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md).

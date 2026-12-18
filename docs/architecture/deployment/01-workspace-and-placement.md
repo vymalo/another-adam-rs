@@ -1,6 +1,6 @@
 # Workspace and placement
 
-The coder keeps a **workspace** per run: `<root>/workspaces/<run>/`, a directory of slots. A slot is a repository's worktree, a scratch project, or a **reference**. A reference is a repository read beside the working one, never written (a pod mounts it read-only) ([References](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/workspace-and-environments.md#references)). Commands run through the `Environment` port: in the coder's container (`Local`) or a pod of the run's own (`KubeEnvironment`).
+The coder keeps a **workspace** per run: `<root>/workspaces/<run>/`, a directory of slots. A slot is a repository's worktree, a scratch project, or a **reference**. A reference is a repository read beside the working one, never written (a pod mounts it read-only). Commands run through the `Environment` port: in the coder's container (`Local`) or a pod of the run's own (`KubeEnvironment`).
 
 A workspace lives on one worker's disk. The deployer picks a **placement** (`adam_host::Placement`, from `WORKSPACE_PLACEMENT`; ADR 0002).
 

@@ -20,4 +20,3 @@ No default feature; `test-util` adds `MemoryCodeHost`. It shells out to the `git
   [the rest of the platform differences](docs/platform.md)
 - [Errors](docs/errors.md)
 
-Older sections: [last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md).

@@ -3,7 +3,7 @@
 Part of [read a run's state when it is stuck](../read-a-stuck-run.md).
 
 The store's tables have the prefix `adam_` (PostgreSQL, SQLite; MongoDB has collections of the same names):
-[Data: the run store](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/architecture.md#data-the-run-store).
+[Data: the run store](../../architecture/README.md).
 
 | Table | One row is | Read it for |
 |---|---|---|

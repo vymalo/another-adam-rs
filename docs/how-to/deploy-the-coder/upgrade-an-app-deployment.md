@@ -15,10 +15,9 @@ Choose one, in the same change that moves `image.tag`:
 
 1. **Turn on run pods** (safe): `runPods.enabled: true`. It needs Kubernetes 1.37+ and the right to make a
    `PriorityClass`, a `ValidatingAdmissionPolicy` and its binding. See the
-   [chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/deploy/coder/README.md#run-pods) and
+   [chart](../../../deploy/coder/README.md) and
    [production values](../../../deploy/coder/examples/production.values.yaml).
 2. **Accept the risk for now**: `runPods.allowCommandsNextToSecrets: true`. The coder starts and warns at every
-   start. Grant the App only permissions you can live with
-   ([tiers](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/deploy/coder/README.md#what-the-github-app-must-be-granted)).
+   start. Grant the App only permissions you can live with.
 
 More: [notes on the upgrade](upgrade-an-app-deployment-notes.md).

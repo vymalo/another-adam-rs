@@ -12,4 +12,4 @@ A model's pictures are kept apart from the text. The history holds an `ImageRef`
 * Bytes are never in the journal, the state or the stored record. The exception is an MCP image of a server with `files: true`: it is a file artifact and journaled like every artifact.
 * `MODEL_INPUT_MODALITIES` decides whether images are sent. An image is admitted, or replaced by a line, once, when it enters the history. What a request sends follows the settings at that time, so the prompt a request starts with only grows while the settings stay.
 
-See [Images in](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#images-in) and [the coder](../../reference/coder-agent/images.md).
+See Images in and [the coder](../../reference/coder-agent/images.md).

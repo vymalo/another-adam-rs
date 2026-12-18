@@ -23,4 +23,3 @@ and a closure that registers it on the runtime. Nothing here knows what an agent
 - [Person](docs/person.md) · [The process's leaf](docs/leaf.md) · [The shared table and `config`](docs/config.md)
 
 Older sections (API at a glance, environment, tests, `GET /internal/activity`):
-[last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-service/README.md).

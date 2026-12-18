@@ -13,10 +13,10 @@ ADAM_PROFILE=coder cargo run -p adam-agent
 `MODEL=mock-model` gives canned text (no tool call, no pull request); `mock-coder` runs the script. `ROLE=control-plane`
 and `ROLE=worker` over one `DATABASE_URL` (different `LISTEN_ADDR`) split the halves. All variables:
 [environment](../../reference/environment.md). Real model and GitHub: the
-[live smoke test](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/bin/adam-coder/README.md#live-smoke-test-manual-not-run-in-ci).
+live smoke test in the [coder README](../../../crates/adam-coder/README.md).
 
 With no database server: `export DATABASE_URL=sqlite:///tmp/adam.sqlite` and `ROLE=all`. The file holds one process
-([store adapters](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/reference/store-adapters.md#sqlite)). A role that runs workers still needs the model and
+([store adapters](../../reference/store-adapters.md)). A role that runs workers still needs the model and
 GitHub variables.
 
 How a *live* model behaves with these instructions is *unverified*: the mocks prove what the model is sent, not what

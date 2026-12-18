@@ -21,5 +21,3 @@ helm template coder deploy/coder -f deploy/coder/examples/production.values.yaml
 - [Secrets](docs/secrets.md)
 - [Hook programs](docs/hooks.md)
 - [One main process per memory folder](docs/memory-folder.md)
-
-Topology, database, model settings, run pods and known risks: [last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md).

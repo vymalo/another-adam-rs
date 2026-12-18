@@ -22,4 +22,3 @@ Consumers: [`adam-llm-agent`](../adam-llm-agent/README.md) (model and tool loops
 [Session messaging](docs/session-messaging.md) · [Usage events and metrics](docs/events.md) ·
 [Files by reference](docs/files.md)
 
-Older sections: [last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-runtime/README.md).

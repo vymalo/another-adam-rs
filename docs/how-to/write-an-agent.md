@@ -15,5 +15,5 @@ Skills and `mcp.json`; the layout is [eve](https://eve.dev)'s.
 | What a binary does with a folder | [`bin/adam-agent`](../../bin/adam-agent/README.md) |
 | Every variable | [Environment](../reference/environment.md) |
 | The screen's tools | [`adam-ui`](../../crates/adam-ui/README.md) |
-| Deploying a folder agent | [Deploy the coder](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/how-to/deploy-the-coder.md#a-folder-agent-instead-of-the-coder) |
+| Deploying a folder agent | [Deploy the coder](deploy-the-coder.md) |
 | An AI assistant | the `adam-agent-folder` skill |

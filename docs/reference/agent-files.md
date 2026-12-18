@@ -13,4 +13,3 @@ Goal: agents, skills and more in plain Markdown, tools in code through macros. W
 - [Run-time folders](agent-files/run-time-folders.md)
 
 Other sections (file formats, parsing, `#[tool]`, binding, skills, subagents, MCP, dev reload, mapping, open questions)
-are in [the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md).

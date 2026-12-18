@@ -36,5 +36,5 @@ The workspace takes its own `flock` per operation (`crates/adam-workspace/src/wo
 folder-backed state without a lock or a documented reason.
 
 Two terms name no ADR of their own: the lease and `#[tool]`. Their glossary rows link the page that specifies them
-([`docs/architecture.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md), `docs/reference/agent-files.md`) rather than borrow an ADR that does not decide them. The line
+([`docs/architecture.md`](../../../docs/architecture/README.md), `docs/reference/agent-files.md`) rather than borrow an ADR that does not decide them. The line
 numbers drift: re-check with `grep -n` before relying on one.

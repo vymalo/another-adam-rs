@@ -26,7 +26,6 @@ afterwards, byte-identical to the first write (vymalo/another-adam-rs#441, squas
 
 ## `start.config` of `child-sessions/v1` (ADR 0054)
 
-For people: [the `start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the
 page above. `parse_config` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads the thirteen members (eight numbers,
 `reasoningEffort` as one of the seven level words, `temperature` as a number with a fraction, `tools` and `denyTools` as
 lists of non-blank strings, and `sessionSend` as a boolean) and calls the one `SessionBounds::admit` the model's tool calls;
@@ -54,7 +53,6 @@ reads the lists from the round's session header first (`crates/adam-llm-agent/sr
 
 ## A session's `reasoningEffort` (ADR 0063, ADR 0054 slice 12a)
 
-For people: the same [`start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1).
 
 * `SessionConfig::reasoning_effort` (`reasoningEffort` on the wire and in the header) is checked by **shape** in
   `SessionBounds::admit` (`crates/adam-runtime/src/session.rs`): one of the seven `ReasoningEffort` words, and any other
@@ -73,7 +71,6 @@ For people: the same [`start.config` paragraph](https://github.com/vymalo/anothe
 
 ## A session's `sessionSend` (session messaging, card C11, ANR-1725)
 
-For people: the same [`start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1).
 
 * `SessionConfig::session_send` (`sessionSend` on the wire and in the header) is a **boolean**: the person's switch on the
   session's `session_send` tool. `false` makes the tool refuse with a `not_delivered` the model reads; absent and `true`
@@ -89,7 +86,6 @@ For people: the same [`start.config` paragraph](https://github.com/vymalo/anothe
 
 ## A session's `temperature` (ADR 0054 slice 12b)
 
-For people: the same [`start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1).
 
 * `SessionConfig::temperature` (`temperature` on the wire and in the header) is a **number with a
   fraction**; `parse_config` checks only that shape, and `SessionBounds::admit` does **not** range it
@@ -110,8 +106,7 @@ For people: the same [`start.config` paragraph](https://github.com/vymalo/anothe
 
 ## A session's `skills` (ADR 0054 decision 4, slice 7, `skills` half)
 
-For people: the same [`start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1) — it
-says `skills` is an option of the model's tools and not of `start.config` yet, and that `instructions` is taken by neither
+It says `skills` is an option of the model's tools and not of `start.config` yet, and that `instructions` is taken by neither
 the front nor the tools.
 
 * `SessionConfig::skills` (`skills` on the wire, camelCase in the header too) is held by `SessionBounds::admit`
@@ -147,8 +142,7 @@ the front nor the tools.
 
 ## `edit` of `child-sessions/v1` (ADR 0054 decision 11, slice 4)
 
-For people: [the `edit` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the page
-above. `parse_edit` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads `metadata[URI].edit {config}` — one member,
+`parse_edit` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads `metadata[URI].edit {config}` — one member,
 `config`, an object of the same camelCase options `start.config` takes, where `null` is a **reset** — and refuses a message
 that asks two of `start`, `close` and `edit`. `asked` answers `Asked::Edit {patch}`, `submit_child` passes it to
 `message_to_session`, and that function does what `subagent_edit` does, in the same order and with the same function:

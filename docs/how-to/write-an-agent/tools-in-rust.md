@@ -27,4 +27,4 @@ runs alone, after the calls before it (ADR 0049).
 
 Embed the folder with `adam_agent_fs::build("agent").emit()` in `build.rs` and `adam::include_agent!()`. Bind it:
 `AgentDef::from_manifest(AGENT)?.bind(tools)?.state(env).model(model, alias)?`. The full contract:
-[agent files and `#[tool]`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/reference/agent-files.md#the-tool-contract).
+[agent files and `#[tool]`](../../reference/agent-files.md).

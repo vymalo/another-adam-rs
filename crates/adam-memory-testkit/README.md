@@ -14,4 +14,3 @@ ADR 0081 decisions 4, 5 and 10, slices M1 and M2a. A double that answers another
 - [The pass suite](docs/pass-suite.md).
 - [The stronger tests](docs/stronger.md) and [their races](docs/races.md).
 
-Older sections (what each case proves, the doubles): [last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory-testkit/README.md).

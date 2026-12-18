@@ -23,4 +23,4 @@ An `adam_runtime::Agent` over [`adam-model`](../adam-model/README.md) (`DynModel
 
 No environment variables. See also [`adam-model`](../adam-model/README.md) and [`adam-error`](../adam-error/README.md).
 
-Older sections (continuing a conversation, reasoning, hooks, child runs, limits, compaction, signed turns) are in [the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md).
+Older sections (continuing a conversation, reasoning, hooks, child runs, limits, compaction, signed turns) are not in this README.

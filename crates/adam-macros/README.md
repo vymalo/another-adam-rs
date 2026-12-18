@@ -8,7 +8,7 @@ The `#[tool]` attribute macro of adam-rs. **Use it through [`adam`](../adam/READ
 - `State<T>` and `&ToolCtx` parameters come from the call's context;
 - arguments are read and validated with `serde` and described with `schemars`.
 
-The contract, options and compile errors: the [`adam` README](../adam/docs/tool-macro.md) and [agent files](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#the-tool-contract).
+The contract, options and compile errors: the [`adam` README](../adam/docs/tool-macro.md) and agent files.
 
 ## Layout
 

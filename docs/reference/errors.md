@@ -13,4 +13,3 @@ exhaustively, so a new variant forces a class decision.
 - Rules for an error enum: [for agents](../../.agents/docs/reference/errors.md#rules-for-an-error-enum)
 
 Other sections (variant to class, what the model is told, exit codes) are in
-[the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md).

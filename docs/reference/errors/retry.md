@@ -7,5 +7,5 @@ The runtime retries a transition that fails with a `Transient` `AgentError` (cla
   fails the run at once.
 - Failures are counted per step key, under a ceiling of 100 consecutive failures. Messages name the key
   (``gave up after 3 attempts of `fetch` ``). See the
-  [adam-runtime README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-runtime/README.md#retries-per-step).
+  adam-runtime README.
 - A store error while stepping is decided by class. `Corrupt` and `Invalid` fail the run; everything else leaves the run to its lease and is logged with its class.

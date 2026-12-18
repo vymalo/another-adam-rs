@@ -21,5 +21,3 @@ selects, and a worker StatefulSet (`ROLE=worker`, `/healthz` only).
 * [Upgrade an App deployment](deploy-the-coder/upgrade-an-app-deployment.md)
 * [Back up the database](back-up-the-coder-database.md)
 
-Older sections (run pods, the image, known risks) are in [the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/how-to/deploy-the-coder.md).
-

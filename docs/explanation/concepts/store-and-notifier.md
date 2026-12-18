@@ -8,6 +8,6 @@ between processes ("a run is due"). It is never the truth: polling and the store
 its suite. Swapping either is a build-time choice.
 
 See [ports and implementations](../../architecture/crosscutting/01-ports-of-the-core.md),
-[the run store](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/architecture.md#data-the-run-store),
+[the run store](../../architecture/README.md),
 [signals and events](../../architecture/runtime/06-signals-and-events.md) and, to write a store,
 [store adapters](../../reference/store-adapters.md).

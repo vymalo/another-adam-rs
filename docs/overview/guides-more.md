@@ -12,4 +12,4 @@
 | [Embed in an application](../how-to/embed-in-an-app.md) | a desktop or phone app, no server |
 | [Embed a local agent](../how-to/embed-a-local-agent.md) | work over a person's directory |
 | [Embed with MCP servers](../how-to/embed-with-mcp-servers.md) | the MCP servers the host allows |
-| [Store adapters](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#adding-a-backend) | a new database behind `Store` |
+| [Store adapters](../reference/store-adapters.md) | a new database behind `Store` |

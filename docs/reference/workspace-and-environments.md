@@ -9,4 +9,3 @@ Where a run's files live and where its processes run: the coder's side of the pl
 - [Run owner and adoption](workspace-and-environments/owner.md)
 
 Other sections (a run's workspace, environments) are in
-[the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/workspace-and-environments.md).

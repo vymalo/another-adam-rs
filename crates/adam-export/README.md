@@ -15,4 +15,3 @@ Decision: ADR 0087 (slices E1, E4, E5). The `export` subcommand is in [`adam-age
 
 The crate reads none. The binaries read `EXPORT_PSEUDONYM_KEY` for `Pseudonyms::new` ([environment](../../docs/reference/environment.md)).
 
-The record schema, per-turn samples, privacy and the outcome contract are in [the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-export/README.md).

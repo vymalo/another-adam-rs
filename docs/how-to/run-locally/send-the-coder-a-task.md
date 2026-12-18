@@ -20,5 +20,5 @@ conversation and prints steps and the answer. For a real model add `-f dev/compo
 [try the agents](../../tutorials/try-the-agents.md).
 
 Other scenarios (a scratch project, a second repository, a repository created on request, a GitHub App) are scripts:
-[testing](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/how-to/testing.md#end-to-end-scenarios). A run's commands run in the coder's container; on
+[testing](../testing.md). A run's commands run in the coder's container; on
 Kubernetes a repository's environment is a run pod of its image (ADR 0052).

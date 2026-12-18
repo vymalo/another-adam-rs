@@ -19,4 +19,3 @@ let model: DynModel = Arc::new(OpenAiCompatible::new(OpenAiConfig::new(
 - [Batch](docs/batch.md) and [service tiers](docs/tiers.md) and [no capacity](docs/no-capacity.md).
 - The gateway's `usage.billing_id` (at most 128 bytes, `MAX_BILLING_ID_BYTES`) is `Usage::billing_id`. The other wires read it the same way. A non-string value is ignored.
 
-Reasoning, usage, credentials and images are in [the last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md).

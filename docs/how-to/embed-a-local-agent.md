@@ -10,7 +10,7 @@ let engine = Engine::builder(store, agent, model, alias)
     .await?;
 ```
 
-[`local_agent`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/crates/adam-engine/README.md#the-api) opens the directory at `start` and refuses an unreadable one
+[`local_agent`](../../crates/adam-engine/README.md) opens the directory at `start` and refuses an unreadable one
 (a missing path, a file, a symlink) with `EngineError::Invalid`. The directory is **never owned, cleaned or
 restored**: a write stays and a command's changes stay. The run's listing tells the model what a command changed.
 

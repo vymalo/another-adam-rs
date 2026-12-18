@@ -7,6 +7,6 @@ Set it on a server whose answers are pictures or documents, such as a headless b
 - A file is at most 4 MiB, a run shares at most 6 MiB, and a subagent's files stay on its run.
 - Without the key a file is described in a line and no byte is kept.
 
-ADR 0033. Rules: [`adam-mcp`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#files-files-true).
+ADR 0033. Rules: [`adam-mcp`](../../../crates/adam-mcp/README.md).
 
 Back to [adam-agent](../README.md).

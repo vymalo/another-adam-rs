@@ -8,5 +8,5 @@ and nothing runs twice. A worker takes a due run with a *lease*, a claim for a t
 correctness is the version check on every commit, so a worker whose lease expired cannot overwrite newer state.
 
 Specified in [the mental model](../../architecture/01-introduction-and-goals.md#the-mental-model),
-[the worker](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/architecture.md#the-worker-claim-step-journal-commit) and
+[the worker](../../architecture/runtime/03-the-run-lifecycle.md) and
 [the run lifecycle](../../architecture/runtime/03-the-run-lifecycle.md).
