@@ -134,11 +134,3 @@ Feature `stronger`: `tests/stronger_properties.rs` plays random sequences of `Fo
 exceed `problems_per_scope` (9 problems against 8) and lose one writer's attempt to another's. `FolderSiMemory::open` therefore takes an exclusive advisory
 lock on `<root>/.lock` and holds it until the memory is dropped; a second open, in another process or this one, fails with `MemoryError::Locked` (class
 `Invalid`; the binaries exit 78). The races use one adapter. `cargo xtask ci stronger --only memory` runs them.
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory/README.md):
-
-- [What is in it](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory/README.md#what-is-in-it)
-- [The key](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory/README.md#the-key)
-- [A new required method](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory/README.md#a-new-required-method)

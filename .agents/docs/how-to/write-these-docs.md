@@ -38,7 +38,7 @@ A change that alters behaviour updates its page in the same pull request:
 | You change | Update |
 |---|---|
 | an environment variable, default or exit code | `docs/reference/environment.md`, `docs/reference/errors.md`, the crate README |
-| a process, lifecycle, port, role or the store schema | [`docs/architecture.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md) (diagram and tables) |
+| a process, lifecycle, port, role or the store schema | [`docs/architecture.md`](../../../docs/architecture/README.md) (diagram and tables) |
 | the agent file format, validation, `#[tool]` | `docs/reference/agent-files.md`, `docs/how-to/write-an-agent.md` |
 | the chart or the image | `deploy/coder/README.md`, `docs/how-to/deploy-the-coder.md` |
 | compose, a mock, a scripted model, an e2e script | `docs/reference/dev-stack.md`, `docs/how-to/run-locally.md`, `docs/how-to/testing.md` |

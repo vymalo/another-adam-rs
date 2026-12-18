@@ -111,7 +111,7 @@ as U+FFFD (`adam_core::storable`), as in every adapter. Time is truncated to
 milliseconds and kept as a BSON date: `Bson::DateTime::from_millis(timestamp.as_millisecond())` on
 the way in, `Timestamp::from_millisecond(..)` on the way out, so the stored dates are the ones the
 adapter wrote before ADR 0057.
-The guarantee table is in the [store adapters reference](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#how-each-adapter-keeps-the-contract).
+The guarantee table is in the [store adapters reference](../../docs/reference/store-adapters.md).
 
 *Unverified:* the "MongoDB 5.0+" floor is the oldest server CI runs against
 (`conformance` job), not a documented driver guarantee. The `mongodb` driver
@@ -206,15 +206,3 @@ two scopes). The model's cause pool is larger than twice the bound: the adapter 
 
 [`adam-store-postgres`](../adam-store-postgres/README.md), the other adapter;
 [`adam-error`](../adam-error/README.md).
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md):
-
-- [Schema version 5, part 1: file bytes out of the run](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#schema-version-5-part-1-file-bytes-out-of-the-run)
-- [Schema version 5, part 2: the head and the transcript](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#schema-version-5-part-2-the-head-and-the-transcript)
-- [Schema version and the owner field](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#schema-version-and-the-owner-field)
-- [Errors](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#errors)
-- [Features](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#features)
-- [Properties against the reference model](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#properties-against-the-reference-model)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#tests)

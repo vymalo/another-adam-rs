@@ -3,8 +3,8 @@
 A subagent is a run started by a tool of another run: `subagent_start`, since ADR 0089
 slice C4 the only one the assembly offers (no tool is named after a subagent). This page is the full design of the runtime half:
 the local case, the remote (A2A) case, every failure interleaving and what the design does about it,
-and what the design refuses. The picture is in [Architecture](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md#child-runs); how a
-folder declares subagents is in [Agent files](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#subagents-at-run-time).
+and what the design refuses. The picture is in [Architecture](../architecture/README.md); how a
+folder declares subagents is in [Agent files](agent-files.md).
 
 Code: `crates/adam-runtime` (`start_child`, `child_status`, `child_look`, `resume_child`, the notices), `crates/adam-llm-agent`
 (`pending_wait`, `AwaitRun`, `AwaitRemote`, `AwaitSession`, the session tools), `crates/adam-assembly` (the roster of the
@@ -16,12 +16,6 @@ or move the clock: [child runs, for agents](../../.agents/docs/reference/child-r
 ## On this page
 
 * [A local child](#a-local-child)
-* [Failure interleavings](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#failure-interleavings)
-* [Cancel cascades and time limits](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#cancel-cascades-and-time-limits)
-* [Sessions (ADR 0045, slices 1 to 4)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#sessions-adr-0045-slices-1-to-4)
-* [A child that asks the person](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#a-child-that-asks-the-person)
-* [Remote sessions](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#remote-sessions)
-* [Remote tasks: the same wait without a message](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#remote-tasks-the-same-wait-without-a-message) (a tool of your own)
 
 ## A local child
 
@@ -68,7 +62,7 @@ or move the clock: [child runs, for agents](../../.agents/docs/reference/child-r
 ### A park on the model
 
 A child run's model call can park it (ADR 0067
-decisions 4 and 5, [the A2A contract](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#a-run-parked-on-the-model)). The parent shows the wait and
+decisions 4 and 5). The parent shows the wait and
 wakes the child through itself:
 
 * **The notice.** The child sends `adam.child.parked` after its own park commit (never from the runtime's look
@@ -103,14 +97,3 @@ wakes the child through itself:
   calls `Tool::cancel_remote(task)` of the tool that returned it, once and best effort (it runs on a task of its own, is
   not retried, and has 10 seconds). The default does nothing, so a tool that starts remote tasks implements it. A remote
   **session** is stopped the same way by its own run, which sends `CancelTask`.
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md):
-
-- [Failure interleavings](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#failure-interleavings)
-- [Cancel cascades and time limits](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#cancel-cascades-and-time-limits)
-- [Sessions (ADR 0045, slices 1 to 4)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#sessions-adr-0045-slices-1-to-4)
-- [A child that asks the person](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#a-child-that-asks-the-person)
-- [Remote sessions](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#remote-sessions)
-- [Remote tasks: the same wait without a message](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#remote-tasks-the-same-wait-without-a-message)

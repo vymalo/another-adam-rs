@@ -110,14 +110,14 @@ helm upgrade --install coder deploy/coder --namespace another-agentic-system -f 
 
 **Upgrading a release installed with chart 0.4.x or earlier** needs one extra step before this. `podManagementPolicy` is
 immutable, so delete the StatefulSet once, keeping its pods (`kubectl delete statefulset <release>-coder
---cascade=orphan`). See [the chart README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#workspace-placement).
+--cascade=orphan`). See [the chart README](../../deploy/coder/README.md).
 
 The values you will actually set:
 
 | Value | Decision |
 |---|---|
 | `config.modelBaseUrl`, `config.model` | the gateway and the model alias (`coder`). `config.opencodeModel` is gone with OpenCode (ADR 0038): left in a values file it changes nothing, and `NOTES.txt` says it is ignored |
-| `config.modelAuth` | how the workers authenticate: empty (default: the binary's `leaf` when `leaf.enabled`, else `key`), `key`, `device` (signs in with the device grant; on the roles that run workers, `MODEL_OAUTH_ISSUER` and `MODEL_OAUTH_CLIENT_ID` are required in `config.extraEnv`, and the chart refuses `device` without them) `leaf` (needs `leaf.enabled`) or `injector` (ADR 0067: no key, every call names its run with `X-Run-Id`; on the workers, any `MODEL_OAUTH_*` is refused, and the base URL must point at the injector or runs park up to `MODEL_PARK_LIMIT`; set the AWS value of `externalSecrets.properties.modelApiKey` to empty). [The chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#model-authentication) |
+| `config.modelAuth` | how the workers authenticate: empty (default: the binary's `leaf` when `leaf.enabled`, else `key`), `key`, `device` (signs in with the device grant; on the roles that run workers, `MODEL_OAUTH_ISSUER` and `MODEL_OAUTH_CLIENT_ID` are required in `config.extraEnv`, and the chart refuses `device` without them) `leaf` (needs `leaf.enabled`) or `injector` (ADR 0067: no key, every call names its run with `X-Run-Id`; on the workers, any `MODEL_OAUTH_*` is refused, and the base URL must point at the injector or runs park up to `MODEL_PARK_LIMIT`; set the AWS value of `externalSecrets.properties.modelApiKey` to empty). [The chart](../../deploy/coder/README.md) |
 | `leaf.enabled`, `leaf.issuerUrl`, `leaf.audience` | the pod's own signing leaf (ADR 0109), off by default; `issuerUrl` is required when on. [The chart](../../deploy/coder/docs/leaf.md) |
 | `config.publicUrl` | the URL clients reach (goes into the agent card); empty is the in-cluster Service URL |
 | `topology` | `combined` (default) or `split`. Switch with `--set topology=split`; the Service selector moves to the front once it exists, so do it at a quiet moment |
@@ -125,21 +125,21 @@ The values you will actually set:
 | `github.auth`, `github.app.*` | `token`, or `app` with exactly one of `installationId` (pinned) or `owners` (the accounts it may act for; no default list). **An App needs `runPods.enabled: true`**, or `runPods.allowCommandsNextToSecrets: true` to accept the risk: [upgrading](#upgrading-an-app-deployment) |
 | `config.allowedRepoHosts`, `config.githubApiUrl` | repository hosts the token may go to; GitHub Enterprise: add the host and `https://<host>/api/v3` |
 | `github.createRepoOwners` | owners the coder may create repositories for (a list restricts); empty: the accounts a GitHub App names (not `owners: ["*"]`), and nothing for a token. The person agrees first, unless they picked the `bypass` access tier |
-| `accessTiers.max` | the highest access tier a person may pick: `plan`, `edits`, `auto` (empty, the default) or `bypass`, which is opt-in (rename and delete repositories). With an App and the commands in the coder's container, a command can read the key: [the access tiers](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-access-tiers) |
+| `accessTiers.max` | the highest access tier a person may pick: `plan`, `edits`, `auto` (empty, the default) or `bypass`, which is opt-in (rename and delete repositories). With an App and the commands in the coder's container, a command can read the key: the access tiers |
 | `database.*` | CloudNativePG `Cluster` (default) or `existingSecret` |
 | `mcp.websearch.url`, `mcp.context7.enabled` | optional extra MCP servers, off by default |
-| `a2a.push.allowedUrls`, `a2a.cardSigning.secretName` | optional A2A push notifications (the webhooks they may reach) and a signed agent card (a Secret with the key), both off by default ([the chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#push-notifications-and-the-cards-signature-a2a)) |
+| `a2a.push.allowedUrls`, `a2a.cardSigning.secretName` | optional A2A push notifications (the webhooks they may reach) and a signed agent card (a Secret with the key), both off by default ([the chart](../../deploy/coder/README.md)) |
 | `externalSecrets.properties.turnSigningKey`, `turnSigning.*`, `image.signedRepository` | **removed** (the owner's decision of 2026-12-03): the chart refuses to render with any of them, and with a `TURN_*` or `RUN_CERT_*` variable in `config.extraEnv`. adam signs no model call; the person's signature rides on every call ([the model calls](../reference/environment/04-a2a-features-signing-traces-and-notifications.md#the-persons-signature)) |
 | `config.hooks.*` | hook programs from a ConfigMap you name, off by default ([the chart](../../deploy/coder/docs/hooks.md)) |
 | `config.modelExtraBody`, `config.modelEchoReasoning` | to make a model emit its reasoning |
 | `config.maxParallelToolCalls` | how many tool calls of one model turn run at the same time, 1 to 32 (`MAX_PARALLEL_TOOL_CALLS`; unset: 10) |
 | `config.maxProcesses`, `config.maxGitProcesses` | the processes of a worker at once, 1 to 256 (`MAX_PROCESSES`: commands, background commands and language servers; unset: 4), and its git processes, 1 to 64 (`MAX_GIT_PROCESSES`; unset: 2) |
 | `config.commandMemoryMax`, `config.commandCpuMax` | the memory (`2GB`) and the CPU (`500m`, `2`) one command may use (`COMMAND_MEMORY_MAX`, `COMMAND_CPU_MAX`; unset: a quarter of the RAM at most 8 GB, half the cores) |
-| `config.modelContextWindow` | the model's context window in tokens (`DEFAULT_MODEL_CONTEXT_WINDOW`; it rendered `MODEL_CONTEXT_WINDOW`, now a deprecated alias, before ADR 0088), so a screen shows how full the context is, and the output cap's window: each call asks no more than the window less 20,000 and the history the agent keeps (ADR 0064). A model profile's `contextWindow` in `config.modelProfiles` wins over it, alias by alias (ADR 0088; [the chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-models-context-window)) |
+| `config.modelContextWindow` | the model's context window in tokens (`DEFAULT_MODEL_CONTEXT_WINDOW`; it rendered `MODEL_CONTEXT_WINDOW`, now a deprecated alias, before ADR 0088), so a screen shows how full the context is, and the output cap's window: each call asks no more than the window less 20,000 and the history the agent keeps (ADR 0064). A model profile's `contextWindow` in `config.modelProfiles` wins over it, alias by alias (ADR 0088; [the chart](../../deploy/coder/README.md)) |
 | `config.modelUrgencyCeiling`, `config.modelUrgencyFallback`, `config.modelUrgencyDeferredOrder`, `config.modelUrgencyRetention`, `config.modelBackgroundWindow`, `config.modelBatch`, `config.modelServiceTier`, `config.modelTierBudgetRetries`, `config.modelTierBudgetBackoff`, `config.modelTierBudgetMaxWait`, `config.modelJobMaxWait`, `config.modelPeakHours`, `config.modelProvider` | what a model call may wait for and the cheaper provider mechanisms (ADR 0098): the keys of `model.urgency.*`, `model.batch`, `model.service_tier`, `model.tier_budget.*`, `model.job_max_wait`, `model.peak_hours`, `model.provider` in `adam.yaml`, and each variable is described in [the model gateway](../reference/environment/02-the-model-gateway.md). All empty by default and then nothing is rendered. The chart refuses what the binary would refuse: an unknown word, a time out of range, a tier budget without a tier, a service tier off the `chat` wire, a batch on it, a job wait without a batch or a background window, and the same variable in `config.extraEnv`. Workers only |
-| `config.modelProfiles` | the per-model profiles (ADR 0063, ADR 0064): per model id, the reasoning levels it takes and how they are sent, its output cap, its extra body and its preset, as one JSON file (`MODEL_ALIASES_FILE`). Empty by default; a bad file stops the coder at startup (exit 78). [The chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#model-profiles) |
+| `config.modelProfiles` | the per-model profiles (ADR 0063, ADR 0064): per model id, the reasoning levels it takes and how they are sent, its output cap, its extra body and its preset, as one JSON file (`MODEL_ALIASES_FILE`). Empty by default; a bad file stops the coder at startup (exit 78). [The chart](../../deploy/coder/README.md) |
 | pictures for the model | no chart key: `config.extraEnv` carries `MODEL_INPUT_MODALITIES=text,image` and the `MODEL_IMAGE_*` limits ([environment](../reference/environment.md)); off by default, and the chart renders what it always did. The coder keeps the pictures on its volume per conversation ([the coder](../reference/coder-agent.md#images)) |
-| `runPods.enabled` | [below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#run-pods). Production runs the commands of a run in run pods; [an example of the values](../../deploy/coder/examples/production.values.yaml) |
+| `runPods.enabled` | below. Production runs the commands of a run in run pods; [an example of the values](../../deploy/coder/examples/production.values.yaml) |
 | `runPods.allowCommandsNextToSecrets` | `false` (default). `true` accepts that, with an App and no run pods, a command can read the App's key file; only for an upgrade you cannot finish yet: [upgrading](#upgrading-an-app-deployment) |
 
 Render-time guards stop a bad combination at `helm template`, not at rollout (`templates/_validate.tpl`).
@@ -151,7 +151,7 @@ Render-time guards stop a bad combination at `helm template`, not at rollout (`t
   document; any other route without a bearer token is `401`.
 * Swagger UI has no Ingress either: `kubectl -n another-agentic-system port-forward svc/coder 8080:8080`, then open
   `http://127.0.0.1:8080/docs`, **Authorize** with a token and **Try it out**
-  ([the chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#swagger-ui)).
+  ([the chart](../../deploy/coder/README.md)).
 * Send a task as in [Run it locally](run-locally.md#send-the-coder-a-task) with a real repository.
 * A pod that exits **78** has a configuration problem. The log names the variable. An App with a key file and no run
   pods says `refusing to start with the GitHub App's private key in a file` ([upgrading](#upgrading-an-app-deployment)).
@@ -179,13 +179,12 @@ now **refuses to start** (exit 78), and the chart **refuses to render**.
 Choose one, in the same change that moves `image.tag` (the chart's bump):
 
 1. **Turn on run pods** (the safe one): `runPods.enabled: true`. It needs the chart's floor, Kubernetes 1.37 or later. It also needs the right to make the cluster-scoped objects the
-   chart renders (a `PriorityClass`, a `ValidatingAdmissionPolicy` and its binding). [Run pods](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#run-pods) and the
-   [chart README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#run-pods) have the rest.
+   chart renders (a `PriorityClass`, a `ValidatingAdmissionPolicy` and its binding). Run pods and the
+   [chart README](../../deploy/coder/README.md) have the rest.
    [`deploy/coder/examples/production.values.yaml`](../../deploy/coder/examples/production.values.yaml) is a complete
    set of values (an App by owners, the key a file, run pods on) that the render checks assert.
 2. **Accept the risk for now**: `runPods.allowCommandsNextToSecrets: true`. The coder starts as before and still logs the warning
-   at every start. Remove the line when run pods are on. Grant the App only the permissions you can live with meanwhile
-   ([the tiers](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#what-the-github-app-must-be-granted)).
+   at every start. Remove the line when run pods are on. Grant the App only the permissions you can live with meanwhile.
 
 The render failing is the point. With Argo CD or another GitOps tool the sync fails and **the running pods stay**. A
 rollout would replace the coder with one that exits 78 in a loop. Run `helm template` on your values before you merge.
@@ -207,16 +206,5 @@ Things to know:
 
 ## More
 
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md):
-
-- [The image](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#the-image)
-- [The contract release: a one-time window](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#the-contract-release-a-one-time-window)
-- [Read and change the settings](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#read-and-change-the-settings)
 - [The database behind a pooler](../reference/environment/01-the-store-the-server-and-the-limits.md)
 - [Backups](back-up-the-coder-database.md)
-- [Run pods](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#run-pods)
-- [Upgrading from the devcontainer variables](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#upgrading-from-the-devcontainer-variables)
-- [A package cache per run, admitted by the platform](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#a-package-cache-per-run-admitted-by-the-platform)
-- [A folder agent instead of the coder](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#a-folder-agent-instead-of-the-coder)
-- [How a change reaches the chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#how-a-change-reaches-the-chart)
-- [Known risks](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#known-risks)

@@ -10,4 +10,4 @@ A command such as `start_command` (a development server) writes into the same fi
 * **Process groups.** A group is killed whatever ended the leader. What a run starts ends with the run. A process that leaves its group with `setsid` is the exception.
 * **Settling.** The janitor kills by pid and group what the records name, and marks them gone.
 
-Lifecycle details: [The coder agent](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#commands-that-keep-running).
+Lifecycle details: [The coder agent](../../reference/coder-agent.md).

@@ -86,16 +86,3 @@ the filter's other fields decide on the run before its samples are made.
 
 None: the crate reads no variable. The binaries read `EXPORT_PSEUDONYM_KEY` for the key of
 `Pseudonyms::new` ([environment variables](../../docs/reference/environment.md)).
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-export/README.md):
-
-- [The record: `adam.export/v1`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-export/README.md#the-record-adamexportv1)
-- [Per-turn samples](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-export/README.md#per-turn-samples)
-- [Privacy](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-export/README.md#privacy)
-- [The outcome contract](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-export/README.md#the-outcome-contract)
-- [Ports and adapters](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-export/README.md#ports-and-adapters)
-- [`RuntimeSource` and its limits](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-export/README.md#runtimesource-and-its-limits)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-export/README.md#tests)
-- [See also](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-export/README.md#see-also)

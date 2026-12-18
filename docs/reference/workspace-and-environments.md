@@ -60,10 +60,3 @@ stateDiagram-v2
   with "could not lock". `adam-workspace` holds an exclusive `flock` on `<mirror>.lock`
   (`crates/adam-workspace/src/workspace.rs`, `lock_mirror`). *Unverified:* `flock` on NFS and Longhorn RWX.
 * **`a2a-only`** is for hosts whose agents only call remote agents, such as the orchestrator.
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/workspace-and-environments.md):
-
-- [A run's workspace](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/workspace-and-environments.md#a-runs-workspace)
-- [Environments: where a run's processes run](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/workspace-and-environments.md#environments-where-a-runs-processes-run)

@@ -3,7 +3,7 @@
 `compose.yaml` starts the databases, WireMock stand-ins for the external systems, a local git remote and,
 under the `app` profile, the coder and a general agent wired to all of them. Ports bind to `127.0.0.1` and
 every credential in the file is a dummy. To run it, see [Run it locally](../how-to/run-locally.md); to run
-the end-to-end scripts, [Testing](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/testing.md#end-to-end-scenarios).
+the end-to-end scripts, [Testing](../how-to/testing.md).
 
 ```mermaid
 flowchart LR
@@ -51,7 +51,7 @@ flowchart LR
 | `mongodb` | `127.0.0.1:27017` | MongoDB 8.0 (the newest of CI's two), standalone; used by the store tests and the L2 memory suite (`adam-store-mongodb`, feature `memory`) |
 | `redis` | `127.0.0.1:6379` | Redis 8.2 (pinned by tag and digest), AOF on (`appendfsync everysec`), `maxmemory-policy noeviction`: the durability a lesson store needs and a deployment's choice to make ([`adam-memory-redis`](../../crates/adam-memory-redis/README.md)); used by the L2 memory suite only |
 | `toxiproxy` (profile `faults`) | `http://127.0.0.1:8474` (API), proxies on `15432` (PostgreSQL) and `17017` (MongoDB) | toxiproxy 2.13.0 (pinned by tag and digest, *verified 2026-12-03*): the stronger tests' wire faults ([testing](../how-to/testing.md#faults-on-the-wire-and-kills)); the tests make the proxies over the API, forwarding to `postgres:5432` and `mongodb:27017` |
-| `mock-openai` | `http://127.0.0.1:8081/v1` | WireMock: the Responses API (`POST /v1/responses`, also without `/v1`; a canned text answer, complete and streamed, for `MODEL_WIRE=anthropic` at `POST /v1/messages` and `/anthropic/v1/messages`; the wire adam speaks by default, ADR 0097), text and tool-call answers, streamed or not, and `/v1/models`; it speaks Chat Completions only for the scripted turns of `dev/live-probe.sh` (`probe.json`), so an agent against it otherwise runs on the default wire; the models `mock-coder`, `mock-assistant`, `mock-researcher` and `mock-painter` are scripted ([below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/dev-stack.md#scripted-models)) |
+| `mock-openai` | `http://127.0.0.1:8081/v1` | WireMock: the Responses API (`POST /v1/responses`, also without `/v1`; a canned text answer, complete and streamed, for `MODEL_WIRE=anthropic` at `POST /v1/messages` and `/anthropic/v1/messages`; the wire adam speaks by default, ADR 0097), text and tool-call answers, streamed or not, and `/v1/models`; it speaks Chat Completions only for the scripted turns of `dev/live-probe.sh` (`probe.json`), so an agent against it otherwise runs on the default wire; the models `mock-coder`, `mock-assistant`, `mock-researcher` and `mock-painter` are scripted |
 | `mock-github` | `http://127.0.0.1:8082` | WireMock: the GitHub REST subset `adam-code-host-github` uses (list and open pull requests, create a repository, the owner's kind, the login) and the GitHub App token trade (`POST /app/installations/{id}/access_tokens`, a token that lasts four minutes) |
 | `mock-github-mcp` | `http://127.0.0.1:8085/mcp` | WireMock: the GitHub MCP server's streamable HTTP endpoint (behind a bearer, `401` without; `initialize`, `tools/list` with the twelve read tools, `tools/call` of `get_me` and `list_branches`; any other tool is an error result "not scripted") |
 | `mock-image-mcp` | `http://127.0.0.1:8086/mcp` | WireMock: an image MCP server's streamable HTTP endpoint for the painter agent (no authentication; `initialize` with `instructions`, `tools/list` and `tools/call` of `draw` (one `image` block, a 1x1 PNG), `prompts/list` and `prompts/get` of `scene`) |
@@ -115,13 +115,3 @@ stands in over the same transport. It answers JSON with no session id and no sta
 `list_branches` is `[{"name":"main"}]`. The dev `mcp.json` holds no credential: the coder sends the credentials of
 each call and a placeholder (`ghs_adam_listing_only`) to list the tools at startup. `dev/coder-e2e.sh` reads the
 mock's journal.
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/dev-stack.md):
-
-- [`mock-github` scenarios](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/dev-stack.md#mock-github-scenarios)
-- [`mock-image-mcp`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/dev-stack.md#mock-image-mcp)
-- [`mock-uploads`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/dev-stack.md#mock-uploads)
-- [`git-server`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/dev-stack.md#git-server)
-- [Scripted models](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/dev-stack.md#scripted-models)

@@ -24,7 +24,7 @@ It is durable (every model and tool step is journaled by `adam-runtime`, so a
 restarted worker replays instead of repeating a side effect) and addressable
 (an A2A 1.0 server from `adam-a2a`, backed by `adam-a2a-runtime`). By default one
 process serves A2A and runs the workers; replicas share one Postgres. `ROLE` splits
-the two halves into separate processes (see [Roles](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#roles)); a control plane
+the two halves into separate processes; a control plane
 needs no model or GitHub configuration.
 
 **The language-server client is its own crate.** `file_diagnostics`, `find_definition` and `find_references` are declared
@@ -140,7 +140,7 @@ The coder registers one compiled plugin, `audit` (`src/audit.rs`, ADR 0050 slice
 
 ## Images
 
-With `MODEL_INPUT_MODALITIES=text,image` (off by default) `read_file` of a PNG, JPEG, GIF or WebP answers `` `shot.png` is an image (image/png, 120.0 KiB, 800×600), shown to you after this result `` and the picture follows in the history; an SVG is text and a file that is not one of the four is read as before. An image over a limit, or a source (`workspace`) the deployment does not send, is a line (or the binary notice) and never an error. The bytes are `<WORKSPACE_ROOT>/images/<scope>/<sha256>.<ext>` per conversation (`FileImages`, `src/images.rs`: private, no link followed, 64 MiB a scope, **the hash checked on the first read of a file in a process**: a file changed after that is not re-read, the checked bytes are sent), never in the journal or the state after the first step; keeping an image replaces a file planted under its name that would be refused at load (the check and the write are made one at a time in a process, so two worker processes on one volume may each overshoot a scope by one image, as for kept output); the run that keeps images in a scope notes itself in it (`owner`), and the janitor sweeps scopes on their own: one whose conversation has an open run stays whatever `SCRATCH_IDLE_DAYS` is (`0` included), an idle one goes with or without a workspace, and one nobody can place goes after 30 days (`IMAGE_SCOPE_BACKSTOP`). `without_untrusted` drops the lines the system adds about a picture, a file or a link (`is_system_line`), so they name no repository and answer no form. `Sweep` gains the field `images`. **An image is not scrubbed** ([Secrets](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#secrets)). Tests: `read_file_of_a_png_is_an_image_for_a_seeing_model`, `a_rewritten_image_file_is_refused_by_its_hash`, `file_images_conformance`, `images_go_with_an_idle_conversation`.
+With `MODEL_INPUT_MODALITIES=text,image` (off by default) `read_file` of a PNG, JPEG, GIF or WebP answers `` `shot.png` is an image (image/png, 120.0 KiB, 800×600), shown to you after this result `` and the picture follows in the history; an SVG is text and a file that is not one of the four is read as before. An image over a limit, or a source (`workspace`) the deployment does not send, is a line (or the binary notice) and never an error. The bytes are `<WORKSPACE_ROOT>/images/<scope>/<sha256>.<ext>` per conversation (`FileImages`, `src/images.rs`: private, no link followed, 64 MiB a scope, **the hash checked on the first read of a file in a process**: a file changed after that is not re-read, the checked bytes are sent), never in the journal or the state after the first step; keeping an image replaces a file planted under its name that would be refused at load (the check and the write are made one at a time in a process, so two worker processes on one volume may each overshoot a scope by one image, as for kept output); the run that keeps images in a scope notes itself in it (`owner`), and the janitor sweeps scopes on their own: one whose conversation has an open run stays whatever `SCRATCH_IDLE_DAYS` is (`0` included), an idle one goes with or without a workspace, and one nobody can place goes after 30 days (`IMAGE_SCOPE_BACKSTOP`). `without_untrusted` drops the lines the system adds about a picture, a file or a link (`is_system_line`), so they name no repository and answer no form. `Sweep` gains the field `images`. **An image is not scrubbed**. Tests: `read_file_of_a_png_is_an_image_for_a_seeing_model`, `a_rewritten_image_file_is_refused_by_its_hash`, `file_images_conformance`, `images_go_with_an_idle_conversation`.
 
 ## Signing
 
@@ -194,14 +194,3 @@ At run time, tool failures are flattened once where they cross to the model:
 a `WorkspaceError` or `AcpError` becomes `ToolError::Transient` when
 `is_retryable()` and `ToolError::Permanent` otherwise, with the chain printed
 once (`adam_error::report`) and then scrubbed.
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md):
-
-- [Tools](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#tools)
-- [Configuration](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#configuration)
-- [Export](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#export)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#tests)
-- [Live smoke test (manual, not run in CI)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#live-smoke-test-manual-not-run-in-ci)
-- [Configuration file](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#configuration-file)

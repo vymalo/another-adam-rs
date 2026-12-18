@@ -128,14 +128,3 @@ another `v`, or one that does not parse, is ignored (debug log).
   transaction-mode pooler (PgBouncer default) silently breaks it.
 * Signals only trigger a re-read; the version compare-and-swap decides every
   race, so a spurious or late signal costs one poll.
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md):
-
-- [Lifecycle](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#lifecycle)
-- [Features and environment](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#features-and-environment)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#tests)
-- [Verified and unverified](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#verified-and-unverified)
-- [See also](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#see-also)
-- [Reading through a lookup](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#reading-through-a-lookup)

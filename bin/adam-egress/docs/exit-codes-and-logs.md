@@ -6,7 +6,7 @@
 | 78 | configuration (the log line lists every problem) |
 | 71 | `EGRESS_LISTEN` cannot be bound |
 
-A failure is one JSON line, `adam-egress failed`, with the cause chain. Classes: `src/error.rs`. All codes: [the errors page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md#exit-codes).
+A failure is one JSON line, `adam-egress failed`, with the cause chain. Classes: `src/error.rs`. All codes: [the errors page](../../../docs/reference/errors.md).
 
 ## Logs
 

@@ -17,7 +17,7 @@ generated from the same tables, with examples in `config-examples/` ([coder, min
 `crates/adam-coder/src/config.rs`, `bin/adam-agent/src/config.rs`, `crates/adam-env-kubernetes/src/settings.rs`,
 `bin/adam-egress/src/config.rs`, `crates/adam-git-sandbox/src/config.rs`, and for the one
 row below `crates/adam-notify-postgres/src/lib.rs`.
-The chart sets these from its values: it renders every setting that is not a secret into the `adam.yaml` ConfigMap it mounts at `/etc/adam/adam.yaml`, and the pod's environment keeps the secrets (each named in the file as `${VAR}`), `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID`, `RUN_POD_NAMESPACE` and `config.extraEnv`, which still wins over the file ([chart README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#settings-are-a-file)). Secrets are never in
+The chart sets these from its values: it renders every setting that is not a secret into the `adam.yaml` ConfigMap it mounts at `/etc/adam/adam.yaml`, and the pod's environment keeps the secrets (each named in the file as `${VAR}`), `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID`, `RUN_POD_NAMESPACE` and `config.extraEnv`, which still wins over the file ([chart README](../../deploy/coder/README.md)). Secrets are never in
 files or logs; they are `SecretString`s and absent from `Debug`.
 
 The roles that run workers (`all`, `worker`) read everything below except where a row says otherwise.
@@ -40,7 +40,7 @@ needs (`store-postgres`, `store-sqlite`, `store-mongodb` features of `adam-servi
 `sqlite:///var/lib/adam/adam.sqlite` is an absolute path; `sqlite://adam.sqlite` and
 `sqlite://./adam.sqlite` are relative to the process's working directory; `sqlite://` with no path
 is exit 78. The file's `<path>.lock` refuses a second process, and a file stamped with a schema
-version newer than the binary's is refused ([store adapters](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#sqlite)).
+version newer than the binary's is refused ([store adapters](store-adapters.md)).
 
 ## The pages
 

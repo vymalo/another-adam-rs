@@ -151,7 +151,7 @@ Implement `Store` and add one line: `adam_store_testkit::store_conformance!(make
 `adam_store_testkit::worker_leases_conformance!(make_store);` when it implements `release_worker_leases`, which
 defaults to a no-op. A new `Notifier` runs
 `adam_notify_testkit::notifier_conformance!(make_pair);` (the Postgres one needs `ADAM_TEST_POSTGRES_URL`, a
-superuser, for its reconnect test). See [Store adapters](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#adding-a-backend).
+superuser, for its reconnect test). See [Store adapters](../reference/store-adapters.md).
 
 :::
 
@@ -203,10 +203,3 @@ skipped and the step summary says so. Agent page: [commands](../../.agents/docs/
 | a model mock's streamed twin | `cargo test -p adam-model-responses --test wiremock_compose` (plays every script both ways) |
 
 Two worktrees can run the stack at once: each gets its own compose project, but the host ports are shared, so override them for the second ([Two stacks side by side](run-locally.md#two-stacks-side-by-side)).
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/testing.md):
-
-- [The commands CI runs](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/testing.md#the-commands-ci-runs)
-- [End-to-end scenarios](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/testing.md#end-to-end-scenarios)

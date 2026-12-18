@@ -2,7 +2,7 @@
 
 The servers of an agent's `mcp.json` as tools an [`LlmAgent`](../adam-llm-agent/README.md) can call. Slice S11
 of the authoring layer ([`docs/reference/agent-files.md`](../../docs/reference/agent-files.md)); the wiring into an agent (whose tools
-they are, and the checks at `bind`) is [`adam-assembly`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#mcp-tools-feature-mcp), behind
+they are, and the checks at `bind`) is [`adam-assembly`](../adam-assembly/README.md), behind
 its feature `mcp`.
 
 It is an MCP **client** over the official Rust SDK, [`rmcp`](https://crates.io/crates/rmcp). It connects to
@@ -79,20 +79,3 @@ sequenceDiagram
     end
     X-->>A: McpServers, whose tools() are server__tool
 ```
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md):
-
-- [A bearer per call](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#a-bearer-per-call)
-- [An endpoint a message announces](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#an-endpoint-a-message-announces)
-- [Uploads (`uploads/v1`, the agent's side)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#uploads-uploadsv1-the-agents-side)
-- [What `mcp.json` means here](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#what-mcpjson-means-here)
-- [Files (`files: true`)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#files-files-true)
-- [Server instructions](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#server-instructions)
-- [Prompts as commands](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#prompts-as-commands)
-- [A call](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#a-call)
-- [Security](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#security)
-- [Facts about the SDK (instructions and prompts)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#facts-about-the-sdk-instructions-and-prompts)
-- [Facts about the SDK](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#facts-about-the-sdk)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#tests)

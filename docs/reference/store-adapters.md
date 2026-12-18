@@ -9,7 +9,7 @@ PostgreSQL one runs on `tokio-postgres`, pooled by `deadpool-postgres`, with `ru
 ADR 0053
 decision 1, and the schema and statements did not change. The model they implement is in
 [Architecture](../architecture/01-introduction-and-goals.md#the-mental-model); the schema is in
-[Data: the run store](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md#data-the-run-store).
+[Data: the run store](../architecture/README.md).
 
 ## Using a store
 
@@ -110,12 +110,3 @@ literal stops compiling**: add `head: None, body: None` or use `RunUpdate::new`.
 Creating a run with a deterministic id gives idempotent "fire once" semantics, for example one run per
 cron tick across all replicas. A second message on a conversation that has an open run gets
 `ConversationBusy`; resume the open run instead.
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md):
-
-- [How each adapter keeps the contract](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#how-each-adapter-keeps-the-contract)
-- [SQLite](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#sqlite)
-- [Data caveats](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#data-caveats)
-- [Adding a backend](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#adding-a-backend)

@@ -5,7 +5,7 @@ when each one is due, and the ids and conversations of the runs it fires. `adam-
 `schedules/<name>.md`; this crate evaluates them, without a clock or a store (every function takes the instants it
 needs), and runs them: the `adam.schedule` agent, and `reconcile`, which reads the store and the runtime's clock.
 
-**Built so far:** the promotion pass's schedule (ADR 0096 slice P2, [below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-schedule/README.md#the-promotion-pass-as-a-scheduled-run)); slice 3, the evaluation; slice 4, the scheduler agent and `reconcile`; slice 5, `reconcile_store`,
+**Built so far:** the promotion pass's schedule (ADR 0096 slice P2); slice 3, the evaluation; slice 4, the scheduler agent and `reconcile`; slice 5, `reconcile_store`,
 and slice 6, `reconcile_until_stopped`, the worker component with which `adam-agent` and the coder run a folder's
 schedules; `adam-engine` calls `reconcile` once at `start`, before its worker. After a dev reload, a host reconciles
 with `adam_assembly::LiveAssembly::schedules()`.
@@ -42,11 +42,3 @@ with `adam_assembly::LiveAssembly::schedules()`.
 | `OwnedSchedules::new(runtime, agent, OwnedLimits)` | `create(subject, person, &NewSchedule)`, `list(subject, person)`, `pause(subject, person, id)`, `resume(subject, person, id)`, `delete(subject, person, id)` (`person`: the verified facts, or the pseudonym) over a runtime with `SchedulerAgent::new(agent)` registered. A schedule is a scheduler run in `adam.schedule:~<subject>/<id>` (`owned_schedule_conversation_id`), a conversation no `reconcile` lists or cancels; the `id` is its run id. No `Store` method: the runs are the store. **Pause and resume** are messages to the scheduler run (`PAUSE_KIND` `adam.schedule.pause`, `RESUME_KIND` `adam.schedule.resume`, payload `{"at": <the time of the call>}`) that `SchedulerState::apply` folds into `paused` and `resumed_at` on its next step; `list` folds the messages still in the inbox first (`adam_runtime::pending_inbox_of`), so a pause is listed at once. A paused scheduler fires nothing and counts no slot as missed; it parks with no timer, or, for a one-shot (`at`, `after`), until its time, when it ends `Done` with no firing (spent). A resume arms the first slot after `resumed_at`; a slot that fell while paused never fires. Both are idempotent (a repeat delivers nothing); the state is the run's, so a pause survives a restart. `OwnedError` is `Classify` (`Invalid`, `Rejected` at the cap, `NotFound` for another caller's id) |
 | `validate(agent, id, &NewSchedule, &OwnedLimits, now)` | exactly one of `cron`, `at`, `after`; the zone known; `at` after `now`; a `cron` whose next 64 gaps are all at least `min_interval`; an `after` at least that long; a prompt not empty, no NUL, within `max_prompt_bytes` |
 | `Owner { subject, id, person? }` in `SchedulerState` | when set, each firing starts in `owned_firing_conversation_id` = `<subject>:schedule/<id>@<due>` through `RunStarter::start_owned_firing`: a task of that caller (`adam-a2a-runtime` reads `<subject>:<context>` as ownership). `person` (`{"sub", "links"?}`) is what the agent verified when the schedule was made: each firing adds it to the context as `PERSON_CONTEXT_KEY` (`vymalo.verifiedPerson`), with no assertion at fire time; `list` and `delete` leave out a schedule made for another person. A folder schedule has none and fires unowned as before |
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-schedule/README.md):
-
-- [The promotion pass as a scheduled run](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-schedule/README.md#the-promotion-pass-as-a-scheduled-run)
-- [Time](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-schedule/README.md#time)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-schedule/README.md#tests)

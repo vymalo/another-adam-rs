@@ -2,7 +2,7 @@
 
 Per-run git worktrees, push and pull requests for coding agents. git is the
 durable artifact: a run's result is a pushed branch and a pull request. A run's workspace holds
-several repositories and scratch projects ([below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md#a-runs-workspace-slots-scratch-projects-and-the-copy-between-them)).
+several repositories and scratch projects.
 
 ## Where it sits
 
@@ -200,14 +200,3 @@ token, and a message does not repeat its source.
 [`adam-coder`](../../crates/adam-coder/README.md),
 [`adam-acp`](../adam-acp/README.md),
 [`adam-error`](../adam-error/README.md).
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md):
-
-- [API at a glance](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md#api-at-a-glance)
-- [A run's workspace: slots, scratch projects, and the copy between them](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md#a-runs-workspace-slots-scratch-projects-and-the-copy-between-them)
-- [GitHub App credentials](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md#github-app-credentials)
-- [Sharing a root between processes](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md#sharing-a-root-between-processes)
-- [Features](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md#features)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md#tests)

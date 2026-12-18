@@ -111,21 +111,6 @@ the streamed shape is *unverified* (2026-12-03).
 [`adam-model`](../adam-model/README.md),
 [`adam-llm-agent`](../adam-llm-agent/README.md).
 
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md):
-
-- [TLS provider](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#tls-provider)
-- [Images](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#images)
-- [A provider's opaque members](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#a-providers-opaque-members)
-- [Reasoning](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#reasoning)
-- [Reasoning effort](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#reasoning-effort)
-- [Usage](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#usage)
-- [Errors](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#errors)
-- [Credentials](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#credentials)
-- [Features and environment](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#features-and-environment)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#tests)
-
 ## The gateway's billing id
 
 `usage.billing_id` (a string, in a completion or in the last chunk of a stream, `stream_options.include_usage`) is `Usage::billing_id`,

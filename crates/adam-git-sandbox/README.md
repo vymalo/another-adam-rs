@@ -20,7 +20,7 @@ The server's binary composes the process's subscriber with `adam_otel::init(filt
 OTel layer beside it when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (ADR 0075).
 
 It is **off unless the socket is configured** (`GIT_SANDBOX_SOCKET` in the coder). Which commands go where, and why a
-command that carries a token never does, is in [`adam-workspace`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md#where-git-runs-the-git-sandbox);
+command that carries a token never does, is in [`adam-workspace`](../adam-workspace/README.md);
 the decision is ADR 0041 (open decision 6, issue
 [#118](https://github.com/vymalo/another-adam-rs/issues/118)).
 
@@ -215,13 +215,3 @@ system shutdown, as Windows has no SIGTERM, and each command ends with its Job O
 `tests/relay.rs`, which runs the two binaries with a shell, stays Unix only. In `tests/server.rs` a test that needs a shell
 script, a signal or a socket file is Unix only, each with its reason. The others run on a Windows runner (CI job `windows-test`,
 `cargo test -p adam-git-sandbox --no-default-features`). Their result stays *unverified* until the job has run.
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-git-sandbox/README.md):
-
-- [Variables](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-git-sandbox/README.md#variables)
-- [Exit codes](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-git-sandbox/README.md#exit-codes)
-- [Logs](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-git-sandbox/README.md#logs)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-git-sandbox/README.md#tests)
-- [What it does not do](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-git-sandbox/README.md#what-it-does-not-do)

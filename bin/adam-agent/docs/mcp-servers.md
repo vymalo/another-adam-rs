@@ -1,6 +1,6 @@
 # MCP servers from the folder
 
-`agent/mcp.json`, and one next to each subagent's file, names the servers whose tools the agent gets, as `<server>__<tool>`. Each worker connects them once at startup. The format is [`adam-mcp`](../../../crates/adam-mcp/README.md)'s; see also [MCP tools at run time](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#mcp-tools-at-run-time-feature-mcp).
+`agent/mcp.json`, and one next to each subagent's file, names the servers whose tools the agent gets, as `<server>__<tool>`. Each worker connects them once at startup. The format is [`adam-mcp`](../../../crates/adam-mcp/README.md)'s;
 
 A researcher is a persona, a `web-research` skill and this file:
 

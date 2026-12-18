@@ -34,8 +34,6 @@ an agent does.
 `MODEL_PEAK_HOURS` (`model.peak_hours`; unset by default; ADR 0098 slice D8, e.g. `Mon-Fri 01:00-04:00,06:00-10:00 UTC`) becomes `ModelConfig::peak_hours` (a new public field: struct literals break), parsed by `adam_model::PeakHours::parse` (UTC only, no holiday calendar, nothing built in); any other form is a startup problem (exit 78). `ModelConfig::client` then wraps the client of any wire in `adam_model::OffPeakClient`, so it declares `Mechanism::OffPeak`; the hours attach to the one gateway the deployment configures. Unset, nothing is declared and nothing changes.
 `MODEL_PROVIDER` (`model.provider`: `deepinfra`, `openrouter` or `together`; unset by default; ADR 0098 slice D6) becomes `ModelConfig::provider` (a new public field: struct literals break). Set, `ModelConfig::client` wraps the client of any wire in `adam_model::ProviderClient` (inside the off-peak wrapper), so `serves` lists no more than the provider offers. At startup it is a problem (exit 78, naming `MODEL_PROVIDER`) to name a wire the provider is not declared to speak (DeepInfra with `MODEL_WIRE=responses`, which is also the default wire: set `MODEL_WIRE=chat`), to turn on `MODEL_BATCH`, `MODEL_BACKGROUND_WINDOW` or `MODEL_SERVICE_TIER` for a mechanism the provider does not offer in the shape the client sends (OpenRouter's and Together's batch are their own APIs, background mode is none of the three's, only DeepInfra has a tier and only `flex`), or to use any other word. The tables and their sources are in `adam-model`'s `provider.rs`. Tests: `the_provider_setting_holds_the_client_to_what_the_provider_offers` in `config/tests/urgency.rs`; `bin/*/tests/config_table.rs` carry the key.
 
-
-
 The other mechanisms of ADR 0098 are settings too, all off by default. `MODEL_BATCH` (default `false`) becomes `ModelConfig::batch`: `ModelConfig::client` calls `ResponsesClient::with_batch`, `OpenAiCompatible::with_batch` or `AnthropicClient::with_message_batches`, so a `bulk` call is served by the provider's batch; on `MODEL_WIRE=chat` it is `OpenAiCompatible::with_batch` (slice D12; mixed batches stay on `responses`). `MODEL_SERVICE_TIER` (`flex` or `spot`) becomes `ModelConfig::service_tier` and `MODEL_TIER_BUDGET_RETRIES`, `_BACKOFF`, `_MAX_WAIT` become `ModelConfig::tier_budget` (`fall_back` is `MODEL_URGENCY_FALLBACK=nearest`); `client` calls `OpenAiCompatible::with_service_tier` and `with_tier_budget`. A tier, or a budget without a tier, on a wire other than `chat` is a startup problem. `MODEL_JOB_MAX_WAIT` becomes `ModelConfig::urgency.job_max_wait` (`UrgencyPolicy::job_max_wait`): the most a run waits on one provider job, which `LlmAgent` enforces (the job is cancelled and the call escalates). `ModelConfig` gains the public fields `batch`, `service_tier` and `tier_budget`, and `adam_model::UrgencyPolicy` gains `job_max_wait`: a literal of either needs them.
 
 `MODEL_URGENCY_DEFERRED_ORDER` (`tier-first`, the default, or `off-peak-first`) becomes `ModelConfig::urgency.deferred_order`: which of the service tier and `MODEL_PEAK_HOURS` a deferred call tries first when both are on (with `off-peak-first` a call inside the peak hours parks instead of making the tier request). Any other word is a startup problem. `adam_model::UrgencyPolicy` gains `deferred_order`: a literal needs it.
@@ -85,7 +83,7 @@ stateDiagram-v2
 | `worker` | `worker`, `health`, `notify` | `/healthz` on `LISTEN_ADDR` (and `GET /internal/activity`, bearer-protected, while `ACTIVITY_LISTEN_ADDR` is unset), no A2A |
 
 With `ACTIVITY_LISTEN_ADDR` set, every role also runs `activity` (in the control-plane tier on `all` and `control-plane`, in the
-worker tier on `worker`): the activity route alone on its own listener ([below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-service/README.md#get-internalactivity)).
+worker tier on `worker`): the activity route alone on its own listener.
 That route also records the PostgreSQL pool as OTel gauges (`adam.store.pool.*`, [`store_pool`](src/store_pool.rs)).
 
 `notify` exists only for a Postgres store: SQLite's signals are in-process (`LocalNotifier`) and
@@ -177,12 +175,5 @@ runs the binary's own parser over the result, lists every problem and exits 78, 
 starts a logger, a listener or a connection.
 
 ## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-service/README.md):
-
-- [API at a glance](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-service/README.md#api-at-a-glance)
-- [Environment](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-service/README.md#environment)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-service/README.md#tests)
-- [`GET /internal/activity`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-service/README.md#get-internalactivity)
 
 `A2A_SCHEDULES` (`a2a.schedules`, off by default), with `A2A_SCHEDULES_MAX_PER_CALLER`, `A2A_SCHEDULES_MIN_INTERVAL_SECS` and `A2A_SCHEDULES_MAX_PROMPT_BYTES` (`SchedulesSettings`): `serve` registers the agent's scheduler if the binary did not, serves `schedules/v1` on the backend and lists it on the card (a role that runs the control plane).

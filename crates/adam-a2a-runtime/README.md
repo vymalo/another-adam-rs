@@ -12,7 +12,7 @@ agent; [`adam-coder`](../../crates/adam-coder/README.md) uses it.
 
 ## File parts
 
-`default_inbound` and `vymalo_inbound` read the file parts of a message (`src/files_in.rs`): a `raw` part that is a PNG, JPEG, GIF or WebP (by its bytes) goes in the payload's `images` (`{name, mediaType, data}`), at most `MAX_INBOUND_IMAGES` (4) and `MAX_INBOUND_IMAGE_BYTES` (2 MiB) a message, the inbox being in the run's durable state; past either, or any other `raw` part, or a `url` part, it is **one line of the text** (`[image not shown: ...]`, `[attached: report.pdf (pdf, 84.0 KiB); only images are read]`, `[linked: <url>]`). **A link is never fetched.** A message that is only a picture is accepted; one with no text and no image is still `invalid params`, but **a message whose only part is a file that is not a picture** (a PDF), which was `invalid params` too, is now a message of one line, `[attached: ...; only images are read]`. A name is a file name before a line quotes it (`adam_runtime::safe_file_name`: letters, digits, `.`, `_`, `-`, every other character `_`, at most 64) and a type is a `type/subtype` token. Every line is built by `adam_runtime::SystemLine`, and a reader of the person's words skips them (`is_system_line`). A **data part** is one marked line, `[data <media type>: <JSON>]` (`SystemLine::Data`), in place of the raw JSON: the JSON is on one line, at most `MAX_DATA_LINE_BYTES` (4 KiB) of it, cut with `...`, and the media type is the part's own cleaned to `type/subtype` (`application/json` when it names none). A title or a field inside it cannot pose as the person's words or an instruction, and a reader of the person's words skips the line. A data part of `application/vnd.vymalo.file-ref+json` (`file-refs/v1`) is never a data line: a valid reference (`fileId` `file-<thread>-<sha256>`, `mediaType`, `size` as a JSON number that may read `2048.0`, `filename?`) of a type in `adam_a2a::FILE_INPUT_TYPES` goes in the payload's `files`, at most `MAX_INBOUND_FILE_REFS` (10) a message, and the agent loop makes a file part of it (a message of only references is a message); another type or an eleventh is an `[attached: ...]` line, and a **malformed reference refuses the message** (`invalid params`, naming the member and never its value). The id is never quoted. The caps equal `adam-llm-agent`'s (a test holds them). The picture of it, with the states, is in [the A2A server](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#images-in).
+`default_inbound` and `vymalo_inbound` read the file parts of a message (`src/files_in.rs`): a `raw` part that is a PNG, JPEG, GIF or WebP (by its bytes) goes in the payload's `images` (`{name, mediaType, data}`), at most `MAX_INBOUND_IMAGES` (4) and `MAX_INBOUND_IMAGE_BYTES` (2 MiB) a message, the inbox being in the run's durable state; past either, or any other `raw` part, or a `url` part, it is **one line of the text** (`[image not shown: ...]`, `[attached: report.pdf (pdf, 84.0 KiB); only images are read]`, `[linked: <url>]`). **A link is never fetched.** A message that is only a picture is accepted; one with no text and no image is still `invalid params`, but **a message whose only part is a file that is not a picture** (a PDF), which was `invalid params` too, is now a message of one line, `[attached: ...; only images are read]`. A name is a file name before a line quotes it (`adam_runtime::safe_file_name`: letters, digits, `.`, `_`, `-`, every other character `_`, at most 64) and a type is a `type/subtype` token. Every line is built by `adam_runtime::SystemLine`, and a reader of the person's words skips them (`is_system_line`). A **data part** is one marked line, `[data <media type>: <JSON>]` (`SystemLine::Data`), in place of the raw JSON: the JSON is on one line, at most `MAX_DATA_LINE_BYTES` (4 KiB) of it, cut with `...`, and the media type is the part's own cleaned to `type/subtype` (`application/json` when it names none). A title or a field inside it cannot pose as the person's words or an instruction, and a reader of the person's words skips the line. A data part of `application/vnd.vymalo.file-ref+json` (`file-refs/v1`) is never a data line: a valid reference (`fileId` `file-<thread>-<sha256>`, `mediaType`, `size` as a JSON number that may read `2048.0`, `filename?`) of a type in `adam_a2a::FILE_INPUT_TYPES` goes in the payload's `files`, at most `MAX_INBOUND_FILE_REFS` (10) a message, and the agent loop makes a file part of it (a message of only references is a message); another type or an eleventh is an `[attached: ...]` line, and a **malformed reference refuses the message** (`invalid params`, naming the member and never its value). The id is never quoted. The caps equal `adam-llm-agent`'s (a test holds them). The picture of it, with the states, is in [the A2A server](../../docs/reference/a2a-server.md).
 
 ## `start.config.sessionSend` (session messaging, card C11)
 
@@ -82,7 +82,7 @@ to a run that waits on a parked child is delivered the same way: the loop sends 
 message stay at the root. A task that is not parked on the model (asking, working, finished, canceled, or waiting on a
 child that is not parked) refuses it with `InvalidParams` `NOT_PARKED` and nothing is written; a resume names its
 `taskId`. A round of a child session is resumed the same way. The contract is
-[`docs/reference/a2a-server.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#a-run-parked-on-the-model). Tests: `tests/model_park.rs`
+[`docs/reference/a2a-server.md`](../../docs/reference/a2a-server.md). Tests: `tests/model_park.rs`
 (the three states and their messages, the list filter, a message to a timer park on `working` and `auth-required`, a textless
 resume through the backend and over HTTP with no part, a task waiting on a parked child (its reason, a resume and a message
 accepted, a resume after the child finished refused), the refusals with -32602 and nothing written, cancel) and the unit
@@ -91,7 +91,7 @@ tests of `src/convert.rs` (`a_park_on_the_model_says_its_state_and_its_reason`) 
 ## Push notifications
 
 The configs and each one's delivery progress are kept by the `Store` (`push_put`, `push_list`, `push_delete`,
-`push_claim_due`, `push_commit`: see [`adam-core`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-core/README.md#push-configurations)), and `StorePushStore` maps the
+`push_claim_due`, `push_commit`: see [`adam-core`](../adam-core/README.md)), and `StorePushStore` maps the
 `adam_a2a::push::PushStore` port onto them (`TaskPushNotificationConfig` and `PushCursor` as the store's opaque JSON; the agent
 name scopes the claims, so two agents sharing a database never deliver each other's). A stored config that cannot be read is
 given up on (`GaveUp`, "the stored configuration cannot be read") and never returned; a cursor that cannot be read starts
@@ -162,29 +162,3 @@ levels the card lists for the **picked** model (`efforts` beside its choice, fro
 level keeps the agent's own levels, as before. The card also names the agent's own model as
 `params.defaultModel`; it is not a pick, and naming it is still `model_not_offered`. Test:
 `tests/model_pick.rs` `an_effort_with_a_pick_is_read_against_the_picked_models_levels`.
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md):
-
-- [API at a glance](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#api-at-a-glance)
-- [Child sessions (`child-sessions/v1`)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#child-sessions-child-sessionsv1)
-- [Steering a running task](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#steering-a-running-task)
-- [Continuing a task](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#continuing-a-task)
-- [A screen as the sender](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#a-screen-as-the-sender)
-- [Steps](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#steps)
-- [Streamed text](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#streamed-text)
-- [Usage](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#usage)
-- [The access tier](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#the-access-tier)
-- [Modes (`agent-mode/v1`)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#modes-agent-modev1)
-- [The model a message picks](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#the-model-a-message-picks)
-- [The reasoning effort](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#the-reasoning-effort)
-- [The prompt statement](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#the-prompt-statement)
-- [The interface language](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#the-interface-language)
-- [Custom events](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#custom-events)
-- [Commands](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#commands)
-- [Stable ids](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#stable-ids)
-- [Errors](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#errors)
-- [Features and environment](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#features-and-environment)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#tests)
-- [See also](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md#see-also)

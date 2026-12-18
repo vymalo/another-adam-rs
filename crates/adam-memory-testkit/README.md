@@ -259,14 +259,3 @@ an in-process reference with no bound of its own): `Mutation::AfterTheWrite` wri
 stays written; `Mutation::CheckThenWrite` counts, pauses, then writes. `tests/stronger_mutations.rs` runs the properties and
 the races against them and asserts they fail (the properties catch the first; only the races catch the second).
 `tests/stronger_properties.rs` and `tests/stronger_races.rs` run the suites against the in-process references.
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory-testkit/README.md):
-
-- [What the L1 cases prove](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory-testkit/README.md#what-the-l1-cases-prove)
-- [What the L2 cases prove](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory-testkit/README.md#what-the-l2-cases-prove)
-- [What the evidence cases prove](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory-testkit/README.md#what-the-evidence-cases-prove)
-- [What the promotion cases prove](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory-testkit/README.md#what-the-promotion-cases-prove)
-- [The doubles](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory-testkit/README.md#the-doubles)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory-testkit/README.md#tests)

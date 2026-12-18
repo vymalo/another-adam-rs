@@ -38,7 +38,7 @@ labels, and that a refused name produces no point.
 
 ## Steps
 
-Every tool call is a **step** ([`RunEvent::Step`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-runtime/README.md#steps), the vocabulary of the orchestration
+Every tool call is a **step** (`RunEvent::Step`, the vocabulary of the orchestration
 layer's `steps/v1`; ADR 0007). The agent reports the
 step `tool:<call id>` as `running` before the tool runs and, after it, `completed`, `failed` (an error
 result, a `Permanent` error, an unknown tool, a call whose arguments are not JSON, or a `Transient` failure the run retries) or `waiting` (the tool asked
@@ -196,36 +196,3 @@ tool, temperature zero. The model gets the candidate's text and counts (no id, n
 the candidate), an answer that is not that object is `Malformed`, and nothing in the answer can change the lesson's text.
 
 ## Compaction (ADR 0044 slice 9)
-
-## More
-
-Read these sections, moved out on 2026-12-03, in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md):
-
-- [API at a glance](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#api-at-a-glance)
-- [Continuing a conversation](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#continuing-a-conversation)
-- [Context and tool sources](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#context-and-tool-sources)
-- [Usage](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#usage)
-- [Sandbox time](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#sandbox-time)
-- [Reasoning](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#reasoning)
-- [Streamed text](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#streamed-text)
-- [Messages sent while the run works](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#messages-sent-while-the-run-works)
-- [Cancel](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#cancel)
-- [Announced answers](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#announced-answers)
-- [The plan](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#the-plan)
-- [Child sessions](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#child-sessions)
-- [Child runs](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#child-runs)
-- [Remote tasks](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#remote-tasks)
-- [Errors](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#errors)
-- [`doom_loop`, tool time limits](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#doom_loop-tool-time-limits)
-- [Hooks around a tool call (ADR 0050, slice H1)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#hooks-around-a-tool-call-adr-0050-slice-h1)
-- [`Ask` parks for the person's approval (ADR 0050, decision 12, slice H8)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#ask-parks-for-the-persons-approval-adr-0050-decision-12-slice-h8)
-- [A hook may refuse a person's message (ADR 0050, slice H1b)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#a-hook-may-refuse-a-persons-message-adr-0050-slice-h1b)
-- [Custom events a tool emits (ADR 0050, slice H5)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#custom-events-a-tool-emits-adr-0050-slice-h5)
-- [The process's pools](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#the-processs-pools)
-- [Limits and the closing turn](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#limits-and-the-closing-turn)
-- [Signed turns (ADR 0068, slice T3a-1)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#signed-turns-adr-0068-slice-t3a-1)
-- [The recorded request (ADR 0087, slice E3)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#the-recorded-request-adr-0087-slice-e3)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#tests)
-- [The prefix holds (ADR 0044, slice 4)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#the-prefix-holds-adr-0044-slice-4)
-- [Images in (ADR 0044)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#images-in-adr-0044)
-- [Compaction (ADR 0044 slice 9)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-llm-agent/README.md#compaction-adr-0044-slice-9-1)

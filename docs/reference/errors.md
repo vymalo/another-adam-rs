@@ -9,13 +9,10 @@ forces a class decision.
 ## On this page
 
 * [Classes](#classes)
-* [Which variant maps to which class](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md#which-variant-maps-to-which-class)
 * [What each class decides](#what-each-class-decides)
-* [What the model is told](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md#what-the-model-is-told)
 * [Retry](#retry)
 * [A busy model](#a-busy-model)
 * [Admission refusals](#admission-refusals)
-* [Exit codes](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md#exit-codes)
 * [Rules for an error enum](#rules-for-an-error-enum)
 
 ## Classes
@@ -119,7 +116,7 @@ error carries one (`AgentError::with_retry`, `Ctx::step_retrying`; ADR 0061), el
 retries only the classes it lists (`retry_on`, all three by default), so an error of another class fails
 the run at once. Failures are counted per step's key, under a ceiling of 100 consecutive failures, and
 the messages name the key (``gave up after 3 attempts of `fetch` ``); see the
-[adam-runtime README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-runtime/README.md#retries-per-step). Any other class fails the run. A store error while stepping is decided by class: `Corrupt` and
+[adam-runtime README](../../crates/adam-runtime/README.md). Any other class fails the run. A store error while stepping is decided by class: `Corrupt` and
 `Invalid` fail the run; everything else leaves the run to its lease and is logged with its class.
 
 ## A busy model
@@ -163,11 +160,3 @@ limited and was not started.
 ## Rules for an error enum
 
 The rules a new or changed error enum must keep, the checks a reviewer makes: [errors, for agents](../../.agents/docs/reference/errors.md#rules-for-an-error-enum).
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md):
-
-- [Which variant maps to which class](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md#which-variant-maps-to-which-class)
-- [What the model is told](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md#what-the-model-is-told)
-- [Exit codes](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md#exit-codes)

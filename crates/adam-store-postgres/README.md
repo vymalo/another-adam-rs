@@ -85,12 +85,12 @@ credentials as the client gave them), `<prefix>blob` and `<prefix>run_blob` (fil
 run, schema version 5 part 1: see below), `<prefix>memory_lesson` (the L2 memory's lessons, schema
 version 10: see below) and `<prefix>meta`. Claiming is
 `FOR UPDATE SKIP LOCKED`, and it leaves out the runs the caller says it is stepping (`AND id <> ALL($busy)`,
-see [`adam-core`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-core/README.md#runs-the-caller-is-stepping)); one open run per conversation is a partial unique
+see [`adam-core`](../adam-core/README.md)); one open run per conversation is a partial unique
 index. No transaction is held open while agent code runs. `JSONB` cannot hold
 `\u0000`: the adapter replaces it with U+FFFD before it writes
 (`adam_core::storable`), as every adapter does, so a state or a journal payload is
 the same value in every backend (ADR 0051).
-The guarantee table is in the [store adapters reference](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#how-each-adapter-keeps-the-contract).
+The guarantee table is in the [store adapters reference](../../docs/reference/store-adapters.md).
 
 Time columns (`wake_at`, `sched_at`, `lease_until`, `created_at`, `updated_at`, `recorded_at` and
 the push scheduling fields) are `TIMESTAMPTZ`. `adam_core::time::Timestamp` is a `jiff::Timestamp`
@@ -143,25 +143,3 @@ a record against a retire, concurrent retirements and two scopes. `cargo xtask c
 
 [`adam-store-mongodb`](../adam-store-mongodb/README.md), the other adapter;
 [`adam-error`](../adam-error/README.md).
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md):
-
-- [Schema version 4: the listing index covers the status filter, online](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#schema-version-4-the-listing-index-covers-the-status-filter-online)
-- [Schema version 5, part 1: file bytes out of the run](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#schema-version-5-part-1-file-bytes-out-of-the-run)
-- [Schema version 5, part 2 (schema version 6): the head and the body](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#schema-version-5-part-2-schema-version-6-the-head-and-the-body)
-- [Schema version 7: the functions, and PostgreSQL 18](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#schema-version-7-the-functions-and-postgresql-18)
-- [Schema version 8: the served document is a column](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#schema-version-8-the-served-document-is-a-column)
-- [Schema version 9: the claim is a function](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#schema-version-9-the-claim-is-a-function)
-- [Schema version 10: the L2 memory's lessons (feature `memory`)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#schema-version-10-the-l2-memorys-lessons-feature-memory)
-- [Schema version 11: the journal's signature](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#schema-version-11-the-journals-signature)
-- [Schema version 12: the commit, the journal append and `sched_at` are functions; the write key](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#schema-version-12-the-commit-the-journal-append-and-sched_at-are-functions-the-write-key)
-- [Schema version 13: every operation is one function call](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#schema-version-13-every-operation-is-one-function-call)
-- [The pgmq write path (feature `pgmq`, off by default)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#the-pgmq-write-path-feature-pgmq-off-by-default)
-- [Schema version and the owner column](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#schema-version-and-the-owner-column)
-- [Errors](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#errors)
-- [TLS](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#tls)
-- [Properties against the reference model](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#properties-against-the-reference-model)
-- [Performance budgets](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#performance-budgets)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md#tests)
