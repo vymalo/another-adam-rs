@@ -10,4 +10,4 @@ Part of [deploy the coder](../deploy-the-coder.md). The chart README has every v
 
 **Removed** (2026-12-03): `externalSecrets.properties.turnSigningKey`, `turnSigning.*`, `image.signedRepository`, and
 any `TURN_*` or `RUN_CERT_*` in `config.extraEnv`. The chart refuses to render with them. The person's signature
-rides on every call ([model calls](../../reference/environment/04-a2a-features-signing-traces-and-notifications.md#the-persons-signature)).
+rides on every call ([model calls](../../reference/environment/04-a2a-features-signing-traces-and-notifications-07.md#the-persons-signature)).

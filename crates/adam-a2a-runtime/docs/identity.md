@@ -1,6 +1,6 @@
 # Identity (`identity/v1`)
 
-Entry and checks: [Extensions](../../../docs/reference/extensions.md#the-identity-entry).
+Entry and checks: [Extensions](../../../docs/reference/extensions/identity.md).
 
 With `with_person_gate` (a gate of [`adam-person`](../../adam-person/README.md) whose mode is not
 `off`), every message is checked **before anything is written**. A bad assertion is `invalid params` in

@@ -15,7 +15,7 @@
 //      records cites a `path:line`, and
 //   7. every extension URI the card builder can list (the `*EXTENSION*` constants of
 //      crates/adam-a2a/src/extensions.rs, and any extension URI written as a literal in a non-test
-//      Rust source) has a table row in docs/reference/extensions.md, and the constants in its agent page, and
+//      Rust source) has a table row in docs/reference/extensions.md or a page of docs/reference/extensions/, and the constants in its agent page, and
 //   8. CLAUDE.md is within the context budget (ADR 0100): the aa-context-budget skill's script, `--strict`.
 //   9. every Markdown page is at most 2,400 words (`wc -w`), a ten-minute read (the owner, 2026-12-03). Not counted:
 //      changelogs, licences, the bench's task statements, the fixtures of tests, and the files named in NOT_PAGES,
@@ -301,9 +301,16 @@ if (fs.existsSync(path.join(root, extensionsFile))) {
   extensionUris = declared.size;
   for (const page of extensionPages) {
     const full = path.join(root, page);
-    const rows = fs.existsSync(full)
-      ? fs.readFileSync(full, 'utf8').split('\n').filter((l) => l.startsWith('|')).join('\n')
-      : '';
+    // The human page is split into docs/reference/extensions/*.md (the 400-token page rule): its rows are all of them.
+    const files = [full];
+    const parts = full.replace(/\.md$/, '');
+    if (!page.startsWith('.agents') && fs.existsSync(parts)) {
+      for (const f of fs.readdirSync(parts).sort()) if (f.endsWith('.md')) files.push(path.join(parts, f));
+    }
+    const rows = files
+      .filter((f) => fs.existsSync(f))
+      .map((f) => fs.readFileSync(f, 'utf8').split('\n').filter((l) => l.startsWith('|')).join('\n'))
+      .join('\n');
     for (const [uri, where] of declared) {
       if (page.startsWith('.agents') && literalOnly.has(uri)) continue; // the agent page lists the builder's constants
       if (!rows.includes('`' + uri + '`')) failures.push(`${page}: no row for the extension URI ${uri} (${where})`);

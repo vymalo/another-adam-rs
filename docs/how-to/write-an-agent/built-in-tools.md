@@ -9,5 +9,5 @@ Part of [what goes in the folder](what-goes-in-the-folder.md). Whatever its `too
 * `load_skill` and `read_skill_file` when it has skills. A folder with no `skills:` has every skill it holds;
   `skills: []` turns them off.
 * The six session tools (`subagent_start` and others), with subagents or without: then one target, `general`, a copy
-  of the agent ([agent files](../../reference/agent-files.md#the-general-subagent)).
+  of the agent ([agent files](../../reference/agent-files/general-subagent.md)).
 * `current_time`: `epoch_ms` and `utc` (RFC 3339). Never behind a loader; callable on the `plan` tier.

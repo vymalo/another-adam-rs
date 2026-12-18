@@ -30,6 +30,37 @@ function pages(dir: string, skip: string[] = [], only?: string[]) {
   });
 }
 
+// The pages of reference/, each long page as a collapsed group: its index page, then the parts in its same-named folder.
+function referencePages() {
+  const dir = "reference";
+  return pages(dir).map((item) => {
+    const stem = item.link.split("/").pop() as string;
+    if (stem === "environment") {
+      const first = pages(`${dir}/environment`, [], readdirSync(join(root, `${dir}/environment`)).filter((f) => f.startsWith("00-")).sort());
+      return { text: item.text, link: item.link, collapsed: true, items: first };
+    }
+    try {
+      const parts = pages(`${dir}/${stem}`);
+      return { text: item.text, link: item.link, collapsed: true, items: parts };
+    } catch {
+      return item;
+    }
+  });
+}
+
+// reference/environment/: each page `NN-name.md` is an index, its parts are `NN-name-PP.md`.
+function environmentPages() {
+  const dir = "reference/environment";
+  const files = readdirSync(join(root, dir)).filter((f) => f.endsWith(".md") && !f.startsWith("00-")).sort();
+  const parts = (stem: string) => files.filter((f) => f.startsWith(`${stem}-`) && /-\d\d\.md$/.test(f));
+  return files
+    .filter((f) => !/-\d\d\.md$/.test(f))
+    .map((f) => {
+      const [item] = pages(dir, [], [f]);
+      return { ...item, collapsed: true, items: pages(dir, [], parts(f.replace(/\.md$/, ""))) };
+    });
+}
+
 // The shared section structure: see STRUCTURE.md. The system's and the platform's sites use the same one.
 const sidebar = [
   {
@@ -77,8 +108,8 @@ const sidebar = [
       // rustdoc of the library crates, built by the docs-site workflow into /rust/ (not a VitePress page);
       // target "_self" makes it a full page load, since the client router skips links with a target.
       { text: "Rust API", link: "/rust/adam/index.html", target: "_self" },
-      ...pages("reference"),
-      { text: "Environment variables, by part", collapsed: true, items: pages("reference/environment") },
+      ...referencePages(),
+      { text: "Environment variables, by part", collapsed: true, items: environmentPages() },
     ],
   },
   {

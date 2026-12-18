@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="13">
+<style>text{fill:#1f2328}.s{fill:#57606a;font-size:11px}.b{fill:none;stroke:#6e7781;stroke-width:1.5}.l{fill:none;stroke:#6e7781;stroke-width:1.5}.a{fill:#6e7781}@media (prefers-color-scheme:dark){text{fill:#e6edf3}.s{fill:#9da7b3}.b,.l{stroke:#9da7b3}.a{fill:#9da7b3}}</style>
+<defs><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="a" d="M0 0L10 5L0 10z"/></marker></defs>
+<rect class="b" x="5" y="40" width="140" height="52" rx="6"/>
+<text x="75" y="63" text-anchor="middle">curl, A2A client</text><text class="s" x="75" y="80" text-anchor="middle">bearer dev-token</text>
+<rect class="b" x="5" y="215" width="140" height="52" rx="6"/>
+<text x="75" y="238" text-anchor="middle">cargo test</text><text class="s" x="75" y="255" text-anchor="middle">ADAM_TEST_* variables</text>
+<rect class="b" x="205" y="15" width="180" height="52" rx="6"/>
+<text x="295" y="38" text-anchor="middle">coder :8080</text><text class="s" x="295" y="55" text-anchor="middle">crates/adam-coder/agent</text>
+<rect class="b" x="205" y="100" width="180" height="52" rx="6"/>
+<text x="295" y="123" text-anchor="middle">agent :8084</text><text class="s" x="295" y="140" text-anchor="middle">dev/agents/assistant</text>
+<rect class="b" x="455" y="5" width="300" height="160" rx="8" stroke-dasharray="5 3"/>
+<text class="s" x="605" y="23" text-anchor="middle">compose stores and mocks</text>
+<rect class="b" x="470" y="32" width="270" height="36" rx="6"/>
+<text x="605" y="54" text-anchor="middle">postgres :5432 (adam_test)</text>
+<rect class="b" x="470" y="76" width="270" height="36" rx="6"/>
+<text x="605" y="98" text-anchor="middle">mock-openai :8081 (WireMock)</text>
+<rect class="b" x="470" y="120" width="270" height="36" rx="6"/>
+<text x="605" y="142" text-anchor="middle">mock-github :8082 (WireMock)</text>
+<rect class="b" x="470" y="178" width="270" height="36" rx="6"/>
+<text x="605" y="200" text-anchor="middle">git-server :8083 (local/sandbox.git)</text>
+<rect class="b" x="470" y="235" width="270" height="52" rx="6"/>
+<text x="605" y="258" text-anchor="middle">mongodb :27017, redis :6379</text><text class="s" x="605" y="275" text-anchor="middle">cargo tests only</text>
+<path class="l" d="M145 58 L203 41" marker-end="url(#m)"/>
+<path class="l" d="M145 76 L203 126" marker-end="url(#m)"/>
+<path class="l" d="M385 41 L453 60" marker-end="url(#m)"/>
+<path class="l" d="M385 126 L453 100" marker-end="url(#m)"/>
+<path class="l" d="M385 60 L468 190" marker-end="url(#m)"/>
+<path class="l" d="M145 235 L468 250" marker-end="url(#m)"/>
+</svg>
