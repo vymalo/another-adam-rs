@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 256" width="860" height="256" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<rect width="860" height="256" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+<g fill="#dde6f0" stroke="#58a"><rect x="12" y="12" width="270" height="132" rx="6"/><rect x="296" y="12" width="270" height="132" rx="6"/></g>
+<g fill="#e8f0e4" stroke="#5a8a4a"><rect x="580" y="12" width="268" height="58" rx="6"/></g>
+<g fill="#f6e6d8" stroke="#b07a3a"><rect x="580" y="82" width="268" height="62" rx="6"/></g>
+<g fill="#1f2328" font-weight="600"><text x="24" y="32">slot-N (internal; one per slot)</text><text x="308" y="32">gitpub-net (internal)</text><text x="592" y="32">verifier (internal)</text><text x="592" y="102">egress (a plain bridge)</text></g>
+<g fill="#1f2328"><text x="24" y="54">git-server, meter-N, mock-github,</text><text x="24" y="72">postgres, pub-coder-N</text><text x="24" y="94">+ the coder of the slot, at run time</text><text x="24" y="112">(adam-bench_slot-N)</text>
+<text x="308" y="54">git-server, pub-git,</text><text x="308" y="72">pusher-1, pusher-2</text>
+<text x="592" y="52">no service; most gradings join it</text>
+<text x="592" y="118">the five relays; a grading that asks for</text><text x="592" y="132">`public` joins it, alone in its window</text></g>
+<g fill="#3a4350"><text x="12" y="170">Slots 1 and 2 share no network. The git server, postgres and the mock answer on both; they do not connect the slots.</text>
+<text x="12" y="192">No coder, sandbox, git server or database has a route to the internet.</text>
+<text x="12" y="214">The harness makes `verifier` (Compose makes no network without a service) and refuses one that exists without the internal flag.</text>
+<text x="12" y="236">`egress` is not internal: a container on it has the host's route out, any host and port. "Alone in its window" is about time, not reach.</text></g>
+</svg>

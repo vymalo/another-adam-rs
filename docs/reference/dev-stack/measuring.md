@@ -8,4 +8,4 @@ appending a 10 KB message) against the stack. Per store it prints:
 - MongoDB: the `collStats` sizes and the WiredTiger block-manager and log deltas.
 
 Run it by hand, before and after the P2 slices. It skips a store whose `ADAM_TEST_POSTGRES_URL` or
-`ADAM_TEST_MONGODB_URI` is unset. Use a fresh database for absolute sizes. See [Testing](../../how-to/testing.md#other-checks).
+`ADAM_TEST_MONGODB_URI` is unset. Use a fresh database for absolute sizes. See [Testing](../../how-to/testing/other-checks.md).

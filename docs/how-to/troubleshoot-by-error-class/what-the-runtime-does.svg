@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 658 80" width="658" height="80" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#6b7280"/></marker></defs>
+<rect width="658" height="80" rx="6" fill="#f6f8fa"/>
+<rect x="10" y="10" width="190" height="60" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="105.0" y="37.0" text-anchor="middle" fill="#1f2328">A step errors:</text>
+<text x="105.0" y="51.0" text-anchor="middle" fill="#1f2328">the class is logged</text>
+<rect x="234" y="10" width="190" height="60" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="329.0" y="30.0" text-anchor="middle" fill="#1f2328">Transient, RateLimited,</text>
+<text x="329.0" y="44.0" text-anchor="middle" fill="#1f2328">Conflict: runnable again</text>
+<text x="329.0" y="58.0" text-anchor="middle" fill="#1f2328">after a backoff</text>
+<rect x="458" y="10" width="190" height="60" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="553.0" y="37.0" text-anchor="middle" fill="#1f2328">The step runs again</text>
+<text x="553.0" y="51.0" text-anchor="middle" fill="#1f2328">from the journal</text>
+<line x1="200" y1="40.0" x2="232" y2="40.0" stroke="#6b7280" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="424" y1="40.0" x2="456" y2="40.0" stroke="#6b7280" stroke-width="1.5" marker-end="url(#a)"/>
+</svg>

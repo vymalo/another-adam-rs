@@ -1,6 +1,6 @@
 # The A2A server: what a client sees
 
-How a task looks from outside. The request path is in [Architecture](../architecture/06-runtime-view.md#request-in-events-out).
+How a task looks from outside. The request path is in [Architecture](../architecture/runtime/01-the-path-of-a-task.md).
 Code: `crates/adam-a2a` (server), `crates/adam-a2a-runtime` (backend). Extensions: the `adam-a2a-extensions` skill, ADR 0006. For agents: [the agent page](../../.agents/docs/reference/a2a-server.md).
 
 - [Methods and what turns them on](a2a-server/methods.md)

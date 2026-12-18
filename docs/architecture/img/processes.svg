@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 330" width="860" height="330" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#555"/></marker></defs>
+<rect width="860" height="330" rx="6" fill="#f6f8fa"/>
+<line x1="100.0" y1="60.0" x2="100.0" y2="110.0" stroke="#555" marker-end="url(#a)"/>
+<line x1="180.0" y1="140.0" x2="265.0" y2="140.0" stroke="#555" marker-end="url(#a)"/>
+<rect x="185.4" y="132.0" width="74.2" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="222.5" y="143.0" text-anchor="middle" fill="#1f2328" font-size="11">all, worker</text>
+<line x1="154.5" y1="225.0" x2="285.5" y2="165.0" stroke="#555" marker-end="url(#a)"/>
+<rect x="176.7" y="187.0" width="86.6" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="220.0" y="198.0" text-anchor="middle" fill="#1f2328" font-size="11">control-plane</text>
+<line x1="340.0" y1="62.0" x2="340.0" y2="115.0" stroke="#555" marker-end="url(#a)"/>
+<line x1="340.0" y1="165.0" x2="340.0" y2="228.0" stroke="#555" marker-end="url(#a)"/>
+<line x1="388.0" y1="228.0" x2="532.0" y2="162.0" stroke="#555" marker-end="url(#a)"/>
+<line x1="415.0" y1="239.1" x2="505.0" y2="225.9" stroke="#555" marker-end="url(#a)"/>
+<line x1="425.0" y1="40.0" x2="505.0" y2="40.0" stroke="#555" marker-end="url(#a)"/>
+<rect x="449.6" y="32.0" width="30.8" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="465.0" y="43.0" text-anchor="middle" fill="#1f2328" font-size="11">pool</text>
+<line x1="606.2" y1="60.0" x2="761.1" y2="178.0" stroke="#555" marker-end="url(#a)"/>
+<line x1="655.0" y1="161.4" x2="740.0" y2="185.7" stroke="#555" marker-end="url(#a)"/>
+<line x1="655.0" y1="209.6" x2="740.0" y2="203.6" stroke="#555" marker-end="url(#a)"/>
+<line x1="629.4" y1="265.0" x2="740.0" y2="220.2" stroke="#555" marker-end="url(#a)"/>
+<rect x="25.0" y="20.0" width="150" height="40" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="100" y="37.0" text-anchor="middle" fill="#1f2328" font-weight="600">Config::from_env()</text>
+<text x="100" y="51.0" text-anchor="middle" fill="#1f2328">ROLE in it</text>
+<rect x="20.0" y="110.0" width="160" height="60" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="100" y="130.0" text-anchor="middle" fill="#1f2328" font-weight="600">Binary builds its agent</text>
+<text x="100" y="144.0" text-anchor="middle" fill="#1f2328">model, workspaces,</text>
+<text x="100" y="158.0" text-anchor="middle" fill="#1f2328">code host, MCP tools</text>
+<rect x="20.0" y="225.0" width="160" height="50" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="100" y="247.0" text-anchor="middle" fill="#1f2328" font-weight="600">Starter only</text>
+<text x="100" y="261.0" text-anchor="middle" fill="#1f2328">control-plane: no model</text>
+<rect x="265.0" y="115.0" width="150" height="50" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="340" y="137.0" text-anchor="middle" fill="#1f2328" font-weight="600">serve(config, Agents,</text>
+<text x="340" y="151.0" text-anchor="middle" fill="#1f2328">shutdown)</text>
+<rect x="255.0" y="18.0" width="170" height="44" rx="6" fill="#e6f0dd" stroke="#6a5"/>
+<text x="340" y="37.0" text-anchor="middle" fill="#1f2328" font-weight="600">Store from DATABASE_URL</text>
+<text x="340" y="51.0" text-anchor="middle" fill="#1f2328">migrated</text>
+<rect x="265.0" y="228.0" width="150" height="44" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="340" y="247.0" text-anchor="middle" fill="#1f2328" font-weight="600">Runtime</text>
+<text x="340" y="261.0" text-anchor="middle" fill="#1f2328">+ RuntimeTaskBackend</text>
+<rect x="505.0" y="20.0" width="150" height="40" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="580" y="37.0" text-anchor="middle" fill="#1f2328" font-weight="600">PgNotify</text>
+<text x="580" y="51.0" text-anchor="middle" fill="#1f2328">(Postgres only)</text>
+<rect x="505.0" y="118.0" width="150" height="44" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="580" y="137.0" text-anchor="middle" fill="#1f2328" font-weight="600">component a2a-server</text>
+<text x="580" y="151.0" text-anchor="middle" fill="#1f2328">axum</text>
+<rect x="505.0" y="195.0" width="150" height="40" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="580" y="219.0" text-anchor="middle" fill="#1f2328" font-weight="600">component worker</text>
+<rect x="505.0" y="265.0" width="150" height="40" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="580" y="289.0" text-anchor="middle" fill="#1f2328" font-weight="600">component health</text>
+<rect x="740.0" y="178.0" width="100" height="44" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="790" y="197.0" text-anchor="middle" fill="#1f2328" font-weight="600">Host::new(role)</text>
+<text x="790" y="211.0" text-anchor="middle" fill="#1f2328">.run(shutdown)</text>
+</svg>

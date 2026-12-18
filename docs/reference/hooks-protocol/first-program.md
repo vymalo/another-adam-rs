@@ -24,4 +24,4 @@ An embedding host starts it with `Config`. `adam-agent` and `adam-coder` read th
 `HOOKS_ALLOW_PROGRAMS=true`) and start the programs whose `agents` names the root they serve. The set is installed on every
 agent of that assembly, the root and each subagent, before the plugins their files name (ADR 0050, slice P2). Nothing is
 read from an agent's folder or a repository. The Helm chart mounts the file and programs from a ConfigMap
-(`config.hooks.configMap`, [the chart](../../../deploy/coder/README.md#hook-programs), slice P3).
+(`config.hooks.configMap`, [the chart](../../../deploy/coder/docs/hooks.md), slice P3).

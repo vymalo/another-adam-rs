@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 150" font-family="system-ui,sans-serif" font-size="13">
+<style>.b{fill:#e8eef7;stroke:#4a6fa5;stroke-width:1.5}.r{fill:#fbe9e7;stroke:#c0504d;stroke-width:1.5}.t{fill:#1b1b1b}.a{stroke:#6b7280;stroke-width:1.5;fill:none}@media(prefers-color-scheme:dark){.b{fill:#243447;stroke:#8fb0e0}.r{fill:#4a2a28;stroke:#e08a86}.t{fill:#eee}.a{stroke:#aab}}</style>
+<defs><marker id="h" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="#6b7280"/></marker></defs>
+<g class="b"><rect x="5" y="20" width="100" height="44" rx="6"/><rect x="130" y="20" width="100" height="44" rx="6"/><rect x="255" y="20" width="100" height="44" rx="6"/><rect x="380" y="20" width="100" height="44" rx="6"/><rect x="505" y="20" width="130" height="44" rx="6"/></g>
+<g class="t" text-anchor="middle"><text x="55" y="38">read head</text><text x="55" y="54" font-size="11">8 KiB, 10 s</text><text x="180" y="38">check</text><text x="180" y="54" font-size="11">name, port</text><text x="305" y="38">resolve</text><text x="305" y="54" font-size="11">public IPv4 only</text><text x="430" y="38">connect</text><text x="430" y="54" font-size="11">10 s each</text><text x="570" y="38">tunnel</text><text x="570" y="54" font-size="11">idle limit</text></g>
+<g class="a" marker-end="url(#h)"><path d="M105 42H128"/><path d="M230 42H253"/><path d="M355 42H378"/><path d="M480 42H503"/></g>
+<g class="r"><rect x="5" y="100" width="630" height="34" rx="6"/></g>
+<text class="t" x="320" y="122" text-anchor="middle">refused: 400 403 408 431 502 504, one log line</text>
+<g class="a" marker-end="url(#h)"><path d="M55 64V98"/><path d="M180 64V98"/><path d="M305 64V98"/><path d="M430 64V98"/></g>
+</svg>

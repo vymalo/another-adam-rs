@@ -16,4 +16,4 @@ parsed at startup. The `Dir` source reads the same files at run time; tests asse
   its embedded copy (`EmbeddedAgent::verify`).
 - **Versions must match:** the crate that runs `build()` and the binary use the same `adam-agent-fs`.
 
-Details: [`adam-agent-fs` README](../../../crates/adam-agent-fs/README.md#embedding-at-build-time).
+Details: [`adam-agent-fs` README](../../../crates/adam-agent-fs/docs/build-script.md).
