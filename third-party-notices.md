@@ -22,3 +22,7 @@ The six JSON Schemas of A2UI v1.0 under `crates/adam-ui/tests/a2ui-v1_0/` (`agen
 and are not part of any binary.
 
 Everything else in this repository is the project's own work.
+
+The README figures and the docs site use fonts under the SIL Open Font License 1.1. They are Darker Grotesque and IBM Plex Mono,
+from the `@fontsource` packages. The figures carry subsets of them. The site ships the Latin files in `docs/public/fonts/`
+with their licence texts.

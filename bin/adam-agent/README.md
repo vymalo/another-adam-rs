@@ -10,7 +10,7 @@ A2A_BEARER_TOKENS=dev-token PUBLIC_URL=http://127.0.0.1:8080/ \
   cargo run -p adam-agent
 ```
 
-Homebrew: `brew install vymalo/tap/adam-agent`. `--version` and `--help` answer before configuration is read. Any other run is configured by its environment alone; none is exit 78. A laptop needs the folder, a model endpoint, a bearer token, `PUBLIC_URL` and `DATABASE_URL=sqlite://<file>`: [quick start](../../README.md#install-adam-agent).
+Homebrew: `brew install vymalo/tap/adam-agent`. `--version` and `--help` answer before configuration is read. Any other run is configured by its environment alone; none is exit 78. A laptop needs the folder, a model endpoint, a bearer token, `PUBLIC_URL` and `DATABASE_URL=sqlite://<file>`: [quick start](../../docs/overview/install.md).
 
 It sits on [`adam-service`](../../crates/adam-service/README.md). Two [profiles](docs/profiles.md) share one process.
 
