@@ -1,0 +1,6 @@
+# The agent folder and export (6)
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `MEMORY_PROMOTION_LABEL_KEY` | optional: the secret the L1 scope labels are keyed with (an L1 scope is filed in L2 as `l1:` and 16 hex digits of an HMAC-SHA-256 of its key, so a reader of L2 or a delegate sees how many scopes agreed and never which). File key `memory.promotion.label_key`, a secret. Unset: a key derived one-way from `MEMORY_PROMOTION_TOKEN` (`a2a`) or a fixed tag (`builtin`, whose labels never leave L2). Changing it, or the token it derives from, files new evidence under new labels; nothing is lost. The chart has no value for it | (derived) |
+| `MEMORY_PROMOTION_REVIEWER_MODEL` | `builtin` only: the alias of the model that judges a candidate, **configured apart from the deployment's own** (the owner's rule: a reviewer is another configurable agent or model, with its own configuration). Setting it takes the three below with it, all or nothing. Unset: the reviewer asks the deployment's model (`MODEL`), and only then. File key `memory.promotion.reviewer.model`. **Exit 78:** set without a gateway or a key of its own, or any reviewer variable beside `a2a` (the delegate judges there) or set without this one. The other judge is the A2A delegate: `MEMORY_PROMOTION=a2a` | (none) |

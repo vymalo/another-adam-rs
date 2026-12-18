@@ -1,141 +1,25 @@
 # adam-notify-postgres
 
-Run events and wake-up/cancel signals across processes, over PostgreSQL
-`LISTEN`/`NOTIFY`.
+Run events and wake-up and cancel signals across processes, over PostgreSQL `LISTEN`/`NOTIFY`.
 
-## Where it sits
+An **adapter** of two [`adam-runtime`](../adam-runtime/README.md) ports: `EventSink` (`PgEventSink`) and `Notifier`
+(`PgNotifier`). It is its own crate so the store ([`adam-store-postgres`](../adam-store-postgres/README.md)) does not
+depend on the runtime. It publishes over any `deadpool_postgres::Pool` (normally the store's) and listens on a
+connection of its own from the same [`adam-postgres`](../adam-postgres/README.md) `PgConfig`, since a pooled client
+never receives a notification. The suite is [`adam-notify-testkit`](../adam-notify-testkit/README.md).
 
-An **adapter** of two ports of [`adam-runtime`](../adam-runtime/README.md):
-`EventSink` (`PgEventSink`) and `Notifier` (`PgNotifier`). It is a separate crate
-because the store must not depend on the runtime
-([`adam-store-postgres`](../adam-store-postgres/README.md) stays the store). It
-publishes over any `deadpool_postgres::Pool`, normally the one the store already
-uses, and listens on a connection of its own built from the same
-[`adam-postgres`](../adam-postgres/README.md) `PgConfig` (a pooled client can
-never receive a notification). The conformance suite is
-[`adam-notify-testkit`](../adam-notify-testkit/README.md).
-MongoDB has no equivalent here: a standalone `mongod` has no change streams, so
-[`adam-store-mongodb`](../adam-store-mongodb/README.md) keeps polling.
+![Events and signals between two processes](flow.svg)
 
-Without it, processes share only the store: a worker finds a run another
-process started at its next poll (250 ms by default), and a cancel issued in
-one process reaches a step running in another at the step's next cancel poll
-(1 s by default). With it, both are immediate, and a front's SSE subscription sees
-`Progress` of a run a worker steps as it happens.
+**It is a latency optimisation, nothing more.** `NOTIFY` is at most once and not durable. Correctness rests on the
+store's compare-and-swap, the workers' polling (which stays on) and the durable `Runtime::view`.
 
-**It is a latency optimisation, and nothing more.** `NOTIFY` is at most once and
-not durable. Correctness rests on the store's compare-and-swap, the workers'
-polling (which stays on) and the durable `Runtime::view`; a run completes with
-this crate removed, only later.
+Without it, a worker finds a run another process started at its next poll (250 ms by default), and a cancel reaches a
+step in another process at its next cancel poll (1 s). With it, both are immediate. MongoDB has no equivalent
+([`adam-store-mongodb`](../adam-store-mongodb/README.md) polls).
 
-## API at a glance
+## Pages
 
-| Item | What |
-|---|---|
-| `PgNotify::new(pool, pg, local)` | one per process; `pool` is the publisher's pool, `pg` the `adam_postgres::PgConfig` the listener connects with (parse `DATABASE_URL` once, as `adam-service` does), `local` the `BroadcastSink` the events of *other* processes are delivered to (the one the A2A backend subscribes to). **Breaking change**: the signature gained `pg` |
-| `.with_channel_prefix(p)` | channels `{p}events`, `{p}signals`; default `adam_`; `[a-z0-9_]`, at most 40, not starting with a digit; call it first |
-| `.event_sink()` -> `PgEventSink` | `RuntimeBuilder::event_sink(..)`: local sink first, then `NOTIFY` |
-| `.notifier()` -> `PgNotifier` | `RuntimeBuilder::notifier(..)` |
-| `.run(stop)` | drives the publisher and the listener until `stop` resolves; `Ok` only on stop |
-| `.wait_listening()` | resolves once `LISTEN` is active on the current connection |
-| `.local_only(bool)` | keep this process's events local: no encoding, no outbox, no `NOTIFY` (see *Features and environment*); call it first |
-| `.statements_sent()` | how many `pg_notify` statements this instance issued, a batch counting once (tests, metrics) |
-| `MAX_PAYLOAD_BYTES` | 7 999 |
-| `MAX_BATCH_ITEMS` | 32: the most items one `pg_notify` statement carries |
-| `NotifyError` | `InvalidPrefix` and `InvalidLocalOnly` (`Invalid`), `AlreadyRunning` (`Internal`), `PoolClosed` (`Rejected`); `#[non_exhaustive]`, `Classify` |
+[Wiring](docs/wiring.md) · [API](docs/api.md) · [Channels and payloads](docs/payloads.md) ·
+[Oversize events](docs/oversize.md) · [Guarantees](docs/guarantees.md)
 
-```rust
-use adam_runtime::{BroadcastSink, Runtime};
-use adam_notify_postgres::PgNotify;
-
-let events = BroadcastSink::default();            // the A2A backend subscribes to this
-let pg = adam_postgres::PgConfig::parse(&database_url)?;     // once, shared with the store
-let notify = PgNotify::new(store.pool().clone(), pg, events.clone());
-let runtime = Runtime::builder(store)
-    .event_sink(notify.event_sink())
-    .notifier(notify.notifier())
-    .build();
-// next to the server and the worker, until shutdown:
-// notify.run(shutdown_future).await?;
-```
-
-Run `notify.run(..)` in the same process as the `Runtime`, for every role. A
-worker-only process needs it to hear signals; a front needs it to hear events.
-[`adam-coder`](../../crates/adam-coder/README.md) does exactly this: `serve` builds one `PgNotify`
-on the store's pool and runs it as the host component `notify` in every role (see its
-*Live events and wake-up across processes*).
-
-## Channels and payloads
-
-| Channel | Payload |
-|---|---|
-| `{prefix}events` | `{"v":1,"o":"<origin uuid>","run":"<run id>","agent":"<name>","event":{"type":"progress","message":".."}}` (`event` is a `RunEvent`) |
-| `{prefix}signals` | `{"v":1,"type":"runnable","run":"..","agent":".."}` or `{"v":1,"type":"finished","run":".."}` |
-
-`o` is a random id per `PgNotify`: a process skips the events it sent (it
-delivered them locally when it emitted them), so nothing is delivered twice and
-nothing is ever re-published. Signals carry no origin: a publisher's own
-subscribers get them back through the database, like everyone's. A payload of
-another `v`, or one that does not parse, is ignored (debug log).
-
-`NOTIFY` rejects a payload of 8000 bytes or more, so nothing over
-`MAX_PAYLOAD_BYTES` is sent:
-
-* a `Status` whose payload is too big keeps its status and loses the tail of its
-  `detail`, cut at a character boundary as little as possible (the full failure
-  text is in the run itself);
-* a `Step` without input or output is bounded by its constructors (an id of at most 128 bytes, a label of at most 200
-  characters, a detail of at most 1000: about 5 KiB at four bytes a character, a unit test builds the largest), so it
-  always fits. A tool call's step can also carry its `input` (up to 4 KiB) and `output` (up to 8 KiB;
-  ADR 0011): one that does not fit
-  crosses **without them** (`Encoded::Truncated`, debug log), the step, its state and its label whole, so that an end that
-  lost its output is still an end. In a single process (`ROLE=all`) nothing is lost;
-* a `TextDelta` (a piece of the model's answer as it is written) holds at most `MAX_TEXT_DELTA_BYTES` of `adam-runtime`
-  (1024 bytes) and a stream id of at most 128 bytes: even a piece of control characters, which JSON writes in six bytes
-  each, is about 6.5 KiB, and a unit test builds the largest of each kind, so it always fits and crosses whole;
-* a `ReasoningDelta` has a `TextDelta`'s bounds (the same piece, the same stream id) and so always fits and crosses whole. A process
-  that predates the variant cannot read the event and drops it (debug log), so reasoning is never taken for text in a rolling deploy;
-* a `Usage` (a model call's report, `usage/v1`) holds a call id, a step and two labels of at most 128 bytes each and seven
-  counts: under 4 KiB even of control characters, so it always fits and crosses whole; a process that predates the variant
-  drops it, like a `ReasoningDelta`;
-* any other oversize event (`Progress`, `Custom`, `Artifact`) is not sent to
-  other processes (debug log). A file artifact whose bytes alone are over a payload is dropped without being serialized
-  (a file is up to 4 MiB; only a tiny one fits); Artifacts still reach subscribers through the
-  durable poll, which reads `RunView::artifacts`. **There is no events table**: a table would make events replayable but add a
-  write, a schema, a sequence and a retention job to every event, for a
-  best-effort stream whose durable half (status and artifacts) is already the
-  run record. That option was considered and rejected;
-* a signal is small unless the agent name is absurd, in which case it is dropped.
-
-## Guarantees
-
-* **At most once, in order per publisher, best effort.** A notification may be
-  lost (nobody listening, a reconnect, a full queue, an oversize event); none is
-  duplicated by this crate. Nothing in the runtime depends on one arriving.
-  PostgreSQL folds identical channel-and-payload pairs of one transaction into
-  one, so a batch that carries the same payload twice delivers it once; whether
-  the second copy is in that batch depends on timing, and a duplicate is
-  indistinguishable from the first, so nothing counts them.
-* **Events do not echo and are not re-published.**
-* **Events are not replayable.** After a gap the durable record
-  (`Runtime::view`) is the truth; that is what the SSE subscription polls. The only memory is the
-  `BroadcastSink` of each process, which keeps the last 30 seconds (at most 64 events) of a run for a
-  subscriber that attaches late; the events this crate delivers into `local` are recorded there like
-  local ones, from the moment the process hears them, and a gap in the connection is still a gap.
-* **The listener holds one connection of its own for as long as `run` runs**,
-  outside the pool, so it does not shrink the store's capacity. `LISTEN` is per
-  session, so connect directly or through a session-mode pooler; a
-  transaction-mode pooler (PgBouncer default) silently breaks it.
-* Signals only trigger a re-read; the version compare-and-swap decides every
-  race, so a spurious or late signal costs one poll.
-
-## More
-
-These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md):
-
-- [Lifecycle](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#lifecycle)
-- [Features and environment](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#features-and-environment)
-- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#tests)
-- [Verified and unverified](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#verified-and-unverified)
-- [See also](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#see-also)
-- [Reading through a lookup](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#reading-through-a-lookup)
+Older sections: [last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md).

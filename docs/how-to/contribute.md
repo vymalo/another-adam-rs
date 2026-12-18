@@ -6,10 +6,10 @@ there is one version to keep true. Where the library is going is the [roadmap](.
 
 | I want to... | Go to |
 |---|---|
-| Build and test | [Set up, build and test](https://github.com/vymalo/another-adam-rs/blob/main/CONTRIBUTING.md#set-up-build-and-test), then [Testing](testing.md) for every suite and script |
+| Build and test | [Set up, build and test](contribute/set-up-build-and-test.md), then [Testing](testing.md) for every suite and script |
 | Run the coder on my machine, with no credential | [Run it locally](run-locally.md) |
 | Write or change docs | [Writing docs](write-these-docs.md) |
-| Open a pull request | [Open a pull request](https://github.com/vymalo/another-adam-rs/blob/main/CONTRIBUTING.md#open-a-pull-request) and the [conventions](https://github.com/vymalo/another-adam-rs/blob/main/CONTRIBUTING.md#conventions) |
+| Open a pull request | [Open a pull request](contribute/open-a-pull-request.md) and the [conventions](contribute/conventions.md) |
 | Report a vulnerability | [`SECURITY.md`](https://github.com/vymalo/another-adam-rs/blob/main/SECURITY.md), never a public issue |
 | Install the skills this repository provides | [Agent skills](install-the-adam-skills.md) |
 

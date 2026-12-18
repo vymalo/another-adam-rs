@@ -69,7 +69,7 @@ In a CI job that has no Rust toolchain, use the action `.github/actions/xtask`: 
 
 ## The live probe
 
-For people: [Testing](../../../docs/how-to/testing.md#live-probe).
+For people: [Testing](../../../docs/how-to/testing/live-probe.md).
 
 ```sh
 cargo build -p adam-agent && dev/live-probe.sh     # targets from PROBE_* variables; none set = skipped, exit 0

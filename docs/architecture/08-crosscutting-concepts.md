@@ -16,5 +16,5 @@ Infrastructure sits behind ports. State is synchronized with `tokio::sync` only.
 ## Rules every port follows
 
 * No implementation type in a trait signature; a driver error is a boxed `source`.
-* A store passes `store_conformance!`. To add a backend, implement `Store` and add one line ([testing](../how-to/testing.md#adding-a-backend)).
+* A store passes `store_conformance!`. To add a backend, implement `Store` and add one line ([testing](../how-to/testing/adding-a-backend.md)).
 * The guarantee is the version CAS in `Store::commit_run`, not the lease.

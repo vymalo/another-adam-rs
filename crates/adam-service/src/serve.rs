@@ -5,7 +5,7 @@
 //! own shutdown future. The halves are components of an [`adam_host::Host`], which starts only the
 //! ones the role runs and stops them in a fixed order.
 //!
-//! The sequence and the lifecycle are in the [crate README](https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-service/README.md#the-process).
+//! The sequence and the lifecycle are in the [process page](https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-service/docs/process.md).
 //!
 //! | Role | Components | Also |
 //! |---|---|---|
