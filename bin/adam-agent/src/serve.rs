@@ -2,7 +2,7 @@
 //! run workers: the model and the MCP servers) and hands it to [`adam_service::serve`], which
 //! connects Postgres and runs the halves the `ROLE` asks for until told to stop.
 //!
-//! The sequence and the lifecycle are in the [README](https://github.com/vymalo/another-adam-rs/blob/main/bin/adam-agent/README.md#the-process).
+//! The sequence and the lifecycle are in the [README](https://github.com/vymalo/another-adam-rs/blob/main/bin/adam-agent/docs/process.md).
 //!
 //! Everything that can be wrong with the files is found before anything connects to Postgres:
 //! a mistake in them stops the process with every diagnostic, whether or not the database is up.

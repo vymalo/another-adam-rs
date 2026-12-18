@@ -26,7 +26,7 @@ server), never a second main process over the same local state. The state of one
 the self-improvement memory's folder (`SI_MEMORY_DIR`) and a SQLite store's file, is held by an exclusive lock: a second
 process that opens the same folder stops at startup (exit 78) and names the folder. More capacity is more agents, each
 with its own folder, over the one shared run store; it is never two processes on one folder. The chart follows the rule:
-a memory claim cannot be shared by several replicas ([chart README](../../deploy/coder/README.md#one-main-process-per-memory-folder)).
+a memory claim cannot be shared by several replicas ([chart README](../../deploy/coder/docs/memory-folder.md)).
 
 **Store and notifier.** Everything durable goes through the `Store` trait: runs, journal, leases, push configs. There are
 PostgreSQL, MongoDB, SQLite and in-memory stores, and `adam-store-testkit` holds the conformance suite every store must
