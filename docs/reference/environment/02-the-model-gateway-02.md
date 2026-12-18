@@ -1,0 +1,6 @@
+# The model gateway (2)
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `MODEL_CA_FILE` | a PEM file of certificates trusted for the model endpoint, beside the default roots (not for the device grant's issuer; ADR 0067); a file that cannot be read, is not PEM or holds no certificate is exit 78 | unset: the default roots |
+| `MODEL_SWITCH_CONFIRM` | whether a run asks its person before its first call on **another model, gateway or wire** than its last call's (ADR 0097, decision 5, amended 2026-11-29). `on`: the run says what the switch costs (the provider's cache is lost, so the next call reads the whole conversation again at full price; on another wire the conversation is written again; what the provider kept for the old model, such as encrypted reasoning, is dropped), parks on a question, and calls the new binding only after a yes; any other answer keeps the old model, or ends the run when the old one is not served here any more. `off`: it says the same and goes on. A switch nobody chose (the locked-model fallback, a later run that goes back to the agent's own model, a new default `MODEL`) and a run nobody can answer (a schedule's firing) never wait. Every switch is a journal record. `on` or `off`; anything else is exit 78 | `on` |

@@ -5,7 +5,7 @@
 `schema/a2a.cstack` declares the A2A methods as CrateStack procedures. With `server` the router
 serves `POST /rpc/procedure.<name>` over the same handler as the other bindings, so all give one
 result (`tests/rpc_conformance.rs`). Every input starts with `caller`, `thread`, `iat`, `envelope`
-and `extensions` ([reference](../../../docs/reference/a2a-server.md#the-procedures-on-rpc)).
+and `extensions` ([reference](../../../docs/reference/a2a-server/rpc.md)).
 
 `/rpc` takes the compact signed wire only. `ServerOptions::with_signed_rpc` mounts it with an
 `IdentityPolicy`: a `CallVerifier` opens and checks the signed body before the router sees it, and

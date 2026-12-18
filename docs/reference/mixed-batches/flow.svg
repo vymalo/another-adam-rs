@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 140" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="13">
+<style>text{fill:#1f2328}.s{fill:#57606a;font-size:11px}.b{fill:none;stroke:#6e7781;stroke-width:1.5}.l{fill:none;stroke:#6e7781;stroke-width:1.5}.a{fill:#6e7781}@media (prefers-color-scheme:dark){text{fill:#e6edf3}.s{fill:#9da7b3}.b,.l{stroke:#9da7b3}.a{fill:#9da7b3}}</style>
+<defs><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="a" d="M0 0L10 5L0 10z"/></marker></defs>
+<rect class="b" x="5" y="20" width="215" height="56" rx="6"/>
+<text x="112" y="45" text-anchor="middle">POST /files</text><text class="s" x="112" y="62" text-anchor="middle">purpose, adam_manifest M, file J</text>
+<rect class="b" x="250" y="20" width="215" height="56" rx="6"/>
+<text x="357" y="45" text-anchor="middle">POST /batches</text><text class="s" x="357" y="62" text-anchor="middle">input_file_id, manifest hash</text>
+<rect class="b" x="495" y="20" width="220" height="56" rx="6"/>
+<text x="605" y="45" text-anchor="middle">poll, download, cancel</text><text class="s" x="605" y="62" text-anchor="middle">only a run of the batch</text>
+<path class="l" d="M220 48 L248 48" marker-end="url(#m)"/>
+<path class="l" d="M465 48 L493 48" marker-end="url(#m)"/>
+<text class="s" x="112" y="100" text-anchor="middle">5 checks; one failure refuses all</text>
+<text class="s" x="357" y="100" text-anchor="middle">file stored and verified</text>
+<text class="s" x="605" y="100" text-anchor="middle">output filtered to the caller</text>
+<text class="s" x="605" y="118" text-anchor="middle">cancel only if all lines cancelled</text>
+</svg>

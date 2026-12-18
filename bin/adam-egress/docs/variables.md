@@ -1,6 +1,6 @@
 # Variables
 
-Read once at startup, the file too: a change is a restart. Problems are reported together (exit 78). Same table: [environment reference](../../../docs/reference/environment/07-the-egress-proxy-git-sandbox-and-local-stack.md#egress-proxy-adam-egress).
+Read once at startup, the file too: a change is a restart. Problems are reported together (exit 78). Same table: [environment reference](../../../docs/reference/environment/07-the-egress-proxy-git-sandbox-and-local-stack-01.md#egress-proxy-adam-egress).
 
 | Variable | Meaning | Default |
 |---|---|---|
