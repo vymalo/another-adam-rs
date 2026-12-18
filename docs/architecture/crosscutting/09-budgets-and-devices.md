@@ -1,6 +1,6 @@
 # Budgets, devices and replicas
 
-The ceiling comes from the deployment or the device. A folder's or a person's budget joins it with `Budget::lower`, which takes the smaller value field by field, so nothing built from it can raise what the deployment allows.
+The ceiling comes from the deployment or the device. A folder's or a person's budget joins it with `Budget::lower`. That takes the smaller value field by field, so nothing built from it can raise what the deployment allows.
 
 In an embedded engine the host's device lowers admission further, at each ask and never below one run. `Engine::set_device_state` pushes the readings and `adam_budget::Throttled` applies the `DeviceRules` table:
 

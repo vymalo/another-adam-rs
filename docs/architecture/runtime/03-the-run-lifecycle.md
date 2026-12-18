@@ -4,7 +4,7 @@
 
 ![Run states. Start makes a Runnable run. Runnable and Parked move to each other. Done and Failed are final.](img/run-states.svg)
 
-A `Runnable` run also loops on itself: `Continue` (next turn), a transient error with tries left, an expired lease that another worker re-claims, or a `Park` that a new message interrupted. It fails on `Permanent`, `NonDeterminism`, store `Corrupt` or `Invalid`, an unreadable state envelope, or tries used up.
+A `Runnable` run also loops on itself. That happens on `Continue` (next turn), a transient error with tries left, or an expired lease another worker re-claims. It also happens when a new message interrupts a `Park`. It fails on `Permanent`, `NonDeterminism`, store `Corrupt` or `Invalid`, an unreadable state envelope, or tries used up.
 
 ## The lease
 

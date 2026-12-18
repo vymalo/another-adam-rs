@@ -1,6 +1,6 @@
 # Confine: the OS limits on a command
 
-Admission says whether a command may start. The OS holds it to what it was given. A command takes a seat, `Confine::confine` limits it before it starts, and `Confined::finish` says afterwards whether the OS stopped it (ADR 0065 decision 6). **A command stopped for a limit is not an error**: the result says `stopped: memory limit 2 GB` and the run goes on, so the model can change approach. adam itself is never stopped.
+Admission says whether a command may start. The OS holds it to what it was given. A command takes a seat, `Confine::confine` limits it before it starts, and `Confined::finish` says afterwards whether the OS stopped it (ADR 0065 decision 6). **A command stopped for a limit is not an error.** The result says `stopped: memory limit 2 GB` and the run goes on, so the model can change approach. adam itself is never stopped.
 
 ![A command takes a permit, is confined, runs, and finish reports whether the OS stopped it.](img/confine.svg)
 

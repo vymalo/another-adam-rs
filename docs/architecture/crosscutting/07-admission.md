@@ -1,6 +1,6 @@
 # Admission: the budget, the pools and the permit
 
-Before work starts, it asks the process's `Admission` for a seat of its [`Pool`](../../../crates/adam-budget/README.md) (ADR 0065): `ModelCalls` around a model call, `ToolCalls` around a tool call, and pools for processes, git, MCP servers and command memory. **Dropping the `Permit` releases it**, so a cancelled, failed or panicking holder frees its share and nothing releases twice.
+Work asks the process's `Admission` for a seat before it starts. A seat belongs to a [`Pool`](../../../crates/adam-budget/README.md) (ADR 0065). The pools: `ModelCalls` around a model call, `ToolCalls` around a tool call, and those for processes, git, MCP servers and command memory. **Dropping the `Permit` releases it**, so a cancelled, failed or panicking holder frees its share and nothing releases twice.
 
 ![Admission states: asked, then admitted, waiting, parked, needing a person, or refused.](img/admission.svg)
 
