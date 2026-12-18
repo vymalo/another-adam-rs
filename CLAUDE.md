@@ -1,13 +1,11 @@
 # Agent guide: another-adam-rs
 
-`AGENTS.md` is a symlink to this file. Edit `CLAUDE.md` only. People start at `README.md`; agents also read
-[`.agents/docs/`](.agents/docs/README.md).
+`AGENTS.md` is a symlink to this file. Edit `CLAUDE.md` only. Agents read [`.agents/docs/`](.agents/docs/README.md).
 
 ## What this is
 
-A Rust framework for durable AI agents (`adam-rs`): a run store behind a trait, a durable loop with a journal
-and leases, A2A 1.0 servers, and agents written as Markdown folders. Two agents, `adam-coder` and `adam-agent`, ship in one
-image. Folders: [repository layout](docs/reference/repository-layout.md).
+A Rust framework for durable AI agents (`adam-rs`). It has a run store behind a trait, a durable loop with a
+journal and leases, A2A 1.0 servers, and agents written as Markdown folders. Two agents ship in one image. Folders: [repository layout](docs/reference/repository-layout.md).
 
 ## How we work
 
@@ -24,8 +22,8 @@ Rules of this repository that override the skills:
 ## Rules
 
 1. Every crate has a `README.md`; update it with any change to the crate's API, variables or tests.
-2. Infrastructure is a trait with a testkit. No driver type in a trait signature. A new required method: say so in the PR.
-3. Closed enums (`Role`, `Placement`, `ClaimScope`) stay closed: a new variant must fail to compile.
+2. Ports follow the `aa-hexagonal` skill: a trait with a testkit, no driver type in a signature. A new required method: say so in the PR.
+3. Closed enums stay closed: a new variant must fail to compile.
 4. Fail closed: no A2A bearer token, no server. The deployment allows an MCP server kind, not the agent's files.
    No secrets in files or logs.
 5. A notification is never the truth: the store decides.

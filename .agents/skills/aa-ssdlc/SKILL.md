@@ -66,6 +66,7 @@ When unsure, pick the higher tier.
 | Architecture documentation | `aa-arc42` and `aa-c4` |
 | A decision | `aa-madr` |
 | AGENTS.md or CLAUDE.md | `aa-context-budget` |
+| Ports, adapters, a root, a worker pool, a UI page or a mobile plugin | `aa-hexagonal` |
 | A revamp of an existing repository's docs | `aa-docs-revamp` |
 
 ## Precedence
