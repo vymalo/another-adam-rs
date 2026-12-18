@@ -6,4 +6,4 @@ An agent is a single main process. It may have subprocesses (a run's commands, a
 
 More capacity is more agents, each with its own folder, over the one shared run store; never two processes on one
 folder. The chart follows the rule: a memory claim cannot be shared by several replicas
-([chart README](../../../deploy/coder/README.md#one-main-process-per-memory-folder)).
+([chart README](../../../deploy/coder/docs/memory-folder.md)).

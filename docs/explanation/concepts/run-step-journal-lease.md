@@ -9,4 +9,4 @@ correctness is the version check on every commit, so a worker whose lease expire
 
 Specified in [the mental model](../../architecture/01-introduction-and-goals.md#the-mental-model),
 [the worker](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2/docs/architecture.md#the-worker-claim-step-journal-commit) and
-[the run lifecycle](../../architecture/06-runtime-view.md#the-run-lifecycle).
+[the run lifecycle](../../architecture/runtime/03-the-run-lifecycle.md).

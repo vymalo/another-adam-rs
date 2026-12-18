@@ -1,187 +1,20 @@
 # Cross-cutting concepts
 
-Four concepts hold across crates. Infrastructure sits behind ports. State is synchronized with `tokio::sync` only. Every error carries a class. Plugins decide at fixed points of the loop. [Resource governance](08a-resource-governance.md) and [configuration, secrets and telemetry](08b-configuration-secrets-and-telemetry.md) are on their own pages.
+Infrastructure sits behind ports. State is synchronized with `tokio::sync` only. Every error carries a class. Plugins decide at fixed points of the loop.
 
-## Ports and implementations
-
-A port is a trait. The core holds a `dyn` handle (`DynStore`, `DynModel`, `DynTaskBackend`,
-`DynCodeHost`, ...) and never names an implementation. Swapping happens in `Cargo.toml` and in the
-composition root.
-
-```mermaid
-classDiagram
-    direction LR
-    class Store { <<interface>> }
-    Store <|.. MemoryStore
-    Store <|.. PgStore
-    Store <|.. MongoStore
-    Store <|.. SqliteStore
-    class ModelClient { <<interface>> }
-    ModelClient <|.. OpenAiCompatible
-    ModelClient <|.. MockModel
-    class ModelCredentials { <<interface>> }
-    ModelCredentials <|.. StaticBearer
-    ModelCredentials <|.. RenewingCredentials
-    ModelCredentials <|.. DeviceGrant
-    class TaskBackend { <<interface>> }
-    TaskBackend <|.. RuntimeTaskBackend
-    TaskBackend <|.. InMemoryBackend
-    class PushStore { <<interface>> }
-    PushStore <|.. StorePushStore
-    PushStore <|.. InMemoryPushStore
-    class Notifier { <<interface>> }
-    Notifier <|.. PgNotifier
-    Notifier <|.. LocalNotifier
-    class EventSink { <<interface>> }
-    EventSink <|.. PgEventSink
-    EventSink <|.. BroadcastSink
-    EventSink <|.. NoopSink
-    class Environment { <<interface>> }
-    Environment <|.. Local
-    Environment <|.. KubeEnvironment
-    class CodeHost { <<interface>> }
-    CodeHost <|.. GitHub
-    CodeHost <|.. MemoryCodeHost
-    class Agent { <<interface>> }
-    Agent <|.. LlmAgent
-    Agent <|.. CoderAgent
-    class Tool { <<interface>> }
-    Tool <|.. FnTool
-    class Admission { <<interface>> }
-    Admission <|.. LocalAdmission
-    class RunSource { <<interface>> }
-    RunSource <|.. RuntimeSource
-    class RecordSink { <<interface>> }
-    RecordSink <|.. JsonLines
-    class Confine { <<interface>> }
-    Confine <|.. NoConfine
-    Confine <|.. Rlimits
-    Confine <|.. SystemdScope
-    class SiMemory { <<interface>> }
-    SiMemory <|.. FolderSiMemory
-    SiMemory <|.. InProcessSiMemory
-    class Memory { <<interface>> }
-    Memory <|.. PgMemory
-    Memory <|.. MongoMemory
-    Memory <|.. RedisMemory
-    Memory <|.. InProcessMemory
-```
-
-| Port | Defined in | Real implementations | Doubles |
-|---|---|---|---|
-| `Store` | `adam-core` | `PgStore`, `MongoStore`, `SqliteStore` | `MemoryStore` (reference), `FaultyStore` and `CountingStore` (testkit) |
-| `ModelClient` | `adam-model` | `OpenAiCompatible` (`adam-model-openai`, the chat-completions wire), `ResponsesClient` ([`adam-model-responses`](../../crates/adam-model-responses/README.md), the Responses wire, the default of `MODEL_WIRE` since slice W6; `MODEL_WIRE=chat` keeps the other), `AnthropicClient` ([`adam-model-anthropic`](../../crates/adam-model-anthropic/README.md), the Messages wire, `MODEL_WIRE=anthropic`; ADR 0097), over the HTTP they share in [`adam-model-http`](../../crates/adam-model-http/README.md) | `MockModel`; the suite every wire passes is [`adam-model-testkit`](../../crates/adam-model-testkit/README.md) |
-| `ModelCredentials` | `adam-model` | `StaticBearer` (`MODEL_API_KEY`), `DeviceGrant` (`adam-model-oauth`, `MODEL_AUTH=device`); a host's own: a renewed token, a proof, an injector's tag (ADR 0058) | `RenewingCredentials` |
-| `TaskBackend` | `adam-a2a` | `RuntimeTaskBackend` (`adam-a2a-runtime`) | `InMemoryBackend` (feature `test-util`) |
-| `PushStore` | `adam-a2a` | `StorePushStore` (`adam-a2a-runtime`, over the `Store`) | `InMemoryPushStore` (feature `test-util`) |
-| `Notifier`, `EventSink` | `adam-runtime` | `PgNotifier`, `PgEventSink` (`adam-notify-postgres`), `BroadcastSink` (in process) | `LocalNotifier`, `NoopSink`, `CollectingSink` |
-| `Clock` | `adam-runtime` | `SystemClock` | `ManualClock` |
-| `Agent`, `AgentStarter` | `adam-runtime` | `LlmAgent`/`LlmStarter`, `CoderAgent`/`CoderStarter` | test agents |
-| `Tool`, `ToolSource` | `adam-llm-agent` | the coder's tools, `FnTool`, MCP tools, `Groups` (`adam-assembly`: the group loaders and their withheld members), `ThreadTools` (`adam-ui`) | test tools |
-| `CodeWorkspace` | `adam-code-tools` | `ToolEnv` (`adam-coder`: the slots of a run's workspace) | `DirWorkspace` (`adam-code-tools-testkit`, the reference of its conformance cases) |
-| `CodeHost` | `adam-workspace` | `GitHub` (`adam-code-host-github`) | `MemoryCodeHost` (feature `test-util`) |
-| `GitCredentials` | `adam-workspace` | `ScopedToken`, `GitHubApp` (`adam-code-host-github`, inside `HostScoped`), `StaticToken` | none needed |
-| `Environment` | `adam-workspace` | `Local`, `KubeEnvironment` (`adam-env-kubernetes`) | a fake API server and exec seam in the tests |
-| `CallBearer` | `adam-mcp` | `GitHubReadBearer` (`adam-coder`) | test bearers |
-| `Admission` | `adam-budget` | `LocalAdmission` (`adam-admission-local`): semaphores per pool and per conversation, one token bucket | the conformance suite `admission_conformance!` is the reference |
-| `Confine` | `adam-workspace` | `Rlimits`, `SystemdScope` (`adam-confine`, Unix); `best_effort()` picks | `NoConfine`; the suite `confine_conformance!` (`adam-confine-testkit`) is the reference |
-| `DeviceState` | `adam-device-state` | none yet: the host pushes its readings, and `adam_budget::Throttled` lowers the admission by them (ADR 0065 decision 8) | `FakeDevice`, the reference of `device_state_conformance!` |
-| `SiMemory` (L1) | `adam-memory` | `FolderSiMemory`, the in-folder store and L1's only one (ADR 0081 decision 2) | `InProcessSiMemory` (reference); `ScopeBlindSiMemory` and `DoubleWritingSiMemory` (testkit, which the suite rejects) |
-| `Memory` (L2) | `adam-memory` | `PgMemory` (`adam-store-postgres`, feature `memory`), `MongoMemory` (`adam-store-mongodb`, feature `memory`) and `RedisMemory` (`adam-memory-redis`), ADR 0081 M2b/M2c/M2d | `InProcessMemory` (reference); `ScopeBlindMemory` and `DoubleWritingMemory` (testkit, which the suite rejects) |
-| `RunSource` | `adam-export` | `RuntimeSource` (any `Store` through a `Runtime`) | the suite `source_conformance!` (`adam-export-testkit`); `RuntimeSource` over `MemoryStore` is the reference |
-| `RecordSink` | `adam-export` | `JsonLines` (any `std::io::Write`: a file, standard output) | the suite `sink_conformance!` (`adam-export-testkit`); `JsonLines` is the reference |
-| `PermissionPrompt` | `adam-acp` | none (the default policy needs no prompt) | `StaticPrompt` |
-
-`AgentStarter` is the start-only half of `Agent` (`name`, `init`, `init_continuing`): a process that
-only accepts requests registers a starter and never holds the model or credentials.
-`Workspaces` (git) and `AcpClient` (a child process) are concrete types, not ports.
-
-Rules the code follows:
-
-* No implementation type appears in a trait signature; a driver error is a boxed `source`.
-* A store passes the conformance suite `store_conformance!`; to add a backend, implement `Store` and add
-  one line ([testing](../how-to/testing/adding-a-backend.md)).
-* The guarantee is the version compare-and-swap in `Store::commit_run`, not the lease.
-
-The two ports with a longer story, `Admission` and `Confine`, are on [resource governance](08a-resource-governance.md).
-
-## Synchronization
-
-Only `tokio::sync` synchronizes state (ADR 0101). `clippy.toml` lists `std::sync` locks, `std::sync::mpsc`, `parking_lot` and `once_cell::sync` as disallowed types, in code, tests, test kits and build scripts, so `cargo clippy -D warnings` fails on one.
-
-| The state is | Use |
+| Page | Holds |
 |---|---|
-| held by async code | `tokio::sync::Mutex` or `RwLock` |
-| changed by code with no `await` (a `Drop`, a callback, a plain getter, a non-async port method, an in-memory fake) | `adam_cell::Cell`, a `watch` channel used as a cell. `with` takes a closure, so the state never crosses an `await` |
-| a one-time static | `tokio::sync::OnceCell`, through `adam_cell::get_or_init` where there is no `await`, or `adam_cell::Lazy` |
-| owned by one task | a `tokio::sync::mpsc` channel |
+| [Ports of the core](crosscutting/01-ports-of-the-core.md) | store, model, A2A, events, tools |
+| [Ports of the coder](crosscutting/05-ports-of-the-coder.md) | workspace, code host, environment, admission |
+| [Ports of memory and export](crosscutting/06-ports-of-memory-and-export.md) | memory, runs out |
+| [Synchronization](crosscutting/02-synchronization.md) | `tokio::sync`, `adam_cell` |
+| [Errors](crosscutting/03-errors.md) | `ErrorClass` and what each class does |
+| [Plugins and hooks](crosscutting/04-plugins-and-hooks.md) | decision points |
+| [Resource governance](08a-resource-governance.md) | admission, confine |
+| [Configuration, secrets and telemetry](08b-configuration-secrets-and-telemetry.md) | the loader, redaction, OTLP |
 
-`adam-cell` is the only crate with a hand-written cell. Most other crates depend on it ([the core](05a-core.md#the-chain)).
+## Rules every port follows
 
-## Errors
-
-Every library error enum implements `adam_error::Classify`: a variant says **what happened**, its
-`ErrorClass` says **what to do**. Retry loops, the A2A error a client sees and the process exit code
-decide from the class, never from a variant.
-
-```mermaid
-flowchart LR
-    subgraph classes["ErrorClass"]
-        direction TB
-        Transient
-        RateLimited
-        Conflict
-        Invalid
-        NotFound
-        Rejected
-        Unauthenticated
-        Unsupported
-        Corrupt
-        Internal
-    end
-
-    Transient & RateLimited & Conflict --> retry["is_retryable: retry<br/>RetryPolicy backoff, or wake at retry_after"]
-    Corrupt & Internal --> alert["should_alert: tell an operator"]
-
-    Transient & RateLimited & Conflict --> a1["A2A -32603<br/>backend temporarily unavailable"]
-    Invalid & Rejected --> a2["A2A -32602<br/>invalid params"]
-    NotFound --> a3["A2A -32001<br/>task not found"]
-    Unauthenticated & Unsupported & Corrupt & Internal --> a4["A2A -32603<br/>internal error"]
-
-    Transient & RateLimited & Conflict --> x1["exit 69<br/>EX_UNAVAILABLE"]
-    Invalid --> x2["exit 78<br/>EX_CONFIG"]
-    Corrupt & Internal --> x3["exit 70<br/>EX_SOFTWARE"]
-    NotFound & Rejected & Unauthenticated & Unsupported --> x4["exit 1"]
-```
-
-| Class | Retry | A2A error | Exit |
-|---|---|---|---|
-| `Transient`, `RateLimited`, `Conflict` | yes (backoff; `retry_after`; at once, bounded) | `-32603` backend temporarily unavailable | 69 |
-| `Invalid` | no | `-32602` invalid params | 78 |
-| `NotFound` | no | `-32001` task not found | 1 |
-| `Rejected` | no | `-32602` (`-32002` for a cancel) | 1 |
-| `Unauthenticated`, `Unsupported` | no | `-32603` internal error | 1 |
-| `Corrupt`, `Internal` | no, and alert | `-32603` internal error | 70 |
-
-The tree of enums and the exit codes are in [Errors](../reference/errors.md).
-
-## Plugins and hooks
-
-A hook decides at a fixed point of the agent loop. [`adam-plugin`](../../crates/adam-plugin/README.md) holds the vocabulary: `Plugin`, `Decision` and `HookSet`. [`adam-hook-exec`](../../crates/adam-hook-exec/README.md) adds a program on stdio behind the same trait.
-
-| Point | A hook may |
-|---|---|
-| `message_received` | allow, rewrite or refuse a person's message before the model sees it |
-| `model_request` | rewrite a call's temperature, token bound, metadata or headers, or stop the run |
-| `compaction_before` | add context to the summary request, or deny it |
-| `before_tool` | rewrite the call, refuse it, ask a person, or stop the run |
-| `after_tool` | rewrite what the tool answered |
-| `run_ending` | keep the run going, with a reason |
-
-What holds:
-
-* **The first decision other than `Continue` wins.** At `before_tool` an `Ask` lets later plugins decide, and a later `Deny` or `Stop` wins.
-* **A hook fails closed.** An error, a panic or a missed deadline refuses the call or message. A transient failure is retried within the same step, then refused.
-* **A replay asks no hook again.** `adam-llm-agent` records the verdict in the journaled step it affects.
-* **Programs are the deployment's.** `adam-service` reads them from `ADAM_HOOKS_FILE`, and `HOOKS_ALLOW_PROGRAMS=true` lets the process run them. An agent file names compiled plugins only, and a message never declares one.
-* **A command's environment is not a plugin point.** It is `adam_workspace::ExecHook`.
+* No implementation type in a trait signature; a driver error is a boxed `source`.
+* A store passes `store_conformance!`. To add a backend, implement `Store` and add one line ([testing](../how-to/testing/adding-a-backend.md)).
+* The guarantee is the version CAS in `Store::commit_run`, not the lease.

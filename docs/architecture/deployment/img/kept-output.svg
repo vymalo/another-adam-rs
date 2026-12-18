@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 200" width="780" height="200" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#555"/></marker><marker id="b" markerWidth="8" markerHeight="8" refX="1" refY="4" orient="auto"><path d="M8,0 L0,4 L8,8 z" fill="#555"/></marker></defs>
+<rect width="780" height="200" rx="6" fill="#f6f8fa"/>
+<line x1="130.0" y1="88.0" x2="246.7" y2="60.0" stroke="#555" marker-end="url(#a)"/>
+<rect x="151.2" y="66.0" width="74.2" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="188.3" y="77.0" text-anchor="middle" fill="#1f2328" font-size="11">fits 16 KiB</text>
+<line x1="130.0" y1="106.0" x2="245.0" y2="119.8" stroke="#555" marker-end="url(#a)"/>
+<rect x="165.9" y="104.9" width="43.2" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="187.5" y="115.9" text-anchor="middle" fill="#1f2328" font-size="11">longer</text>
+<line x1="415.0" y1="111.1" x2="525.0" y2="86.7" stroke="#555" marker-end="url(#a)"/>
+<rect x="436.0" y="90.9" width="68.0" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="470.0" y="101.9" text-anchor="middle" fill="#1f2328" font-size="11">over 4 MiB</text>
+<line x1="415.0" y1="138.8" x2="540.0" y2="151.7" stroke="#555" marker-end="url(#a)"/>
+<rect x="415.6" y="137.3" width="123.8" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="477.5" y="148.3" text-anchor="middle" fill="#1f2328" font-size="11">run total or a link</text>
+<rect x="30.0" y="78.0" width="100" height="44" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="80" y="104.0" text-anchor="middle" fill="#1f2328" font-weight="600">Output</text>
+<rect x="245.0" y="20.0" width="170" height="40" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="330" y="44.0" text-anchor="middle" fill="#1f2328" font-weight="600">Short: shown whole</text>
+<rect x="245.0" y="105.0" width="170" height="50" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="330" y="127.0" text-anchor="middle" fill="#1f2328" font-weight="600">Kept in a file</text>
+<text x="330" y="141.0" text-anchor="middle" fill="#1f2328">read_output pages</text>
+<rect x="525.0" y="48.0" width="150" height="44" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="600" y="67.0" text-anchor="middle" fill="#1f2328" font-weight="600">Cut at 4 MiB</text>
+<text x="600" y="81.0" text-anchor="middle" fill="#1f2328">view says so</text>
+<rect x="540.0" y="138.0" width="160" height="44" rx="6" fill="#f5dede" stroke="#b66"/>
+<text x="620" y="157.0" text-anchor="middle" fill="#1f2328" font-weight="600">Refused: 64 MiB</text>
+<text x="620" y="171.0" text-anchor="middle" fill="#1f2328">head and tail only</text>
+</svg>

@@ -1,25 +1,17 @@
 # CRD schemas for kubeconform
 
-The chart renders four custom resources: a CloudNativePG `Cluster`, a `ScheduledBackup` and a barman-cloud `ObjectStore` (the last two only with `database.backup.enabled`), and an `ExternalSecret`. The
-`coder` workflow validates them with kubeconform against the JSON schemas in this directory.
-
-These files are byte-for-byte copies from
-[datreeio/CRDs-catalog](https://github.com/datreeio/CRDs-catalog) at commit
-`ad3b08c5045129d7bb1eeffd8e61719b2c8dd1e2` (the Cluster and ExternalSecret fetched 2026-09-29, the other two 2026-12-14):
+The `coder` workflow validates the chart's four custom resources with kubeconform against these JSON schemas. They are byte-for-byte copies from [datreeio/CRDs-catalog](https://github.com/datreeio/CRDs-catalog) at commit `ad3b08c5045129d7bb1eeffd8e61719b2c8dd1e2` (fetched 2026-09-29 and 2026-12-14).
 
 | File | Resource |
 |---|---|
-| `postgresql.cnpg.io/cluster_v1.json` | `postgresql.cnpg.io/v1` `Cluster` |
-| `postgresql.cnpg.io/scheduledbackup_v1.json` | `postgresql.cnpg.io/v1` `ScheduledBackup` |
-| `barmancloud.cnpg.io/objectstore_v1.json` | `barmancloud.cnpg.io/v1` `ObjectStore` |
-| `external-secrets.io/externalsecret_v1.json` | `external-secrets.io/v1` `ExternalSecret` |
+| `postgresql.cnpg.io/cluster_v1.json` | `Cluster` |
+| `postgresql.cnpg.io/scheduledbackup_v1.json` | `ScheduledBackup` (with `database.backup.enabled`) |
+| `barmancloud.cnpg.io/objectstore_v1.json` | `ObjectStore` (with `database.backup.enabled`) |
+| `external-secrets.io/externalsecret_v1.json` | `ExternalSecret` |
 
-They are vendored because CI used to read the catalog live from `raw.githubusercontent.com`. When
-that returned HTTP 500 on 2026-09-29, the image job was skipped and no image was published for that
-commit. The core Kubernetes schemas are still downloaded, and the workflow retries that download.
+They are vendored because a live read of the catalog returned HTTP 500 on 2026-09-29. The image job was skipped and no image was published for that commit. The core Kubernetes schemas are still downloaded, with retries.
 
-To update, pick a newer catalog commit and fetch the same paths. If the chart gains a custom
-resource, add its schema here, because kubeconform fails on a kind that has no schema.
+To update, pick a newer catalog commit and fetch the same paths. A new custom resource in the chart needs its schema here: kubeconform fails on a kind with none.
 
 ```sh
 C=<catalog commit>
