@@ -5,7 +5,7 @@ The page for people decides; this page never contradicts it.
 
 ## Checked against
 
-`origin/main` at `b913f476` (`feat(service): serve the open runs of one revision on /internal/activity/revision (#962)`), 2026-12-13 (the crate rows at `b64dbca`), with the GitHub REST API for issues, releases,
+`origin/main` at `2476af6a`, 2026-12-18, for the roadmap pages (release runs by `gh run list --workflow release.yml`, merges since 2026-12-13 by the closed pull requests API); the evidence rows below were last read on 2026-12-13, with the GitHub REST API for issues, releases,
 tags and workflow runs. GraphQL is not available from a session.
 
 ## Evidence by row

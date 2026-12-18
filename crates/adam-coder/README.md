@@ -10,6 +10,9 @@ project's checks (at most `MAX_CHECK_CYCLES` failing cycles), pushes and opens a
 Its helpers `explorer` and `reviewer` are subagent sessions (ADR 0045). The `reviewer` is `sealed`: it stays open after
 its report, the coder sends it a second round with `subagent_send` and closes it with `subagent_close`.
 
+As a GitHub App the coder commits as the App's bot (`<slug>[bot]`) and publishes through the git data API, so
+every commit is signed by GitHub (*Verified*); there is no switch (`CoderSettings::signed_commits`).
+
 ![One coder run: the orchestrator sends the task, the runtime loops model turns and tool calls on the worktree, then pushes and reports.](docs/run.svg)
 
 It is durable (`adam-runtime` journals every model and tool step, so a restarted worker replays) and

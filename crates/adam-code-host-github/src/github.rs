@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use adam_error::{Classify as _, ErrorClass};
 use async_trait::async_trait;
+use base64::Engine as _;
 use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
@@ -15,10 +16,15 @@ use adam_workspace::DynGitCredentials;
 use adam_workspace::RepoRef;
 use adam_workspace::{
     Checks, CodeHost, CreatedRepository, MergePullRequest, MergedPullRequest, NewPullRequest,
-    NewRepository, OwnerKind, PullRequest, PullRequestStatus,
+    NewRepository, NewSignedCommit, OwnerKind, PullRequest, PullRequestStatus, TreeChangeKind,
 };
 use adam_workspace::{WorkspaceError, WorkspaceResult};
 
+/// Entries one `POST /git/trees` carries when a commit changes many paths.
+const TREE_BATCH: usize = 100;
+/// Text one `POST /git/trees` carries at most (it may be a little over: the entry that crosses it
+/// is the last of its request).
+const TREE_BATCH_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_API_BASE: &str = "https://api.github.com";
 const API_VERSION: &str = "2022-11-28";
 /// Check runs read for one commit: a page and how many pages. More are reported as unfinished.
@@ -712,6 +718,187 @@ impl CodeHost for GitHub {
             .await
             .map_err(|e| transport(e, &token))?;
         check(resp, &token).await.map(|_| ())
+    }
+
+    #[tracing::instrument(skip(self, new), fields(repo = %new.repo.url, changes = new.changes.len()))]
+    async fn create_signed_commit(&self, new: NewSignedCommit) -> Result<String, WorkspaceError> {
+        // Only what a tree of plain files holds. A submodule (`160000`) or a directory is not
+        // something this path can make, and is said so before anything is sent.
+        for change in &new.changes {
+            if let TreeChangeKind::Write { mode, .. } = &change.kind
+                && !matches!(mode.as_str(), "100644" | "100755" | "120000")
+            {
+                return Err(WorkspaceError::Unsupported(format!(
+                    "`{}` has git mode {mode}, which a commit through the API does not carry",
+                    change.path
+                )));
+            }
+        }
+        let token = self.creds.token_for(&new.repo).await?;
+        let (owner, name) = slug(&new.repo)?;
+        let base = format!("/repos/{owner}/{name}/git");
+        #[derive(Deserialize)]
+        struct Sha {
+            sha: String,
+        }
+
+        let resp = self
+            .request(
+                Method::GET,
+                &format!("{base}/commits/{}", new.parent),
+                &token,
+            )
+            .send()
+            .await
+            .map_err(|e| transport(e, &token))?;
+        #[derive(Deserialize)]
+        struct ParentCommit {
+            tree: Sha,
+        }
+        let parent: ParentCommit = check(resp, &token)
+            .await?
+            .json()
+            .await
+            .map_err(|e| decode_error(e, &token))?;
+
+        // Text goes into the tree itself (`content`), which costs no request of its own; only
+        // what is not UTF-8 is a blob. GitHub limits the content-creating requests an App may make
+        // in a minute, so a large change spends them on trees, `TREE_BATCH` entries (and at most
+        // `TREE_BATCH_BYTES` of text) a request, each on top of the one before.
+        let mut tree_sha = parent.tree.sha;
+        let mut batch: Vec<serde_json::Value> = Vec::new();
+        let mut batch_bytes = 0usize;
+        let mut pending = new.changes.iter().peekable();
+        while let Some(change) = pending.next() {
+            let (entry, weight) = match &change.kind {
+                TreeChangeKind::Write { mode, content } => match std::str::from_utf8(content) {
+                    Ok(text) => (
+                        json!({"path": change.path, "mode": mode, "type": "blob", "content": text}),
+                        content.len(),
+                    ),
+                    Err(_) => {
+                        let resp = self
+                            .request(Method::POST, &format!("{base}/blobs"), &token)
+                            .json(&json!({
+                                "content": base64::engine::general_purpose::STANDARD.encode(content),
+                                "encoding": "base64",
+                            }))
+                            .send()
+                            .await
+                            .map_err(|e| transport(e, &token))?;
+                        let blob: Sha = check(resp, &token)
+                            .await?
+                            .json()
+                            .await
+                            .map_err(|e| decode_error(e, &token))?;
+                        (
+                            json!({"path": change.path, "mode": mode, "type": "blob", "sha": blob.sha}),
+                            0,
+                        )
+                    }
+                },
+                // A null sha removes the path from the tree.
+                TreeChangeKind::Delete => (
+                    json!({"path": change.path, "mode": "100644", "type": "blob", "sha": null}),
+                    0,
+                ),
+            };
+            batch.push(entry);
+            batch_bytes += weight;
+            if batch.len() >= TREE_BATCH
+                || batch_bytes >= TREE_BATCH_BYTES
+                || pending.peek().is_none()
+            {
+                let resp = self
+                    .request(Method::POST, &format!("{base}/trees"), &token)
+                    .json(&json!({"base_tree": tree_sha, "tree": std::mem::take(&mut batch)}))
+                    .send()
+                    .await
+                    .map_err(|e| transport(e, &token))?;
+                let made: Sha = check(resp, &token)
+                    .await?
+                    .json()
+                    .await
+                    .map_err(|e| decode_error(e, &token))?;
+                tree_sha = made.sha;
+                batch_bytes = 0;
+            }
+        }
+        let tree = Sha { sha: tree_sha };
+
+        // No `author` and no `committer`: with one, GitHub keeps it and does not sign.
+        let resp = self
+            .request(Method::POST, &format!("{base}/commits"), &token)
+            .json(&json!({
+                "message": new.message,
+                "tree": tree.sha,
+                "parents": [new.parent],
+            }))
+            .send()
+            .await
+            .map_err(|e| transport(e, &token))?;
+        let commit: Sha = check(resp, &token)
+            .await?
+            .json()
+            .await
+            .map_err(|e| decode_error(e, &token))?;
+        Ok(commit.sha)
+    }
+
+    #[tracing::instrument(skip(self, repo), fields(repo = %repo.url))]
+    async fn move_branch(
+        &self,
+        repo: &RepoRef,
+        branch: &str,
+        commit: &str,
+    ) -> Result<(), WorkspaceError> {
+        let token = self.creds.token_for(repo).await?;
+        let (owner, name) = slug(repo)?;
+        let base = format!("/repos/{owner}/{name}/git/refs");
+        let resp = self
+            .request(
+                Method::PATCH,
+                &format!("{base}/heads/{}", encode_ref(branch)),
+                &token,
+            )
+            .json(&json!({"sha": commit, "force": false}))
+            .send()
+            .await
+            .map_err(|e| transport(e, &token))?;
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let body = resp.text().await.unwrap_or_default();
+        let said = scrub(&api_message(&body), &token);
+        if status == StatusCode::NOT_FOUND
+            || (status == StatusCode::UNPROCESSABLE_ENTITY && said.contains("does not exist"))
+        {
+            let resp = self
+                .request(Method::POST, &base, &token)
+                .json(&json!({"ref": format!("refs/heads/{branch}"), "sha": commit}))
+                .send()
+                .await
+                .map_err(|e| transport(e, &token))?;
+            return check(resp, &token).await.map(|_| ());
+        }
+        if status == StatusCode::UNPROCESSABLE_ENTITY && said.contains("fast forward") {
+            return Err(WorkspaceError::Conflict(format!(
+                "branch {branch} moved on the host: the commit is not a fast-forward of it, so it \
+                 was not changed"
+            )));
+        }
+        Err(match status {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => WorkspaceError::Auth(said),
+            StatusCode::UNPROCESSABLE_ENTITY => WorkspaceError::Invalid(said),
+            s if s.is_server_error() => {
+                WorkspaceError::transient(format!("HTTP {}: {said}", s.as_u16()))
+            }
+            s => WorkspaceError::Http {
+                status: s.as_u16(),
+                message: said,
+            },
+        })
     }
 }
 
