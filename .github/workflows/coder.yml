@@ -143,7 +143,7 @@ jobs:
       - run: helm template coder deploy/coder --namespace another-agentic-system > /dev/null
       - name: Rendered chart keeps its guarantees
         run: sh deploy/coder/tests/render-check.sh
-      # The release writes the goldens with render-goldens.sh (tools/release/sync.sh): it must write
+      # The release writes the goldens with render-goldens.sh (`cargo xtask release sync`): it must write
       # exactly what render-check.sh compares against, or the release pull request fails.
       - name: render-goldens.sh writes the committed goldens
         run: |

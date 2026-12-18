@@ -11,7 +11,7 @@ rust-version.workspace = true
 [features]
 # The TLS provider (aws-lc-rs) reqwest and rustls link. The workspace turns it off
 # (`default-features = false` at Cargo.toml's `adam-otel` entry), so a library that depends on this
-# crate never puts a provider into an embedding host's graph (`tools/tls-provider/check.sh`,
+# crate never puts a provider into an embedding host's graph (`cargo xtask check tls-provider`,
 # ANR-118). The binaries that export over HTTPS opt in: `adam-coder` and `adam-agent` name
 # `features = ["aws-lc"]`; `adam-egress` (static musl, ANR-1174) and `adam-git-sandbox` name `sdk`.
 default = ["aws-lc"]

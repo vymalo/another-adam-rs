@@ -13,7 +13,7 @@ commands and the evidence. Checked at `257175c` on 2026-11-26. The skill for a r
    ```
 
    The StatefulSet is the worker (the whole process with `topology: combined`); `<fullname>-front` is the front with `topology: split`.
-2. **Name B.** A release `X.Y.Z` (read its digest with `sh tools/release/registry-digest.sh ghcr.io/vymalo/another-adam-rs/coder X.Y.Z`,
+2. **Name B.** A release `X.Y.Z` (read its digest with `cargo xtask release registry-digest ghcr.io/vymalo/another-adam-rs/coder X.Y.Z`,
    [releases](releases.md#read-a-releases-digests)) or a commit of `main` whose image exists. Anonymous pull works for the package:
 
    ```sh

@@ -13,17 +13,17 @@ Written at `ce99d98` plus this change on 2026-11-27, amended the same day for AN
 |---|---|
 | `release-please-config.json` | vpay's settings (`release-type: simple`, `include-v-in-tag`, `bump-minor-pre-major`, its changelog sections), `bootstrap-sha` `ce99d98b355af8ac5b4f1c164386e66b18452565`, and `extra-files`: the 16 files with a marked line |
 | `.release-please-manifest.json` | `{".": "0.5.0"}`: the version the next release counts from |
-| `.github/workflows/release-please.yml` | the App token (`:55-65`), release-please (`:67-73`), then on the release branch `tools/release/sync.sh` (`:94-96`) and one commit of what it moved (`:98-`) |
+| `.github/workflows/release-please.yml` | the App token (`:55-65`), release-please (`:67-73`), then on the release branch `cargo xtask release sync` (`:94-96`) and one commit of what it moved (`:98-`) |
 | `.github/workflows/release.yml` | on `v*`: `gate` (`:53-122`), `build` (`:125-188`), `publish` (`:192-`), the only job with `id-token: write` |
 | `cargo xtask check versions` | the marks are where a release needs them; with `vX.Y.Z`, every marked line says `X.Y.Z`. `ci.yml` job `fmt` runs it (`:58-59`), `release.yml`'s gate runs it with the tag |
-| `tools/release/sync.sh` | `cargo metadata` on every tracked `Cargo.lock` outside `.agents/`, then `deploy/coder/tests/render-goldens.sh` |
-| `tools/release/registry-digest.sh` | the digest of a ghcr.io reference by a `HEAD` of its manifest: exit 0 and the digest, 3 for no such tag or package, 1 otherwise |
+| `cargo xtask release sync` | `cargo metadata` on every tracked `Cargo.lock` outside `.agents/`, then `deploy/coder/tests/render-goldens.sh` |
+| `cargo xtask release registry-digest` | the digest of a ghcr.io reference by a `HEAD` of its manifest: exit 0 and the digest, 3 for no such tag or package, 1 otherwise |
 | `deploy/coder/tests/render-goldens.sh` | writes the four goldens with the values `render-check.sh` compares each against |
 | `deploy/coder/bump-tag.sh` | accepts `sha-<7 hex>` (coder.yml's bump, unchanged) or `X.Y.Z` (the copy `release.yml` packages) |
 | `.github/workflows/release.yml`, jobs `adam-agent-preflight` (outputs `assets`: `none` or `complete`; a partial set fails), `adam-agent-build`, `adam-agent-publish`, `adam-agent-smoke`, `adam-agent-tap` | after `gate`, in this order: the release exists, is published and is the App's bot's; four native builds; sign `SHA256SUMS` and attach to the release; Homebrew install on four runners; the tap pull request. `adam-agent-publish` is the second job with `id-token: write` |
 | `tools/release/write-homebrew-formula.mjs` | writes `Formula/adam-agent.rb` (four `on_macos`/`on_linux` x `on_arm`/`on_intel` stanzas, a sha256 each from `SHA256SUMS`, `license` from `[workspace.package]`, `bin.install "adam-agent"`, `test do system bin/"adam-agent", "--version" end`) and upserts the tap README's row between `<!-- cli-packages:begin/end -->`; node standard library only |
 | `tools/release/update-homebrew-tap.mjs` | rebuilds `bot/adam-agent` from the tap's default branch, refuses a version older than the base's or the open branch's (`stale`), commits as `release-please[bot]`, pushes with `--force-with-lease`, creates or edits the one pull request |
-| `tools/release/homebrew-smoke.sh` | a throwaway local tap (`brew tap-new --no-git local/adam-smoke`), the formula built from the release's `SHA256SUMS`, `brew install`, `brew test`, `adam-agent --version` says `adam-agent X.Y.Z`, and no configuration exits 78 |
+| `cargo xtask release homebrew-smoke` | a throwaway local tap (`brew tap-new --no-git local/adam-smoke`), the formula built from the release's `SHA256SUMS`, `brew install`, `brew test`, `adam-agent --version` says `adam-agent X.Y.Z`, and no configuration exits 78 |
 | `cargo xtask check postgres-pin` | every `image: postgres...` of `.github/workflows/*.yml` and `compose.yaml` is compose.yaml's line (PostgreSQL 18.7 by tag and digest, ADR 0082 decision 11) and there are at least five; `ci.yml` job `fmt` runs it. Broken once in each of coder.yml, release.yml and ci.yml on 2026-11-27 |
 | `tools/release/test/` | `homebrew-formula.test.mjs` and its goldens (`golden/adam-agent.rb`, `golden/README.after.md`; `UPDATE_GOLDEN=1` rewrites them); `ci.yml` job `release-tools` runs it with `ruby -c` on the golden |
 | `.github/actionlint.yaml` | adds the labels `macos-26` and `macos-26-intel`, and ignores one message (`unexpected key "queue"`) for `release.yml` alone: the pinned actionlint 1.7.7 knows neither, and no release of it parses `queue` |
@@ -111,8 +111,8 @@ Written at `ce99d98` plus this change on 2026-11-27, amended the same day for AN
 ## Read a release's digests
 
 ```sh
-sh tools/release/registry-digest.sh ghcr.io/vymalo/another-adam-rs/coder X.Y.Z          # the image index
-sh tools/release/registry-digest.sh ghcr.io/vymalo/another-adam-rs/charts/coder X.Y.Z   # the chart manifest
+cargo xtask release registry-digest ghcr.io/vymalo/another-adam-rs/coder X.Y.Z          # the image index
+cargo xtask release registry-digest ghcr.io/vymalo/another-adam-rs/charts/coder X.Y.Z   # the chart manifest
 ```
 
 Anonymous for a public package; `GHCR_USER` and `GHCR_TOKEN` for a private one. A package that does not exist gets no
@@ -128,7 +128,7 @@ for f in $(jq -r '.packages["."]["extra-files"][].path' release-please-config.js
   awk '/x-release-please-version/ { sub(/[0-9]+\.[0-9]+\.[0-9]+/, "0.6.0") } { print }' "$f" > /tmp/f && cat /tmp/f > "$f"
 done
 cargo xtask check versions v0.6.0    # 16 files, every line at 0.6.0
-sh tools/release/sync.sh                     # both Cargo.lock files move 0.1.0 -> 0.6.0 for the workspace crates, nothing else
+cargo xtask release sync                     # both Cargo.lock files move 0.1.0 -> 0.6.0 for the workspace crates, nothing else
 sh deploy/coder/tests/render-check.sh        # render checks passed
 cargo metadata --offline --locked --format-version 1 > /dev/null   # the rewritten lock is consistent
 ```
@@ -141,7 +141,7 @@ checksums stale and `render-check.sh` failed three checks, which is why `sync.sh
 
 ```sh
 actionlint -shellcheck "$(command -v shellcheck)"           # 1.7.7 and 1.7.12, all nine workflows: clean
-for s in tools/release/*.sh tools/commit-lint.sh .githooks/commit-msg deploy/coder/bump-tag.sh deploy/coder/tests/*.sh; do sh -n "$s"; done
+for s in tools/commit-lint.sh .githooks/commit-msg deploy/coder/bump-tag.sh deploy/coder/tests/*.sh; do sh -n "$s"; done
 sh deploy/coder/tests/render-check.sh                       # helm v4.3.2: render checks passed, goldens unchanged
 sh deploy/coder/tests/bump-tag-test.sh                      # bump-tag tests passed
 sh deploy/coder/tests/render-goldens.sh && git diff --exit-code deploy/coder/tests/golden   # byte for byte

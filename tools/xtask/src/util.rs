@@ -72,6 +72,8 @@ pub struct Cmd {
     args: Vec<String>,
     envs: Vec<(String, String)>,
     dir: Option<PathBuf>,
+    clear_env: bool,
+    stdin: Option<String>,
 }
 
 impl Cmd {
@@ -81,6 +83,8 @@ impl Cmd {
             args: Vec::new(),
             envs: Vec::new(),
             dir: None,
+            clear_env: false,
+            stdin: None,
         }
     }
 
@@ -112,6 +116,19 @@ impl Cmd {
         self
     }
 
+    /// Starts the child with an empty environment, then the variables given with `env` (a shell's `env -i`).
+    pub fn env_clear(mut self) -> Self {
+        self.clear_env = true;
+        self
+    }
+
+    /// Text written to the child's standard input (a secret goes here, never on the command line).
+    /// Only `capture` honours it.
+    pub fn stdin_text(mut self, text: impl Into<String>) -> Self {
+        self.stdin = Some(text.into());
+        self
+    }
+
     /// The line echoed before the command runs.
     pub fn line(&self) -> String {
         let mut parts = vec![quote(&self.prog)];
@@ -123,6 +140,9 @@ impl Cmd {
         let mut c = Command::new(&self.prog);
         c.args(&self.args);
         c.current_dir(root().join(self.dir.as_deref().unwrap_or(Path::new(""))));
+        if self.clear_env {
+            c.env_clear();
+        }
         for (name, _) in std::env::vars_os() {
             if name.to_str().is_some_and(is_leaked_var) {
                 c.env_remove(name);
@@ -182,6 +202,85 @@ impl Cmd {
             );
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
+/// What a command printed and how it ended.
+pub struct Captured {
+    /// The exit code; `None` when a signal stopped it.
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Captured {
+    pub fn success(&self) -> bool {
+        self.code == Some(0)
+    }
+
+    /// Standard output, then standard error (a shell's `2>&1`, grouped).
+    pub fn combined(&self) -> String {
+        format!("{}{}", self.stdout, self.stderr)
+    }
+}
+
+impl Cmd {
+    /// Runs it with both output streams captured, and `stdin_text` on its standard input. It echoes
+    /// nothing and fails only when the command cannot start: the caller reads the exit code.
+    pub fn capture(&self) -> Result<Captured> {
+        use std::io::Write;
+        let mut c = self.command();
+        c.stdout(Stdio::piped()).stderr(Stdio::piped());
+        c.stdin(if self.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+        let mut child = c.spawn().with_context(|| format!("start {}", self.prog))?;
+        if let (Some(text), Some(mut pipe)) = (&self.stdin, child.stdin.take()) {
+            // A child that exits early closes the pipe: its exit code is the answer then.
+            let _ = pipe.write_all(text.as_bytes());
+        }
+        let out = child
+            .wait_with_output()
+            .with_context(|| format!("wait for {}", self.prog))?;
+        Ok(Captured {
+            code: out.status.code(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    }
+}
+
+/// A file put back as it was when this is dropped (also when a step failed with an error). A
+/// self-test that plants a fault in a tracked file holds one per file.
+pub struct FileGuard {
+    path: PathBuf,
+    content: Vec<u8>,
+}
+
+impl FileGuard {
+    /// Remembers the file at `rel` (a path from the root).
+    pub fn new(rel: &str) -> Result<Self> {
+        let path = root().join(rel);
+        let content = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+        Ok(Self { path, content })
+    }
+
+    /// The text of the file as it was.
+    pub fn original(&self) -> String {
+        String::from_utf8_lossy(&self.content).into_owned()
+    }
+
+    /// Replaces the file's content.
+    pub fn write(&self, text: &str) -> Result<()> {
+        std::fs::write(&self.path, text).with_context(|| format!("write {}", self.path.display()))
+    }
+}
+
+impl Drop for FileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.path, &self.content);
     }
 }
 
@@ -284,6 +383,44 @@ mod tests {
         assert!(is_leaked_var("CARGO_PKG_NAME"));
         assert!(!is_leaked_var("CARGO_HOME"));
         assert!(!is_leaked_var("CARGO_TARGET_DIR"));
+    }
+
+    #[test]
+    fn capture_reads_both_streams_the_code_and_the_input() {
+        let out = Cmd::new("sh")
+            .args(["-c", "cat; echo out; echo err >&2; exit 3"])
+            .stdin_text("in\n")
+            .capture()
+            .unwrap();
+        assert_eq!(out.code, Some(3));
+        assert!(!out.success());
+        assert_eq!(out.stdout, "in\nout\n");
+        assert_eq!(out.stderr, "err\n");
+        assert_eq!(out.combined(), "in\nout\nerr\n");
+    }
+
+    #[test]
+    fn a_cleared_environment_keeps_only_what_is_given() {
+        let out = Cmd::new("/usr/bin/env")
+            .env_clear()
+            .env("ONLY", "1")
+            .capture()
+            .unwrap();
+        assert_eq!(out.stdout, "ONLY=1\n");
+    }
+
+    #[test]
+    fn a_file_guard_puts_the_file_back_when_dropped() {
+        let dir = TempDir::new("guard").unwrap();
+        let file = dir.path().join("f.txt");
+        std::fs::write(&file, "before").unwrap();
+        // `FileGuard::new` takes a path from the root: an absolute one replaces the root in `join`.
+        let guard = FileGuard::new(file.to_str().unwrap()).unwrap();
+        guard.write("after").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
+        assert_eq!(guard.original(), "before");
+        drop(guard);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
     }
 
     #[test]

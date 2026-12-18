@@ -30,7 +30,7 @@
 //! **The embedded set.** The dependencies are the crates an embedded agent needs, each with its
 //! server parts turned off (`adam-a2a-runtime` without `push`, `adam-ui` without `thread-tools`,
 //! `adam-assembly` without `remote`, and through them `adam-a2a` without `server`), and
-//! `tools/embedded-deps/check.sh` fails when its tree holds an HTTP server or client, a database
+//! `cargo xtask check embedded-deps` fails when its tree holds an HTTP server or client, a database
 //! driver, the Kubernetes client, a TLS stack or the MCP client.
 //!
 //! **MCP servers** (feature `mcp`, off by default): `EngineBuilder::mcp_policy` gives the host's

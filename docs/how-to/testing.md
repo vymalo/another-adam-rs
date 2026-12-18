@@ -30,11 +30,11 @@ docker compose up -d --wait
 export ADAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/adam_test
 export ADAM_TEST_MONGODB_URI=mongodb://127.0.0.1:27017
 export ADAM_TEST_REDIS_URL=redis://127.0.0.1:6379
-sh tools/stronger-tests.sh            # --quick, the default: 256 sequences, 20 race rounds
-sh tools/stronger-tests.sh --full     # the counts `main` runs: 4096 sequences, 200 rounds
-sh tools/stronger-tests.sh --deep     # the nightly run: 8192 sequences, 600 rounds, 32 fault scripts
-sh tools/stronger-tests.sh --only postgres
-sh tools/stronger-tests.sh --only redis
+cargo xtask ci stronger            # --quick, the default: 256 sequences, 20 race rounds
+cargo xtask ci stronger --full     # the counts `main` runs: 4096 sequences, 200 rounds
+cargo xtask ci stronger --deep     # the nightly run: 8192 sequences, 600 rounds, 32 fault scripts
+cargo xtask ci stronger --only postgres
+cargo xtask ci stronger --only redis
 ```
 
 The script needs `cargo-nextest` and, for each adapter you select, its database variable (a missing one fails, it does not skip).
@@ -78,7 +78,7 @@ ratio, and the p99 is printed, not gated. It needs a PostgreSQL with `pg_stat_st
 docker run -d --name pgstat -p 127.0.0.1:5433:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=adam_test \
   postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
   -c shared_preload_libraries=pg_stat_statements
-ADAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5433/adam_test sh tools/stronger-tests.sh --only budgets   # --quick: statements only
+ADAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5433/adam_test cargo xtask ci stronger --only budgets   # --quick: statements only
 ```
 
 Without the module the target **skips** with a message; `ADAM_TEST_REQUIRE_PG_STAT=1` (set by `--only budgets`) makes that a failure.
@@ -107,7 +107,7 @@ docker compose --profile faults up -d --wait          # toxiproxy beside the dat
 export ADAM_TEST_TOXIPROXY_URL=http://127.0.0.1:8474
 export ADAM_TEST_POSTGRES_UPSTREAM=postgres:5432 ADAM_TEST_MONGODB_UPSTREAM=mongodb:27017   # as toxiproxy sees them
 export ADAM_TEST_POSTGRES_CONTAINER=$(docker compose ps -q postgres) ADAM_TEST_MONGODB_CONTAINER=$(docker compose ps -q mongodb)
-sh tools/stronger-tests.sh --only faults
+cargo xtask ci stronger --only faults
 ```
 
 The tests make their proxies over the toxiproxy API (PostgreSQL on port 15432, MongoDB on 17017: `ADAM_TEST_POSTGRES_PROXY_PORT`,

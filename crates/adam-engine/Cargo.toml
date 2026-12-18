@@ -21,7 +21,7 @@ mcp = ["adam-assembly/mcp", "dep:adam-mcp"]
 remote = ["adam-assembly/remote"]
 
 # The embedded set (ADR 0047 decision 2): every crate below with its server parts turned off.
-# tools/embedded-deps/check.sh fails when this tree holds an HTTP server or client, a database
+# cargo xtask check embedded-deps fails when this tree holds an HTTP server or client, a database
 # driver, the Kubernetes client, a TLS stack or the MCP client.
 [dependencies]
 # The A2A types are data here, never in a public signature (ADR 0047, confirmed decision 1).

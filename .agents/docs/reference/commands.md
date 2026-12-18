@@ -46,6 +46,14 @@ runs the same command; it never keeps a copy of the logic in a workflow file.
 | `cargo xtask ci dashboards [--check]` | Regenerates every `deploy/dashboards/*.json` from `tools/dashboards/*.py` (they need `python3` only). `--check` also fails on a diff or an untracked dashboard. An orphan `*.json` fails. `ci.yml` job `fmt`. |
 | `cargo xtask ci scan-image IMAGE.tar\|REF` | Trivy 0.70.0 (the pinned release binary, sha256 checked) on an image: a fixable HIGH or CRITICAL finding fails. The pin lives in `tools/xtask/src/ci/scan_image.rs`. `coder.yml`, `agent.yml` and `release.yml`. |
 | `cargo xtask ci pooler` | The Postgres store behind PgBouncer 1.21 or later in transaction mode (ADR 0092); needs `ADAM_TEST_POSTGRES_URL`. `ci.yml` job `postgres-pooler`. |
+| `cargo xtask ci stronger [--quick\|--full\|--deep] [--only ADAPTER]...` | The property and race suites of the store crates (ADR 0095, T5), below. Needs `cargo-nextest`. `stronger.yml`. |
+| `cargo xtask ci windows-test` | The tests of the Windows-ported crates (ADR 0114). Run it on Windows; elsewhere the Windows-only tests are not built. A new Windows test goes into `tools/xtask/src/ci/windows_test.rs`. `ci.yml` job `windows-test`. |
+| `cargo xtask check windows-check [self-test]` | Every ported crate (`PORTED` in `tools/xtask/src/check/windows_check.rs`) type-checks with its tests for `x86_64-pc-windows-gnu`. `self-test` plants a Unix-only import in four files and expects each to fail. `ci.yml` job `windows-check`. |
+| `cargo xtask check embedded-deps [tree\|self-test]` | The embedded feature set (ADR 0047): each split crate builds with its defaults off and with each feature alone, no dev-dependency turns a gate back on, and adam-engine's tree holds none of the forbidden crates. `self-test` plants `axum`, `rustls` and a turned-on gate. `ci.yml` job `embedded`. |
+| `cargo xtask check tls-provider [self-test]` | The model crates and adam-engine, built without default features, link no `aws-lc-rs`. `self-test` plants it back. `ci.yml` job `tls-provider`. |
+| `cargo xtask release sync` | `cargo metadata` on every tracked `Cargo.lock` outside `.agents/`, then `deploy/coder/tests/render-goldens.sh`. `release-please.yml`. |
+| `cargo xtask release registry-digest REF TAG` | The digest of a `ghcr.io` reference. Exit 3: no such tag or package; 2: not a ghcr.io reference. Reads `GHCR_USER` and `GHCR_TOKEN`. `release.yml`. |
+| `cargo xtask release homebrew-smoke VERSION SUMS CARGO_TOML` | Homebrew installs adam-agent from the release's formula, which runs. Needs `brew` and `node`. `release.yml` job `adam-agent-smoke`. |
 
 Rules for a job:
 
@@ -105,7 +113,7 @@ coder workflow bumps it.
 
 ## The stronger tests (ADR 0095, T5)
 
-* `sh tools/stronger-tests.sh [--quick|--full|--deep] [--only memory|sqlite|postgres|mongodb|redis|budgets|faults]`: one `cargo nextest run --profile stronger --locked -p <crates>
+* `cargo xtask ci stronger [--quick|--full|--deep] [--only memory|sqlite|postgres|mongodb|redis|budgets|faults]`: one `cargo nextest run --profile stronger --locked -p <crates>
   --features <crate>/stronger -E 'binary(~stronger_)'`. It sets `ADAM_TEST_REQUIRE_DB=1`, one `ADAM_TEST_SEED` for every adapter (printed with the counts
   and the replay line before the run), and the counts of the mode (quick: 256 sequences of 20 operations, 20 race rounds; full: 4096, 80, 200; deep: 8192, 120, 600, and it
   raises the fault sweep's and the skew profiles' own caps: `ADAM_TEST_FAULT_SCRIPTS=32`, `ADAM_TEST_FAULT_MAX_OPS=60`, `ADAM_TEST_SKEW_CASES=2048`). `--deep` runs the nextest profile `stronger-deep` (it inherits

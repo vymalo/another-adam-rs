@@ -2,7 +2,7 @@ name: stronger
 
 # ADR 0095: the property and race suites of every store, against real databases. They run on `main` and on
 # `fix/tests/**` branches, never on a pull request (the stronger code is not even compiled there: it is behind the
-# `stronger` cargo feature). A developer runs the same thing first with `sh tools/stronger-tests.sh`.
+# `stronger` cargo feature). A developer runs the same thing first with `cargo xtask ci stronger`.
 on:
   push:
     branches: [main, "fix/tests/**"]
@@ -99,14 +99,14 @@ jobs:
       - name: The stronger tests (seed ${{ needs.seed.outputs.seed }})
         run: |
           set -o pipefail
-          sh tools/stronger-tests.sh ${{ github.event_name == 'schedule' && '--deep' || '--full' }} ${{ matrix.only }} 2>&1 | tee stronger.log
+          cargo xtask ci stronger ${{ github.event_name == 'schedule' && '--deep' || '--full' }} ${{ matrix.only }} 2>&1 | tee stronger.log
       - name: Name the failing cases and the seed
         if: failure()
         run: |
           {
             echo "### stronger (${{ matrix.name }}): red, seed ${ADAM_TEST_SEED}"
             echo
-            echo 'Replay: `ADAM_TEST_SEED='"${ADAM_TEST_SEED}"' sh tools/stronger-tests.sh --full` (the failing case prints its own replay line).'
+            echo 'Replay: `ADAM_TEST_SEED='"${ADAM_TEST_SEED}"' cargo xtask ci stronger --full` (the failing case prints its own replay line).'
             echo
             echo '```'
             grep -E '^\s+(FAIL|SIGABRT|SIGSEGV|TIMEOUT|LEAK)\b|replay' stronger.log | sort -u | head -n 40 || true
@@ -152,7 +152,7 @@ jobs:
       - name: The budgets (statements exact, latency twice and the better counts)
         run: |
           set -o pipefail
-          sh tools/stronger-tests.sh --full --only budgets 2>&1 | tee budgets.log
+          cargo xtask ci stronger --full --only budgets 2>&1 | tee budgets.log
       - name: The table
         if: always()
         run: |
@@ -236,14 +236,14 @@ jobs:
       - name: The wire faults and the kills (seed ${{ needs.seed.outputs.seed }})
         run: |
           set -o pipefail
-          sh tools/stronger-tests.sh ${{ github.event_name == 'schedule' && '--deep' || '--full' }} --only faults 2>&1 | tee faults.log
+          cargo xtask ci stronger ${{ github.event_name == 'schedule' && '--deep' || '--full' }} --only faults 2>&1 | tee faults.log
       - name: Name the failing cases and the seed
         if: failure()
         run: |
           {
             echo "### faults: red, seed ${ADAM_TEST_SEED}"
             echo
-            echo 'Replay: `ADAM_TEST_SEED='"${ADAM_TEST_SEED}"' sh tools/stronger-tests.sh ${{ github.event_name == 'schedule' && '--deep' || '--full' }} --only faults` (the failing case prints its own replay line).'
+            echo 'Replay: `ADAM_TEST_SEED='"${ADAM_TEST_SEED}"' cargo xtask ci stronger ${{ github.event_name == 'schedule' && '--deep' || '--full' }} --only faults` (the failing case prints its own replay line).'
             echo
             echo '```'
             grep -E '^\s+(FAIL|SIGABRT|SIGSEGV|TIMEOUT|LEAK)\b|replay' faults.log | sort -u | head -n 40 || true
@@ -302,7 +302,7 @@ jobs:
             fi
             body="The stronger tests failed on ${REF_NAME} at ${SHA}: ${RUN_URL}
 
-          Seed: ${SEED}. Replay: ADAM_TEST_SEED=${SEED} sh tools/stronger-tests.sh ${MODE} (the failing case prints its own replay line; the run's summary names the failing cases).
+          Seed: ${SEED}. Replay: ADAM_TEST_SEED=${SEED} cargo xtask ci stronger ${MODE} (the failing case prints its own replay line; the run's summary names the failing cases).
           ${since}
 
           Fix it on a branch named fix/tests/<name>; every push to it runs the whole suite (ADR 0095). Never skip or retry a case."

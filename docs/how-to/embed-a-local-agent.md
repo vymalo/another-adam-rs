@@ -49,5 +49,5 @@ the builder the same way you would any host tool or hook.
 The example (`crates/adam-engine/examples/chat`) takes the directory as `--dir <path>`. With it, `remember to buy
 milk` writes `notes.txt` (after the host's `/approve`), and `ls` runs (after the host's `/approve`); without it,
 the example is the chat-only one. The embedded tree now carries `adam-code-tools`, `adam-macros` and
-`adam-llm-agent`'s `schema` feature; `tools/embedded-deps/check.sh` is the gate (no binary refers to
+`adam-llm-agent`'s `schema` feature; `cargo xtask check embedded-deps` is the gate (no binary refers to
 `adam_llm_agent::__private::schemars`).

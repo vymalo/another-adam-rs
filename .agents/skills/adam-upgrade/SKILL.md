@@ -146,7 +146,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/.agents/docs/README.md (ADR 
      https://ghcr.io/v2/vymalo/another-adam-rs/coder/manifests/sha-<7> | grep -i '^docker-content-digest'
    ```
 
-   For a release, ask for `manifests/X.Y.Z` instead (or run `sh tools/release/registry-digest.sh
+   For a release, ask for `manifests/X.Y.Z` instead (or run `cargo xtask release registry-digest
    ghcr.io/vymalo/another-adam-rs/coder X.Y.Z` in the adam-rs clone). `200` and a
    `docker-content-digest` line mean the tag exists; pin it as
    `ghcr.io/vymalo/another-adam-rs/coder:X.Y.Z@sha256:<digest>` (or `:sha-<7>@sha256:<digest>`); with

@@ -29,6 +29,10 @@ dev/git-server/seed/local/sandbox/check.sh
 dev/hooks/make-agent.sh
 dev/hooks/no-git-push.sh
 
+# Kept: the git hook that checks a commit message runs before any cargo build, and the commit-lint workflow
+# runs the same file, so the rule is written once.
+tools/commit-lint.sh
+
 # To port: the scripts CI and people run on a machine that has cargo.
 bench/dry-run.sh
 deploy/coder/bump-tag.sh
@@ -61,12 +65,3 @@ docker/coder/test/container-smoke.sh
 docker/coder/test/github-mcp-tools.sh
 docker/coder/test/http-smoke.sh
 docker/coder/test/static-smoke.sh
-tools/commit-lint.sh
-tools/embedded-deps/check.sh
-tools/release/homebrew-smoke.sh
-tools/release/registry-digest.sh
-tools/release/sync.sh
-tools/stronger-tests.sh
-tools/tls-provider/check.sh
-tools/windows-check/check.sh
-tools/windows-check/test.sh

@@ -61,7 +61,7 @@ adam-notify-postgres = { path = "crates/adam-notify-postgres", version = "0.38.1
 adam-model-testkit = { path = "crates/adam-model-testkit", version = "0.38.1" } # x-release-please-version
 adam-notify-testkit = { path = "crates/adam-notify-testkit", version = "0.38.1" } # x-release-please-version
 # The layer links a TLS provider only where a binary exports: a library that depends on it must not
-# put aws-lc-rs into an embedding host's graph (tools/tls-provider/check.sh, ANR-118). With no
+# put aws-lc-rs into an embedding host's graph (cargo xtask check tls-provider, ANR-118). With no
 # feature the crate is its label sets alone; a binary that exports names `sdk` (plain `http`) or
 # `aws-lc` (`https` too).
 adam-otel = { path = "crates/adam-otel", version = "0.38.1", default-features = false } # x-release-please-version
@@ -115,7 +115,7 @@ ciborium = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4", default-features = false, features = ["std", "derive"] }
 # The turn signature of ADR 0068 (adam-core): pure Rust, so the engine's tree, which may hold no `ring`
-# (forbidden there, tools/embedded-deps/check.sh; `aws-lc-rs` is allowed since 2026-12-15), signs and verifies too.
+# (forbidden there, cargo xtask check embedded-deps; `aws-lc-rs` is allowed since 2026-12-15), signs and verifies too.
 # `fast`: the precomputed tables; `zeroize`: the private key is wiped on drop; `alloc` and `pkcs8`:
 # the PKCS#8 key file of a turn key.
 deadpool-postgres = "0.14"
