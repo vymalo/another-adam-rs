@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 230" width="700" height="230" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#444"/></marker></defs>
+<rect width="700" height="230" rx="6" fill="#f6f8fa"/>
+<text x="20" y="26.0" text-anchor="start" fill="#1f2328" font-weight="600">Commit of a transition that called reopen_on_arrival</text>
+<rect x="20" y="80" width="150" height="50" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="95.0" y="102.0" text-anchor="middle" fill="#1f2328">Done, and a message</text>
+<text x="95.0" y="116.0" text-anchor="middle" fill="#1f2328">arrived meanwhile?</text>
+<line x1="170" y1="95" x2="250" y2="60" stroke="#444" marker-end="url(#a)"/>
+<text x="200" y="70.0" text-anchor="middle" fill="#1f2328">yes</text>
+<line x1="170" y1="115" x2="250" y2="170" stroke="#444" marker-end="url(#a)"/>
+<text x="200" y="162.0" text-anchor="middle" fill="#1f2328">no</text>
+<rect x="250" y="34" width="250" height="52" rx="5" fill="#e2f3e2" stroke="#4a4"/>
+<text x="375.0" y="50.0" text-anchor="middle" fill="#1f2328">committed as Continue:</text>
+<text x="375.0" y="64.0" text-anchor="middle" fill="#1f2328">stays runnable, Done&#x27;s state kept,</text>
+<text x="375.0" y="78.0" text-anchor="middle" fill="#1f2328">output dropped</text>
+<rect x="250" y="146" width="250" height="48" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="375.0" y="167.0" text-anchor="middle" fill="#1f2328">committed as Done:</text>
+<text x="375.0" y="181.0" text-anchor="middle" fill="#1f2328">the run ends</text>
+<line x1="500" y1="60" x2="540" y2="60" stroke="#444" marker-end="url(#a)"/>
+<rect x="540" y="34" width="145" height="52" rx="5" fill="#dde6f0" stroke="#58a"/>
+<text x="612.5" y="57.0" text-anchor="middle" fill="#1f2328">next transition</text>
+<text x="612.5" y="71.0" text-anchor="middle" fill="#1f2328">reads the message</text>
+<text x="250" y="216.0" text-anchor="start" fill="#1f2328" font-size="11">Fail, Park and Continue are committed as always. The check is one compare-and-set.</text>
+</svg>

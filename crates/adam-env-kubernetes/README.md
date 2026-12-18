@@ -1,7 +1,7 @@
 # adam-env-kubernetes
 
 A run's processes in a Kubernetes pod of its own: the cluster-backed
-[`Environment`](../adam-workspace/README.md#where-a-runs-processes-run-the-environment-port) of
+[`Environment`](../adam-workspace/docs/environment.md) of
 `adam-workspace`. The decision and lifecycle are ADR 0019; what a pod sees of the volume is ADR 0041 (proposed).
 
 ![The coder keeps files, git and credentials and sends each command through pods/exec to the run's pod, which mounts the same paths and holds no secret.](docs/split.svg)
