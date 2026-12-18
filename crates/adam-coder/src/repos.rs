@@ -93,6 +93,29 @@ pub fn workspaces_for(
     Ok((workspaces, creds))
 }
 
+/// The bot a GitHub App commits as, read from GitHub (`GET /app` and the bot's user), or `None` with
+/// a warning when GitHub cannot say: the coder then keeps its default author, which the host
+/// replaces with its own signature on what it publishes.
+pub async fn bot_identity(
+    config: &WorkerConfig,
+    app: &crate::config::GitHubAppConfig,
+) -> Option<adam_code_host_github::BotIdentity> {
+    let reader = GitHubApp::discovering(
+        config.github_api_url.as_str(),
+        app.app_id.clone(),
+        app.key.clone(),
+        AppOwners::only(Vec::<String>::new()),
+    )
+    .ok()?;
+    match reader.bot_identity().await {
+        Ok(bot) => Some(bot),
+        Err(e) => {
+            tracing::warn!(error = %e, "the GitHub App's bot identity could not be read; commits keep the default author");
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;

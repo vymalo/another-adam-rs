@@ -53,7 +53,9 @@ async fn an_app_github_cannot_read_is_an_error_and_not_a_guessed_identity() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/app"))
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"message": "Bad credentials"})))
+        .respond_with(
+            ResponseTemplate::new(401).set_body_json(json!({"message": "Bad credentials"})),
+        )
         .mount(&server)
         .await;
     let err = app(&server).bot_identity().await.unwrap_err();
@@ -65,7 +67,9 @@ async fn a_bot_user_github_does_not_know_is_an_error() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/app"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 1, "slug": "another-coder"})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"id": 1, "slug": "another-coder"})),
+        )
         .mount(&server)
         .await;
     Mock::given(method("GET"))

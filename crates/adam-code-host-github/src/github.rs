@@ -20,6 +20,11 @@ use adam_workspace::{
 };
 use adam_workspace::{WorkspaceError, WorkspaceResult};
 
+/// Entries one `POST /git/trees` carries when a commit changes many paths.
+const TREE_BATCH: usize = 100;
+/// Text one `POST /git/trees` carries at most (it may be a little over: the entry that crosses it
+/// is the last of its request).
+const TREE_BATCH_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_API_BASE: &str = "https://api.github.com";
 const API_VERSION: &str = "2022-11-28";
 /// Check runs read for one commit: a page and how many pages. More are reported as unfinished.
@@ -732,16 +737,20 @@ impl CodeHost for GitHub {
         let token = self.creds.token_for(&new.repo).await?;
         let (owner, name) = slug(&new.repo)?;
         let base = format!("/repos/{owner}/{name}/git");
-
-        let resp = self
-            .request(Method::GET, &format!("{base}/commits/{}", new.parent), &token)
-            .send()
-            .await
-            .map_err(|e| transport(e, &token))?;
         #[derive(Deserialize)]
         struct Sha {
             sha: String,
         }
+
+        let resp = self
+            .request(
+                Method::GET,
+                &format!("{base}/commits/{}", new.parent),
+                &token,
+            )
+            .send()
+            .await
+            .map_err(|e| transport(e, &token))?;
         #[derive(Deserialize)]
         struct ParentCommit {
             tree: Sha,
@@ -752,43 +761,70 @@ impl CodeHost for GitHub {
             .await
             .map_err(|e| decode_error(e, &token))?;
 
-        let mut entries = Vec::with_capacity(new.changes.len());
-        for change in &new.changes {
-            entries.push(match &change.kind {
-                TreeChangeKind::Write { mode, content } => {
-                    let resp = self
-                        .request(Method::POST, &format!("{base}/blobs"), &token)
-                        .json(&json!({
-                            "content": base64::engine::general_purpose::STANDARD.encode(content),
-                            "encoding": "base64",
-                        }))
-                        .send()
-                        .await
-                        .map_err(|e| transport(e, &token))?;
-                    let blob: Sha = check(resp, &token)
-                        .await?
-                        .json()
-                        .await
-                        .map_err(|e| decode_error(e, &token))?;
-                    json!({"path": change.path, "mode": mode, "type": "blob", "sha": blob.sha})
-                }
+        // Text goes into the tree itself (`content`), which costs no request of its own; only
+        // what is not UTF-8 is a blob. GitHub limits the content-creating requests an App may make
+        // in a minute, so a large change spends them on trees, `TREE_BATCH` entries (and at most
+        // `TREE_BATCH_BYTES` of text) a request, each on top of the one before.
+        let mut tree_sha = parent.tree.sha;
+        let mut batch: Vec<serde_json::Value> = Vec::new();
+        let mut batch_bytes = 0usize;
+        let mut pending = new.changes.iter().peekable();
+        while let Some(change) = pending.next() {
+            let (entry, weight) = match &change.kind {
+                TreeChangeKind::Write { mode, content } => match std::str::from_utf8(content) {
+                    Ok(text) => (
+                        json!({"path": change.path, "mode": mode, "type": "blob", "content": text}),
+                        content.len(),
+                    ),
+                    Err(_) => {
+                        let resp = self
+                            .request(Method::POST, &format!("{base}/blobs"), &token)
+                            .json(&json!({
+                                "content": base64::engine::general_purpose::STANDARD.encode(content),
+                                "encoding": "base64",
+                            }))
+                            .send()
+                            .await
+                            .map_err(|e| transport(e, &token))?;
+                        let blob: Sha = check(resp, &token)
+                            .await?
+                            .json()
+                            .await
+                            .map_err(|e| decode_error(e, &token))?;
+                        (
+                            json!({"path": change.path, "mode": mode, "type": "blob", "sha": blob.sha}),
+                            0,
+                        )
+                    }
+                },
                 // A null sha removes the path from the tree.
-                TreeChangeKind::Delete => {
-                    json!({"path": change.path, "mode": "100644", "type": "blob", "sha": null})
-                }
-            });
+                TreeChangeKind::Delete => (
+                    json!({"path": change.path, "mode": "100644", "type": "blob", "sha": null}),
+                    0,
+                ),
+            };
+            batch.push(entry);
+            batch_bytes += weight;
+            if batch.len() >= TREE_BATCH
+                || batch_bytes >= TREE_BATCH_BYTES
+                || pending.peek().is_none()
+            {
+                let resp = self
+                    .request(Method::POST, &format!("{base}/trees"), &token)
+                    .json(&json!({"base_tree": tree_sha, "tree": std::mem::take(&mut batch)}))
+                    .send()
+                    .await
+                    .map_err(|e| transport(e, &token))?;
+                let made: Sha = check(resp, &token)
+                    .await?
+                    .json()
+                    .await
+                    .map_err(|e| decode_error(e, &token))?;
+                tree_sha = made.sha;
+                batch_bytes = 0;
+            }
         }
-        let resp = self
-            .request(Method::POST, &format!("{base}/trees"), &token)
-            .json(&json!({"base_tree": parent.tree.sha, "tree": entries}))
-            .send()
-            .await
-            .map_err(|e| transport(e, &token))?;
-        let tree: Sha = check(resp, &token)
-            .await?
-            .json()
-            .await
-            .map_err(|e| decode_error(e, &token))?;
+        let tree = Sha { sha: tree_sha };
 
         // No `author` and no `committer`: with one, GitHub keeps it and does not sign.
         let resp = self

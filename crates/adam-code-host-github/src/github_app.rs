@@ -193,7 +193,10 @@ impl BotIdentity {
     /// The author email of a commit: `<user-id>+<slug>[bot]@users.noreply.github.com`.
     #[must_use]
     pub fn email(&self) -> String {
-        format!("{}+{}[bot]@users.noreply.github.com", self.user_id, self.slug)
+        format!(
+            "{}+{}[bot]@users.noreply.github.com",
+            self.user_id, self.slug
+        )
     }
 }
 
@@ -836,7 +839,9 @@ impl GitHubApp {
             id: u64,
         }
         let unreadable = |_| {
-            WorkspaceError::transient("GitHub answered with a success status and an unreadable body")
+            WorkspaceError::transient(
+                "GitHub answered with a success status and an unreadable body",
+            )
         };
         let jwt = self.jwt((self.clock)())?;
         let response = self

@@ -9,7 +9,6 @@ use adam_error::{Classify, ErrorClass};
 use adam_workspace::{
     CodeHost, NewSignedCommit, RepoRef, StaticToken, TreeChange, TreeChangeKind, WorkspaceError,
 };
-use base64::Engine as _;
 use serde_json::{Value, json};
 use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -69,23 +68,20 @@ async fn a_commit_is_made_from_blobs_a_tree_and_a_commit_with_no_author_or_commi
         .expect(1)
         .mount(&server)
         .await;
-    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-    for (content, sha) in [(&b"fn main() {}\n"[..], "blob-lib"), (&b"#!/bin/sh\n"[..], "blob-run")] {
-        Mock::given(method("POST"))
-            .and(path("/repos/octo/widgets/git/blobs"))
-            .and(body_json(json!({"content": b64(content), "encoding": "base64"})))
-            .respond_with(ResponseTemplate::new(201).set_body_json(json!({"sha": sha})))
-            .expect(1)
-            .mount(&server)
-            .await;
-    }
+    // Text is carried inside the tree: no blob request for it.
+    Mock::given(method("POST"))
+        .and(path("/repos/octo/widgets/git/blobs"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/repos/octo/widgets/git/trees"))
         .and(body_json(json!({
             "base_tree": "tree0000",
             "tree": [
-                {"path": "src/lib.rs", "mode": "100644", "type": "blob", "sha": "blob-lib"},
-                {"path": "run.sh", "mode": "100755", "type": "blob", "sha": "blob-run"},
+                {"path": "src/lib.rs", "mode": "100644", "type": "blob", "content": "fn main() {}\n"},
+                {"path": "run.sh", "mode": "100755", "type": "blob", "content": "#!/bin/sh\n"},
                 {"path": "old.txt", "mode": "100644", "type": "blob", "sha": null},
             ]
         })))
@@ -106,7 +102,10 @@ async fn a_commit_is_made_from_blobs_a_tree_and_a_commit_with_no_author_or_commi
         .mount(&server)
         .await;
 
-    let sha = client(&server).create_signed_commit(change_set()).await.unwrap();
+    let sha = client(&server)
+        .create_signed_commit(change_set())
+        .await
+        .unwrap();
     assert_eq!(sha, "commit-signed");
 }
 
@@ -118,7 +117,10 @@ async fn a_parent_the_host_does_not_have_is_not_found_and_nothing_is_written() {
         .respond_with(ResponseTemplate::new(404).set_body_json(json!({"message": "Not Found"})))
         .mount(&server)
         .await;
-    let err = client(&server).create_signed_commit(change_set()).await.unwrap_err();
+    let err = client(&server)
+        .create_signed_commit(change_set())
+        .await
+        .unwrap_err();
     assert_eq!(err.class(), ErrorClass::NotFound);
     let writes = server
         .received_requests()
@@ -146,7 +148,9 @@ async fn a_branch_that_exists_is_moved_without_force() {
     Mock::given(method("PATCH"))
         .and(path("/repos/octo/widgets/git/refs/heads/agent/018f3a2b"))
         .and(body_json(json!({"sha": "commit-signed", "force": false})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ref": "refs/heads/agent/018f3a2b"})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"ref": "refs/heads/agent/018f3a2b"})),
+        )
         .expect(1)
         .mount(&server)
         .await;
@@ -162,14 +166,19 @@ async fn a_branch_that_does_not_exist_is_created() {
     Mock::given(method("PATCH"))
         .and(path("/repos/octo/widgets/git/refs/heads/agent/018f3a2b"))
         .respond_with(
-            ResponseTemplate::new(422).set_body_json(json!({"message": "Reference does not exist"})),
+            ResponseTemplate::new(422)
+                .set_body_json(json!({"message": "Reference does not exist"})),
         )
         .mount(&server)
         .await;
     Mock::given(method("POST"))
         .and(path("/repos/octo/widgets/git/refs"))
-        .and(body_json(json!({"ref": "refs/heads/agent/018f3a2b", "sha": "commit-signed"})))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"ref": "refs/heads/agent/018f3a2b"})))
+        .and(body_json(
+            json!({"ref": "refs/heads/agent/018f3a2b", "sha": "commit-signed"}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(json!({"ref": "refs/heads/agent/018f3a2b"})),
+        )
         .expect(1)
         .mount(&server)
         .await;
@@ -185,7 +194,8 @@ async fn a_branch_that_would_not_fast_forward_is_a_conflict_and_is_not_forced() 
     Mock::given(method("PATCH"))
         .and(path("/repos/octo/widgets/git/refs/heads/agent/018f3a2b"))
         .respond_with(
-            ResponseTemplate::new(422).set_body_json(json!({"message": "Update is not a fast forward"})),
+            ResponseTemplate::new(422)
+                .set_body_json(json!({"message": "Update is not a fast forward"})),
         )
         .mount(&server)
         .await;
@@ -202,4 +212,108 @@ async fn a_branch_that_would_not_fast_forward_is_a_conflict_and_is_not_forced() 
         .map(|r| r.body_json().unwrap())
         .collect();
     assert!(bodies.iter().all(|b| b["force"] == json!(false)));
+}
+
+#[tokio::test]
+async fn binary_content_is_a_blob_and_text_is_not() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/octo/widgets/git/commits/{PARENT}")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"tree": {"sha": "tree0000"}})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/repos/octo/widgets/git/blobs"))
+        .and(body_json(json!({"content": "/wD+", "encoding": "base64"})))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"sha": "blob-bin"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/repos/octo/widgets/git/trees"))
+        .and(body_json(json!({
+            "base_tree": "tree0000",
+            "tree": [{"path": "logo.bin", "mode": "100644", "type": "blob", "sha": "blob-bin"}]
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"sha": "tree1111"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/repos/octo/widgets/git/commits"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"sha": "c1"})))
+        .mount(&server)
+        .await;
+    let mut new = change_set();
+    new.changes = vec![write("logo.bin", "100644", &[0xff, 0x00, 0xfe])];
+    assert_eq!(
+        client(&server).create_signed_commit(new).await.unwrap(),
+        "c1"
+    );
+}
+
+#[tokio::test]
+async fn a_large_change_is_one_commit_built_from_trees_of_a_hundred_entries_each_on_the_last() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/octo/widgets/git/commits/{PARENT}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"tree": {"sha": "tree0"}})))
+        .mount(&server)
+        .await;
+    // Each tree request answers with the next tree id: tree1, tree2, tree3.
+    let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = n.clone();
+    Mock::given(method("POST"))
+        .and(path("/repos/octo/widgets/git/trees"))
+        .respond_with(move |_: &wiremock::Request| {
+            let i = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            ResponseTemplate::new(201).set_body_json(json!({"sha": format!("tree{i}")}))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/repos/octo/widgets/git/commits"))
+        .and(body_json(
+            json!({"message": "m", "tree": "tree3", "parents": [PARENT]}),
+        ))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"sha": "one-commit"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut new = change_set();
+    new.message = "m".to_owned();
+    new.changes = (0..250)
+        .map(|i| {
+            write(
+                &format!("gen/f{i}.txt"),
+                "100644",
+                format!("{i}\n").as_bytes(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        client(&server).create_signed_commit(new).await.unwrap(),
+        "one-commit"
+    );
+
+    let trees: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().ends_with("/git/trees"))
+        .map(|r| r.body_json().unwrap())
+        .collect();
+    assert_eq!(trees.len(), 3);
+    let sizes: Vec<usize> = trees
+        .iter()
+        .map(|t| t["tree"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(sizes, [100, 100, 50]);
+    let bases: Vec<&str> = trees
+        .iter()
+        .map(|t| t["base_tree"].as_str().unwrap())
+        .collect();
+    assert_eq!(bases, ["tree0", "tree1", "tree2"]);
 }
