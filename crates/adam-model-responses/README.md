@@ -210,4 +210,4 @@ one real tool round trip when `ADAM_TEST_OPENAI_BASE_URL` and `ADAM_TEST_OPENAI_
 else passes doing nothing; it has **not been run** and the nightly workflow does not run it.
 
 `aws-lc` (default) selects the TLS provider; a host with its own builds with
-`default-features = false` (`xtask check tls-provider`).
+`default-features = false`.

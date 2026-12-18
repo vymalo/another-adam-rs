@@ -46,7 +46,7 @@ sequenceDiagram
   `reqwest-client` is the async client over the **workspace's `reqwest` 0.13** (`rustls-no-provider`,
   the provider chosen by the crate's `aws-lc` feature, exactly as `adam-model-openai` does).
   `reqwest-blocking-client` is refused: it adds the blocking client (and its own thread) and pulls
-  reqwest's defaults, which is the TLS trap the `tls-provider` gate exists for. `grpc-tonic` is not
+  reqwest's defaults, which is a TLS trap. `grpc-tonic` is not
   a feature of this crate's build.
 * **Bounded, and never a run's failure.** One `BatchSpanProcessor` on the process's Tokio runtime
   (`runtime::Tokio`) with a queue of [`MAX_QUEUE_SIZE`] (2048) spans, batches of
