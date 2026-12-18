@@ -1613,7 +1613,7 @@ pub fn body_gc_then_retry() -> Vec<Op> {
 
 /// The shrunk sequence of seed 2222926745299954791 (CI `stronger`, MongoDB, `main` 56c96529): a
 /// pinned claim by one worker, then a pinned claim by another after the first lease ran out. The
-/// store adopts the run (ADR 0076's neighbour, `ClaimScope::Pinned`: an owner whose lease ended has
+/// store adopts the run (`ClaimScope::Pinned`: an owner whose lease ended has
 /// lost the run, and the claimant becomes its owner); the model once let only the owner take it.
 /// The sequence here adds an `Advance` so the lease has ended without a skewed clock, then checks
 /// that the first worker no longer gets the run while the adopter holds or has released it.
