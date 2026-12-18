@@ -1,5 +1,54 @@
 # Changelog
 
+## [0.39.0](https://github.com/vymalo/another-adam-rs/compare/v0.38.1...v0.39.0) (2026-12-18)
+
+
+### Features
+
+* **a2a-runtime:** pause and resume in schedules/v1 ([#991](https://github.com/vymalo/another-adam-rs/issues/991)) ([8abc3cb](https://github.com/vymalo/another-adam-rs/commit/8abc3cb20402fffc4b5c1f17698386707ae84aa4))
+* **coder:** the CPU guard of run pods: sweep, stop, config, chart (S3-S5) ([#990](https://github.com/vymalo/another-adam-rs/issues/990)) ([b6ff2ba](https://github.com/vymalo/another-adam-rs/commit/b6ff2ba6d7e65e8050f7430ff7342ca66744962e))
+* **env-kubernetes:** CPU source port and pure rules of the CPU guard (S1+S2) ([#989](https://github.com/vymalo/another-adam-rs/issues/989)) ([6706a38](https://github.com/vymalo/another-adam-rs/commit/6706a38a44fc8295769f28e5c255d82d63d85697))
+* **person:** ask GitHub what the person may do before a clone or a push ([#983](https://github.com/vymalo/another-adam-rs/issues/983)) ([ca1fb11](https://github.com/vymalo/another-adam-rs/commit/ca1fb11a07e920138dddea774c824dd48f987c73))
+
+
+### Bug Fixes
+
+* **docker:** github-mcp-server built with Go 1.27.5 and x/net v0.64.0, clears CVE-2026-97044, -97047, -97048, -97049, -97053 ([#993](https://github.com/vymalo/another-adam-rs/issues/993)) ([0ef10ef](https://github.com/vymalo/another-adam-rs/commit/0ef10effd21a7d6cb3b462bf8a953fe52293b703))
+* **images:** move the workspace image to 1.100.0-e0ada7d, Go 1.27.5 ([#996](https://github.com/vymalo/another-adam-rs/issues/996)) ([76fdd71](https://github.com/vymalo/another-adam-rs/commit/76fdd718a74369b245d62b16bf700246bdc5fd31))
+
+
+### Refactoring
+
+* **xtask:** port the CI scripts to cargo xtask (first groups) ([#995](https://github.com/vymalo/another-adam-rs/issues/995)) ([d6cb24f](https://github.com/vymalo/another-adam-rs/commit/d6cb24f92c8b8dd511df0a4741889a0ab8183793))
+* **xtask:** port the tools/ scripts to cargo xtask ([#997](https://github.com/vymalo/another-adam-rs/issues/997)) ([42e0396](https://github.com/vymalo/another-adam-rs/commit/42e0396aaf219ecdd21c7f9dee940a2a02396d04))
+
+
+### Documentation
+
+* datasheet cards for the README and the docs home page ([#998](https://github.com/vymalo/another-adam-rs/issues/998)) ([ab077ca](https://github.com/vymalo/another-adam-rs/commit/ab077ca00735d01bdbc2c02e98e9a203c138cdeb))
+* drop the links to the old docs/decisions path ([#984](https://github.com/vymalo/another-adam-rs/issues/984)) ([40e3cbf](https://github.com/vymalo/another-adam-rs/commit/40e3cbfc15848a0bf4789f67546954fec163fd6a))
+* **roadmap:** the five gaps a client's designs found, and the family items on their own page ([#994](https://github.com/vymalo/another-adam-rs/issues/994)) ([26912bb](https://github.com/vymalo/another-adam-rs/commit/26912bbe63dcb1349bd94db4e1907ed0a03efcb3))
+
+
+### Continuous Integration
+
+* **embedded-deps:** allow aws-lc-rs in the embedded set ([#985](https://github.com/vymalo/another-adam-rs/issues/985)) ([a161592](https://github.com/vymalo/another-adam-rs/commit/a1615924c8ccd5f2d14b8ff0bb1a6209f9d13d01))
+
+
+### Chores
+
+* **coder:** move the workspace base to 1.100.0-ad9df5b ([#975](https://github.com/vymalo/another-adam-rs/issues/975)) ([1f48392](https://github.com/vymalo/another-adam-rs/commit/1f483920a5cf3c5fd56e8c3d06e80141371512ba))
+* **deploy:** bump coder to sha-40e3cbf ([92e8db3](https://github.com/vymalo/another-adam-rs/commit/92e8db356ebd7b9bc414a8ae690e7d773edd39f2))
+* **deploy:** bump coder to sha-42e0396 ([49d2cf2](https://github.com/vymalo/another-adam-rs/commit/49d2cf2752f029c23aaceb1dabd5f1600d6e2841))
+* **deploy:** bump coder to sha-58bad60 ([ce7ee4f](https://github.com/vymalo/another-adam-rs/commit/ce7ee4f9ada7ae1b10ccf79c7f69d4f2fa780163))
+* **deploy:** bump coder to sha-6706a38 ([9aefadb](https://github.com/vymalo/another-adam-rs/commit/9aefadb750789115cc8b6891bea42b9ac45b2757))
+* **deploy:** bump coder to sha-76fdd71 ([229bd80](https://github.com/vymalo/another-adam-rs/commit/229bd80b8d37650ae52cdb2f01743c82c73ee9ee))
+* **deploy:** bump coder to sha-8abc3cb ([a5bdcca](https://github.com/vymalo/another-adam-rs/commit/a5bdcca2102a03767b89a2bd2732ad98973321e0))
+* **deploy:** bump coder to sha-b6ff2ba ([c3592fa](https://github.com/vymalo/another-adam-rs/commit/c3592fa9b67689e24317d968d6909e57a59f703b))
+* **deploy:** bump coder to sha-ca1fb11 ([03c0d97](https://github.com/vymalo/another-adam-rs/commit/03c0d977820e07ec2234699dc09952660051a462))
+* **deploy:** bump coder to sha-d6cb24f ([bf9104c](https://github.com/vymalo/another-adam-rs/commit/bf9104c9e32dc1958d9f0889cc9ec38daac2c262))
+* Q162 clean-ups (aws-lc docs, decisions links, trivyignore expiry check, unused deps) ([#992](https://github.com/vymalo/another-adam-rs/issues/992)) ([e1950b8](https://github.com/vymalo/another-adam-rs/commit/e1950b899d996d3461597a59253ebdec296afe89))
+
 ## [0.38.1](https://github.com/vymalo/another-adam-rs/compare/v0.38.0...v0.38.1) (2026-12-15)
 
 
