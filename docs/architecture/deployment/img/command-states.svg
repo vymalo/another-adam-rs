@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 190" width="780" height="190" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#555"/></marker><marker id="b" markerWidth="8" markerHeight="8" refX="1" refY="4" orient="auto"><path d="M8,0 L0,4 L8,8 z" fill="#555"/></marker></defs>
+<rect width="780" height="190" rx="6" fill="#f6f8fa"/>
+<line x1="135.0" y1="80.0" x2="235.0" y2="80.0" stroke="#555" marker-end="url(#a)"/>
+<rect x="160.3" y="72.0" width="49.4" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="185.0" y="83.0" text-anchor="middle" fill="#1f2328" font-size="11">spawned</text>
+<line x1="345.0" y1="69.2" x2="465.0" y2="45.8" stroke="#555" marker-end="url(#a)"/>
+<rect x="364.8" y="49.5" width="80.4" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="405.0" y="60.5" text-anchor="middle" fill="#1f2328" font-size="11">ended itself</text>
+<line x1="345.0" y1="84.8" x2="465.0" y2="95.2" stroke="#555" marker-end="url(#a)"/>
+<rect x="327.6" y="82.0" width="154.8" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="405.0" y="93.0" text-anchor="middle" fill="#1f2328" font-size="11">stop, lifetime, run over</text>
+<line x1="345.0" y1="99.1" x2="468.2" y2="142.0" stroke="#555" marker-end="url(#a)"/>
+<rect x="323.0" y="112.6" width="167.2" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="406.6" y="123.6" text-anchor="middle" fill="#1f2328" font-size="11">stale record, worker stops</text>
+<line x1="135.0" y1="82.5" x2="465.0" y2="97.5" stroke="#555" marker-end="url(#a)"/>
+<rect x="250.5" y="82.0" width="99.0" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="300.0" y="93.0" text-anchor="middle" fill="#1f2328" font-size="11">could not start</text>
+<rect x="25.0" y="58.0" width="110" height="44" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="80" y="84.0" text-anchor="middle" fill="#1f2328" font-weight="600">Starting</text>
+<rect x="235.0" y="58.0" width="110" height="44" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="290" y="84.0" text-anchor="middle" fill="#1f2328" font-weight="600">Running</text>
+<rect x="465.0" y="17.0" width="110" height="36" rx="18.0" fill="#f0e6dd" stroke="#a85"/>
+<text x="520" y="39.0" text-anchor="middle" fill="#1f2328" font-weight="600">Exited</text>
+<rect x="465.0" y="82.0" width="110" height="36" rx="18.0" fill="#f0e6dd" stroke="#a85"/>
+<text x="520" y="104.0" text-anchor="middle" fill="#1f2328" font-weight="600">Stopped</text>
+<rect x="465.0" y="142.0" width="110" height="36" rx="18.0" fill="#f0e6dd" stroke="#a85"/>
+<text x="520" y="164.0" text-anchor="middle" fill="#1f2328" font-weight="600">Gone</text>
+</svg>
