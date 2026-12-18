@@ -28,4 +28,4 @@ implemented. A missing series beats a confident zero.
 [API](docs/api.md) · [Journal and commit](docs/journal.md) · [Blob sweep](docs/blobs.md) ·
 [Schema](docs/schema.md) · [Evidence](docs/evidence.md) · [Durability](docs/durability.md) · [Tests](docs/tests.md)
 
-[Guarantees](../../docs/reference/store-adapters.md#how-each-adapter-keeps-the-contract).
+[Guarantees](../../docs/reference/store-adapters.md).

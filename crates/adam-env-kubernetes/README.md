@@ -1,7 +1,7 @@
 # adam-env-kubernetes
 
 A run's processes in a Kubernetes pod of its own: the cluster-backed
-[`Environment`](../adam-workspace/README.md#where-a-runs-processes-run-the-environment-port) of `adam-workspace`.
+[`Environment`](../adam-workspace/docs/environment.md) of `adam-workspace`.
 The decision, the facts it rests on, and the lifecycle of a run pod are
 ADR 0019; what a run pod can see of the
 volume is ADR 0041 (proposed).
@@ -52,7 +52,7 @@ environment.spawn_reaper();
 ## A mirror for each person
 
 With `PERSON_MODE` on, a slot's mirror is the person's, `git/p-<label>/<host>/<owner>/<repo>.git`
-([`adam-workspace`](../adam-workspace/README.md#a-mirror-for-each-person)). The mounts follow the path of the slot's own mirror.
+([`adam-workspace`](../adam-workspace/docs/mirrors.md)). The mounts follow the path of the slot's own mirror.
 A pod therefore mounts that mirror and the worktree directories of its own slots, and nothing under another person's
 `git/p-<label>/`. No mount comes from a repository's address.
 Test: `a_pod_mounts_the_mirror_of_its_own_person_and_nothing_of_another`. The chart mounts the volume whole and the coder

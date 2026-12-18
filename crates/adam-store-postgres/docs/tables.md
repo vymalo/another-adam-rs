@@ -10,7 +10,7 @@
 | `<prefix>meta` | the schema version |
 
 Claiming is `FOR UPDATE SKIP LOCKED`. It leaves out runs the caller is stepping (`AND id <> ALL($busy)`, see
-[`adam-core`](../../adam-core/README.md#runs-the-caller-is-stepping)). One open run per conversation is a partial
+[`adam-core`](../../adam-core/README.md)). One open run per conversation is a partial
 unique index.
 
 Time columns are `TIMESTAMPTZ`. `adam_core::time::Timestamp` wraps `jiff::Timestamp`, bound natively by

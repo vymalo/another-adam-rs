@@ -26,5 +26,5 @@ transaction stays open while agent code runs. `JSONB` cannot hold `\u0000`: the 
 [Tables](docs/tables.md) · [Push and listing index](docs/push.md) · [Memory and evidence](docs/memory.md) ·
 [Tests](docs/tests.md) · [Fault and race tests](docs/stronger.md)
 
-[Guarantees](../../docs/reference/store-adapters.md#how-each-adapter-keeps-the-contract). Older sections:
+[Guarantees](../../docs/reference/store-adapters.md). Older sections:
 [last full version](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-postgres/README.md).
