@@ -7,6 +7,9 @@ documents, and takes a coding task to a verified pull request (ADR 0021).
 Given "in repo X, do Y" it prepares a worktree, edits, runs the
 project's checks (at most `MAX_CHECK_CYCLES` failing cycles), pushes and opens a pull request.
 
+Its helpers `explorer` and `reviewer` are subagent sessions (ADR 0045). The `reviewer` is `sealed`: it stays open after
+its report, the coder sends it a second round with `subagent_send` and closes it with `subagent_close`.
+
 ![One coder run: the orchestrator sends the task, the runtime loops model turns and tool calls on the worktree, then pushes and reports.](docs/run.svg)
 
 It is durable (`adam-runtime` journals every model and tool step, so a restarted worker replays) and
