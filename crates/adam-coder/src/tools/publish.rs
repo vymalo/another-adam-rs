@@ -158,10 +158,21 @@ pub async fn commit_and_push(
         &sha[..sha.len().min(10)]
     ))
     .await;
-    if let Err(e) = wt.push().await {
+    let pushed = if env.settings.signed_commits {
+        wt.push_signed(&*env.code_host).await
+    } else {
+        wt.push().await
+    };
+    if let Err(e) = pushed {
         return Err(env.delivery_error(ctx, &e).await);
     }
 
+    // A signed push replaces the commits with the host's, on the same trees: the sha is the host's.
+    let sha = if env.settings.signed_commits {
+        head_sha(&GitAt::worktree(&wt)).await.unwrap_or(sha)
+    } else {
+        sha
+    };
     notes.pushed_sha = Some(sha.clone());
     // The line of work this push belongs to, recorded by the tool itself: what a later task of the
     // conversation may continue. Its own branch, or the branch the run continues.

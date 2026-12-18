@@ -333,6 +333,47 @@ pub async fn comments_fail_with(github: &MockServer, status: u16) {
 struct GithubBehindMock {
     inner: GitHub,
     slug: RepoRef,
+    /// The bare repository that stands for the host's copy: when set, the host signs, making each
+    /// commit on it under its own identity (`GitHub`, like GitHub does for an App with no author).
+    signing_remote: Option<PathBuf>,
+}
+
+/// The identity the host signs with in these tests.
+pub const SIGNING_HOST: &str = "GitHub";
+
+/// `git` on the bare repository, with an optional index file and input; panics with git's stderr.
+fn plumbing(dir: &Path, args: &[&str], stdin: Option<&[u8]>, index: Option<&Path>) -> String {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", SIGNING_HOST)
+        .env("GIT_AUTHOR_EMAIL", "noreply@github.com")
+        .env("GIT_COMMITTER_NAME", SIGNING_HOST)
+        .env("GIT_COMMITTER_EMAIL", "noreply@github.com")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(index) = index {
+        cmd.env("GIT_INDEX_FILE", index);
+    }
+    let mut child = cmd.spawn().expect("git runs");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.unwrap_or_default())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
 #[async_trait]
@@ -374,6 +415,79 @@ impl CodeHost for GithubBehindMock {
         self.inner
             .comment_on_pull_request(&self.slug, number, body)
             .await
+    }
+
+    async fn create_signed_commit(
+        &self,
+        new: adam_workspace::NewSignedCommit,
+    ) -> Result<String, WorkspaceError> {
+        use adam_workspace::TreeChangeKind;
+        let Some(remote) = &self.signing_remote else {
+            return Err(WorkspaceError::Unsupported(
+                "this host does not sign".into(),
+            ));
+        };
+        let scratch = tempfile::tempdir().unwrap();
+        let index = scratch.path().join("index");
+        plumbing(remote, &["read-tree", &new.parent], None, Some(&index));
+        for change in &new.changes {
+            match &change.kind {
+                TreeChangeKind::Write { mode, content } => {
+                    let blob = plumbing(
+                        remote,
+                        &["hash-object", "-w", "--stdin"],
+                        Some(content),
+                        None,
+                    );
+                    plumbing(
+                        remote,
+                        &[
+                            "update-index",
+                            "--add",
+                            "--cacheinfo",
+                            &format!("{mode},{blob},{}", change.path),
+                        ],
+                        None,
+                        Some(&index),
+                    );
+                }
+                TreeChangeKind::Delete => {
+                    plumbing(
+                        remote,
+                        &["update-index", "--index-info"],
+                        Some(format!("0 {}\t{}\n", "0".repeat(40), change.path).as_bytes()),
+                        Some(&index),
+                    );
+                }
+            }
+        }
+        let tree = plumbing(remote, &["write-tree"], None, Some(&index));
+        Ok(plumbing(
+            remote,
+            &["commit-tree", &tree, "-p", &new.parent, "-m", &new.message],
+            None,
+            None,
+        ))
+    }
+
+    async fn move_branch(
+        &self,
+        _repo: &RepoRef,
+        branch: &str,
+        commit: &str,
+    ) -> Result<(), WorkspaceError> {
+        let Some(remote) = &self.signing_remote else {
+            return Err(WorkspaceError::Unsupported(
+                "this host does not sign".into(),
+            ));
+        };
+        plumbing(
+            remote,
+            &["update-ref", &format!("refs/heads/{branch}"), commit],
+            None,
+            None,
+        );
+        Ok(())
     }
 
     async fn merge_pull_request(
@@ -774,6 +888,23 @@ impl Fixture {
 
     /// Like [`new`](Self::new), adjusting the settings first.
     pub async fn with(tweak: impl FnOnce(&mut CoderSettings)) -> Self {
+        Self::build(false, tweak).await
+    }
+
+    /// A fixture whose host signs, as GitHub does for a GitHub App: the coder acts as the App's bot
+    /// (`another-coder[bot]`) and publishes through the API ([`CoderSettings::signed_commits`]).
+    pub async fn signing() -> Self {
+        Self::build(true, |settings| {
+            settings.signed_commits = true;
+            settings.identity = adam_workspace::GitIdentity::new(
+                "another-coder[bot]",
+                "424242+another-coder[bot]@users.noreply.github.com",
+            );
+        })
+        .await
+    }
+
+    async fn build(signing: bool, tweak: impl FnOnce(&mut CoderSettings)) -> Self {
         let tmp = tempfile::tempdir().expect("tempdir");
         let remote = tmp.path().join("remote.git");
         let seed = tmp.path().join("seed");
@@ -809,6 +940,7 @@ impl Fixture {
                 .expect("client")
                 .with_api_base(github.uri()),
             slug: RepoRef::new("https://github.com/octo/widgets.git", "main"),
+            signing_remote: signing.then(|| remote.clone()),
         });
 
         let mut settings = CoderSettings::new();
