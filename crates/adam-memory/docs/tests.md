@@ -1,0 +1,23 @@
+# adam-memory: tests
+
+`cargo test -p adam-memory` runs [`si_memory_conformance!`](../../adam-memory-testkit/README.md) against `InProcessSiMemory` and `FolderSiMemory`, plus the folder's own cases:
+
+- a restart on the same folder reads what was written, and a fresh folder reads nothing;
+- the folder holds plain JSON files;
+- a second open of one folder is refused (`MemoryError::Locked`) until the first is dropped;
+- two scopes share a folder and stay apart;
+- a corrupt file is reported, not served.
+
+Other suites, each over one shared in-process store so two scopes are two scopes on one store:
+
+| Command | Suite |
+|---|---|
+| `--test lesson` | `memory_conformance!` on `InProcessMemory`. PostgreSQL runs the same suite in [`adam-store-postgres`](../../adam-store-postgres/README.md) (`tests/memory.rs`, feature `memory`) |
+| `--test evidence` | `evidence_conformance!` |
+| `--test promotion --test promotion_wrapped` | `promotion_conformance!`, directly and through a `Rule` |
+| `--test reviewer` | `reviewer_conformance!` |
+| `--test pass` | `promotion_pass_conformance!` on `BuiltinPass` |
+
+The unit tests cover the class table, promotion id, marker, address detector, slug and digest. They also check the Wilson bound at z = 1.96: 5 of 5 is 0.5655, 10 of 10 is 0.7225, 8 of 10 is 0.4902.
+
+Property and race suites: [the stronger suites](stronger.md).
