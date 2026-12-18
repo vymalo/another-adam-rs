@@ -162,7 +162,7 @@ the stored document, so nothing is written twice and no migration runs.
 ## The commit's write key
 
 `RunUpdate::write_key` (ADR 0094
-K1; see [`adam-core`](../adam-core/README.md#the-commits-write-key)) is stored as the run
+K1; see [`adam-core`](../adam-core/docs/write-key.md)) is stored as the run
 document's `last_write_key` member (`null` for a commit without a key). `commit_run` reads it with
 the rest of the commit context: a commit whose key equals it, at `version = expected + 1`, returns
 the document's record and writes nothing. No migration: a document without the member reads as no
