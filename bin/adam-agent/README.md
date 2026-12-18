@@ -33,7 +33,7 @@ every request (ADR 0066, S2; `BoundDef::attached_tools` of [`adam-assembly`](../
 
 Both profiles register one compiled plugin, `audit`. A folder that lists `plugins: [audit]` gets one log line per observed
 event, and an OTLP log record with an endpoint configured. Any other plugin name is exit 78. See
-[`adam-coder`](../../crates/adam-coder/README.md#plugins).
+[`adam-coder`](../../crates/adam-coder/docs/audit-and-images.md).
 
 `ADAM_PROFILE` picks one profile when the process starts (ADR 0109, decision 7). It is read from the environment, before the
 configuration file, because it decides which table of settings the file is read against.
