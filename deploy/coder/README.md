@@ -61,7 +61,7 @@ The image is one: `image.repository` and `image.tag`. The chart **refuses to ren
 old model-call signing on: `turnSigning.*`, `externalSecrets.properties.turnSigningKey`,
 `externalSecrets.properties.turnVerifyKeys`, `image.signedRepository`, and a `TURN_SIGNING_*`, `TURN_VERIFY_*` or
 `RUN_CERT_*` variable in `config.extraEnv`. The person's signature reaches the model gateway as two headers, taken from
-the message (see [the model calls](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#the-persons-signature)).
+the message (see [the model calls](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications-07.md#the-persons-signature)).
 
 The pod can also hold a signing leaf of its own (adam ADR 0109), which signs its model calls in process. It is off by
 default, so a render without it does not move:
@@ -109,7 +109,7 @@ A `verify` or `identity` value without `verify.enabled` is refused, and `config.
 The chart has no value for it yet. Set `PERSON_MODE` (`off` by default, `optional` or `required`), `PERSON_ISSUER`, `PERSON_AUDIENCE` and
 `PERSON_JWKS_URL` in `config.extraEnv`, and `PERSON_REQUIRED` for `required: true` on the card. Leave the mode off until the orchestrator
 signs for this agent. These are not the `identity.*` values above (ADR 0110's). The settings are in
-[the environment reference](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#who-the-person-is-identityv1-roles-that-serve-a2a).
+[the environment reference](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications-03.md#who-the-person-is-identityv1-roles-that-serve-a2a).
 
 **What the person may do.** Set `PERSON_LEASE_KEY_FILE` to a mounted secret, in `config.extraEnv`. Not with `topology: split`.
 

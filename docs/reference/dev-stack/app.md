@@ -10,5 +10,5 @@
 - Its `mcp.json` here is `dev/coder-agent/mcp.json`, mounted over the folder's, with `GITHUB_MCP_URL=http://mock-github-mcp:8080`
   and `MCP_ALLOW_INSECURE=true` (dev only). `CREATE_REPO_OWNERS` is `scratch`.
 - A dummy token is used unless `-f dev/compose.github-app.yaml` is added ([overrides](overrides.md)).
-- Ports use variables ([Environment](../environment/07-the-egress-proxy-git-sandbox-and-local-stack.md#local-stack-composeyaml)).
+- Ports use variables ([Environment](../environment/07-the-egress-proxy-git-sandbox-and-local-stack-03.md#local-stack-composeyaml)).
   `ADAM_BUILD_REVISION` in `.env` sets the cards' revision (`0.1.0+<sha7>`); unset: `unknown`.

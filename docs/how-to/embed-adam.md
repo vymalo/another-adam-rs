@@ -33,7 +33,7 @@ The generated API of every library crate is on the site: [Rust API](../rust/adam
    ADR 0053): a
    consumer that set `tls-rustls` or `tls-native-tls` removes the line.
 3. **Configuration is the host's.** `adam-host` never reads the environment. With `adam-service` the variables
-   are those of [Environment](../reference/environment/01-the-store-the-server-and-the-limits.md#both-binaries-adam-service); a host of your own owns its names.
+   are those of [Environment](../reference/environment/01-the-store-the-server-and-the-limits-01.md#both-binaries-adam-service); a host of your own owns its names.
 4. **Map a failed `serve` to an exit code** with `adam_service::exit_code` (78 configuration, 69 dependency down,
    71 OS, 70 internal). A supervisor can then tell a restartable failure from one that is not.
 5. **Leave `dev` and `mcp` off** unless you need them: a release build must not watch files or start MCP processes
