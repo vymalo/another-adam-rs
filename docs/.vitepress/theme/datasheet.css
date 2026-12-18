@@ -1,0 +1,118 @@
+/* The Datasheet look of the project cards (README and home page), ported to the md3 theme: a hairline grid,
+   ruler marks, IBM Plex Mono labels, Darker Grotesque titles, one accent (acid lime). The fonts are OFL
+   (docs/public/fonts) and ship with the site; nothing is loaded from another host. */
+@font-face { font-family: "Darker Grotesque"; font-weight: 800; font-display: swap; src: url("/fonts/darker-grotesque-latin-800-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap; src: url("/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 500; font-display: swap; src: url("/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); }
+
+html:root {
+  --ds-accent: #c6f21a;
+  --ds-on-accent: #0b0c0e;
+  --ds-accent-text: #3b5200;
+  --ds-bg: #e7e8ea;
+  --ds-surf: #f3f4f5;
+  --ds-line: #b4b8bd;
+  --ds-line2: #83888f;
+  --ds-ink: #0b0c0e;
+  --ds-ink2: #555a63;
+  --ds-grid: 0 0 0;
+  --ds-display: "Darker Grotesque", "Roboto Flex Variable", ui-sans-serif, system-ui, sans-serif;
+  --ds-mono: "IBM Plex Mono", ui-monospace, "Roboto Mono Variable", monospace;
+  --md-sys-typescale-brand-font: var(--ds-display);
+  --md-sys-typescale-mono-font: var(--ds-mono);
+  --md-sys-color-primary: var(--ds-accent-text);
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: var(--ds-accent);
+  --md-sys-color-on-primary-container: var(--ds-on-accent);
+  --md-sys-color-surface-tint: var(--ds-accent-text);
+  --md-sys-color-background: var(--ds-bg);
+  --md-sys-color-surface: var(--ds-bg);
+  --md-sys-color-surface-dim: #d6d8db;
+  --md-sys-color-surface-bright: var(--ds-surf);
+  --md-sys-color-surface-container-lowest: #fafafb;
+  --md-sys-color-surface-container-low: var(--ds-surf);
+  --md-sys-color-surface-container: #eceeef;
+  --md-sys-color-surface-container-high: #e1e3e5;
+  --md-sys-color-surface-container-highest: #d8dadd;
+  --md-sys-color-on-surface: var(--ds-ink);
+  --md-sys-color-on-surface-variant: var(--ds-ink2);
+  --md-sys-color-outline: var(--ds-line2);
+  --md-sys-color-outline-variant: var(--ds-line);
+  --md-sys-color-secondary-container: #dfe3d0;
+  --md-sys-color-on-secondary-container: #1c2400;
+}
+html:root.dark {
+  --ds-accent-text: #c6f21a;
+  --ds-bg: #0b0c0e;
+  --ds-surf: #101215;
+  --ds-line: #2c3037;
+  --ds-line2: #444a53;
+  --ds-ink: #ecedef;
+  --ds-ink2: #8f959f;
+  --ds-grid: 255 255 255;
+  --md-sys-color-primary: var(--ds-accent);
+  --md-sys-color-on-primary: var(--ds-on-accent);
+  --md-sys-color-surface-dim: #08090a;
+  --md-sys-color-surface-bright: #1a1d21;
+  --md-sys-color-surface-container-lowest: #08090a;
+  --md-sys-color-surface-container-low: var(--ds-surf);
+  --md-sys-color-surface-container: #14171a;
+  --md-sys-color-surface-container-high: #1a1d21;
+  --md-sys-color-surface-container-highest: #21252a;
+  --md-sys-color-secondary-container: #242b10;
+  --md-sys-color-on-secondary-container: #e3f5a6;
+}
+
+/* The page is a sheet of grid paper. */
+body {
+  background-image:
+    linear-gradient(rgb(var(--ds-grid) / 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(var(--ds-grid) / 0.055) 1px, transparent 1px);
+  background-size: 40px 40px;
+  background-attachment: fixed;
+}
+.vp-doc h1, .vp-doc h2, .vp-doc h3 { font-family: var(--ds-display); font-weight: 800; letter-spacing: -0.01em; }
+.vp-doc h1 { font-size: 2.6rem; line-height: 1; }
+.vp-doc h2 { font-size: 1.9rem; }
+.vp-doc code, .vp-doc pre, .vp-doc kbd { font-family: var(--ds-mono); }
+
+/* Labels are mono capitals, as on the cards. */
+#app .VPSidebarItem.level-0 > .item > .text,
+#app .VPSidebarItem.level-0 > .item > .link > .text,
+#app .VPDocAsideOutline .outline-title,
+#app .VPNavBarMenuLink, #app .VPNavBarMenuGroup { font-family: var(--ds-mono); text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.78rem; }
+#app .VPNavBarTitle .title { font-family: var(--ds-display); font-weight: 800; font-size: 1.5rem; letter-spacing: -0.01em; }
+
+/* Home: spec-sheet header, huge name, accent buttons, numbered cards. */
+#app .VPHome { counter-reset: ds-feature; }
+#app .VPHero { position: relative; }
+#app .VPHero .main::before {
+  content: "SPEC SHEET 01";
+  display: block; margin-bottom: 1.2rem; padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--ds-line);
+  font: 500 0.8rem/1 var(--ds-mono); letter-spacing: 0.12em; color: var(--ds-ink2);
+}
+#app .VPHero .name, #app .VPHero .text { font-family: var(--ds-display); font-weight: 800; letter-spacing: -0.03em; line-height: 0.9; }
+#app .VPHero .name { font-size: clamp(3.4rem, 11vw, 9rem); color: var(--ds-ink); background: none; -webkit-text-fill-color: currentColor; }
+#app .VPHero .text { font-size: clamp(1.8rem, 4.5vw, 3.2rem); color: var(--ds-ink2); }
+#app .VPHero .tagline { margin-top: 1rem; font-family: var(--ds-mono); font-size: 1rem; line-height: 1.6; color: var(--ds-ink); max-width: 38rem; }
+#app .VPButton { font-family: var(--ds-mono); font-weight: 500; letter-spacing: 0.04em; border-radius: 12px; }
+#app .VPButton.brand { background: var(--ds-accent); color: var(--ds-on-accent); border-color: var(--ds-accent); }
+#app .VPButton.alt { background: transparent; color: var(--ds-ink); border: 1.2px solid var(--ds-line2); }
+#app .VPFeatures .item { counter-increment: ds-feature; }
+#app .VPFeature { position: relative; border: 1.2px solid var(--ds-line2); border-radius: 12px; background: var(--ds-surf); box-shadow: none; }
+#app .VPFeature::before {
+  content: "0" counter(ds-feature);
+  position: absolute; top: 14px; right: 16px;
+  font: 500 0.75rem/1 var(--ds-mono); letter-spacing: 0.1em; color: var(--ds-accent-text);
+}
+#app .VPFeatures .item:first-child .VPFeature { background: var(--ds-accent); border-color: var(--ds-accent); color: var(--ds-on-accent); }
+#app .VPFeatures .item:first-child .VPFeature::before, #app .VPFeatures .item:first-child .VPFeature .title, #app .VPFeatures .item:first-child .VPFeature .details { color: var(--ds-on-accent); }
+#app .VPFeature .title { font-family: var(--ds-display); font-weight: 800; font-size: 1.7rem; line-height: 1; letter-spacing: -0.01em; color: var(--ds-ink); }
+#app .VPFeature .details { font-family: var(--ds-mono); font-size: 0.82rem; line-height: 1.55; color: var(--ds-ink2); }
+
+/* The figures of the home page (DsFigures.vue). */
+.ds-figures { max-width: 1152px; margin: 0 auto; padding: 24px; display: grid; gap: 28px; }
+.ds-figures h2 { margin: 0; font: 800 2.2rem/1 var(--ds-display); letter-spacing: -0.02em; color: var(--ds-ink); border: 0; padding: 0; }
+.ds-figures p { margin: 0; font: 400 0.8rem/1.5 var(--ds-mono); color: var(--ds-ink2); }
+.ds-figures img { display: block; width: 100%; height: auto; }
