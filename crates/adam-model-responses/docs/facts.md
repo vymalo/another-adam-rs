@@ -19,4 +19,4 @@ Verified 2026-11-29 against OpenAI's reference, with sources on the ADR 0097 evi
 
 `tests/wiremock_compose.rs` runs every scripted model against the compose `mock-openai`, as completion and as stream, which must agree. It does nothing unless `ADAM_TEST_MOCK_OPENAI_URL` is set (CI sets it). `tests/live.rs` makes one real round trip when `ADAM_TEST_OPENAI_BASE_URL` and `ADAM_TEST_OPENAI_API_KEY` are set. It has **not been run**, and the nightly skips it.
 
-`aws-lc` (default) is the TLS provider. A host with its own uses `default-features = false` (`xtask check tls-provider`).
+`aws-lc` (default) is the TLS provider. A host with its own uses `default-features = false`.

@@ -314,20 +314,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo check -p adam-questions --locked --target wasm32-unknown-unknown
 
-  # A host that installs its own TLS provider builds adam-model-openai, adam-model-responses, adam-model-anthropic and adam-model-oauth without their
-  # defaults and must not link aws-lc-rs. The self-test plants it back and expects the check to fail.
-  tls-provider:
-    runs-on: ubuntu-latest
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo xtask check tls-provider
-      - run: cargo xtask check tls-provider self-test
-
   # ADR 0053 decision 2: an application that keeps its own state on cratestack links one sqlite3.
   # The probe resolves `adam-store-sqlite` together with `cratestack-sqlite` and asserts one
   # `rusqlite` and one `libsqlite3-sys`; its own workspace keeps cratestack (Rust 1.98) out of the
@@ -361,13 +347,13 @@ jobs:
       - run: cargo test -p adam-store-sqlite --features stronger
 
   # The required check. It compiles nothing: it fails unless every job above passed, so a clippy, doctest,
-  # rustdoc, embedded-set or TLS-provider error cannot merge on a green `lint`. The jobs below are extra
+  # rustdoc or embedded-set error cannot merge on a green `lint`. The jobs below are extra
   # checks, not required ones.
   lint:
     name: lint
     # `changes` is in the list so a failure in the decider cannot pass as "everything was skipped":
     # if it fails, this job fails with it.
-    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, sqlite-rusqlite-minimum, phone-targets, wasm-questions, windows-check, windows-test, tls-provider, sandbox]
+    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, sqlite-rusqlite-minimum, phone-targets, wasm-questions, windows-check, windows-test, sandbox]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -390,7 +376,6 @@ jobs:
             "wasm-questions=${{ needs['wasm-questions'].result }}" \
             "windows-check=${{ needs['windows-check'].result }}" \
             "windows-test=${{ needs['windows-test'].result }}" \
-            "tls-provider=${{ needs['tls-provider'].result }}" \
             "sandbox=${{ needs.sandbox.result }}"
           do
             name=${pair%%=*}

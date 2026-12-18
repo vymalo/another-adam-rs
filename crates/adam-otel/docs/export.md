@@ -11,4 +11,4 @@ unset). A blank value is unset. A non-UTF-8 one is `NotUnicode`, or unset when r
   **base** URL: traces go to `{endpoint}/v1/traces`, and a base already ending so is not doubled.
 - **OTLP over HTTP, protobuf, no gRPC.** `opentelemetry-otlp` uses `http-proto`, `reqwest-client`, `trace`,
   `internal-logs`, over the workspace's `reqwest` 0.13. `reqwest-blocking-client` is refused: it adds a thread and
-  reqwest's default TLS (the trap the `tls-provider` gate exists for).
+  reqwest's default TLS (a TLS trap).
