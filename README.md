@@ -32,7 +32,7 @@ adam-agent --version
 ```
 
 It needs, to run on a laptop: **an agent folder** (a directory with `agent/instructions.md`, nothing else is
-required: [the smallest agent](docs/how-to/write-an-agent.md#the-smallest-agent)), **an OpenAI-compatible model
+required: [the smallest agent](docs/how-to/write-an-agent/the-smallest-agent.md)), **an OpenAI-compatible model
 endpoint** with its key, and **a bearer token** your client will present. No database server: `DATABASE_URL=sqlite://<file>`
 keeps the runs in one file. Nothing else is read from disk, and nothing is installed beside the binary.
 
@@ -44,7 +44,7 @@ ADAM_AGENT_DIR=my-agent DATABASE_URL="sqlite://$PWD/adam.db" MODEL_BASE_URL=http
 
 Every variable: [`adam-agent`'s README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-agent/README.md#configuration). The archives, their signed checksums and
 how to verify them are on each [GitHub release](https://github.com/vymalo/another-adam-rs/releases) and in
-[Deploy and check a release](docs/how-to/releases.md#check-an-adam-agent-archive). The macOS binaries are not notarized.
+[Deploy and check a release](docs/how-to/releases/check-a-release.md#check-an-adam-agent-archive). The macOS binaries are not notarized.
 
 ## Try it in five minutes
 

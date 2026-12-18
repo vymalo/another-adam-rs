@@ -62,7 +62,7 @@ flowchart BT
     agent --> facade
 ```
 
-The picture is a selection. Every diagram on these pages leaves out the test kits: `adam-store-testkit`, `adam-notify-testkit`, `adam-model-testkit`, `adam-mcp-testkit`, `adam-code-tools-testkit`, `adam-export-testkit`, `adam-admission-testkit`, `adam-confine-testkit`, `adam-device-state-testkit`, `adam-memory-testkit`, `adam-plugin-testkit`, `adam-session-link-testkit` and the `adam-agent-fixture`. Each runs the conformance suite of its port ([testing](../how-to/testing.md#adding-a-backend)).
+The picture is a selection. Every diagram on these pages leaves out the test kits: `adam-store-testkit`, `adam-notify-testkit`, `adam-model-testkit`, `adam-mcp-testkit`, `adam-code-tools-testkit`, `adam-export-testkit`, `adam-admission-testkit`, `adam-confine-testkit`, `adam-device-state-testkit`, `adam-memory-testkit`, `adam-plugin-testkit`, `adam-session-link-testkit` and the `adam-agent-fixture`. Each runs the conformance suite of its port ([testing](../how-to/testing/adding-a-backend.md)).
 
 ## The pages of the building block view
 

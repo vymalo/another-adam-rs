@@ -100,7 +100,7 @@ Rules the code follows:
 
 * No implementation type appears in a trait signature; a driver error is a boxed `source`.
 * A store passes the conformance suite `store_conformance!`; to add a backend, implement `Store` and add
-  one line ([testing](../how-to/testing.md#adding-a-backend)).
+  one line ([testing](../how-to/testing/adding-a-backend.md)).
 * The guarantee is the version compare-and-swap in `Store::commit_run`, not the lease.
 
 The two ports with a longer story, `Admission` and `Confine`, are on [resource governance](08a-resource-governance.md).
