@@ -3319,6 +3319,9 @@ async fn a_github_app_without_an_installation_id_opens_pull_requests_for_two_own
     let github = MockServer::start().await;
     common::mount_repository(&github, "octo/widgets").await;
     common::mount_repository(&github, "other/gadgets").await;
+    // The coder publishes through the git data API (GitHub signs), into each owner's remote.
+    common::mount_git_data(&github, "octo/widgets", &remote_paths[0]).await;
+    common::mount_git_data(&github, "other/gadgets", &remote_paths[1]).await;
     let installation = |id: u64, login: &str| {
         ResponseTemplate::new(200)
             .set_body_json(json!({"id": id, "account": {"login": login}, "suspended_at": null}))
@@ -3456,7 +3459,10 @@ async fn a_github_app_without_an_installation_id_opens_pull_requests_for_two_own
             );
         }
         assert_eq!(
-            calls.iter().filter(|r| r.method.as_str() == "POST").count(),
+            calls
+                .iter()
+                .filter(|r| r.method.as_str() == "POST" && r.url.path().ends_with("/pulls"))
+                .count(),
             1,
             "{slug}: one pull request"
         );
@@ -3624,6 +3630,8 @@ async fn a_github_app_installation_gets_its_token_minted_and_opens_the_pull_requ
     let model = MockServer::start().await;
     let asked = mount_happy_model(&model).await;
     let github = common::mock_github().await;
+    // The coder publishes through the git data API (GitHub signs), into the test's remote.
+    common::mount_git_data(&github, "octo/widgets", &remote).await;
     let minted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     Mock::given(method("POST"))
         .and(path("/app/installations/67890/access_tokens"))
@@ -3690,6 +3698,9 @@ async fn a_github_app_installation_gets_its_token_minted_and_opens_the_pull_requ
         ],
     );
     assert_eq!(branches.lines().count(), 1, "{branches}");
+    // The commit on it was made through the API, so the host made it (and signs it), not the coder.
+    let author = common::git(&remote, &["log", "-1", "--format=%an", branches.trim()]);
+    assert_eq!(author.trim(), common::SIGNING_HOST, "{author}");
 
     // One trade, and the token it made is what GitHub's REST API was given, every time.
     assert_eq!(
@@ -3720,7 +3731,10 @@ async fn a_github_app_installation_gets_its_token_minted_and_opens_the_pull_requ
         );
     }
     assert_eq!(
-        calls.iter().filter(|r| r.method.as_str() == "POST").count(),
+        calls
+            .iter()
+            .filter(|r| r.method.as_str() == "POST" && r.url.path().ends_with("/pulls"))
+            .count(),
         1,
         "one pull request"
     );
