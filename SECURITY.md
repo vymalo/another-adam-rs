@@ -2,42 +2,20 @@
 
 ## Report a vulnerability privately
 
-Use GitHub's private vulnerability reporting: open the repository's **Security** tab and choose
-**Report a vulnerability**, or go to
+Use GitHub's private vulnerability reporting: the repository's **Security** tab, **Report a vulnerability**, or
 <https://github.com/vymalo/another-adam-rs/security/advisories/new>.
 
-**Do not open a public issue, a pull request or a discussion for a vulnerability.** A public report gives everyone the
-details before there is a fix.
+**Do not open a public issue, pull request or discussion for a vulnerability.**
 
-## What to include
-
-- What is affected: the crate, binary, chart or image, and the commit or image tag.
-- What an attacker can do, and what they need first (a bearer token, a task, access to a run's commands).
-- Steps to reproduce, or a proof of concept. The easiest is the local stack, which runs against mocks with dummy
-  credentials: [Run it locally](docs/how-to/run-locally.md).
-- Anything you already know about a fix.
-
-Please reproduce against your own machine or cluster. Do not test against a deployment you do not own, and do not read
-or change other people's data.
+Include what is affected (crate, binary, chart or image, and the commit or tag). Say what an attacker can do and needs first (a bearer token, a task, access to a run's commands). Add steps or a proof of concept, and any fix you know. The easiest reproduction is the [local stack](docs/how-to/run-locally.md). Reproduce on your own machine or cluster. Do not test a deployment you do not own, or read or change other people's data.
 
 ## Scope
 
-In scope: the code in this repository, the coder image (it also carries `adam-agent`), and the Helm
-charts in `deploy/`. Of particular interest: a run reading or changing another run's files, a command reaching the
-coder's secrets, a way round the access tier or the checks a tool enforces, and a secret in a log or a file. A weakness
-in a third-party component we use is best reported to that project; tell us too if our configuration makes it worse.
+In scope: this repository's code, the coder image (it also carries `adam-agent`) and the Helm charts in `deploy/`. Of interest: a run reading or changing another run's files. Also a command reaching the coder's secrets, a way round the access tier, and a secret in a log or file. Report a third-party weakness to that project.
 
 ## Known limitations need no report
 
-Some limits are already written down. Reporting them privately adds nothing; a fix or a better idea is welcome as an
-ordinary issue or pull request.
-
-- The limits of run-pod isolation, and of local mode (the coder's own container, where a command can read what
-  that container holds unless the deployment runs run pods), which this repository documents as not protected:
-  ADR 0041, "Known limits, not built".
-- The hardening work on the [roadmap](ROADMAP.md):
-  the tickets labelled `security`.
-- Known gaps recorded in [`ROADMAP.md`](ROADMAP.md).
+The limits of run-pod isolation and of local mode are known (ADR 0041, "Known limits, not built"). In local mode a command can read what the coder's container holds unless run pods are on. The `security` tickets on the [roadmap](ROADMAP.md) are known too. Send a fix or idea as an ordinary issue or pull request.
 
 ## Supported versions
 

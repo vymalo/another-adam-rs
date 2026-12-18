@@ -10,4 +10,4 @@ Deploy and use. More: [operate and extend](guides-more.md).
 | [Deploy and check a release](../how-to/releases.md) | a fixed version: which tag, which signature |
 | [Back up the coder's database](../how-to/back-up-the-coder-database.md) | the chart's backup to S3 (off by default) |
 
-Something fails on your machine: [troubleshooting a local run](../how-to/run-locally.md#troubleshooting).
+Something fails on your machine: [troubleshooting a local run](../how-to/run-locally/troubleshooting.md).

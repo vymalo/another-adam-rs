@@ -1,44 +1,22 @@
 # Writing docs
 
-For agents: [writing-docs.md](../../.agents/docs/how-to/write-these-docs.md), with the full table of which page a change updates and
-what the checks enforce.
+For agents: [writing-docs.md](../../.agents/docs/how-to/write-these-docs.md), with the table of which page a change updates.
 
-`docs/` is for people and `.agents/docs/` is for agents (ADR 0079).
-A page for people gives the answer first and leaves evidence and procedures to the agent page at the same path.
+`docs/` is for people and `.agents/docs/` is for agents (ADR 0079). People pages give the answer first; evidence and procedures live on the agent page at the same path.
 
 ## The rules
 
-* **One mode per page.** A page is a tutorial (`tutorials/`), a how-to guide (`how-to/`), reference (`reference/`) or
-  explanation (`explanation/`). Text of another mode moves to a page of that mode, and a link replaces it. ADRs and
-  dated reviews are explanation.
-* **Plain language.** Lead with the answer, use the active voice, and keep a sentence to 25 words. Check a page with
+* **At most 400 tokens a page** (characters / 4, the whole file). Split a long page into a short index and parts in a
+  folder of its name. Cut repetition and history, not commands, values, limits or reasons.
+* **One mode per page.** A tutorial (`tutorials/`), how-to (`how-to/`), reference (`reference/`) or explanation
+  (`explanation/`). Text of another mode moves, and a link replaces it. ADRs and dated reviews are explanation.
+* **Plain language.** Lead with the answer, use the active voice, keep a sentence to 25 words. Check:
   `node .agents/skills/aa-plain-language/scripts/prose-check.mjs --strict <page>`.
-* **Short pages, the answer first.** Tables and diagrams over prose. Link instead of copying; never copy a crate README.
-* **Mermaid pairs.** A process gets a `sequenceDiagram` for the interaction and a `stateDiagram-v2` for the lifecycle,
-  then prose for what they cannot say. Every node, edge and state must exist in the code.
-* **Mark facts.** A claim about a third party, or about what has been tried, is *verified* (with the date and the
-  source) or *unverified*.
-* **Same pull request.** A change that alters behaviour updates its page in the same pull request. Which page depends
-  on what changed: [the table](../../.agents/docs/how-to/write-these-docs.md#which-page-a-change-updates).
-* **A pair links both ways.** `docs/<p>.md` and `.agents/docs/<p>.md` point at each other, and the page for people
-  decides when they disagree.
+* **Diagrams over prose.** A process gets a small hand-written SVG beside the page (under 20 KB, dark and light). No
+  Mermaid. Every box and arrow must exist in the code.
+* **Link, never copy**, not even a crate README.
+* **Mark facts** about a third party, or about what was tried, *verified* (date, source) or *unverified*.
+* **Same pull request:** a behaviour change updates its page ([which](../../.agents/docs/how-to/write-these-docs.md#which-page-a-change-updates)).
+* **A pair links both ways:** `docs/<p>.md` and `.agents/docs/<p>.md`. The page for people wins.
 
-## Check and preview
-
-```sh
-npm --prefix tools/docs-check ci          # once per clone
-node tools/docs-check/check-docs.mjs      # diagrams, links, anchors, crate READMEs, skills, the split
-
-npm --prefix docs ci                      # once per clone
-npm --prefix docs run dev                 # the site with live reload
-npm --prefix docs run build               # what CI builds; it fails on a dead link
-```
-
-The build lets through only links to source files outside `docs/`, which `check-docs.mjs` checks instead. A file
-outside `docs/` cannot be included in a page, because its relative links would resolve from the wrong place: link it.
-
-## The site's structure
-
-The sidebar is built in `docs/.vitepress/config.ts`, and a folder lists its pages by their first heading. The seven
-sections and their order are in `docs/.vitepress/STRUCTURE.md`, shared with the other repositories' sites. A new guide
-must be listed in a group of the sidebar, or the build fails.
+More: [check and preview](write-these-docs/check-and-preview.md).
