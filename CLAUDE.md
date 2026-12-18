@@ -6,7 +6,7 @@ Load the `aa-ssdlc` skill first. ADRs: our format (Rule 7). arc42: `docs/archite
 ## Rules
 
 1. Each crate has a `README.md`, updated with API, variable and test changes.
-2. Ports follow the `aa-hexagonal` skill: a trait with a testkit, no driver type in a signature. New required method: say so in the PR.
+2. Ports follow the `aa-hexagonal` skill; no driver type in a signature. New required method: say so in the PR.
 3. Closed enums (`Role`, `Placement`, `ClaimScope`) stay closed: a new variant must fail to compile.
 4. Fail closed: no A2A bearer token, no server. The deployment allows MCP server kinds, not the agent's files. No secrets in files or logs.
 5. A notification is never the truth: the store decides.
