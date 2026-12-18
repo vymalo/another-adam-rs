@@ -24,7 +24,11 @@ function pages(dir: string, skip: string[] = [], only?: string[]) {
 const sidebar = [
   {
     text: "Overview",
-    items: [{ text: "adam-rs", link: "/" }, { text: "Roadmap", link: "https://github.com/vymalo/another-adam-rs/blob/main/ROADMAP.md" }],
+    items: [
+      { text: "adam-rs", link: "/" },
+      { text: "Roadmap", link: "https://github.com/vymalo/another-adam-rs/blob/main/ROADMAP.md" },
+      { text: "From the README", collapsed: true, items: pages("overview", ["learn.md", "guides.md", "guides-more.md", "reference-contracts.md", "reference-behaviour.md", "contribute.md"]) },
+    ],
   },
   {
     text: "Get started",

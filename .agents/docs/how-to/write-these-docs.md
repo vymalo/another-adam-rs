@@ -1,7 +1,7 @@
 # Writing docs: the rules and the checks
 
 For people: [Writing docs](../../../docs/how-to/write-these-docs.md). For agents, this page. The convention is ADR 0079;
-the short version for people is [Writing these docs](../../../docs/README.md#writing-these-docs).
+the short version for people is [Writing these docs](../../../docs/overview/contribute.md#writing-these-docs).
 
 ## Two audiences, two trees
 

@@ -16,7 +16,7 @@ Installed with Homebrew (`brew install vymalo/tap/adam-agent`, one binary for Li
 built from each release) it is the same process: `adam-agent --version` (`adam-agent X.Y.Z`, no build revision) and `adam-agent --help` answer before any
 configuration is read; every other invocation is configured by its environment alone, and no configuration is exit 78.
 A laptop needs the folder, a model endpoint, a bearer token, a `PUBLIC_URL` and `DATABASE_URL=sqlite://<file>` (no
-database server): [the quick start](../../README.md#install-adam-agent).
+database server): [the quick start](../../docs/overview/install.md).
 
 It is the one binary over [`adam-service`](../../crates/adam-service/README.md), with two [profiles](#profiles); the
 process (the store, the roles, the notifications, the exit codes) is the same code. What is different is the agent: the
