@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineMd3Config } from "@vaam-apps/vitepress-md3/config";
@@ -16,7 +16,17 @@ function pages(dir: string, skip: string[] = [], only?: string[]) {
   const files = only ?? readdirSync(join(root, dir)).filter((f) => f.endsWith(".md") && f !== "README.md" && !skip.includes(f)).sort();
   return files.map((f) => {
     const text = readFileSync(join(root, dir, f), "utf8").match(/^# (.+)$/m)?.[1];
-    return { text: (text ?? f.replace(/\.md$/, "")).replace(/`/g, ""), link: `/${dir}/${f.replace(/\.md$/, "")}` };
+    const base = f.replace(/\.md$/, "");
+    const item: { text: string; link: string; collapsed?: boolean; items?: unknown[] } = {
+      text: (text ?? base).replace(/`/g, ""),
+      link: `/${dir}/${base}`,
+    };
+    // A long page is a short index with its parts in a folder of its name: they hang under it.
+    if (existsSync(join(root, dir, base))) {
+      const parts = pages(`${dir}/${base}`);
+      if (parts.length) Object.assign(item, { collapsed: true, items: parts.map((p) => ({ ...p, text: p.text.replace(/^[^:]+: /, "") })) });
+    }
+    return item;
   });
 }
 
@@ -24,14 +34,19 @@ function pages(dir: string, skip: string[] = [], only?: string[]) {
 const sidebar = [
   {
     text: "Overview",
-    items: [{ text: "adam-rs", link: "/" }, { text: "Roadmap", link: "https://github.com/vymalo/another-adam-rs/blob/main/ROADMAP.md" }],
+    items: [
+      { text: "adam-rs", link: "/" },
+      { text: "Roadmap", link: "https://github.com/vymalo/another-adam-rs/blob/main/ROADMAP.md" },
+      { text: "Roadmap pages", collapsed: true, items: pages("roadmap").map((p) => ({ ...p, text: p.text.replace(/^[^:]+: /, "") })) },
+      { text: "From the README", collapsed: true, items: pages("overview", ["learn.md", "guides.md", "guides-more.md", "reference-contracts.md", "reference-behaviour.md", "contribute.md"]) },
+    ],
   },
   {
     text: "Get started",
     items: [
       { text: "First success", link: "/tutorials/getting-started" },
-      { text: "Try the agents", link: "/tutorials/try-the-agents" },
-      { text: "Run it locally", link: "/how-to/run-locally" },
+      ...pages("tutorials", [], ["try-the-agents.md"]),
+      ...pages("how-to", [], ["run-locally.md"]),
     ],
   },
   {
@@ -69,9 +84,16 @@ const sidebar = [
   {
     text: "Architecture",
     items: [
-      { text: "Concepts", link: "/explanation/concepts" },
+      ...pages("explanation", [], ["concepts.md", "how-a-release-happens.md"]),
       { text: "Architecture", link: "/architecture/" },
       ...pages("architecture"),
+      // The parts of the split sections, each under its index page.
+      { text: "Building blocks, by part", collapsed: true, items: pages("architecture/building-blocks") },
+      { text: "Runtime view, by part", collapsed: true, items: pages("architecture/runtime") },
+      { text: "Deployment view, by part", collapsed: true, items: pages("architecture/deployment") },
+      { text: "Cross-cutting concepts, by part", collapsed: true, items: pages("architecture/crosscutting") },
+      { text: "Decisions, by topic", collapsed: true, items: pages("architecture/decisions") },
+      { text: "Glossary, by part", collapsed: true, items: pages("architecture/glossary") },
     ],
   },
   {
@@ -158,7 +180,7 @@ export default withMermaid(
     ignoreDeadLinks: [/^(\/|(\.\.\/)*)rust\//],
     srcExclude: ["**/node_modules/**"],
     themeConfig: {
-      md3: { style: "expressive", seed: "#0f766e" },
+      md3: { style: "expressive", seed: "#c6f21a" },
       nav: [
         { text: "Overview", link: "/" },
         { text: "Get started", link: "/tutorials/getting-started" },

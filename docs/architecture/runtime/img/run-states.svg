@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 300" width="820" height="300" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#555"/></marker><marker id="b" markerWidth="8" markerHeight="8" refX="1" refY="4" orient="auto"><path d="M8,0 L0,4 L8,8 z" fill="#555"/></marker></defs>
+<rect width="820" height="300" rx="6" fill="#f6f8fa"/>
+<line x1="80.0" y1="150.0" x2="185.0" y2="150.0" stroke="#555" marker-end="url(#a)"/>
+<line x1="315.0" y1="150.0" x2="455.0" y2="150.0" stroke="#555" marker-start="url(#b)" marker-end="url(#a)"/>
+<rect x="316.9" y="142.0" width="136.2" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="385.0" y="153.0" text-anchor="middle" fill="#1f2328" font-size="11">Park / deliver, timer</text>
+<line x1="315.0" y1="142.0" x2="695.0" y2="95.5" stroke="#555" marker-end="url(#a)"/>
+<rect x="455.5" y="110.8" width="99.0" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="505.0" y="121.8" text-anchor="middle" fill="#1f2328" font-size="11">Transition Done</text>
+<line x1="315.0" y1="159.3" x2="695.0" y2="213.6" stroke="#555" marker-end="url(#a)"/>
+<rect x="430.7" y="178.4" width="148.6" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="505.0" y="189.4" text-anchor="middle" fill="#1f2328" font-size="11">Permanent, Fail, cancel</text>
+<line x1="585.0" y1="170.7" x2="695.0" y2="205.7" stroke="#555" marker-end="url(#a)"/>
+<rect x="590.5" y="180.2" width="99.0" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="640.0" y="191.2" text-anchor="middle" fill="#1f2328" font-size="11">cancel, failure</text>
+<line x1="585.0" y1="132.3" x2="695.0" y2="102.3" stroke="#555" marker-end="url(#a)"/>
+<rect x="602.9" y="109.3" width="74.2" height="14" rx="3" fill="#f6f8fa" opacity="0.92"/>
+<text x="640.0" y="120.3" text-anchor="middle" fill="#1f2328" font-size="11">timer, Done</text>
+<rect x="20.0" y="135.0" width="60" height="30" rx="15.0" fill="#f0e6dd" stroke="#a85"/>
+<text x="50" y="154.0" text-anchor="middle" fill="#1f2328" font-weight="600">start</text>
+<rect x="185.0" y="125.0" width="130" height="50" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="250" y="147.0" text-anchor="middle" fill="#1f2328" font-weight="600">Runnable</text>
+<text x="250" y="161.0" text-anchor="middle" fill="#1f2328">version 1 on start</text>
+<rect x="455.0" y="125.0" width="130" height="50" rx="6" fill="#dde6f0" stroke="#58a"/>
+<text x="520" y="154.0" text-anchor="middle" fill="#1f2328" font-weight="600">Parked</text>
+<rect x="695.0" y="70.0" width="90" height="40" rx="20.0" fill="#f0e6dd" stroke="#a85"/>
+<text x="740" y="94.0" text-anchor="middle" fill="#1f2328" font-weight="600">Done</text>
+<rect x="695.0" y="200.0" width="90" height="40" rx="20.0" fill="#f0e6dd" stroke="#a85"/>
+<text x="740" y="224.0" text-anchor="middle" fill="#1f2328" font-weight="600">Failed</text>
+</svg>
