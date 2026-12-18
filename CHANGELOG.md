@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.3](https://github.com/vymalo/another-adam-rs/compare/v0.39.2...v0.39.3) (2026-12-18)
+
+
+### Chores
+
+* **deploy:** bump coder to sha-ab077ca ([700c575](https://github.com/vymalo/another-adam-rs/commit/700c5750ab63a99735e107ae7ba2fc4e3aaf40a5))
+
 ## [0.39.2](https://github.com/vymalo/another-adam-rs/compare/v0.39.1...v0.39.2) (2026-12-18)
 
 
