@@ -38,6 +38,7 @@ const sidebar = [
       { text: "adam-rs", link: "/" },
       { text: "Roadmap", link: "https://github.com/vymalo/another-adam-rs/blob/main/ROADMAP.md" },
       { text: "Roadmap pages", collapsed: true, items: pages("roadmap").map((p) => ({ ...p, text: p.text.replace(/^[^:]+: /, "") })) },
+      { text: "From the README", collapsed: true, items: pages("overview", ["learn.md", "guides.md", "guides-more.md", "reference-contracts.md", "reference-behaviour.md", "contribute.md"]) },
     ],
   },
   {
@@ -172,7 +173,7 @@ export default withMermaid(
     ignoreDeadLinks: [/^(\/|(\.\.\/)*)rust\//],
     srcExclude: ["**/node_modules/**"],
     themeConfig: {
-      md3: { style: "expressive", seed: "#0f766e" },
+      md3: { style: "expressive", seed: "#c6f21a" },
       nav: [
         { text: "Overview", link: "/" },
         { text: "Get started", link: "/tutorials/getting-started" },
