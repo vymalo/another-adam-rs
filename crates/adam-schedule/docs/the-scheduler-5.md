@@ -1,0 +1,4 @@
+# The scheduler (5)
+
+| `reconcile_store(store, agent, schedules)` | `reconcile` on a runtime of its own over `store`, with only `agent`'s scheduler registered: what a binary's worker component calls at start (`adam-agent`'s `schedules` component). That runtime has no notifier and the system clock: what it starts and cancels reaches the workers at their next poll, and a new scheduler's anchor is this process's time. `ReconcileError` is `Classify`: a schedule that does not evaluate is `Invalid`, the runtime's errors keep their class, so a caller retries what is retryable |
+| `reconcile_until_stopped(store, agent, schedules, stop)` | a binary's `schedules` worker component: `reconcile_store` once at start, a retryable failure (the store not reachable yet) tried again with a backoff of up to a minute, then wait for `stop`; a stop ends it at once, a failure no retry mends is its error (which stops the process). Logs `schedules reconciled` |

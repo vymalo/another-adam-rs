@@ -1,0 +1,4 @@
+# `#[tool]` (7)
+
+| `asks_user` | the tool can end a call with `ToolError::NeedsInput`: the generated `Tool::asks_user` says `true`, so the loop runs such a call alone. A subagent may have it: whether the person can be asked is decided per run (a round of a kept-open session a client shows asks; any other child run is told nobody can answer it) |
+| `step = "subagent"`, `label = "Hand to the helper"`, `icon = "agent"` | how a call is drawn as a step (`Tool::step_style`): `step` is the kind (`subagent`, `tool`, `command`, `message`; default `tool`), `label` replaces the tool's name as the label, `icon` is one of `agent`, `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `web`, `git`, `test`, `file`, `tool`, `opencode` (the orchestration layer's `steps/v1`; any other word is a compile error that lists them). Any one of them is enough |

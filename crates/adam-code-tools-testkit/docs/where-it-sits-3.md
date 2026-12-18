@@ -1,0 +1,6 @@
+# Where it sits (3)
+
+| `DirWorkspace` | `new(secrets)`, `place(name, dir)`, `read_only_place(name, dir)`: places found by name, or with none the only writable one (as the coder finds a slot); `git` discovered from the directory; nothing follows a write (`after_write` returns an empty text). As a `CommandWorkspace`: commands run in this process's own environment (`LocalSession`, reported as `local` usage), within `DEFAULT_LIMITS` (30 s, 16 KiB shown, each tool's own default `output`: `OutputDefaults::TOOLS`) or `with_limits(CommandLimits)`, and a long output is kept in memory (`adam_llm_agent::MemoryKept`, scrubbed by the workspace's redactor); a person's directory is never undone (ADR 0047, decision 7), so its guard is `Unwatched` and nothing follows a command (`after_run` returns an empty text) |
+| `detached_ctx()` | a `ToolCtx` of no run, for a harness |
+| `command_workspace_conformance!(harness)` | one `#[tokio::test]` per case of `command_cases`, each over a `CommandHarness` built by the expression, as `code_workspace_conformance!` |
+| `CommandHarness` | `workspace` (`DynCommandWorkspace`), `ctx`, `writable` (a place a tool may write, where the commands run), `secret` (a value its redactor holds, with no `'`: the cases put it in a shell command), `alive` |

@@ -1,0 +1,5 @@
+# Schedules a caller made (`schedules/v1`) (3)
+
+the state is the run's, so a pause survives a restart. `OwnedError` is `Classify` (`Invalid`, `Rejected` at the cap, `NotFound` for another caller's id) |
+| `validate(agent, id, &NewSchedule, &OwnedLimits, now)` | exactly one of `cron`, `at`, `after`; the zone known; `at` after `now`; a `cron` whose next 64 gaps are all at least `min_interval`; an `after` at least that long; a prompt not empty, no NUL, within `max_prompt_bytes` |
+| `Owner { subject, id, person? }` in `SchedulerState` | when set, each firing starts in `owned_firing_conversation_id` = `<subject>:schedule/<id>@<due>` through `RunStarter::start_owned_firing`: a task of that caller (`adam-a2a-runtime` reads `<subject>:<context>` as ownership). `person` (`{"sub", "links"?}`) is what the agent verified when the schedule was made: each firing adds it to the context as `PERSON_CONTEXT_KEY` (`vymalo.verifiedPerson`), with no assertion at fire time; `list` and `delete` leave out a schedule made for another person. A folder schedule has none and fires unowned as before |

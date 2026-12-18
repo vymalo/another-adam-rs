@@ -1,0 +1,3 @@
+# API at a glance (7)
+
+| `Ui::upload_access(&context)`, `Ui::upload(&access, &request, bytes)`, `UploadAccess`, `UploadRequest`, `Uploaded`, `UploadError` (feature `thread-tools`) | `uploads/v1`, the agent's side: `upload_access` says whether the run may upload (the latest message activated the extension, `vymalo.uploads`, and the run holds a usable thread-tools grant) and the most one file may be, or a sentence for the model; `upload` asks the grant's endpoint for a slot and `PUT`s the bytes (`adam_mcp::Uploader`). The grant's token and the slot's URL are in no `Debug` and no error. Tests: `tests/uploads.rs` |

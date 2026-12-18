@@ -158,7 +158,7 @@ stateDiagram-v2
 * **Versions must match**: the crate that runs `build()` and the one that runs the binary must use the same
   `adam-agent-fs`.
 
-Details: [`adam-agent-fs` README](../../crates/adam-agent-fs/README.md#embedding-at-build-time).
+Details: [`adam-agent-fs` README](../../crates/adam-agent-fs/docs/the-urgency-key-adr-0098-slice-d10.md#embedding-at-build-time).
 
 ## Run-time folders
 

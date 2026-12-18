@@ -1,0 +1,3 @@
+# Where it sits (2)
+
+| `cases::*` | the six cases as `async fn(&Harness)`: the writable place is given for a read and a write, under its name, over a directory that exists, and its root is the directory its `git` is asked in; with no name, a tool works in the writable place; an unknown name is an answer for the model (an error result), never a `ToolError`; a read-only place is given for a read and never for a write; the redactor scrubs the secret (a failure says the secret's length, never the secret); a write is followed by the hook (`after_write` on the writable place twice: each `Ok`, its text empty or starting with a space or a line break, and never holding the secret) |

@@ -1,0 +1,10 @@
+# Overview (8)
+
+notes load unchanged. Tests (`tests/repository_environment.rs`): `a_restart_after_the_setup_does_not_run_it_again_and_the_plan_is_known_again`,
+`a_restart_in_the_middle_of_the_setup_makes_the_pod_again_and_sets_it_up_once`,
+`a_restart_between_the_choice_and_the_first_command_runs_the_commands_once`,
+`a_file_that_changed_while_the_coder_was_down_takes_effect_at_the_first_call_after_it`,
+`a_file_that_is_refused_after_a_restart_fails_closed`, `going_off_clears_the_record_so_a_restart_brings_nothing_back`,
+`a_restart_after_the_default_dev_container_knows_it_again` and `a_run_whose_record_cannot_be_kept_refuses_the_setup_and_runs_nothing`;
+`setup_record_round_trips_and_old_notes_load` in `tools::notes`. The test fake gains `FakeEnvironment::instance_after_release`
+and `Fixture::restarted`.

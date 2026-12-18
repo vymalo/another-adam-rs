@@ -1,0 +1,3 @@
+# Tests (3)
+
+`Audit<W: Write + Send + Sync>` (ADR 0050, slice H6b): a plugin that writes each observed event as one JSON line (the event the loop built, already bounded and scrubbed) to `W`, once per event key, so a replay adds nothing. Off unless a deployment registers it and an agent file names it in `plugins:` (H6a); a failing writer is a counted observer failure. `W` must be `Sync` as well as `Send` since ADR 0101: the state it keeps is a `adam_cell::Cell`, which lends `&W` to every thread (a writer that is only `Send` goes behind your own `tokio::sync::Mutex` or a channel). Tests: `tests/audit.rs` (golden `tests/golden/audit_lines.json`, written with `UPDATE_GOLDEN=1`).

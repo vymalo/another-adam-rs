@@ -1,0 +1,5 @@
+# Features (4)
+
+`run_command` over a scripted workspace, each verdict's text and progress line, is the testkit's `tests/run_command.rs`, and its answers in the coder's worktrees are pinned by the coder's `tests/command_results.rs`), `make.rs` (the changes listed from `git status` with a rename counted once (staged or not), many cut and counted, none said as ignored or back as `HEAD` has them, and no answer from git said as such; a refusal of a command that touched git says everything was undone and where commits go; one after which git could not be read does not say it changed git: the coder's tests, moved; `run` over a scripted workspace is the testkit's `tests/run.rs`), `git.rs` (the listing: tracked and untracked merged and sorted by bytes, a `.git` of any case left out, a name that is not UTF-8, too many paths or bytes stops `git`, no path of this machine in what `git` said) and `redact.rs` (every position of a split secret,
+the Base64 forms, clones that share what is added later, the one-pass scrub against the sequential one, a megabyte
+against 650 needles). `cargo test -p adam-code-tools` (needs `git`); nothing needs a database.

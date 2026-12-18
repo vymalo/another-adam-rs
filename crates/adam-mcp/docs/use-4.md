@@ -1,0 +1,5 @@
+# Use (4)
+
+the coder sets its `CHECK_OUTPUT_TAIL_BYTES`, so an MCP result and a command's output have one bound, ADR 0090), `trust_roots(ExtraRoots)` (none: certificates trusted for every `https` server and the thread-tools endpoint **beside** the default roots, the `MCP_CA_FILE` of the binaries; a private CA here means `https` in the cluster and `allow_insecure` stays off), `bearer_per_call(server, origin, Arc<dyn CallBearer>)` (a server name plus an origin bound to a bearer per call: see *A bearer per call*); `Debug` names the bindings (server and origin) and never a token |
+| `CallBearer` | the deployment's trait: `for_listing()` and `for_call(tool, &arguments)`, each a `SecretString` or a `ToolError` |
+| `Env` | values for `${VAR}`, taken before its source; held as secrets, `Debug` shows the names and the source's kind only. `Env::source(DynSecretSource)` replaces the source, the process environment (`adam_core::ProcessEnv`) by default; `adam_core::NoSecrets` refuses every name (ADR 0047) |

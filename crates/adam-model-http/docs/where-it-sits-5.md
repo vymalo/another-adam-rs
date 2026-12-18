@@ -1,0 +1,5 @@
+# Where it sits (5)
+
+| `HttpConfigError`, `ExtraRoots`, `MAX_CA_FILE_BYTES` | a configuration the endpoint cannot be built from, including `UnsupportedWire` (a `MODEL_WIRE` no client is built for; the enum is `#[non_exhaustive]`) (class `Invalid`, the HTTP client `Internal`), and the PEM roots of `MODEL_CA_FILE` (checked with the TLS backend; a file over 1 MiB is refused unread) |
+| `read_body`, `BoundedBody`, `MAX_BODY_BYTES`, `transport_error` | a body read under the 16 MiB cap, and a transport failure as its class (a timeout, a failed TLS handshake and an unreachable endpoint are three different errors) |
+| `sse::{SseParser, Limits, deltas}`, `SseDecoder` | server-sent events under the caps (a line 1 MiB, an event 4 MiB, a stream 64 MiB, each a `Protocol` error before the buffer grows past it) and the driver that turns a body into `ModelDelta`s through the wire's `SseDecoder` (`push`, `push_last`, `remaining`, `finish`, and `DONE`, the payload that ends the stream when the protocol has one: `[DONE]` of chat completions, none for the others). The stream ends with one `Finished` or one `Err`; the idle timeout is `Transient` |

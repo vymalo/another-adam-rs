@@ -1,0 +1,5 @@
+# Where it sits (3)
+
+| `HttpEndpoint::request_at(Method, path, content_type, Post)` | `request` for another resource of the same API: `path` follows the **base URL** (`/files`, `/batches/batch_1/cancel`, not the endpoint's own path) and the body is sent as `content_type` (a multipart upload), with the same credentials (the provider sees this method, this URL and these exact bytes), signing, `401` retry and status mapping. Added for OpenAI Batch (ADR 0098 D4) |
+| `adam_model_http::batch` | the wire-independent half of a provider batch (ADR 0098 D12): the multipart upload, create, state mapping, line pick by `custom_id`, cancel, the caps. Used by `adam-model-responses` and `adam-model-openai` |
+| `HttpEndpoint::signature_headers_at(Method, target, Post)` | the person's headers (`Prompt-User-Signature`, `Prompt-Binding`) the credential provider would add to a call that is **not sent**, for `target` on the base URL's origin: a run's proof of a line that travels in a file (a mixed batch, ADR 0098 D11). Never returns a token; an empty list is a provider with no pair for the run |

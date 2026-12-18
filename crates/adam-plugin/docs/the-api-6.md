@@ -1,0 +1,5 @@
+# The API (6)
+
+| `Subscriptions` (H5) | what `Plugin::subscriptions` says an observer wants: `core()` (the default: every core event and no custom one, which is what an observer received before custom events), `none()`, `all()` (`*`), `of(["demo.*", "tool.completed"])` (an exact name, `ns.*` or `*`; no core event unless a pattern matches it) and `.with(pattern)`. `Subscriptions::check` and `HookSet::check_events` refuse a **dead** pattern at build: a namespace that is neither core nor declared, or an exact core name that is not in the catalogue. A subscription to a core name is legal, a declaration there is not. `Plugin::events` declares custom events for the namespaces and the conflict check |
+| `HookEvent::custom`, `EventKind::Custom` (H5) | a custom event as an observer reads it: `kind` is `Custom`, `HookEvent::name()` the declared name, the fields `version` and `data` (scrubbed, held to the JSON bound). `EventKind::ALL` lists the core catalogue |
+| `HookedMessage`, `MessageFile` | what a `message.received` hook sees: the text (rewritable) and the files **by reference** (name, media type, size, the SHA-256 the image step records), never their bytes |

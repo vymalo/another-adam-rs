@@ -1,0 +1,5 @@
+# The scheduler (3)
+
+a refused start (an agent this runtime does not know, a first message it refuses) is recorded as a `Firing` with its `error`, and the schedule goes on to the next due time. Only a schedule that no longer evaluates, or one of another agent, fails it; `reconcile` then refuses it too |
+| `SchedulerState` | `schedule` (a `ScheduleRecord`: the file's fields, so a restart evaluates what was started), `hash`, `anchor` (the reconciling runtime's clock when it started, what an `after` counts from), `last_due`, `paused` and `resumed_at` (a caller's pause, below), and `fired`, the last `FIRINGS_KEPT` (20) `Firing { due, run, missed, created, error }` |
+| A firing | a run of the root agent under `fired_run_id`, in `fired_conversation_id`, started with kind `message` (`FIRING_KIND`) and the payload `{"text": <prompt>, "schedule": {"name", "due", "missed"}, "context": {"adam.unattended": true}}` (nobody answers it, nor its children, which inherit the key), which an `LlmAgent` reads as a person's message. `created` is false when the run existed (another scheduler, or a replay, fired the due time first) or the start was refused (`error`) |

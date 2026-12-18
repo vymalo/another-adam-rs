@@ -1,0 +1,3 @@
+# The built-in reviewer
+
+ADR 0096. `ModelReviewer::new(model, alias)` is the `Reviewer` of the built-in promotion pass (the model comes from `MEMORY_PROMOTION_REVIEWER_*`, else the deployment's; the other judge is an A2A delegate, `MEMORY_PROMOTION=a2a`). One call per candidate lesson, no tool, temperature zero. The model gets the text and counts (no id, no L1 label) as data and answers `{"decision": "approve" | "reject", "reason": "..."}`. A model that cannot answer is `ReviewError::Unavailable` (the pass defers the candidate); another shape is `Malformed`. Nothing in the answer can change the lesson's text.

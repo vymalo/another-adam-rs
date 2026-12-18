@@ -1,0 +1,3 @@
+# Where it sits (3)
+
+`MODEL_BACKGROUND_WINDOW` (`off`, `soonest`, `2h` or `8h`; default `off`; ADR 0098 slice D10) becomes `ModelConfig::background_window`, and `ModelConfig::client` calls `ResponsesClient::with_background_window` with it, so the client serves a deferred call as an OpenAI background response; without it nothing is deferred and a firing of a schedule runs as a chat turn does, with a log line and a usage note. Any other word, or a window on a wire other than `responses`, is a startup problem (exit 78). `ModelConfig::urgency` (`MODEL_URGENCY_*`) is what the binaries give every agent (`BoundDef::urgency_policy`). `ModelConfig` gains the public field `background_window`: a literal of it needs `background_window: None`.

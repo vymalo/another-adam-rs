@@ -18,7 +18,7 @@ step's backoff. The run keeps its conversation, sets `Conversation::model_wait` 
 a wait that would pass the cap is not started. A `429` with no wait, or one past a bound, fails the run with
 `model call failed: the model is busy ...; try again in a moment`. A cancel ends the park as it ends any wait and
 no request follows; an answered call clears `model_wait`. A2A shows the task `working` with the reason and the metadata
-`adam.wait: "model_busy"` ([`adam-a2a-runtime`](../../crates/adam-a2a-runtime/README.md#a-run-parked-on-the-model)). Tests:
+`adam.wait: "model_busy"` ([`adam-a2a-runtime`](../../crates/adam-a2a-runtime/docs/model-park.md#a-run-parked-on-the-model)). Tests:
 `tests/model_busy.rs`.
 
 ## What an A2A client sees (`adam-a2a-runtime`)

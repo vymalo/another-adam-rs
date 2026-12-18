@@ -1,0 +1,5 @@
+# Use (3)
+
+| `PersonGate::read_with_ticket` | `read`, and with the `Ticket` of the message: its assertion, its thread and when it ends. The caller gives it to `PersonAccess::hold` and to nothing else. `Debug` prints none of it |
+| `PersonAccess` | The access check (ADR 0072, the second slice). `hold(ticket)` keeps the assertion of the person's newest message in memory until it ends (at most `MAX_HELD`, 1024, persons). `check(sub, owner, name, Need::Read or Need::Write)` redeems a lease of the person's GitHub token once for the job (`LeaseSource`), renews it `RENEW_BEFORE` (30 seconds) before it ends, asks the host (`RepoAccess`) and returns `Ok(())` or an `AccessRefusal` |
+| `LeaseSource`, `Lease`, `LeaseError` | The lease of the token: the orchestrator's `POST {iss}/thread-tools/{thread}/person/lease` in a deployment (`adam_service::HttpLeases`), a double in a test. `Lease` holds the token as a `SecretString`. `LeaseError`: `Refused`, `JobOver`, `NotLinked`, `NeedsRelink`, `Unavailable` (class `Transient`) |

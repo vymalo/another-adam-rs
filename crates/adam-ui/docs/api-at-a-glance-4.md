@@ -1,0 +1,3 @@
+# API at a glance (4)
+
+Any other value, or none, leaves the tool behind the loader. It declares **the whole set** (`ToolSource::declared`, ADR 0054 decision 4, amended 2026-11-28): the contract's tools it knows by name and does not hide (`GET_UI_CATALOG`, `TURN_OUTPUT`, `ASK_AGENT`, `REQUEST_UPLOAD`) and the shape `RELAYED_SHAPE` (`*__*`) of the `<server>__<tool>` tools it relays from the servers a person attached. A session's set is therefore complete, and `tools: ["github__*"]` or `["github__search"]` is admitted; a source with no client (`Ui::embedded()`) declares nothing, which is complete too |

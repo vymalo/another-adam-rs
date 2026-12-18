@@ -1,0 +1,3 @@
+# Tests (2)
+
+`events_conformance!` (`adam-plugin-testkit`, slice H5) runs against the same factory: what the set's plugins declare is valid and agrees with itself, every subscription can match something, and an observer is offered a custom event only when its subscriptions name it. `src/custom.rs` has the unit tests of the name rule (the core namespaces, the case of the first segment, a core word deeper in the name), the patterns, the default and the dead subscription. **Seen red:** with the reserved-namespace check removed, `a_core_namespace_is_refused_on_the_first_segment_without_regard_to_case` and `a_subscription_to_a_core_event_is_legal_though_a_declaration_there_is_not` fail.
