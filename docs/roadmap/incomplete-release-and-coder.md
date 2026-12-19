@@ -10,4 +10,4 @@ Part of the [roadmap](../../ROADMAP.md).
 | Model client and credentials (#102) | proven on mocks; the nightly live test skips without secrets; device sign-in and the injector never met a real provider | the nightly job with secrets, and the human test of usage and reasoning on a real gateway |
 | Run pods | chart objects run on kind; no run through a run pod on a real model | the same run on a real cluster |
 | A run's signed requests (ADR 0068, 0086; #102) | turns and heads are signed. adam signs no model request (ADR 0104, 2026-12-03): the person's COSE envelope and binding go with each call | a real gateway checks the pair |
-| The Helm chart (#127) | renders and goldens only; never applied with several workers; no backups; `flock` on network volumes unverified | a rollout of several workers on a real cluster |
+| The Helm chart (#127) | renders and goldens only; never applied with several workers; opt-in barman-cloud backups are built, unproven (`database.backup`, #972; [how to](../how-to/back-up-the-coder-database.md)); `flock` on network volumes unverified | a rollout of several workers on a real cluster |
