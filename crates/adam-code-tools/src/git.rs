@@ -416,8 +416,6 @@ fn sorted_paths(stdout: &[u8], max_paths: usize) -> Result<Vec<Vec<u8>>, ListErr
 
 #[cfg(test)]
 mod list_tests {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt as _;
     use std::process::Command;
 
     use super::*;
@@ -434,7 +432,7 @@ mod list_tests {
     }
 
     fn touch(dir: &Path, name: &[u8]) {
-        let path = dir.join(OsStr::from_bytes(name));
+        let path = dir.join(&*crate::osbytes::os_str(name));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "x\n").unwrap();
     }

@@ -265,7 +265,7 @@ jobs:
       - run: cargo check -p adam-questions --locked --target ${{ matrix.target }}
 
   # Windows (issue #783, ADR 0114): every crate a slice has ported type-checks for `x86_64-pc-windows-gnu`, with its
-  # tests (adam-git-sandbox since slice 4, adam-workspace since slice 7). Checked, not linked: a Linux runner and the
+  # tests (adam-git-sandbox since slice 4, adam-workspace since slice 7; adam-engine since slice 8, as a library: its tests run in `windows-test`). Checked, not linked: a Linux runner and the
   # target's std. The self-test plants a Unix-only import in the sandbox's client, in the workspace's Windows slot
   # directory, in its environment and in its integration tests, and expects the check to fail for each.
   windows-check:
@@ -282,8 +282,8 @@ jobs:
       - run: cargo xtask check windows-check
       - run: cargo xtask check windows-check self-test
 
-  # The Windows tests of the owner-only named pipe, of the Job Object, of the open beneath a root, of the git sandbox
-  # and of the workspace run on a Windows runner (`cargo xtask ci windows-test`): the DACL, the first-instance flag; a
+  # The Windows tests of the owner-only named pipe, of the Job Object, of the open beneath a root, of the git sandbox,
+  # of the workspace and of the engine run on a Windows runner (`cargo xtask ci windows-test`): the DACL, the first-instance flag; a
   # child tree that dies with its job; a junction or a symlink that is refused, a file made once (create-new) and replaced
   # while open, a directory made, listed and removed beneath a handle; the sandbox's suites; the workspace's slot
   # directory, disk budget, copy and worktrees against a real git (the tests that need `/proc`

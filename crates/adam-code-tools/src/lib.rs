@@ -24,6 +24,7 @@ pub mod git;
 pub mod governor;
 pub mod inspect;
 pub mod make;
+mod osbytes;
 pub mod output;
 pub mod person;
 pub mod redact;

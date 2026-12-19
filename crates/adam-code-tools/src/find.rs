@@ -55,10 +55,10 @@
 //!   modification time or size.
 //! * `git` can fail or be unavailable, and then there is no result to give.
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::future::Future;
 use std::io::Read as _;
-use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,6 +70,7 @@ use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 
 use crate::confine::{Access, confine};
 use crate::git::{self as gitcli, GitAt, ListError};
+use crate::osbytes;
 use crate::redact::Redactor;
 use crate::workspace::{CodeWorkspace, Intent, Outcome, Place, Target};
 
@@ -213,7 +214,7 @@ fn glob(pattern: &str) -> Result<GlobSet, String> {
 
 /// Whether the glob takes the path (bytes: a name need not be UTF-8).
 fn matches_glob(set: &GlobSet, path: &[u8]) -> bool {
-    set.is_match(Path::new(OsStr::from_bytes(path)))
+    set.is_match(Path::new(&*osbytes::os_str(path)))
 }
 
 /// Why git has no list, as the model is told.
@@ -303,10 +304,10 @@ fn walk_within(
         .lstat_below(rel)
         .map_err(|e| format!("cannot look at the directory: {e}"))?;
     if !start.is_dir() {
-        return Ok(vec![rel.as_os_str().as_bytes().to_vec()]);
+        return Ok(vec![osbytes::bytes(rel.as_os_str()).into_owned()]);
     }
     let mut files: Vec<Vec<u8>> = Vec::new();
-    let mut todo: Vec<Vec<u8>> = vec![rel.as_os_str().as_bytes().to_vec()];
+    let mut todo: Vec<Vec<u8>> = vec![osbytes::bytes(rel.as_os_str()).into_owned()];
     let mut opened = 0usize;
     while let Some(at) = todo.pop() {
         opened += 1;
@@ -316,7 +317,7 @@ fn walk_within(
         if began.elapsed() >= DEADLINE {
             return Err(format!("listing the files took too long: {narrow}"));
         }
-        let Ok(dir) = root.dir_below(Path::new(OsStr::from_bytes(&at))) else {
+        let Ok(dir) = root.dir_below(Path::new(&*osbytes::os_str(&at))) else {
             // gone, or a link now: it is not a directory of this tree
             continue;
         };
@@ -327,7 +328,7 @@ fn walk_within(
             return Err(list_failure(ListError::TooMany));
         }
         for (name, meta) in entries {
-            let name = name.as_bytes();
+            let name = osbytes::bytes(&name);
             if name.eq_ignore_ascii_case(b".git") {
                 continue;
             }
@@ -335,7 +336,7 @@ fn walk_within(
             if !path.is_empty() {
                 path.push(b'/');
             }
-            path.extend_from_slice(name);
+            path.extend_from_slice(&name);
             if meta.is_dir() {
                 todo.push(path);
             } else if meta.is_file() || meta.is_symlink() {
@@ -364,7 +365,7 @@ impl<'a> Parents<'a> {
 
     /// The directory `path` is in, opened with no link on the way, and its name in it; `None` when
     /// the directory is not there, or is a link or a file now.
-    fn of<'p>(&mut self, path: &'p [u8]) -> Option<(&Dir, &'p OsStr)> {
+    fn of<'p>(&mut self, path: &'p [u8]) -> Option<(&Dir, Cow<'p, OsStr>)> {
         let (parent, name) = match path.iter().rposition(|&b| b == b'/') {
             Some(at) => (&path[..at], &path[at + 1..]),
             None => (&path[..0], path),
@@ -372,14 +373,14 @@ impl<'a> Parents<'a> {
         if self.last.as_ref().map(|(p, _)| p.as_slice()) != Some(parent) {
             let dir = self
                 .root
-                .dir_below(Path::new(OsStr::from_bytes(parent)))
+                .dir_below(Path::new(&*osbytes::os_str(parent)))
                 .ok();
             self.last = Some((parent.to_vec(), dir));
         }
         self.last
             .as_ref()
             .and_then(|(_, dir)| dir.as_ref())
-            .map(|dir| (dir, OsStr::from_bytes(name)))
+            .map(|dir| (dir, osbytes::os_str(name)))
     }
 }
 
@@ -415,9 +416,9 @@ fn list_in(
         .map_err(|e| format!("cannot list `{shown}`: {e}"))?;
     let items: Vec<String> = entries
         .iter()
-        .filter(|(name, _)| !name.as_bytes().eq_ignore_ascii_case(b".git"))
+        .filter(|(name, _)| !osbytes::bytes(name).eq_ignore_ascii_case(b".git"))
         .map(|(name, meta)| {
-            let mut shown = paging::escape_item_name(name.as_bytes());
+            let mut shown = paging::escape_item_name(&osbytes::bytes(name));
             if meta.is_dir() {
                 shown.push('/');
             } else if meta.is_symlink() {
@@ -509,7 +510,7 @@ async fn find_in(
                 continue;
             };
             if dir
-                .lstat(name)
+                .lstat(&name)
                 .is_ok_and(|meta| meta.is_file() || meta.is_symlink())
             {
                 found.push(paging::escape_item_name(path));
@@ -619,7 +620,7 @@ fn search_paths(
             continue;
         };
         // Not through a link, not a pipe or a device: those are errors here, and left out.
-        let Ok((mut file, meta)) = dir.open_regular(name) else {
+        let Ok((mut file, meta)) = dir.open_regular(&name) else {
             continue;
         };
         if meta.size() > limits.file_bytes {
@@ -977,7 +978,7 @@ mod tests {
     }
 
     fn touch(dir: &Path, name: &[u8], content: &[u8]) {
-        let path = dir.join(OsStr::from_bytes(name));
+        let path = dir.join(&*osbytes::os_str(name));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
     }

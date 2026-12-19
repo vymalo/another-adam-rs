@@ -255,7 +255,9 @@ async fn a_read_does_not_ask() {
 // ---------------------------------------------------------------------------
 
 /// A scripted `run_command` parks the run on a hook's ask; a yes runs the command and a refusal
-/// leaves the file the command would have created absent.
+/// leaves the file the command would have created absent. Unix only: the command is `touch`, and
+/// no command is started on Windows yet (ADR 0114; the next test).
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_yes_runs_the_command_and_a_refusal_does_not() {
     // Yes: a `touch` runs.
@@ -529,12 +531,52 @@ async fn an_apply_patch_asks_and_a_refusal_does_not_apply() {
     shutdown(engine_no).await;
 }
 
+/// On Windows an approved command is refused, and nothing runs: the process tree of a command
+/// cannot be ended there yet (ADR 0114), so the model is told so, as a permanent error, and the run
+/// goes on. Both tools are asked.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_approved_command_is_refused_on_windows_and_nothing_runs() {
+    for (call, file) in [
+        (run_command_call("c1", "echo x > by_cmd.txt"), "by_cmd.txt"),
+        (run_call("c1", "echo x > by_run.txt"), "by_run.txt"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mock = Arc::new(MockModel::new());
+        mock.push_tool_calls(vec![call]).push_text("refused");
+        let model: DynModel = mock.clone();
+        let store: DynStore = Arc::new(MemoryStore::new());
+        let engine = Engine::builder(store, agent(), model, "m")
+            .local_agent(dir.path())
+            .start()
+            .await
+            .expect("the engine starts");
+        let turn = engine.send(None, Say::new("make a file")).await.unwrap();
+        let parked = wait_for(&engine, turn.run, RunState::AwaitingApproval).await;
+        let call_id = parked.approval.as_ref().unwrap().call_id.clone();
+        engine
+            .approve(turn.run, &call_id, Decision::Approve)
+            .await
+            .unwrap();
+        wait_for(&engine, turn.run, RunState::Done).await;
+        assert!(!dir.path().join(file).exists(), "{file} must not exist");
+        let seen = format!("{:?}", mock.requests()[1].messages);
+        assert!(
+            seen.contains("not available on Windows"),
+            "the model is told why: {seen}"
+        );
+        shutdown(engine).await;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 5e. The hook asks for `run` and a refusal does not run
 // ---------------------------------------------------------------------------
 
 /// `run` parks the run on an ask; a yes runs the command and the file appears; a refusal leaves
-/// the directory unchanged.
+/// the directory unchanged. Unix only: the command is `touch`, and no command is started on Windows
+/// yet (ADR 0114; the next test).
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_run_asks_and_a_refusal_does_not_run() {
     // Yes
@@ -643,12 +685,16 @@ async fn list_find_and_search_read_at_once_and_stay_in_the_folder() {
     std::fs::write(dir.path().join("notes/a.md"), "hello world\n").unwrap();
     std::fs::create_dir_all(dir.path().join(".git")).unwrap();
     std::fs::write(dir.path().join(".git/config"), "hello hidden\n").unwrap();
-    std::os::unix::fs::symlink(
-        outside.path().join("secret.txt"),
-        dir.path().join("leak.txt"),
-    )
-    .unwrap();
-    std::os::unix::fs::symlink(outside.path(), dir.path().join("leakdir")).unwrap();
+    // A link needs a privilege on Windows, so the links of this test are made on Unix only.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            outside.path().join("secret.txt"),
+            dir.path().join("leak.txt"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("leakdir")).unwrap();
+    }
 
     let mock = Arc::new(MockModel::new());
     mock.push_tool_calls(vec![
@@ -695,7 +741,12 @@ async fn list_find_and_search_read_at_once_and_stay_in_the_folder() {
         "searched: {seen}"
     );
     // what was refused
-    for refusal in ["`..`", "absolute", ".git", "outside"] {
+    let mut refusals = vec!["`..`", "absolute", ".git"];
+    // only a link leads out
+    if cfg!(unix) {
+        refusals.push("outside");
+    }
+    for refusal in refusals {
         assert!(seen.contains(refusal), "{refusal} refused: {seen}");
     }
     // what never came through

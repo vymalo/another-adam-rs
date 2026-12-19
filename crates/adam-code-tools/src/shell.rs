@@ -436,6 +436,31 @@ pub enum RunError {
     /// The limits could not be applied: nothing ran.
     #[error("cannot limit the process")]
     Confine(#[source] ConfineError),
+    /// This system cannot hold the command's process tree, so nothing ran (`Unsupported`, never
+    /// retried). Only Windows answers it, until its Job Object holds a command (ADR 0114).
+    #[error("{0}")]
+    Unsupported(&'static str),
+}
+
+/// Why no command is started on Windows yet.
+#[cfg(windows)]
+const NO_TREE_ON_WINDOWS: &str = "commands are not available on Windows yet (ADR 0114): the process \
+     tree of a command cannot be ended there, so a timeout or a stop would leave what it started \
+     running";
+
+/// Whether this system can hold a command and everything it starts, so that all of it is ended
+/// together: a process group on Unix. Windows has no process group, and its Job Object is not yet
+/// wired to the command tools, so there a command is refused, never started loose.
+#[cfg(unix)]
+#[allow(clippy::unnecessary_wraps)]
+fn tree_can_be_held() -> Result<(), RunError> {
+    Ok(())
+}
+
+/// Whether this system can hold a command and everything it starts: not Windows yet.
+#[cfg(windows)]
+fn tree_can_be_held() -> Result<(), RunError> {
+    Err(RunError::Unsupported(NO_TREE_ON_WINDOWS))
 }
 
 /// A command's pool and limits: the process's [`Governor`] and the conversation the seat counts
@@ -554,6 +579,9 @@ async fn run_with(
     capture: bool,
     governed: Option<Governed<'_>>,
 ) -> (Result<ShellOutcome, RunError>, Option<Duration>) {
+    if let Err(e) = tree_can_be_held() {
+        return (Err(e), None);
+    }
     if cancel.is_cancelled() {
         return (Err(RunError::Cancelled), None);
     }
@@ -719,6 +747,8 @@ async fn run_with(
 
 /// Ends the process group and the confinement of a governed command when it goes out of scope.
 struct GroupGuard {
+    // Read by the Unix drop only: on Windows no command is started ([`tree_can_be_held`]).
+    #[cfg_attr(windows, allow(dead_code))]
     pid: Option<u32>,
     confined: Arc<Confined>,
 }
@@ -826,6 +856,7 @@ pub fn spawn_seated(
     seat: Option<Permit>,
     stdin: Stdio,
 ) -> Result<(tokio::process::Child, Option<Hold>), RunError> {
+    tree_can_be_held()?;
     match (governor, seat) {
         (Some(governor), Some(seat)) => {
             let (child, confined) =
@@ -864,6 +895,7 @@ pub fn spawn_seated(
 pub fn spawn_prepared(
     prepared: &adam_workspace::PreparedCommand,
 ) -> io::Result<tokio::process::Child> {
+    tree_can_be_held().map_err(|e| io::Error::new(io::ErrorKind::Unsupported, e.to_string()))?;
     let mut cmd = prepared.command();
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -878,6 +910,9 @@ pub fn spawn_prepared(
 /// `process_group(0)`, so its group id is its pid). Uses the shell's `kill`
 /// builtin: this crate forbids `unsafe`, and `kill(1)` may be absent from slim
 /// images.
+///
+/// Unix only in effect: no command is started on Windows ([`RunError::Unsupported`]), so there is
+/// no group to end there.
 ///
 /// **`pid` must be that of a child this process started with [`spawn_prepared`]**
 /// (its own group), never one read from elsewhere: whatever group it names is killed.
