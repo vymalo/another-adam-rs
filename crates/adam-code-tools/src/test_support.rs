@@ -48,3 +48,12 @@ pub fn identity(path: &Path) -> Identity {
 pub fn identity(path: &Path) -> Identity {
     adam_beneath_root::file_id_at(path).unwrap()
 }
+
+/// What a read says of a link that leaves the worktree: on Unix it leads outside; on Windows no link is
+/// read at all (`SlotDir` is built that way: it fails closed), so every link says this.
+#[cfg(unix)]
+pub const LINK_READ_REFUSED: &str = "outside the worktree";
+
+/// See the Unix twin.
+#[cfg(windows)]
+pub const LINK_READ_REFUSED: &str = "reading a symbolic link is not supported on Windows";

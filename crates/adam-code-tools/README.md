@@ -38,5 +38,5 @@ The job sets no memory or CPU limit, as `adam-process-job` offers none; `RunErro
 system that cannot hold a tree, and none answers it now.
 
 The unit tests run on Windows (slice 11), and `cargo xtask ci windows-test` runs them with `tests/windows_commands.rs`.
-The symbolic-link and file-identity tests run on both platforms through `src/test_support.rs`. The tests of the
+The symbolic-link and file-identity tests run on both platforms through `src/test_support.rs`: on Windows a read refuses every link ("not supported on Windows") and the tests assert that, where Unix follows a link that stays inside. The tests of the
 permission bits, a FIFO, `/proc` and a name that is not UTF-8 are Unix only (`#[cfg(unix)]`), each for its reason.

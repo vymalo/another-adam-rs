@@ -511,6 +511,9 @@ mod list_tests {
         assert_eq!(got, [b"x/ok.txt".to_vec()]);
     }
 
+    /// Unix only, by the filesystem: a Windows name is UTF-16 and cannot hold the byte `\xff`, so the
+    /// file is made with the replacement character instead (the Windows rule is tested in `osbytes`).
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_name_that_is_not_utf8_is_listed_as_the_bytes_it_is() {
         let dir = repo();

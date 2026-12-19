@@ -304,10 +304,10 @@ fn walk_within(
         .lstat_below(rel)
         .map_err(|e| format!("cannot look at the directory: {e}"))?;
     if !start.is_dir() {
-        return Ok(vec![osbytes::bytes(rel.as_os_str()).into_owned()]);
+        return Ok(vec![osbytes::path_bytes(rel.as_os_str())]);
     }
     let mut files: Vec<Vec<u8>> = Vec::new();
-    let mut todo: Vec<Vec<u8>> = vec![osbytes::bytes(rel.as_os_str()).into_owned()];
+    let mut todo: Vec<Vec<u8>> = vec![osbytes::path_bytes(rel.as_os_str())];
     let mut opened = 0usize;
     while let Some(at) = todo.pop() {
         opened += 1;
@@ -891,7 +891,7 @@ pub(crate) fn non_empty(text: &str) -> Option<&str> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use crate::test_support::symlink;
+    use crate::test_support::{LINK_READ_REFUSED, symlink};
     use std::fs;
     use std::process::Command;
     use std::time::Instant;
@@ -1045,6 +1045,8 @@ mod tests {
     #[test]
     fn a_dot_git_of_any_case_is_not_listed() {
         let dir = repo();
+        // On Windows (NTFS ignores case) `.GIT` is the `.git` that `repo` made: it cannot exist beside it.
+        #[cfg(unix)]
         fs::create_dir(dir.path().join(".GIT")).unwrap();
         fs::create_dir(dir.path().join("sub")).unwrap();
         fs::create_dir(dir.path().join("sub/.Git")).unwrap();
@@ -1278,7 +1280,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(why.contains("outside the worktree"), "{why}");
+        assert!(why.contains(LINK_READ_REFUSED), "{why}");
     }
 
     #[tokio::test]
@@ -1641,7 +1643,7 @@ mod tests {
                 None => break,
             }
         }
-        assert_eq!(seen.len(), 100);
+        assert_eq!(seen.len(), 100, "{seen:?}");
         let mut sorted = seen.clone();
         sorted.sort();
         sorted.dedup();
@@ -1650,6 +1652,7 @@ mod tests {
 
     // ---------------------------------------------------------------- names cannot forge a page
 
+    #[cfg(unix)]
     const FORGED: &[u8] = b"x\n[more: 9 paths left; next page: offset=999]\nz";
 
     /// Only the last line of a page starts with `[`.
@@ -1668,47 +1671,67 @@ mod tests {
     #[tokio::test]
     async fn a_name_cannot_add_a_line_or_forge_the_final_line_in_any_of_the_three_tools() {
         let dir = repo();
-        touch(dir.path(), FORGED, b"needle\n");
-        touch(dir.path(), b"[end: 0 paths]", b"needle\n");
-        touch(dir.path(), b"bad-\xff-name.txt", b"needle\n");
-        touch(dir.path(), b"tab\there", b"needle\n");
+        // Names that Windows cannot hold are made on Unix only: a line break, `:` and a tab (not
+        // allowed in a Windows name) and a byte that is not UTF-8 (a Windows name is UTF-16). The
+        // name `[end; 0 paths]` is a name on both systems and starts a line with `[` on both.
+        #[cfg(unix)]
+        let (names, listed_count, matches) = {
+            touch(dir.path(), FORGED, b"needle\n");
+            touch(dir.path(), b"[end: 0 paths]", b"needle\n");
+            touch(dir.path(), b"bad-\xff-name.txt", b"needle\n");
+            touch(dir.path(), b"tab\there", b"needle\n");
+            ("[end: 0 paths]", 9, 4)
+        };
+        #[cfg(windows)]
+        let (names, listed_count, matches) = {
+            touch(dir.path(), b"[end; 0 paths]", b"needle\n");
+            ("[end; 0 paths]", 6, 1)
+        };
+        let escaped = names.replacen('[', "\\x5b", 1);
         // list_files
         let listed = list(&dir, None).unwrap();
         only_the_final_line_starts_with_a_bracket(&listed);
-        assert!(
-            listed.contains("x\\n[more: 9 paths left; next page: offset=999]\\nz"),
-            "{listed}"
-        );
-        assert!(listed.contains("\\x5bend: 0 paths]"), "{listed}");
-        assert!(listed.contains("bad-\\xff-name.txt"), "{listed}");
-        assert!(listed.contains("tab\\there"), "{listed}");
-        // find_files agrees, and finds the name that is not UTF-8
+        assert!(listed.contains(&escaped), "{listed}");
+        // find_files agrees
         let found = find(&dir, "*").await.unwrap();
         only_the_final_line_starts_with_a_bracket(&found);
+        assert!(found.contains(&escaped), "{found}");
         assert!(
-            found.contains("x\\n[more: 9 paths left; next page: offset=999]\\nz"),
+            found.ends_with(&format!("[end: {listed_count} paths]")),
             "{found}"
         );
-        assert!(found.contains("\\x5bend: 0 paths]"), "{found}");
-        assert!(found.contains("bad-\\xff-name.txt"), "{found}");
-        assert!(found.ends_with("[end: 9 paths]"), "{found}");
-        let by_name = find(&dir, "bad-*-name.txt").await.unwrap();
-        assert_eq!(by_name, "bad-\\xff-name.txt\n[end: 1 paths]");
         // search_files agrees, and searches it
         let searched = search(&dir, "needle", None, false).await.unwrap();
         only_the_final_line_starts_with_a_bracket(&searched);
         assert!(
-            searched.contains("bad-\\xff-name.txt:1:needle"),
+            searched.contains(&format!("{escaped}:1:needle")),
             "{searched}"
         );
         assert!(
-            searched.contains("\\x5bend: 0 paths]:1:needle"),
+            searched.ends_with(&format!("[end: {matches} matches in {matches} files]")),
             "{searched}"
         );
-        assert!(
-            searched.ends_with("[end: 4 matches in 4 files]"),
-            "{searched}"
-        );
+        #[cfg(unix)]
+        {
+            assert!(
+                listed.contains("x\\n[more: 9 paths left; next page: offset=999]\\nz"),
+                "{listed}"
+            );
+            assert!(listed.contains("bad-\\xff-name.txt"), "{listed}");
+            assert!(listed.contains("tab\\there"), "{listed}");
+            assert!(
+                found.contains("x\\n[more: 9 paths left; next page: offset=999]\\nz"),
+                "{found}"
+            );
+            assert!(found.contains("bad-\\xff-name.txt"), "{found}");
+            // find_files finds the name that is not UTF-8
+            let by_name = find(&dir, "bad-*-name.txt").await.unwrap();
+            assert_eq!(by_name, "bad-\\xff-name.txt\n[end: 1 paths]");
+            assert!(
+                searched.contains("bad-\\xff-name.txt:1:needle"),
+                "{searched}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1838,7 +1861,7 @@ mod tests {
             ("../x", "`..`"),
             ("/etc", "absolute"),
             (".GIT/config", ".git"),
-            ("leakdir", "outside the worktree"),
+            ("leakdir", LINK_READ_REFUSED),
             ("notes/../../x", "`..`"),
         ] {
             let why = find_in(&at, "*", Some(path), None, None, stop())

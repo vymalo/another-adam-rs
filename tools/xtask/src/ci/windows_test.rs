@@ -17,7 +17,7 @@
 //! - adam-store-sqlite (slice 10): its unit and integration tests, with its lock on `LockFileEx`. The
 //!   symbolic-link test is Unix only, for it needs a privilege on Windows; a path with `..` is tested on both.
 //! - adam-code-tools (slice 11): its unit tests and `tests/windows_commands.rs` (slice 9). The symbolic-link tests
-//!   run here (the runner has the privilege). The tests of the permission bits, a FIFO, `/proc` and a non-UTF-8
+//!   run here (the runner has the privilege) and assert that Windows refuses every link on a read. The tests of the permission bits, a FIFO, `/proc` and a non-UTF-8
 //!   name are Unix only, each with its reason.
 
 use anyhow::Result;
