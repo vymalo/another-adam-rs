@@ -40,6 +40,6 @@ subagent_edit	2381	595
 subagent_list	786	196
 subagent_read	1117	279
 subagent_send	771	192
-subagent_start	3936	984
+subagent_start	3977	994
 ui_catalog	476	119
 write_file	977	244

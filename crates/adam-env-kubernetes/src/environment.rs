@@ -678,7 +678,9 @@ impl KubeEnvironment {
     ///
     /// A pod that runs a command (`adam-exec active` counts the processes `adam-exec` started that are
     /// still alive: a long build) is never idle, however long ago the command was
-    /// started. A pod that cannot be asked is left for the next sweep. Returns the run ids whose pod
+    /// started. A pod the CPU guard currently reads at or above its `high_fraction`, and has not
+    /// flagged or stopped, is spared too, so the guard can act on it. A pod that cannot be asked is
+    /// left for the next sweep. Returns the run ids whose pod
     /// was deleted.
     ///
     /// # Errors
@@ -711,6 +713,11 @@ impl KubeEnvironment {
             let Ok(_held) = lock.try_lock() else {
                 continue;
             };
+            // The CPU guard reads this pod as burning CPU and has not acted yet: it needs the pod to
+            // judge it. Metrics the guard cannot read leave nothing here, so the pod is reaped.
+            if inner.guard_sees_busy(&name) {
+                continue;
+            }
             if is_ready(&pod) {
                 match self.busy(&name).await {
                     Ok(false) => {}

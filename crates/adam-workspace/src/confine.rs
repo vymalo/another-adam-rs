@@ -18,7 +18,7 @@ use std::process::ExitStatus;
 use std::sync::Arc;
 
 use adam_error::{Classify, ErrorClass};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 /// What one command may use. A field left `None` is not limited.
 ///
@@ -258,6 +258,15 @@ pub trait Confinement: Send + Sync {
 
     /// The command ended: whether a limit stopped it, and clean what the backend made. Called once.
     async fn finish(&self, limits: &ProcessLimits, ended: Ended) -> Option<Stopped>;
+
+    /// Start `cmd`, which this backend [confined](Confine::confine) and the caller gave its streams.
+    /// A backend whose limits need to own the start (a Windows Job Object: the process begins
+    /// suspended, is put in the job and only then runs) answers `Some`. The default is `None`: the
+    /// caller starts the command as it always did.
+    fn spawn(&self, cmd: &mut Command) -> Option<std::io::Result<Child>> {
+        let _ = cmd;
+        None
+    }
 }
 
 /// The handle of one confined command: [`stop`](Self::stop) it, and [`finish`](Self::finish) it when
@@ -290,6 +299,13 @@ impl Confined {
     #[must_use]
     pub fn limits(&self) -> &ProcessLimits {
         &self.limits
+    }
+
+    /// Start `cmd` through the backend, when the backend must (see [`Confinement::spawn`]). `None`
+    /// means the caller starts it itself, as before. Call it where `Command::spawn` would be, after
+    /// the streams and `kill_on_drop` are set.
+    pub fn spawn(&self, cmd: &mut Command) -> Option<std::io::Result<Child>> {
+        self.inner.as_ref().and_then(|inner| inner.spawn(cmd))
     }
 
     /// Stop everything the command started.

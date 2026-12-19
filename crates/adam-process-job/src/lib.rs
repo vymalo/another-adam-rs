@@ -6,4 +6,4 @@
 mod windows;
 
 #[cfg(windows)]
-pub use windows::Job;
+pub use windows::{Accounting, Job, Limits, MAX_CPU_RATE, TICKS_PER_SECOND};

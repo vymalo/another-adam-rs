@@ -33,6 +33,9 @@ pub struct ScenarioWorld {
     pub uploads: crate::uploads::Rig,
     /// The state of the `resources/v1` scenarios.
     pub resources: crate::resources::Rig,
+    /// The state of the `confine` scenarios (Windows).
+    #[cfg(windows)]
+    pub confine: crate::confine::Rig,
 }
 
 // By hand, not `#[derive(World)]`: cucumber's macros expand to `std::sync::LazyLock`, which ADR 0101 bans.

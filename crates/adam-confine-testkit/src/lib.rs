@@ -75,7 +75,12 @@ pub async fn run_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    let child = cmd.spawn().expect("spawn");
+    // A backend that holds the command in a Job Object starts it itself.
+    let child = match confined.spawn(&mut cmd) {
+        Some(started) => started,
+        None => cmd.spawn(),
+    }
+    .expect("spawn");
     let out = match tokio::time::timeout(WAIT, child.wait_with_output()).await {
         Ok(out) => out.expect("wait"),
         Err(_) => {

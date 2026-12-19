@@ -1081,13 +1081,15 @@ async fn a_subagent_reads_the_worktree_its_root_run_prepared() {
     }
 }
 
-/// Two scripts, told apart by who asks: the reviewer's system prompt opens with "You are the
-/// reviewer". The coder's script is a function of its request, because the session id it writes
+/// Two scripts, told apart by who asks: a helper's system prompt opens with "You are the
+/// reviewer" (or "explorer"). The coder's script is a function of its request, because the session id it writes
 /// back is the child run's id, which only the first tool result carries. The two models run at
 /// once, so one shared queue would be a race.
 struct Routed {
     coder: Box<dyn Fn(&ModelRequest) -> ModelResponse + Send + Sync>,
     reviewer: Arc<MockModel>,
+    /// The start of the helper's system prompt, which tells its requests from the coder's.
+    helper: &'static str,
 }
 
 #[async_trait]
@@ -1096,7 +1098,7 @@ impl ModelClient for Routed {
         if req
             .system
             .as_deref()
-            .is_some_and(|s| s.starts_with("You are the reviewer"))
+            .is_some_and(|s| s.starts_with(self.helper))
         {
             self.reviewer.complete(req).await
         } else {
@@ -1131,6 +1133,17 @@ fn session_call(id: &str, name: &str, arguments: serde_json::Value) -> ModelResp
 /// prompt and report, and the coder's last answer comes after the close.
 #[tokio::test]
 async fn the_coder_keeps_its_reviewer_open_across_rounds_and_closes_it() {
+    keeps_a_helper_open_across_rounds("reviewer", "review against main").await;
+}
+
+/// The same for the shipped `explorer` (ADR 0045 slice 8): it is `sealed` too, so a second
+/// question reaches the explorer that read the repository for the first.
+#[tokio::test]
+async fn the_coder_keeps_its_explorer_open_across_rounds_and_closes_it() {
+    keeps_a_helper_open_across_rounds("explorer", "where is the limit set?").await;
+}
+
+async fn keeps_a_helper_open_across_rounds(helper: &'static str, first_prompt: &'static str) {
     let fx = Fixture::new().await;
     let reviewer = Arc::new(MockModel::new());
     let seen: Arc<Cell<Vec<ModelRequest>>> = Arc::default();
@@ -1160,13 +1173,13 @@ async fn the_coder_keeps_its_reviewer_open_across_rounds_and_closes_it() {
             0 => session_call(
                 "start",
                 "subagent_start",
-                json!({"agent": "reviewer", "description": "review", "prompt": "review against main",
+                json!({"agent": helper, "description": "look", "prompt": first_prompt,
                        "wait": true}),
             ),
             1 => session_call(
                 "send",
                 "subagent_send",
-                json!({"session": session, "message": "fixed a.rs; review again"}),
+                json!({"session": session, "message": "and where is it read?"}),
             ),
             2 => session_call(
                 "read",
@@ -1174,12 +1187,17 @@ async fn the_coder_keeps_its_reviewer_open_across_rounds_and_closes_it() {
                 json!({"session": session, "wait": true}),
             ),
             3 => session_call("close", "subagent_close", json!({"session": session})),
-            _ => ModelResponse::text("reviewed twice, then closed"),
+            _ => ModelResponse::text("asked twice, then closed"),
         }
     };
     let model: DynModel = Arc::new(Routed {
         coder: Box::new(coder),
         reviewer: reviewer.clone(),
+        helper: if helper == "reviewer" {
+            "You are the reviewer"
+        } else {
+            "You are the explorer"
+        },
     });
     let def = AgentFiles::Embedded
         .def()
@@ -1199,7 +1217,7 @@ async fn the_coder_keeps_its_reviewer_open_across_rounds_and_closes_it() {
     let view = coder.runtime.view(run).await.unwrap().unwrap();
     assert_eq!(
         view.output.as_ref().unwrap()["text"],
-        "reviewed twice, then closed",
+        "asked twice, then closed",
         "{view:#?}"
     );
 
@@ -1208,13 +1226,9 @@ async fn the_coder_keeps_its_reviewer_open_across_rounds_and_closes_it() {
     let rounds = reviewer.requests();
     assert_eq!(rounds.len(), 2, "{rounds:#?}");
     let text_of = |req: &ModelRequest| format!("{:?}", req.messages);
-    assert!(text_of(&rounds[0]).contains("review against main"));
+    assert!(text_of(&rounds[0]).contains(first_prompt));
     let second = text_of(&rounds[1]);
-    for kept in [
-        "review against main",
-        "a missed case",
-        "fixed a.rs; review again",
-    ] {
+    for kept in [first_prompt, "a missed case", "and where is it read?"] {
         assert!(second.contains(kept), "{kept} is not in {second}");
     }
     // The coder read the first report from the start, the second from the read, and the close
@@ -1243,6 +1257,153 @@ async fn the_coder_keeps_its_reviewer_open_across_rounds_and_closes_it() {
     });
     assert!(second_report, "{:#?}", last.messages);
     assert!(result("close").contains("closed"), "{}", result("close"));
+}
+
+/// A helper outlives the person's message (ADR 0045 slice 8): the sessions belong to the
+/// conversation, not to the run. The first run starts a `sealed` explorer, gets its report and
+/// ends; the person's next message in the same conversation continues it as a new run, whose
+/// history holds the session id, and that run sends the explorer a second question and closes it.
+/// The explorer's second round sees its first prompt and report.
+#[tokio::test]
+async fn a_helper_kept_open_is_still_there_at_the_persons_next_message() {
+    let fx = Fixture::new().await;
+    let explorer = Arc::new(MockModel::new());
+    explorer
+        .push_text("config.rs:7 sets it")
+        .push_text("main.rs:3 reads it");
+    let coder = |req: &ModelRequest| -> ModelResponse {
+        let results: Vec<String> = req
+            .messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::Tool { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        let session = results
+            .first()
+            .and_then(|text| text.split_whitespace().nth(1))
+            .unwrap_or_default()
+            .to_owned();
+        let second_message = format!("{:?}", req.messages).contains("and who reads it?");
+        match (second_message, results.len()) {
+            (_, 0) => session_call(
+                "start",
+                "subagent_start",
+                json!({"agent": "explorer", "description": "look", "prompt": "where is the limit set?",
+                       "wait": true}),
+            ),
+            (false, _) => ModelResponse::text("it is set in config.rs"),
+            (true, 1) => session_call(
+                "send",
+                "subagent_send",
+                json!({"session": session, "message": "and who reads it?"}),
+            ),
+            (true, 2) => session_call(
+                "read",
+                "subagent_read",
+                json!({"session": session, "wait": true}),
+            ),
+            (true, 3) => session_call("close", "subagent_close", json!({"session": session})),
+            (true, _) => ModelResponse::text("read in main.rs, explorer closed"),
+        }
+    };
+    let model: DynModel = Arc::new(Routed {
+        coder: Box::new(coder),
+        reviewer: explorer.clone(),
+        helper: "You are the explorer",
+    });
+    let def = AgentFiles::Embedded
+        .def()
+        .expect("the files make a definition")
+        .mcp_tools(AGENT_NAME, adam_llm_agent::ToolSet::new());
+    let agent = CoderAgent::try_from_def(
+        def,
+        model,
+        "test-model",
+        fx.env.clone(),
+        coder_tools(&fx.env),
+    )
+    .expect("the files assemble");
+    let coder = Coder::new(Arc::new(MemoryStore::new()), agent, &options());
+
+    let (stop, rx) = tokio::sync::oneshot::channel::<()>();
+    let worker = {
+        let runtime = coder.runtime.clone();
+        tokio::spawn(async move {
+            runtime
+                .run_worker(async {
+                    let _ = rx.await;
+                })
+                .await
+        })
+    };
+    let finished = |run: RunId| {
+        let runtime = coder.runtime.clone();
+        async move {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let view = runtime.view(run).await.unwrap().expect("run exists");
+                match view.status {
+                    RunStatus::Parked if view.waiting => return view,
+                    RunStatus::Done => return view,
+                    RunStatus::Failed => panic!("the run failed: {view:#?}"),
+                    _ => {}
+                }
+                assert!(Instant::now() < deadline, "timed out: {view:#?}");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    };
+    let conversation = Some("person:thread-1");
+    let first = coder
+        .runtime
+        .start(
+            AGENT_NAME,
+            user_message("where is the limit set?"),
+            conversation,
+        )
+        .await
+        .unwrap();
+    let view = finished(first).await;
+    assert_eq!(
+        view.output.as_ref().unwrap()["text"],
+        "it is set in config.rs"
+    );
+    let second = coder
+        .runtime
+        .start_continuing(
+            AGENT_NAME,
+            user_message("and who reads it?"),
+            conversation,
+            first,
+        )
+        .await
+        .unwrap();
+    assert_ne!(first, second, "the first run had ended");
+    let view = finished(second).await;
+    let _ = stop.send(());
+    worker.await.unwrap().unwrap();
+    assert_eq!(
+        view.output.as_ref().unwrap()["text"],
+        "read in main.rs, explorer closed",
+        "{view:#?}"
+    );
+
+    // One explorer, two rounds of one conversation across the two runs.
+    let rounds = explorer.requests();
+    assert_eq!(rounds.len(), 2, "{rounds:#?}");
+    let second_round = format!("{:?}", rounds[1].messages);
+    for kept in [
+        "where is the limit set?",
+        "config.rs:7 sets it",
+        "and who reads it?",
+    ] {
+        assert!(
+            second_round.contains(kept),
+            "{kept} is not in {second_round}"
+        );
+    }
 }
 
 /// The one-shot call of before ADR 0089 slice C4, as the coder's model writes it now:
