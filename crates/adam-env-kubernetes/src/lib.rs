@@ -28,7 +28,8 @@
 //!   (`pods/exec`) and ends with its exit code. [`Invocation`] is its command line.
 //! * **Nothing is held for ever.** `release` deletes the pod; `held_runs` lists them for the janitor's
 //!   sweep; [`KubeEnvironment::reap_idle`] deletes a pod no command used for [`Settings::idle`], and the
-//!   next command makes another (the files are on the volume).
+//!   next command makes another (the files are on the volume). A pod the CPU guard reads as busy is spared
+//!   until the guard acts.
 //! * **A quota is not a failure.** A pod the namespace's quota refuses is
 //!   [`EnvError::Unavailable`](adam_workspace::EnvError::Unavailable), which the caller waits out.
 //!
