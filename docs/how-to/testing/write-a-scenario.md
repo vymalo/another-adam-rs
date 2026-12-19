@@ -12,10 +12,11 @@ Part of [testing](../testing.md). A scenario is a Gherkin test that crosses crat
        Then the error is permanent
    ```
 
-3. Add a step for each line in `crates/adam-scenarios/src/steps.rs`, with `#[given]`, `#[when]` or `#[then]`. A step calls real code. A step that only reads back what it just set is not a test.
+3. Add a step for each line in `crates/adam-scenarios/src/steps.rs`: a function and a regex, registered by hand in `collection()`. The `#[given]` macros are banned (ADR 0101). A step calls real code. A step that only reads back what it just set is not a test.
 4. Keep state in `ScenarioWorld` (`src/world.rs`). Scenarios share nothing: use an ephemeral port and a temporary directory.
 5. Limit a scenario to one system with `@linux`, `@macos` or `@windows`. On another system it is not listed.
-6. Run it.
+6. To state a behaviour before it is built, tag the scenario `@pending`. It runs and must fail; the change that builds the behaviour removes the tag.
+7. Run it.
 
    ```sh
    cargo nextest run -p adam-scenarios

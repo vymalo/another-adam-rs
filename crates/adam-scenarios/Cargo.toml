@@ -10,11 +10,14 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+adam-engine = { workspace = true }
 adam-error = { workspace = true }
 cucumber = { workspace = true }
 futures = { workspace = true }
 regex = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt"] }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
 
 [dev-dependencies]
 libtest-mimic = { workspace = true }

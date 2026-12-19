@@ -1,7 +1,7 @@
 //! `harness = false`: libtest-mimic lists one trial per scenario and handles `--list`, `--exact`,
 //! `--ignored` and `--nocapture` the way `cargo test` and `cargo nextest` expect.
 
-use adam_scenarios::harness::{discover, features_dir, run_one};
+use adam_scenarios::harness::{discover, features_dir, run_trial};
 use libtest_mimic::{Arguments, Failed, Trial};
 
 fn main() {
@@ -16,7 +16,7 @@ fn main() {
     let trials = found
         .into_iter()
         .filter(|f| f.runs_here())
-        .map(|f| Trial::test(f.trial_name(), move || run_one(&f).map_err(Failed::from)))
+        .map(|f| Trial::test(f.trial_name(), move || run_trial(&f).map_err(Failed::from)))
         .collect();
     libtest_mimic::run(&args, trials).exit();
 }

@@ -36,6 +36,7 @@ adam-confine-testkit = { path = "crates/adam-confine-testkit", version = "0.40.0
 adam-core = { path = "crates/adam-core", version = "0.40.0" } # x-release-please-version
 adam-device-state = { path = "crates/adam-device-state", version = "0.40.0" } # x-release-please-version
 adam-device-state-testkit = { path = "crates/adam-device-state-testkit", version = "0.40.0" } # x-release-please-version
+adam-engine = { path = "crates/adam-engine", version = "0.40.0" } # x-release-please-version
 adam-env-kubernetes = { path = "crates/adam-env-kubernetes", version = "0.40.0" } # x-release-please-version
 adam-error = { path = "crates/adam-error", version = "0.40.0" } # x-release-please-version
 adam-export = { path = "crates/adam-export", version = "0.40.0" } # x-release-please-version
