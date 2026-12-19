@@ -148,11 +148,13 @@ fn engine_with_modes<'a>(world: &'a mut ScenarioWorld, _ctx: Context) -> LocalBo
     })
 }
 
-/// The message for `text` that asks for `mode`. `Say` has no mode today (parity gap 33), so the
-/// request is dropped here; the `@pending` scenarios fail on that until `Say::with_mode` exists.
+/// The message for `text`, with `mode` when the scenario names one.
 fn say(text: &str, mode: Option<&str>) -> Say {
-    let _ = mode;
-    Say::new(text)
+    let say = Say::new(text);
+    match mode {
+        Some(mode) => say.with_mode(mode),
+        None => say,
+    }
 }
 
 /// Sends `say` and, when the engine takes it, waits for the run to end.

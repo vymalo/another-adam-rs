@@ -1,4 +1,4 @@
-# Parts, access tier, reasoning level
+# Parts, access tier, mode, reasoning level
 
 ## Data and files (ADR 0112)
 
@@ -26,5 +26,15 @@ The agent keeps to it in code: every agent, subagents too, refuses a call above 
 `read_file`, `list_files`, `questions` need `plan`; `write_file`, `edit_file`, `apply_patch` need `edits`; an
 MCP tool is `plan` only if its name starts `get_`, `list_`, `search_` or `read_`; anything unknown needs `auto`.
 The tier limits tool calls, not what a command does.
+
+## Mode (ADR 0039)
+
+`Say::with_mode("plan")` sets the mode of a message's run, one of the `modes/<name>.md` of the agent's folder
+(`agent-mode/v1`). The mode narrows the tools the model may call and adds its words. It never widens: the tier
+still caps it. It holds until a later message names another.
+
+The engine reads the folder's modes itself; the builder takes none. A name the folder does not declare, or any
+name when it has no `modes/`, is `Invalid` with a sentence that begins `mode_not_offered`, and nothing is
+written. A message to a child session cannot name a mode.
 
 `Say::with_reasoning_effort` (ADR 0063): a level the model does not list is `Invalid`.
