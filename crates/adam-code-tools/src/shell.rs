@@ -1452,6 +1452,7 @@ mod tests {
         assert!(!marker.exists());
     }
 
+    #[cfg(target_os = "linux")]
     fn governor(processes: u32) -> Governor {
         use adam_budget::Budget;
         let budget = Budget::builder().processes(processes).build();
@@ -1464,6 +1465,7 @@ mod tests {
     }
 
     /// Whether a process with `needle` among its arguments is alive.
+    #[cfg(target_os = "linux")]
     fn alive(needle: &str) -> bool {
         std::fs::read_dir("/proc")
             .unwrap()
@@ -1472,6 +1474,7 @@ mod tests {
             .any(|cmdline| String::from_utf8_lossy(&cmdline).contains(needle))
     }
 
+    #[cfg(target_os = "linux")]
     async fn gone_within(needle: &str, limit: Duration) -> bool {
         let started = Instant::now();
         while alive(needle) {
@@ -1907,7 +1910,6 @@ mod tests {
 
     /// The `package.json` a repository can make into anything: the hint comes from a regular file
     /// and from nothing else.
-    #[cfg(unix)]
     #[test]
     fn a_package_json_that_is_a_link_is_no_package_json() {
         let dir = tempfile::tempdir().unwrap();
@@ -1915,7 +1917,7 @@ mod tests {
         let target = elsewhere.path().join("deps.json");
         std::fs::write(&target, r#"{"devDependencies": {"left-pad": "1"}}"#).unwrap();
         let package = dir.path().join("package.json");
-        std::os::unix::fs::symlink(&target, &package).unwrap();
+        crate::test_support::symlink(&target, &package).unwrap();
         let here = [dir.path()];
         assert_eq!(project_dependency_hint(&here, "left-pad"), None);
         // Not even a well-known node tool: a link is not a project file at all.
@@ -1985,8 +1987,7 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("sub/dir")).unwrap();
         std::fs::write(root.path().join("file.txt"), "x").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(outside.path(), root.path().join("link")).unwrap();
+        crate::test_support::symlink(outside.path(), root.path().join("link")).unwrap();
 
         let canonical = root.path().canonicalize().unwrap();
         assert_eq!(resolve_cwd(root.path(), None).unwrap(), canonical);
@@ -2002,7 +2003,6 @@ mod tests {
                 "{bad} must be rejected"
             );
         }
-        #[cfg(unix)]
         assert!(
             resolve_cwd(root.path(), Some("link")).is_err(),
             "symlink escape"

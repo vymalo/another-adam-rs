@@ -268,7 +268,7 @@ pub fn collection() -> Collection<ScenarioWorld> {
     let re = |pattern: &str| {
         Regex::new(pattern).unwrap_or_else(|e| panic!("bad step pattern {pattern}: {e}"))
     };
-    Collection::new()
+    let collection = Collection::new()
         .given(
             None,
             re(r#"^an error of class "(?<class>[A-Za-z]+)"$"#),
@@ -320,5 +320,6 @@ pub fn collection() -> Collection<ScenarioWorld> {
             re(r#"^the engine refuses with "(?<code>[a-z_]+)"$"#),
             engine_refuses,
         )
-        .then(None, re(r"^the model got no request$"), no_request)
+        .then(None, re(r"^the model got no request$"), no_request);
+    crate::uploads::register(collection)
 }
