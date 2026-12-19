@@ -9,7 +9,7 @@ The crates that limit what a run may use, configure and observe a process, and e
 | `adam-budget` | `Budget`, `Pool`, the `Admission` port and the `Permit`. Pure, no I/O. |
 | `adam-admission-local` | `LocalAdmission`: one process, a semaphore per pool and conversation, one token bucket. |
 | `adam-device-state` | The `DeviceState` port (four readings a host pushes) and `FakeDevice`. |
-| `adam-confine` | Unix backends of `Confine`: `Rlimits`, `SystemdScope`. |
+| `adam-confine` | Backends of `Confine`: `Rlimits`, `SystemdScope` (Unix) and `JobLimits` (Windows). |
 
 What holds: [admission and confine](08a-resource-governance.md).
 

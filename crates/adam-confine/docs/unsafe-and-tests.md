@@ -11,6 +11,13 @@ Three places, all here: `src/child.rs` (`pre_exec` setting limits), `src/helper.
 finishes unconfined and not under 256 MB. Scope cases skip without a user manager;
 `ADAM_TEST_REQUIRE_SYSTEMD=1` (CI) makes that a failure.
 
+## Windows
+
+`JobLimits` has no `unsafe` of its own: the Win32 calls are in `adam-process-job`. `tests/windows_limits.rs` runs on a
+Windows runner (CI job `windows-test`): a 1.5 GB hog finishes unconfined and is stopped, as memory, under a 512 MB limit;
+a spinner is stopped as CPU; a second process over the count is refused; `describe()` is `Partial(["file size"])`. The
+`@windows` scenarios of `adam-scenarios` (`features/confine`) say the same in Gherkin. *Unverified*: not run yet.
+
 ## Sandbox tests
 
 `tests/sandbox.rs` runs each escape without the sandbox (it must work), then in it. CI sets

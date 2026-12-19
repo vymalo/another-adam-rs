@@ -14,11 +14,13 @@
 //! - adam-code-tools is one since slice 11, with its unit tests: a test of a Unix-only feature (the permission
 //!   bits, a FIFO, `/proc`, a non-UTF-8 name) is `#[cfg(unix)]`, each with its reason; the symbolic-link and
 //!   file-identity tests run on both (`src/test_support.rs`).
+//! - adam-confine is one since slice 10 of ADR 0114: its Unix modules are `#[cfg(unix)]`, its Windows backend (`JobLimits`)
+//!   is a Job Object per command, and the tests of both are checked.
 //! - No file is tolerated: there is no list of files that fail. A crate that is not in `PORTED` has
 //!   not been ported.
 //!
 //! `self-test` plants a Unix-only import in the client of the sandbox, in the Windows slot directory
-//! of adam-workspace, in a file of its library that slice 7 ported, in one of its integration
+//! of adam-workspace, in the Job Object backend of adam-confine, in a file of its library that slice 7 ported, in one of its integration
 //! tests and in the file tools of adam-code-tools that slice 8 ported, its command runner that slice 9 ported and the lock of adam-store-sqlite that slice 10 ported, and expects the check to fail
 //! for each.
 
@@ -28,9 +30,10 @@ use clap::ValueEnum;
 use crate::util::{Cmd, FileGuard};
 
 const TARGET: &str = "x86_64-pc-windows-gnu";
-const PORTED: [&str; 8] = [
+const PORTED: [&str; 9] = [
     "adam-owner-pipe",
     "adam-process-job",
+    "adam-confine",
     "adam-beneath-root",
     "adam-git-sandbox",
     "adam-workspace",
@@ -39,7 +42,8 @@ const PORTED: [&str; 8] = [
     "adam-code-tools",
 ];
 const PLANTED: &str = "use std::os::unix::fs::PermissionsExt as _;\n";
-const SELF_TEST_FILES: [&str; 7] = [
+const SELF_TEST_FILES: [&str; 8] = [
+    "crates/adam-confine/src/windows.rs",
     "crates/adam-git-sandbox/src/client.rs",
     "crates/adam-workspace/src/safe_fs/slot_dir/windows.rs",
     "crates/adam-workspace/src/environment.rs",
@@ -54,7 +58,7 @@ pub enum Mode {
     /// Check every ported crate
     #[default]
     Check,
-    /// Plant a Unix-only import in seven files and expect the check to fail for each
+    /// Plant a Unix-only import in eight files and expect the check to fail for each
     SelfTest,
 }
 

@@ -18,17 +18,101 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE,
+    JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+    JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_JOB_TIME, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOB_OBJECT_LIMIT_PRIORITY_CLASS, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    JOBOBJECT_CPU_RATE_CONTROL_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicAccountingInformation, JobObjectCpuRateControlInformation,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+    TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+    BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread,
+    THREAD_SUSPEND_RESUME,
 };
+
+/// Units of the job's CPU time in a second: it counts in hundreds of nanoseconds.
+pub const TICKS_PER_SECOND: u64 = 10_000_000;
 
 /// The exit code of a process that the job ended.
 const KILLED: u32 = 1;
+
+/// The most a job's CPU rate may be: the whole of every processor, in hundredths of a percent.
+pub const MAX_CPU_RATE: u32 = 10_000;
+
+/// What a job holds its processes to, besides ending them when it is closed. A field left `None`
+/// (or `false`) is not limited. Built with [`Limits::new`] and the `with_` methods.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct Limits {
+    /// The memory all the processes of the job may commit together, in bytes (`JobMemoryLimit`).
+    pub memory: Option<u64>,
+    /// A hard cap on the CPU of the whole job, in hundredths of a percent of all processors
+    /// (`10_000` is all of them). A command over it is slowed, never stopped.
+    pub cpu_rate: Option<u32>,
+    /// The user-mode CPU time the whole job may use, in seconds. Past it Windows ends the job.
+    pub cpu_seconds: Option<u64>,
+    /// The processes the job may have alive at once, the first one included.
+    pub processes: Option<u32>,
+    /// Run the processes at the below-normal priority class.
+    pub below_normal: bool,
+}
+
+impl Limits {
+    /// No limit.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The memory of the whole job, in bytes.
+    #[must_use]
+    pub fn with_memory(mut self, bytes: u64) -> Self {
+        self.memory = Some(bytes);
+        self
+    }
+
+    /// The hard CPU cap, in hundredths of a percent (`1..=`[`MAX_CPU_RATE`]).
+    #[must_use]
+    pub fn with_cpu_rate(mut self, rate: u32) -> Self {
+        self.cpu_rate = Some(rate);
+        self
+    }
+
+    /// The CPU time of the whole job, in seconds.
+    #[must_use]
+    pub fn with_cpu_seconds(mut self, seconds: u64) -> Self {
+        self.cpu_seconds = Some(seconds);
+        self
+    }
+
+    /// The processes alive at once.
+    #[must_use]
+    pub fn with_processes(mut self, n: u32) -> Self {
+        self.processes = Some(n);
+        self
+    }
+
+    /// The below-normal priority class.
+    #[must_use]
+    pub fn below_normal(mut self) -> Self {
+        self.below_normal = true;
+        self
+    }
+}
+
+/// What a job has used so far, read from Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Accounting {
+    /// The processes alive now.
+    pub active_processes: u32,
+    /// The user-mode CPU time of every process the job had, in hundreds of nanoseconds.
+    pub user_time: u64,
+    /// The most memory the job had committed at one time, in bytes.
+    pub peak_memory: u64,
+}
 
 /// A Job Object that ends every process in it when it is closed or [terminated](Self::terminate).
 ///
@@ -48,6 +132,24 @@ impl Job {
     ///
     /// The error of the Windows call that failed.
     pub fn new() -> io::Result<Self> {
+        Self::with_limits(&Limits::new())
+    }
+
+    /// Make a job like [`new`](Self::new) that also holds its processes to `limits`.
+    ///
+    /// # Errors
+    ///
+    /// The error of the Windows call that failed. A value Windows refuses (a rate of `0`, or over
+    /// [`MAX_CPU_RATE`]) is `InvalidInput`.
+    pub fn with_limits(limits: &Limits) -> io::Result<Self> {
+        if limits.cpu_rate.is_some_and(|r| r == 0 || r > MAX_CPU_RATE)
+            || limits.processes == Some(0)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a CPU rate is 1 to 10000 and a process limit is at least 1",
+            ));
+        }
         // SAFETY: both arguments may be null: default security (the handle is not inheritable)
         // and no name (no other process can open the job).
         let raw = unsafe { CreateJobObjectW(null(), null()) };
@@ -59,6 +161,23 @@ impl Job {
 
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if let Some(bytes) = limits.memory {
+            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
+            info.JobMemoryLimit = usize::try_from(bytes).unwrap_or(usize::MAX);
+        }
+        if let Some(seconds) = limits.cpu_seconds {
+            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_TIME;
+            info.BasicLimitInformation.PerJobUserTimeLimit =
+                i64::try_from(seconds.saturating_mul(TICKS_PER_SECOND)).unwrap_or(i64::MAX);
+        }
+        if let Some(n) = limits.processes {
+            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+            info.BasicLimitInformation.ActiveProcessLimit = n;
+        }
+        if limits.below_normal {
+            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+            info.BasicLimitInformation.PriorityClass = BELOW_NORMAL_PRIORITY_CLASS;
+        }
         // SAFETY: `info` is a valid JOBOBJECT_EXTENDED_LIMIT_INFORMATION for the whole call, and
         // the length is its size. The call copies it.
         let ok = unsafe {
@@ -72,7 +191,69 @@ impl Job {
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
+        if let Some(rate) = limits.cpu_rate {
+            let mut control = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION {
+                ControlFlags: JOB_OBJECT_CPU_RATE_CONTROL_ENABLE
+                    | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
+                ..JOBOBJECT_CPU_RATE_CONTROL_INFORMATION::default()
+            };
+            control.Anonymous.CpuRate = rate;
+            // SAFETY: `control` is a valid JOBOBJECT_CPU_RATE_CONTROL_INFORMATION for the whole
+            // call, and the length is its size. The call copies it.
+            let ok = unsafe {
+                SetInformationJobObject(
+                    as_handle(&handle),
+                    JobObjectCpuRateControlInformation,
+                    std::ptr::from_ref(&control).cast::<c_void>(),
+                    size_of_u32::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>(),
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
         Ok(Self { handle })
+    }
+
+    /// What the job has used: its processes, its user CPU time and its peak memory.
+    ///
+    /// # Errors
+    ///
+    /// The error of the Windows call.
+    pub fn accounting(&self) -> io::Result<Accounting> {
+        let mut basic = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: `basic` is writable for the length given; the length out pointer may be null.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                as_handle(&self.handle),
+                JobObjectBasicAccountingInformation,
+                std::ptr::from_mut(&mut basic).cast::<c_void>(),
+                size_of_u32::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(),
+                null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut extended = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // SAFETY: as above, for `extended`.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                as_handle(&self.handle),
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_mut(&mut extended).cast::<c_void>(),
+                size_of_u32::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(),
+                null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Accounting {
+            active_processes: basic.ActiveProcesses,
+            user_time: u64::try_from(basic.TotalUserTime).unwrap_or(0),
+            peak_memory: u64::try_from(extended.PeakJobMemoryUsed).unwrap_or(u64::MAX),
+        })
     }
 
     /// Start `command` in this job, with no moment in which it runs outside it.
@@ -379,5 +560,62 @@ mod tests {
 
         assert!(ended(&mut child).await, "the child is still alive");
         assert!(ends(grandchild), "the grandchild is still alive");
+    }
+
+    #[test]
+    fn a_limit_windows_refuses_is_invalid_input() {
+        for limits in [
+            Limits::new().with_cpu_rate(0),
+            Limits::new().with_cpu_rate(MAX_CPU_RATE + 1),
+            Limits::new().with_processes(0),
+        ] {
+            let e = Job::with_limits(&limits).unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::InvalidInput, "{limits:?}");
+        }
+    }
+
+    #[test]
+    fn every_limit_is_accepted_by_windows() {
+        let limits = Limits::new()
+            .with_memory(256 << 20)
+            .with_cpu_rate(2500)
+            .with_cpu_seconds(60)
+            .with_processes(8)
+            .below_normal();
+        let job = Job::with_limits(&limits).unwrap();
+        let used = job.accounting().unwrap();
+        assert_eq!(used.active_processes, 0);
+        assert_eq!(used.user_time, 0);
+    }
+
+    #[tokio::test]
+    async fn a_job_past_its_user_time_limit_is_ended() {
+        let job = Job::with_limits(&Limits::new().with_cpu_seconds(1)).unwrap();
+        let mut command = Command::new("powershell.exe");
+        command
+            .args(["-NoProfile", "-Command", "while ($true) { }"])
+            .kill_on_drop(true);
+        let mut child = job.spawn(&mut command).unwrap();
+        assert!(ended(&mut child).await, "the spinner outlived its CPU time");
+        let used = job.accounting().unwrap();
+        assert!(used.user_time >= TICKS_PER_SECOND, "{used:?}");
+    }
+
+    #[tokio::test]
+    async fn a_job_at_its_process_limit_does_not_run_another_process() {
+        let job = Job::with_limits(&Limits::new().with_processes(1)).unwrap();
+        let mut command = Command::new("cmd.exe");
+        command
+            .args(["/c", "ping -n 2 127.0.0.1 >nul"])
+            .kill_on_drop(true);
+        let mut child = job.spawn(&mut command).unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(20), child.wait())
+            .await
+            .expect("the command ends")
+            .unwrap();
+        assert!(
+            !status.success(),
+            "the second process was to be refused: {status:?}"
+        );
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "adam-confine"
-description = "The Unix backends of adam-workspace's Confine port: rlimits, nice and a process group, and one transient systemd scope per command with MemoryMax, CPUQuota and TasksMax"
+description = "The backends of adam-workspace's Confine port: on Unix rlimits, nice and a process group, and one transient systemd scope per command with MemoryMax, CPUQuota and TasksMax; on Windows one Job Object per command"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -16,14 +16,20 @@ test-util = []
 [dependencies]
 adam-workspace = { workspace = true }
 async-trait.workspace = true
+tokio = { workspace = true }
+tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
 # `setrlimit`, `getrlimit` and `setpriority` as safe functions: the only `unsafe` here is the
 # `pre_exec` call that runs them in the child.
 rustix = { workspace = true, features = ["process", "std"] }
-tokio = { workspace = true }
-tracing.workspace = true
 libc.workspace = true
 # The person's cargo configuration, read to see where it points (see `cargo_env`).
 toml.workspace = true
+
+# The Win32 calls of a command's Job Object are in `adam-process-job`, the one crate with that `unsafe`.
+[target.'cfg(windows)'.dependencies]
+adam-process-job.workspace = true
 
 [dev-dependencies]
 adam-confine = { path = ".", features = ["test-util"] }

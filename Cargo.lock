@@ -551,6 +551,7 @@ dependencies = [
  "adam-confine",
  "adam-confine-testkit",
  "adam-llm-agent",
+ "adam-process-job",
  "adam-runtime",
  "adam-workspace",
  "async-trait",
@@ -1364,6 +1365,8 @@ name = "adam-scenarios"
 version = "0.40.0"
 dependencies = [
  "adam-a2a-runtime",
+ "adam-confine",
+ "adam-confine-testkit",
  "adam-engine",
  "adam-error",
  "adam-llm-agent",
@@ -1371,6 +1374,7 @@ dependencies = [
  "adam-mcp-testkit",
  "adam-runtime",
  "adam-ui",
+ "adam-workspace",
  "cucumber",
  "futures",
  "libtest-mimic",

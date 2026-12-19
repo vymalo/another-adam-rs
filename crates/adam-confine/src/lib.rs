@@ -1,6 +1,12 @@
-//! The Unix backends of [`Confine`](adam_workspace::Confine)
+//! The backends of [`Confine`](adam_workspace::Confine)
 //! (ADR 0065
-//! decision 6).
+//! decision 6), one set per operating system: the Unix backends below, and `JobLimits` on Windows.
+//!
+//! | Backend | System | What it enforces |
+//! |---|---|---|
+//! | `JobLimits` | Windows | one Job Object per command: memory of the whole tree, a hard CPU rate cap, user CPU time, the number of processes, kill on close, below-normal priority. Not file size |
+//!
+//! The rest of this page is the Unix set.
 //!
 //! | Backend | What it enforces | Needs |
 //! |---|---|---|
@@ -26,11 +32,12 @@
 //!   profile must refuse (`ptrace`, `unshare`, `keyctl`) or allow (`sendmsg` with `SCM_RIGHTS`,
 //!   `mmap`), made to see the verdict.
 
-#![cfg(unix)]
 #![warn(missing_docs)]
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
+#[cfg(unix)]
 mod cargo_env;
+#[cfg(unix)]
 mod child;
 #[cfg(all(
     target_os = "linux",
@@ -47,16 +54,21 @@ mod gitguard;
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub mod helper;
+#[cfg(unix)]
 mod hostgit;
+#[cfg(unix)]
 mod rlimits;
 #[cfg(target_os = "linux")]
 pub mod sandbox;
+#[cfg(unix)]
 mod scope;
 #[cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub mod seccomp;
+#[cfg(windows)]
+mod windows;
 
 use std::sync::Arc;
 
@@ -67,8 +79,12 @@ use adam_workspace::DynConfine;
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub use engine::{EngineCheck, EngineLayer, EngineProbe, EngineProfile};
+#[cfg(unix)]
 pub use rlimits::Rlimits;
+#[cfg(unix)]
 pub use scope::SystemdScope;
+#[cfg(windows)]
+pub use windows::JobLimits;
 
 #[cfg(target_os = "linux")]
 pub use sandbox::{
@@ -84,6 +100,7 @@ pub use seccomp::UnixConnect;
 /// The best backend this system has: [`SystemdScope`] when a user manager delegates the memory
 /// controller, else [`Rlimits`]. Probes the system once (a command of a second or so), so call it
 /// at start, not per command.
+#[cfg(unix)]
 #[must_use]
 pub fn best_effort() -> DynConfine {
     match SystemdScope::detect() {
@@ -101,4 +118,11 @@ pub fn best_effort() -> DynConfine {
             Arc::new(Rlimits::new())
         }
     }
+}
+
+/// The best backend this system has: `JobLimits`, a Job Object per command. It needs no probe.
+#[cfg(windows)]
+#[must_use]
+pub fn best_effort() -> DynConfine {
+    Arc::new(JobLimits::new())
 }
