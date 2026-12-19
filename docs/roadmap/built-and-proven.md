@@ -8,6 +8,7 @@ Part of the [roadmap](../../ROADMAP.md). Proven means CI runs it.
 | The A2A 1.0 server and its extensions | the dev stack's end-to-end scripts, on a scripted model |
 | Folder agents, `#[tool]`, subagents, MCP servers | CI, on mocks |
 | The coder's tools: paged reads, plan, skills, background commands, language servers (ADR 0044) | CI, on mocks |
+| A subagent in the background, as a session (ADR 0045): the coder keeps its `reviewer` open across rounds, then closes it | `the_coder_keeps_its_reviewer_open_across_rounds_and_closes_it` in `crates/adam-coder/tests/agent_files.rs`, on a scripted model |
 | Run pods, the egress proxy and the git sandbox | the `run-pods` CI job on kind |
 | Crates by concern ([building blocks](../architecture/05-building-block-view.md)) | CI and the store suite |
 | The release flow: a tag publishes the coder and agent images, a chart and `adam-agent` archives with `SHA256SUMS` | the `v0.25.0` run (every job passed); anonymous manifest requests for the three packages answered `200` (2026-12-08). Signatures not verified |

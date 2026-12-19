@@ -7,6 +7,9 @@ documents, and takes a coding task to a verified pull request (ADR 0021).
 Given "in repo X, do Y" it prepares a worktree, edits, runs the
 project's checks (at most `MAX_CHECK_CYCLES` failing cycles), pushes and opens a pull request.
 
+Its helpers `explorer` and `reviewer` are subagent sessions (ADR 0045). The `reviewer` is `sealed`: it stays open after
+its report, the coder sends it a second round with `subagent_send` and closes it with `subagent_close`.
+
 As a GitHub App the coder commits as the App's bot (`<slug>[bot]`) and publishes through the git data API, so
 every commit is signed by GitHub (*Verified*); there is no switch (`CoderSettings::signed_commits`).
 

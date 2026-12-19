@@ -1081,6 +1081,170 @@ async fn a_subagent_reads_the_worktree_its_root_run_prepared() {
     }
 }
 
+/// Two scripts, told apart by who asks: the reviewer's system prompt opens with "You are the
+/// reviewer". The coder's script is a function of its request, because the session id it writes
+/// back is the child run's id, which only the first tool result carries. The two models run at
+/// once, so one shared queue would be a race.
+struct Routed {
+    coder: Box<dyn Fn(&ModelRequest) -> ModelResponse + Send + Sync>,
+    reviewer: Arc<MockModel>,
+}
+
+#[async_trait]
+impl ModelClient for Routed {
+    async fn complete(&self, req: ModelRequest) -> Result<ModelResponse, ModelError> {
+        if req
+            .system
+            .as_deref()
+            .is_some_and(|s| s.starts_with("You are the reviewer"))
+        {
+            self.reviewer.complete(req).await
+        } else {
+            Ok((self.coder)(&req))
+        }
+    }
+
+    async fn stream(
+        &self,
+        req: ModelRequest,
+    ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError> {
+        let response = self.complete(req).await?;
+        Ok(futures::StreamExt::boxed(futures::stream::iter([
+            Ok(ModelDelta::Text(response.message.text())),
+            Ok(ModelDelta::Finished(response)),
+        ])))
+    }
+}
+
+fn session_call(id: &str, name: &str, arguments: serde_json::Value) -> ModelResponse {
+    ModelResponse::tool_calls(vec![ToolCall {
+        id: id.into(),
+        name: name.into(),
+        arguments,
+        ..Default::default()
+    }])
+}
+
+/// The coder keeps a helper open across rounds (ADR 0045): the shipped `reviewer` is `sealed`, so a
+/// start that names no mode leaves it open after its first report; the coder sends it a second
+/// message, reads the second report and closes it. The reviewer's second round sees its first
+/// prompt and report, and the coder's last answer comes after the close.
+#[tokio::test]
+async fn the_coder_keeps_its_reviewer_open_across_rounds_and_closes_it() {
+    let fx = Fixture::new().await;
+    let reviewer = Arc::new(MockModel::new());
+    let seen: Arc<Cell<Vec<ModelRequest>>> = Arc::default();
+    reviewer
+        .push_text("major a.rs:1: a missed case")
+        .push_text("no findings left");
+    // The coder's turns, by the tool results its request holds: start, send, read, close, answer.
+    let log = seen.clone();
+    let coder = move |req: &ModelRequest| -> ModelResponse {
+        log.with(|all| all.push(req.clone()));
+        let results: Vec<(String, String)> = req
+            .messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::Tool {
+                    call_id, content, ..
+                } => Some((call_id.clone(), content.clone())),
+                _ => None,
+            })
+            .collect();
+        let session = results
+            .first()
+            .and_then(|(_, text)| text.split_whitespace().nth(1))
+            .unwrap_or_default()
+            .to_owned();
+        match results.len() {
+            0 => session_call(
+                "start",
+                "subagent_start",
+                json!({"agent": "reviewer", "description": "review", "prompt": "review against main",
+                       "wait": true}),
+            ),
+            1 => session_call(
+                "send",
+                "subagent_send",
+                json!({"session": session, "message": "fixed a.rs; review again"}),
+            ),
+            2 => session_call(
+                "read",
+                "subagent_read",
+                json!({"session": session, "wait": true}),
+            ),
+            3 => session_call("close", "subagent_close", json!({"session": session})),
+            _ => ModelResponse::text("reviewed twice, then closed"),
+        }
+    };
+    let model: DynModel = Arc::new(Routed {
+        coder: Box::new(coder),
+        reviewer: reviewer.clone(),
+    });
+    let def = AgentFiles::Embedded
+        .def()
+        .expect("the files make a definition")
+        .mcp_tools(AGENT_NAME, adam_llm_agent::ToolSet::new());
+    let agent = CoderAgent::try_from_def(
+        def,
+        model,
+        "test-model",
+        fx.env.clone(),
+        coder_tools(&fx.env),
+    )
+    .expect("the files assemble");
+    let coder = Coder::new(Arc::new(MemoryStore::new()), agent, &options());
+    let run = run_to_a_stop(&coder, "review my change").await;
+
+    let view = coder.runtime.view(run).await.unwrap().unwrap();
+    assert_eq!(
+        view.output.as_ref().unwrap()["text"],
+        "reviewed twice, then closed",
+        "{view:#?}"
+    );
+
+    // The reviewer had two rounds of one conversation: its second request holds the first prompt,
+    // its first report and the message of the second round.
+    let rounds = reviewer.requests();
+    assert_eq!(rounds.len(), 2, "{rounds:#?}");
+    let text_of = |req: &ModelRequest| format!("{:?}", req.messages);
+    assert!(text_of(&rounds[0]).contains("review against main"));
+    let second = text_of(&rounds[1]);
+    for kept in [
+        "review against main",
+        "a missed case",
+        "fixed a.rs; review again",
+    ] {
+        assert!(second.contains(kept), "{kept} is not in {second}");
+    }
+    // The coder read the first report from the start, the second from the read, and the close
+    // found an open session.
+    let coder_requests = seen.get();
+    let last = coder_requests.last().unwrap();
+    let result = |call: &str| match last
+        .messages
+        .iter()
+        .find(|m| matches!(m, Message::Tool { call_id, .. } if call_id == call))
+    {
+        Some(Message::Tool {
+            content, is_error, ..
+        }) => {
+            assert!(!is_error, "{call}: {content}");
+            content.clone()
+        }
+        _ => panic!("no result for {call}: {:#?}", last.messages),
+    };
+    assert!(result("start").contains("a missed case"));
+    assert!(result("send").contains("\"round\":2"), "{}", result("send"));
+    // The wait of the read parks the run and the loop writes the result under a call id of its own.
+    let second_report = last.messages.iter().any(|m| {
+        matches!(m, Message::Tool { content, .. }
+            if content.contains("round 2, idle") && content.contains("no findings left"))
+    });
+    assert!(second_report, "{:#?}", last.messages);
+    assert!(result("close").contains("closed"), "{}", result("close"));
+}
+
 /// The one-shot call of before ADR 0089 slice C4, as the coder's model writes it now:
 /// `subagent_start` on `agent` with `mode: one_shot` and `wait: true`.
 fn delegate(id: &str, agent: &str, prompt: &str) -> ToolCall {
