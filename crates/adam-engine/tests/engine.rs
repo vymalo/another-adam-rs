@@ -2661,8 +2661,12 @@ async fn two_starts_of_one_turn_run_together_and_count_against_the_limit() {
         start_call("s-1", "first"),
         start_call("s-2", "second"),
     ]);
-    // The one round that starts, and the parent's own next turn, in whichever order they are asked.
-    mock.push_text("the piece").push_text("all done");
+    // The one round that starts, and the parent's own next turn, are asked in whichever order the
+    // scheduler picks. If the parent is first it ends its turn on a working round, so it reads that
+    // round's report and asks again: it needs a third answer. In the other order the third goes unused.
+    mock.push_text("the piece")
+        .push_text("all done")
+        .push_text("all done");
     let permits = Arc::new(tokio::sync::Semaphore::new(0));
     let model: DynModel = Arc::new(HoldAfterFirst {
         inner: mock.clone(),
