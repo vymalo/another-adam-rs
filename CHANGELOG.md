@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.40.0](https://github.com/vymalo/another-adam-rs/compare/v0.39.4...v0.40.0) (2026-12-19)
+
+
+### Features
+
+* **code-tools:** a command runs in a Job Object on Windows (ADR 0114 slice 9) ([#1032](https://github.com/vymalo/another-adam-rs/issues/1032)) ([835db99](https://github.com/vymalo/another-adam-rs/commit/835db99edda0614f590f3e7c338722f116cb05f3))
+* **coder:** the reviewer is a kept-open session the coder sends a second round (ADR 0045) ([#1016](https://github.com/vymalo/another-adam-rs/issues/1016)) ([f91e7c5](https://github.com/vymalo/another-adam-rs/commit/f91e7c55d58ead4332449bea7ae60cc7dfafd28f))
+* **engine:** adam-engine builds on Windows; a command is refused there (ADR 0114 slice 8) ([#1030](https://github.com/vymalo/another-adam-rs/issues/1030)) ([3416dab](https://github.com/vymalo/another-adam-rs/commit/3416dabbf55be29d4df919139e2baff1bee75570))
+* **store-sqlite:** adam-store-sqlite builds on Windows, locked with LockFileEx (ADR 0114 slice 10) ([#1033](https://github.com/vymalo/another-adam-rs/issues/1033)) ([e95dd2e](https://github.com/vymalo/another-adam-rs/commit/e95dd2e3db6a177ad8af845257c6b6b3038ec0c4))
+
+
+### Bug Fixes
+
+* **code-tools:** a group kill that finds the group gone is not a failure ([#1028](https://github.com/vymalo/another-adam-rs/issues/1028)) ([09fe38c](https://github.com/vymalo/another-adam-rs/commit/09fe38c6d0a4b5ae1fcbdca5a95212d0f1759756))
+* **coder,otel:** the App-mode binary tests' mock serves the git data API; otel test reads docs/metrics.md ([#1026](https://github.com/vymalo/another-adam-rs/issues/1026)) ([518c3f4](https://github.com/vymalo/another-adam-rs/commit/518c3f469b646638f1d533de49c54a740b38373b))
+* **dev-stack:** answer the git data API in cgi.sh, so no shell script is new ([#1027](https://github.com/vymalo/another-adam-rs/issues/1027)) ([7ff542d](https://github.com/vymalo/another-adam-rs/commit/7ff542d8e3e7bfb5b35d910b9a417f76b872ce4d))
+* **dev-stack:** mock-github makes the git data API commits in git-server so the App e2e can publish ([#1024](https://github.com/vymalo/another-adam-rs/issues/1024)) ([b35686f](https://github.com/vymalo/another-adam-rs/commit/b35686f701c2ca89b5353fb55d807f28cc260d15))
+* **lsp:** wait for rust-analyzer's first check run before an empty set is final ([#1022](https://github.com/vymalo/another-adam-rs/issues/1022)) ([2c94cd7](https://github.com/vymalo/another-adam-rs/commit/2c94cd7ba6f34b67858b2f5231484b4c53b1fcbc))
+* **store-testkit:** the model lets a pinned claim adopt a run whose owner's lease ran out ([#1020](https://github.com/vymalo/another-adam-rs/issues/1020)) ([ed06181](https://github.com/vymalo/another-adam-rs/commit/ed06181784042f1d174f14d79ea95e7c912de264))
+
+
+### Documentation
+
+* **roadmap:** backups and MODEL_OAUTH rows match the chart ([#1029](https://github.com/vymalo/another-adam-rs/issues/1029)) ([bbc0d24](https://github.com/vymalo/another-adam-rs/commit/bbc0d249a276d0119b1f1881b735557cae0496c6))
+* **roadmap:** MODEL_CA_FILE has no chart value of its own ([#1031](https://github.com/vymalo/another-adam-rs/issues/1031)) ([1a3bb46](https://github.com/vymalo/another-adam-rs/commit/1a3bb46b749e3596bfc4c715b65e2a7658310f78))
+* **roadmap:** record the cause of each failed release run ([#1017](https://github.com/vymalo/another-adam-rs/issues/1017)) ([5c3f955](https://github.com/vymalo/another-adam-rs/commit/5c3f95555df6c8e5af6fc7078e6477bdd5a777b7))
+
+
+### Tests
+
+* **engine:** script the model for either order of the two subagent calls ([#1036](https://github.com/vymalo/another-adam-rs/issues/1036)) ([ade5767](https://github.com/vymalo/another-adam-rs/commit/ade5767bd8a5a91e4ed07c032f6307f52d32d580))
+* **process-job:** pick a grandchild that is in the job ([#1034](https://github.com/vymalo/another-adam-rs/issues/1034)) ([c3bf39e](https://github.com/vymalo/another-adam-rs/commit/c3bf39e78346a0fef653a75939235735289b6f48))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-09fe38c ([431490e](https://github.com/vymalo/another-adam-rs/commit/431490edbbdba350b7023fbec582ea47412551fc))
+* **deploy:** bump coder to sha-3416dab ([236ef02](https://github.com/vymalo/another-adam-rs/commit/236ef029e7235309476e52939e8c46adc67e25a4))
+* **deploy:** bump coder to sha-835db99 ([4a416ee](https://github.com/vymalo/another-adam-rs/commit/4a416eed1ec59bf192698c92ee7d6ca3859b50bd))
+* **deploy:** bump coder to sha-a3c4f62 ([618b571](https://github.com/vymalo/another-adam-rs/commit/618b5715936f9f7186f6a885e39fab015b87ece1))
+* **deploy:** bump coder to sha-e95dd2e ([87f473c](https://github.com/vymalo/another-adam-rs/commit/87f473c9c142c4065296422817314a25f4bf7044))
+* **deploy:** bump coder to sha-f91e7c5 ([9da2d37](https://github.com/vymalo/another-adam-rs/commit/9da2d37b8f00e002c85ecb4227336470846f1e6e))
+
 ## [0.39.4](https://github.com/vymalo/another-adam-rs/compare/v0.39.3...v0.39.4) (2026-12-18)
 
 
