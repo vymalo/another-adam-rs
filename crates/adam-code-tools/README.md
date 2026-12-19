@@ -2,7 +2,7 @@
 
 The file and command tools of an adam-rs agent, as a library (ADR 0047, decision 7), moving here from
 [`adam-coder`](../adam-coder/README.md) in steps behind a `CodeWorkspace` port: the coder implements it over
-worktrees, a host over a person's directory. The file tools run on Windows too; a command does not yet (see below). It sits above
+worktrees, a host over a person's directory. The file and command tools run on Windows too (see below). It sits above
 [`adam-workspace`](../adam-workspace/README.md) and depends on `adam-llm-agent` and `adam-runtime`, not the
 `adam` facade, so it brings no HTTP client.
 
@@ -29,7 +29,14 @@ Tests: `cargo test -p adam-code-tools` (needs `git`, no database). See
 
 The file tools (`list_files`, `find_files`, `search_files`, `read_file`, `write_file`, `edit_file`, `apply_patch`) have a
 Windows build: a name is its WTF-8 bytes there, and a replaced file keeps its read-only attribute. A command
-(`run_command`, `run`, `spawn_seated`, `spawn_prepared`) is refused with `RunError::Unsupported`, which is a
-permanent tool error: the process tree of a command is ended with a process group, Windows has none, and
-[`adam-process-job`](../adam-process-job/README.md) is not wired to these tools yet. This crate's own unit tests
-are not yet built for Windows.
+(`run_command`, `run`, `spawn_seated`, `spawn_prepared`) runs there in a Job Object of
+[`adam-process-job`](../adam-process-job/README.md), the way it runs in a process group on Unix. A timeout, a
+cancel, `kill_group`, `kill_leftovers` and `kill_group_blocking` end the job and all it started, and a job that is
+dropped ends them too. So on Windows a command does not leave a process behind, a command that is not governed
+included. The shell is the first `bash.exe`, else `sh.exe`, on `PATH` ([`login_shell`](../adam-workspace/README.md)).
+The job sets no memory or CPU limit, as `adam-process-job` offers none; `RunError::Unsupported` stays for a
+system that cannot hold a tree, and none answers it now.
+
+This crate's unit tests are not yet built for Windows: the tests of `confine.rs`, `find.rs` and `files.rs` use
+symbolic links and `ino`, and one test of `shell.rs` uses `adam_confine::Rlimits` (Unix only). The Windows
+tests of commands are in `tests/windows_commands.rs`; `cargo xtask ci windows-test` runs that target.

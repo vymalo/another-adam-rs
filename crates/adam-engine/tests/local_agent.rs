@@ -255,8 +255,8 @@ async fn a_read_does_not_ask() {
 // ---------------------------------------------------------------------------
 
 /// A scripted `run_command` parks the run on a hook's ask; a yes runs the command and a refusal
-/// leaves the file the command would have created absent. Unix only: the command is `touch`, and
-/// no command is started on Windows yet (ADR 0114; the next test).
+/// leaves the file the command would have created absent. Unix only: the command is `touch`
+/// (the Windows tests below write with `echo`).
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_yes_runs_the_command_and_a_refusal_does_not() {
@@ -531,19 +531,19 @@ async fn an_apply_patch_asks_and_a_refusal_does_not_apply() {
     shutdown(engine_no).await;
 }
 
-/// On Windows an approved command is refused, and nothing runs: the process tree of a command
-/// cannot be ended there yet (ADR 0114), so the model is told so, as a permanent error, and the run
-/// goes on. Both tools are asked.
+/// On Windows an approved command runs in a Job Object (ADR 0114, slice 9). This replaces the test
+/// that slice 8 had here, which proved the opposite: that a command was refused and nothing ran. Both
+/// tools are asked; the file the command writes exists once the run is done.
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_approved_command_is_refused_on_windows_and_nothing_runs() {
+async fn an_approved_command_runs_on_windows() {
     for (call, file) in [
         (run_command_call("c1", "echo x > by_cmd.txt"), "by_cmd.txt"),
         (run_call("c1", "echo x > by_run.txt"), "by_run.txt"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mock = Arc::new(MockModel::new());
-        mock.push_tool_calls(vec![call]).push_text("refused");
+        mock.push_tool_calls(vec![call]).push_text("done");
         let model: DynModel = mock.clone();
         let store: DynStore = Arc::new(MemoryStore::new());
         let engine = Engine::builder(store, agent(), model, "m")
@@ -559,14 +559,59 @@ async fn an_approved_command_is_refused_on_windows_and_nothing_runs() {
             .await
             .unwrap();
         wait_for(&engine, turn.run, RunState::Done).await;
-        assert!(!dir.path().join(file).exists(), "{file} must not exist");
+        assert!(dir.path().join(file).exists(), "{file} must exist");
         let seen = format!("{:?}", mock.requests()[1].messages);
         assert!(
-            seen.contains("not available on Windows"),
-            "the model is told why: {seen}"
+            !seen.contains("not available on Windows"),
+            "the command is not refused: {seen}"
         );
         shutdown(engine).await;
     }
+}
+
+/// On Windows a command that times out is killed with everything it started: a background process
+/// that would create `survivor` after the timeout does not.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_command_that_times_out_on_windows_is_killed_with_its_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let mock = Arc::new(MockModel::new());
+    mock.push_tool_calls(vec![ToolCall {
+        id: "c1".into(),
+        name: "run_command".into(),
+        arguments: json!({
+            "command": "(sleep 8; touch survivor) & echo started; sleep 60",
+            "timeout": 5,
+        }),
+        ..Default::default()
+    }])
+    .push_text("done");
+    let model: DynModel = mock.clone();
+    let store: DynStore = Arc::new(MemoryStore::new());
+    let engine = Engine::builder(store, agent(), model, "m")
+        .local_agent(dir.path())
+        .start()
+        .await
+        .expect("the engine starts");
+    let started = std::time::Instant::now();
+    let turn = engine.send(None, Say::new("run it")).await.unwrap();
+    let parked = wait_for(&engine, turn.run, RunState::AwaitingApproval).await;
+    let call_id = parked.approval.as_ref().unwrap().call_id.clone();
+    engine
+        .approve(turn.run, &call_id, Decision::Approve)
+        .await
+        .unwrap();
+    wait_for(&engine, turn.run, RunState::Done).await;
+    let seen = format!("{:?}", mock.requests()[1].messages);
+    assert!(seen.contains("timed out"), "the model is told: {seen}");
+    // The background process was to write the file 8 seconds after the start.
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(
+        !dir.path().join("survivor").exists(),
+        "the background process was killed with the job (took {:?})",
+        started.elapsed()
+    );
+    shutdown(engine).await;
 }
 
 // ---------------------------------------------------------------------------
@@ -574,8 +619,7 @@ async fn an_approved_command_is_refused_on_windows_and_nothing_runs() {
 // ---------------------------------------------------------------------------
 
 /// `run` parks the run on an ask; a yes runs the command and the file appears; a refusal leaves
-/// the directory unchanged. Unix only: the command is `touch`, and no command is started on Windows
-/// yet (ADR 0114; the next test).
+/// the directory unchanged. Unix only: the command is `touch`.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_run_asks_and_a_refusal_does_not_run() {

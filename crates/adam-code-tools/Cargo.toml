@@ -32,6 +32,10 @@ thiserror.workspace = true
 tokio = { workspace = true }
 tracing.workspace = true
 
+# A command's process tree on Windows is a Job Object (ADR 0114).
+[target.'cfg(windows)'.dependencies]
+adam-process-job.workspace = true
+
 [dev-dependencies]
 adam-admission-local.workspace = true
 adam-confine.workspace = true
