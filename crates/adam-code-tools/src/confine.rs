@@ -307,9 +307,10 @@ fn locate_parts(
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
-
     use super::*;
+    #[cfg(windows)]
+    use crate::test_support::LINK_READ_REFUSED;
+    use crate::test_support::symlink;
 
     fn place() -> (tempfile::TempDir, SlotDir) {
         let dir = tempfile::tempdir().unwrap();
@@ -342,11 +343,28 @@ mod tests {
     fn a_read_follows_a_link_that_stays_inside_and_refuses_one_that_leaves() {
         let (dir, root) = place();
         symlink("src/lib.rs", dir.path().join("inside")).unwrap();
-        symlink("/etc/hostname", dir.path().join("outside")).unwrap();
-        let read = confine(&root, "inside", Access::Read).unwrap();
-        assert_eq!(read.rel(), PathBuf::from("src/lib.rs"));
-        let refused = confine(&root, "outside", Access::Read).unwrap_err();
-        assert!(refused.contains("leads outside"), "{refused}");
+        // A file of another directory, so that the target is absolute on both platforms.
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::fs::write(elsewhere.path().join("hostname"), "host\n").unwrap();
+        symlink(
+            elsewhere.path().join("hostname"),
+            dir.path().join("outside"),
+        )
+        .unwrap();
+        // Unix only by the code's design: a read that follows a link that stays inside. Windows reads
+        // no link (see `a_read_of_any_link_is_refused_on_windows`).
+        #[cfg(unix)]
+        {
+            let read = confine(&root, "inside", Access::Read).unwrap();
+            assert_eq!(read.rel(), PathBuf::from("src/lib.rs"));
+            let refused = confine(&root, "outside", Access::Read).unwrap_err();
+            assert!(refused.contains("leads outside"), "{refused}");
+        }
+        #[cfg(windows)]
+        for link in ["inside", "outside"] {
+            let refused = confine(&root, link, Access::Read).unwrap_err();
+            assert!(refused.contains(LINK_READ_REFUSED), "{link}: {refused}");
+        }
         let missing = confine(&root, "src/none.rs", Access::Read).unwrap_err();
         assert!(missing.contains("does not exist"), "{missing}");
     }
@@ -404,6 +422,7 @@ mod rules {
     use std::path::Path;
 
     use super::{Access, Confined, SlotDir};
+    use crate::test_support::{LINK_READ_REFUSED, symlink};
 
     /// The slot at `root`, opened as the tools open it: the check and the hold of a slot.
     fn open(root: &Path) -> Result<SlotDir, String> {
@@ -515,58 +534,63 @@ mod rules {
         assert!(confine(dir.path(), ".github/workflows/ci.yml", Access::Write).is_ok());
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_symlink_to_a_file_outside_is_not_read() {
         let dir = root();
         let outside = tempfile::tempdir().unwrap();
         fs::write(outside.path().join("secret"), "s3cr3t").unwrap();
-        std::os::unix::fs::symlink(outside.path().join("secret"), dir.path().join("link")).unwrap();
+        symlink(outside.path().join("secret"), dir.path().join("link")).unwrap();
         let why = refused(dir.path(), "link", Access::Read);
-        assert!(why.contains("outside the worktree"), "{why}");
+        assert!(why.contains(LINK_READ_REFUSED), "{why}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_symlinked_directory_outside_is_not_read_or_written() {
         let dir = root();
         let outside = tempfile::tempdir().unwrap();
         fs::write(outside.path().join("secret"), "s3cr3t").unwrap();
-        std::os::unix::fs::symlink(outside.path(), dir.path().join("dir")).unwrap();
+        symlink(outside.path(), dir.path().join("dir")).unwrap();
         let why = refused(dir.path(), "dir/secret", Access::Read);
-        assert!(why.contains("outside the worktree"), "{why}");
+        assert!(why.contains(LINK_READ_REFUSED), "{why}");
         let why = refused(dir.path(), "dir/new.txt", Access::Write);
         assert!(why.contains("symlink"), "{why}");
         assert!(!outside.path().join("new.txt").exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_write_through_a_symlink_is_refused_even_when_it_stays_inside() {
         let dir = root();
-        std::os::unix::fs::symlink("README.md", dir.path().join("alias")).unwrap();
-        std::os::unix::fs::symlink("src", dir.path().join("srclink")).unwrap();
-        // Reading follows a link that stays inside.
-        assert!(confine(dir.path(), "alias", Access::Read).is_ok());
-        assert!(confine(dir.path(), "srclink/main.rs", Access::Read).is_ok());
+        symlink("README.md", dir.path().join("alias")).unwrap();
+        symlink("src", dir.path().join("srclink")).unwrap();
+        // Reading follows a link that stays inside. Unix only, by the code's design: on Windows no
+        // link is read, so the same reads are refused.
+        #[cfg(unix)]
+        {
+            assert!(confine(dir.path(), "alias", Access::Read).is_ok());
+            assert!(confine(dir.path(), "srclink/main.rs", Access::Read).is_ok());
+        }
+        #[cfg(windows)]
+        for rel in ["alias", "srclink/main.rs"] {
+            let why = refused(dir.path(), rel, Access::Read);
+            assert!(why.contains(LINK_READ_REFUSED), "{rel}: {why}");
+        }
         // Writing does not.
         let why = refused(dir.path(), "alias", Access::Write);
         assert!(why.contains("symlink `alias`"), "{why}");
         let why = refused(dir.path(), "srclink/main.rs", Access::Write);
         assert!(why.contains("symlink `srclink`"), "{why}");
         // A dangling link is a link too.
-        std::os::unix::fs::symlink("nowhere", dir.path().join("dangling")).unwrap();
+        symlink("nowhere", dir.path().join("dangling")).unwrap();
         assert!(refused(dir.path(), "dangling", Access::Write).contains("symlink"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_root_that_is_a_link_to_another_directory_is_not_a_root() {
         let dir = root();
         let other = tempfile::tempdir().unwrap();
         fs::write(other.path().join(".env"), "TOKEN=another run's").unwrap();
         let link = other.path().join("slot");
-        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        symlink(dir.path(), &link).unwrap();
         // A link to a worktree is canonicalised into that worktree: refused before. The refusal is
         // `SlotDir::open`'s own, not another failure the helper words the same way.
         for root in [link.clone(), dir.path().join("README.md")] {
@@ -588,37 +612,43 @@ mod rules {
         assert!(why.contains("not a plain directory"), "{why}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_link_to_dot_git_is_not_read_either() {
         let dir = root();
         fs::create_dir_all(dir.path().join("sub")).unwrap();
-        std::os::unix::fs::symlink("../.git", dir.path().join("sub/g")).unwrap();
+        symlink("../.git", dir.path().join("sub/g")).unwrap();
         let why = refused(dir.path(), "sub/g", Access::Read);
+        // On Windows the link is refused before its target is looked at.
+        #[cfg(unix)]
         assert!(why.contains(".git"), "{why}");
+        #[cfg(windows)]
+        assert!(why.contains(LINK_READ_REFUSED), "{why}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_link_that_is_absolute_is_refused_even_when_it_leads_into_the_worktree() {
         let dir = root();
-        std::os::unix::fs::symlink(dir.path().join("README.md"), dir.path().join("abs")).unwrap();
+        symlink(dir.path().join("README.md"), dir.path().join("abs")).unwrap();
         let why = refused(dir.path(), "abs", Access::Read);
-        assert!(why.contains("outside the worktree"), "{why}");
+        assert!(why.contains(LINK_READ_REFUSED), "{why}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_link_that_goes_up_past_the_root_is_refused_and_one_that_comes_back_is_not() {
         let dir = root();
-        std::os::unix::fs::symlink("../x", dir.path().join("up")).unwrap();
-        std::os::unix::fs::symlink("src/../README.md", dir.path().join("around")).unwrap();
+        symlink("../x", dir.path().join("up")).unwrap();
+        symlink("src/../README.md", dir.path().join("around")).unwrap();
         let why = refused(dir.path(), "up", Access::Read);
-        assert!(why.contains("outside the worktree"), "{why}");
+        assert!(why.contains(LINK_READ_REFUSED), "{why}");
+        // Unix only, by the code's design: a link that comes back inside is followed. On Windows it
+        // is refused like every link.
+        #[cfg(unix)]
         assert_eq!(
             confine(dir.path(), "around", Access::Read).unwrap().rel(),
             Path::new("README.md")
         );
+        #[cfg(windows)]
+        assert!(refused(dir.path(), "around", Access::Read).contains(LINK_READ_REFUSED));
     }
 
     #[test]

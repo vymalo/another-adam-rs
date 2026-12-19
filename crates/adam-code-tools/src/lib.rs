@@ -32,6 +32,9 @@ pub mod sandbox;
 pub mod shell;
 pub mod workspace;
 
+#[cfg(test)]
+mod test_support;
+
 pub use commands::{
     CommandGuard, CommandLimits, CommandWorkspace, DynCommandWorkspace, Guarding, Settled,
     Unwatched,

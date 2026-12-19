@@ -417,6 +417,7 @@ name = "adam-code-tools"
 version = "0.40.0"
 dependencies = [
  "adam-admission-local",
+ "adam-beneath-root",
  "adam-budget",
  "adam-cell",
  "adam-confine",

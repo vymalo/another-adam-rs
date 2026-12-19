@@ -25,6 +25,27 @@ pub fn bytes(name: &OsStr) -> Cow<'_, [u8]> {
     Cow::Borrowed(name.as_encoded_bytes())
 }
 
+/// The bytes of a relative path, as the tools show it: parts joined with `/`. On Windows a path
+/// holds `\` between its parts, and a name never holds one, so each is turned into `/`.
+#[cfg(unix)]
+#[must_use]
+pub fn path_bytes(path: &OsStr) -> Vec<u8> {
+    bytes(path).into_owned()
+}
+
+/// See the Unix twin.
+#[cfg(windows)]
+#[must_use]
+pub fn path_bytes(path: &OsStr) -> Vec<u8> {
+    let mut bytes = bytes(path).into_owned();
+    for b in &mut bytes {
+        if *b == b'\\' {
+            *b = b'/';
+        }
+    }
+    bytes
+}
+
 /// The name those bytes make.
 #[cfg(unix)]
 pub fn os_str(bytes: &[u8]) -> Cow<'_, OsStr> {
@@ -56,6 +77,12 @@ mod tests {
     fn a_name_that_is_not_utf8_makes_the_round_trip_on_unix() {
         let raw: &[u8] = b"bad-\xff.txt";
         assert_eq!(&*bytes(&os_str(raw)), raw);
+    }
+
+    #[test]
+    fn a_path_is_shown_with_slashes_on_both_systems() {
+        let path: std::path::PathBuf = ["notes", "deep", "more.md"].iter().collect();
+        assert_eq!(path_bytes(path.as_os_str()), b"notes/deep/more.md");
     }
 
     #[cfg(windows)]
