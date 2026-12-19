@@ -678,6 +678,7 @@ impl EngineBuilder {
                 models
             })
             .unwrap_or_default();
+        let modes = assembly.agent_modes();
         let own_model = root
             .map(|root| root.model_alias.clone())
             .unwrap_or_default();
@@ -779,6 +780,7 @@ impl EngineBuilder {
         Ok(Engine {
             shared: Arc::new(Shared {
                 models,
+                modes,
                 own_model,
                 levels,
                 step_io: step_io.unwrap_or_default(),
@@ -917,6 +919,9 @@ pub(crate) struct Shared {
     /// The aliases a [`Say::model`] may name: the root agent's own and the models it can be bound
     /// to (they have a profile).
     models: Vec<String>,
+    /// The modes the root agent's folder declares (`agent-mode/v1`): what a [`Say::mode`] is
+    /// checked against. `None`: the folder has no `modes/`.
+    modes: Option<adam_a2a::AgentModes>,
     /// The root agent's own model alias: the model of a message that names none, in a conversation
     /// whose runs name none either.
     own_model: String,
@@ -1099,8 +1104,34 @@ impl Shared {
         }
     }
 
-    /// Refuse a message that names a model with no profile.
+    /// Refuse a message that names a mode the folder does not declare, with the sentence a served
+    /// front gives (`mode_not_offered`).
+    fn allows_mode(&self, say: &Say) -> Result<(), EngineError> {
+        let Some(name) = say.mode.as_deref() else {
+            return Ok(());
+        };
+        match &self.modes {
+            Some(modes) => {
+                let mut asked = Message::new(Role::User, Vec::new());
+                asked.metadata = Some(std::collections::HashMap::from([(
+                    adam_a2a::AGENT_MODE_EXTENSION.to_owned(),
+                    serde_json::json!({ adam_a2a::MODE_MEMBER: name }),
+                )]));
+                modes
+                    .requested(&asked)
+                    .map(drop)
+                    .map_err(EngineError::Invalid)
+            }
+            None => Err(EngineError::Invalid(format!(
+                "{}: the message names the mode {name:?}, and this agent declares no modes",
+                adam_a2a::MODE_NOT_OFFERED
+            ))),
+        }
+    }
+
+    /// Refuse a message that names a model with no profile, or a mode the folder does not declare.
     fn allows(&self, say: &Say) -> Result<(), EngineError> {
+        self.allows_mode(say)?;
         match say.model.as_deref() {
             Some(alias) if !self.models.iter().any(|m| m == alias) => {
                 Err(EngineError::Invalid(format!(
@@ -2336,9 +2367,19 @@ const MODEL_KEY: &str = adam_llm_agent::MODEL_CONTEXT_KEY;
 /// ([`adam_llm_agent::ACCESS_TIER_CONTEXT_KEY`]).
 const ACCESS_TIER_KEY: &str = adam_llm_agent::ACCESS_TIER_CONTEXT_KEY;
 
-/// Refuse a reasoning level in a message to a child session: a session's level is its helper's
-/// and its config's (ADR 0054 slice 12a), never a message's.
+/// The metadata key a [`Say::mode`] travels under, and the context key the agent's mode source
+/// reads ([`adam_llm_agent::MODE_CONTEXT_KEY`], the key a served front writes): `{"mode": "<name>"}`.
+const MODE_KEY: &str = adam_llm_agent::MODE_CONTEXT_KEY;
+
+/// Refuse a reasoning level or a mode in a message to a child session: a session's level is its
+/// helper's and its config's (ADR 0054 slice 12a), its mode its helper's, never a message's.
 fn refuse_level_in_session(say: &Say) -> Result<(), EngineError> {
+    if let Some(mode) = &say.mode {
+        return Err(EngineError::Invalid(format!(
+            "a message to a child session cannot name a mode (`{mode}`): the session's mode is \
+             its helper's"
+        )));
+    }
     match say.reasoning_effort {
         Some(effort) => Err(EngineError::Invalid(format!(
             "a message to a child session cannot ask for a reasoning effort (`{effort}`): the \
@@ -2384,6 +2425,18 @@ fn inbound(message: &Message) -> Result<adam_runtime::Inbound, String> {
         context.insert(
             ACCESS_TIER_KEY.to_owned(),
             serde_json::json!({ "tier": tier }),
+        );
+    }
+    if let Some(mode) = message
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get(MODE_KEY))
+        .and_then(|entry| entry.get(adam_a2a::MODE_MEMBER))
+        .and_then(serde_json::Value::as_str)
+    {
+        context.insert(
+            MODE_KEY.to_owned(),
+            serde_json::json!({ adam_a2a::MODE_MEMBER: mode }),
         );
     }
     // The level the message asks for, or `null`: the message names a model and no level, so the
@@ -2466,6 +2519,12 @@ fn message(say: &Say) -> Message {
         metadata.insert(
             ACCESS_TIER_KEY.to_owned(),
             serde_json::json!({ "tier": tier.as_str() }),
+        );
+    }
+    if let Some(mode) = &say.mode {
+        metadata.insert(
+            MODE_KEY.to_owned(),
+            serde_json::json!({ adam_a2a::MODE_MEMBER: mode }),
         );
     }
     match (say.reasoning_effort, &say.model) {
@@ -2558,6 +2617,51 @@ mod tests {
         assert!(message(&plain).metadata.is_none());
         let got = inbound(&message(&plain)).expect("an inbound");
         assert!(got.payload.get("context").is_none());
+    }
+
+    /// A `Say` that names a mode carries it into the run's context under the key the agent's mode
+    /// source reads (the key a served front writes), beside a model or tier; none adds nothing.
+    #[test]
+    fn a_say_carries_its_mode_into_the_run() {
+        let say = Say::new("hello").with_mode("plan");
+        let msg = message(&say);
+        let metadata = msg.metadata.as_ref().expect("a mode is metadata");
+        assert_eq!(metadata[MODE_KEY], json!({ "mode": "plan" }));
+        let got = inbound(&msg).expect("an inbound");
+        assert_eq!(got.payload["context"][MODE_KEY], json!({ "mode": "plan" }));
+
+        let all = Say::new("hello")
+            .with_model("small")
+            .with_tier(adam_a2a::AccessTier::Plan)
+            .with_mode("plan");
+        let got = inbound(&message(&all)).expect("an inbound");
+        assert_eq!(got.payload["context"][MODE_KEY], json!({ "mode": "plan" }));
+        assert_eq!(
+            got.payload["context"][ACCESS_TIER_KEY],
+            json!({ "tier": "plan" })
+        );
+
+        let plain = inbound(&message(&Say::new("hello"))).expect("an inbound");
+        assert!(plain.payload.get("context").is_none());
+    }
+
+    /// The key is the one the served front writes, so the one mode source reads both.
+    #[test]
+    fn the_mode_key_is_the_served_front_key() {
+        assert_eq!(MODE_KEY, "vymalo.mode");
+        assert_eq!(MODE_KEY, adam_a2a_runtime::CONTEXT_MODE);
+    }
+
+    /// A message to a child session names no mode: the session's is its helper's.
+    #[test]
+    fn a_message_to_a_child_session_cannot_name_a_mode() {
+        assert!(refuse_level_in_session(&Say::new("hi")).is_ok());
+        let refused = refuse_level_in_session(&Say::new("hi").with_mode("plan"))
+            .expect_err("a mode in a session");
+        assert!(
+            matches!(&refused, EngineError::Invalid(why) if why.contains("`plan`")),
+            "{refused:?}"
+        );
     }
 
     /// A message of parts only is valid, a data part reaches the inbound conversion as a marked
