@@ -417,6 +417,7 @@ name = "adam-code-tools"
 version = "0.40.0"
 dependencies = [
  "adam-admission-local",
+ "adam-beneath-root",
  "adam-budget",
  "adam-cell",
  "adam-confine",
@@ -1362,8 +1363,14 @@ dependencies = [
 name = "adam-scenarios"
 version = "0.40.0"
 dependencies = [
+ "adam-a2a-runtime",
  "adam-engine",
  "adam-error",
+ "adam-llm-agent",
+ "adam-mcp",
+ "adam-mcp-testkit",
+ "adam-runtime",
+ "adam-ui",
  "cucumber",
  "futures",
  "libtest-mimic",
@@ -1371,6 +1378,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "wiremock",
 ]
 
 [[package]]

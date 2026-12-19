@@ -1,7 +1,6 @@
 //! The state a scenario's steps share. One `World` per scenario; scenarios share nothing.
 
 use std::convert::Infallible;
-
 use std::fmt;
 use std::sync::Arc;
 
@@ -30,6 +29,8 @@ impl fmt::Debug for EngineRun {
 pub struct ScenarioWorld {
     pub class: Option<ErrorClass>,
     pub engine: Option<EngineRun>,
+    /// The state of the `uploads/v1` scenarios.
+    pub uploads: crate::uploads::Rig,
 }
 
 // By hand, not `#[derive(World)]`: cucumber's macros expand to `std::sync::LazyLock`, which ADR 0101 bans.
