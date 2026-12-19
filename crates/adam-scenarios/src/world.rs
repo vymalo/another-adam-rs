@@ -8,6 +8,8 @@ use cucumber::World;
 #[derive(Debug, Default)]
 pub struct ScenarioWorld {
     pub class: Option<ErrorClass>,
+    /// The state of the `uploads/v1` scenarios.
+    pub uploads: crate::uploads::Rig,
 }
 
 // By hand, not `#[derive(World)]`: cucumber's macros expand to `std::sync::LazyLock`, which ADR 0101 bans.

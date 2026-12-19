@@ -75,7 +75,7 @@ pub fn collection() -> Collection<ScenarioWorld> {
     let re = |pattern: &str| {
         Regex::new(pattern).unwrap_or_else(|e| panic!("bad step pattern {pattern}: {e}"))
     };
-    Collection::new()
+    let collection = Collection::new()
         .given(
             None,
             re(r#"^an error of class "(?<class>[A-Za-z]+)"$"#),
@@ -91,5 +91,6 @@ pub fn collection() -> Collection<ScenarioWorld> {
             re(r#"^alerting an operator is "(?<answer>[a-z]+)"$"#),
             alerting_is,
         )
-        .then(None, re(r"^the error is permanent$"), is_permanent)
+        .then(None, re(r"^the error is permanent$"), is_permanent);
+    crate::uploads::register(collection)
 }
