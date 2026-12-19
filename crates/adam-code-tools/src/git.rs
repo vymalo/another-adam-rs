@@ -357,6 +357,10 @@ pub async fn list_files_within(
     let Some(git) = at.command().await else {
         return Err(ListError::Unavailable);
     };
+    // On Windows git skips a directory whose path is over `MAX_PATH` unless it is told to use long
+    // paths, and lists nothing for it, with no error. Listing is read only, so the setting is safe.
+    #[cfg(windows)]
+    let git = git.args(["-c", "core.longpaths=true"]);
     let mut git = git.args([
         "--literal-pathspecs",
         "ls-files",

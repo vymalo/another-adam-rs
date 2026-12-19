@@ -1708,7 +1708,10 @@ mod tests {
             "{searched}"
         );
         assert!(
-            searched.ends_with(&format!("[end: {matches} matches in {matches} files]")),
+            searched.ends_with(&format!(
+                "[end: {matches} matches in {matches} {}]",
+                if matches == 1 { "file" } else { "files" }
+            )),
             "{searched}"
         );
         #[cfg(unix)]
