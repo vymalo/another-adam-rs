@@ -832,6 +832,27 @@ pub struct Written {
     bytes: usize,
 }
 
+/// Give a file written over another the permission bits of the old one: all of them, the executable
+/// bit with them.
+#[cfg(unix)]
+fn copy_permissions(to: &fs::File, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    to.set_permissions(fs::Permissions::from_mode(mode))
+}
+
+/// Give a file written over another what Windows has of the permission bits: the read-only
+/// attribute. The slot directory shows no write bit for a read-only file, and no other bit means
+/// anything on Windows (ADR 0114).
+#[cfg(windows)]
+fn copy_permissions(to: &fs::File, mode: u32) -> io::Result<()> {
+    if mode & 0o222 != 0 {
+        return Ok(());
+    }
+    let mut permissions = to.metadata()?.permissions();
+    permissions.set_readonly(true);
+    to.set_permissions(permissions)
+}
+
 /// Write `content` to `rel` of the place `root`: parents are created, the file is written next to
 /// its target and renamed over it (an interrupted write leaves the old file or the new one, never
 /// half of one), and the mode of a file that is replaced is kept (an executable script stays one).
@@ -862,12 +883,11 @@ fn write_located(located: &Located, content: &str) -> Result<Written, String> {
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
     let written = (|| -> io::Result<()> {
-        use std::os::unix::fs::PermissionsExt as _;
         let mut file = parent.create_new(&tmp)?;
         file.write_all(content.as_bytes())?;
         file.sync_all()?;
         if let Some(meta) = located.existing() {
-            file.set_permissions(fs::Permissions::from_mode(meta.permissions()))?;
+            copy_permissions(&file, meta.permissions())?;
         }
         drop(file);
         parent.rename(&tmp, located.name())

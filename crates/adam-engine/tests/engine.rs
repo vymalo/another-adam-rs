@@ -3146,7 +3146,8 @@ async fn a_model_picked_with_no_level_starts_at_its_own() {
 /// has no question set and no approval to say) starts with a `Snapshot` of the run. A fast run parks
 /// before its host has subscribed (the agent's default `general` is enough to change the timing),
 /// and a stream that said nothing would leave a host that stops at the first sign of a wait
-/// without one for ever.
+/// without one for ever. Unix only: the SQLite store locks its file with `flock`.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_model_switch_parks_for_the_person_when_the_agent_has_general() {
     let dir = tempfile::tempdir().unwrap();

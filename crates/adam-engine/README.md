@@ -29,3 +29,10 @@ MODEL_BASE_URL=https://gateway.example.com/v1 MODEL_API_KEY=... MODEL=my-model c
 
 A plain line is a `send`; `/steer`, `/answer`, `/approve`, `/deny`, `/cancel` are commands. `--dir <path>` adds file and command tools. Its model client is a dev-dependency, so the
 engine's tree holds no HTTP client or TLS. An application ships its agent with `include_agent!`.
+
+## Windows (ADR 0114)
+
+The engine builds for Windows and its tests run there (`cargo xtask check windows-check`, `cargo xtask ci windows-test`).
+The local agent's file tools work. A command (`run_command`, `run`) is refused with a permanent tool error until the
+Job Object holds it ([`adam-code-tools`](../adam-code-tools/README.md)). `adam-store-sqlite` locks its file with
+`flock` and has no Windows build, so a host there gives the engine another store.

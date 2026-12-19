@@ -4,12 +4,17 @@
 //!   adam-git-sandbox is one since slice 4 and adam-workspace since slice 7: every file of each has a
 //!   Windows implementation, or a test that is Unix only for a stated reason (`#[cfg(unix)]` on the
 //!   test, never on the code).
+//! - adam-engine is one since slice 8, checked as a library (`--lib`): its tests need a C compiler
+//!   for the target (`ring`, `aws-lc`), which this runner has not. Its tests are built and run by
+//!   `windows-test`, on a Windows runner. Its Windows port is `adam-code-tools`, which it uses for
+//!   the file tools of the local agent.
 //! - No file is tolerated: there is no list of files that fail. A crate that is not in `PORTED` has
 //!   not been ported.
 //!
 //! `self-test` plants a Unix-only import in the client of the sandbox, in the Windows slot directory
-//! of adam-workspace, in a file of its library that slice 7 ported and in one of its integration
-//! tests, and expects the check to fail for each.
+//! of adam-workspace, in a file of its library that slice 7 ported, in one of its integration
+//! tests and in the file tools of adam-code-tools that slice 8 ported, and expects the check to fail
+//! for each.
 
 use anyhow::{Result, bail};
 use clap::ValueEnum;
@@ -17,19 +22,21 @@ use clap::ValueEnum;
 use crate::util::{Cmd, FileGuard};
 
 const TARGET: &str = "x86_64-pc-windows-gnu";
-const PORTED: [&str; 5] = [
+const PORTED: [&str; 6] = [
     "adam-owner-pipe",
     "adam-process-job",
     "adam-beneath-root",
     "adam-git-sandbox",
     "adam-workspace",
+    "adam-engine",
 ];
 const PLANTED: &str = "use std::os::unix::fs::PermissionsExt as _;\n";
-const SELF_TEST_FILES: [&str; 4] = [
+const SELF_TEST_FILES: [&str; 5] = [
     "crates/adam-git-sandbox/src/client.rs",
     "crates/adam-workspace/src/safe_fs/slot_dir/windows.rs",
     "crates/adam-workspace/src/environment.rs",
     "crates/adam-workspace/tests/workspace.rs",
+    "crates/adam-code-tools/src/find.rs",
 ];
 
 #[derive(Clone, Copy, Default, ValueEnum)]
@@ -37,7 +44,7 @@ pub enum Mode {
     /// Check every ported crate
     #[default]
     Check,
-    /// Plant a Unix-only import in four files and expect the check to fail for each
+    /// Plant a Unix-only import in five files and expect the check to fail for each
     SelfTest,
 }
 
@@ -52,13 +59,23 @@ fn flags(pkg: &str) -> Vec<&'static str> {
     }
 }
 
+/// What of the crate is checked: its library and tests, or the library alone where a dev-dependency
+/// needs a C compiler for the target (adam-engine; its tests run in `windows-test`).
+fn what(pkg: &str) -> &'static str {
+    if pkg == "adam-engine" {
+        "--lib"
+    } else {
+        "--tests"
+    }
+}
+
 fn check_cmd(pkg: &str) -> Cmd {
     let mut c = Cmd::new("cargo")
         // CI sets CARGO_TERM_COLOR=always; the error lines are matched as plain text.
         .env("CARGO_TERM_COLOR", "never")
         .args(["check", "-p", pkg]);
     c = c.args(flags(pkg));
-    c.args(["--tests", "--locked", "--target", TARGET])
+    c.args([what(pkg), "--locked", "--target", TARGET])
 }
 
 fn check() -> Result<()> {
@@ -130,6 +147,17 @@ mod tests {
             check_cmd("adam-git-sandbox").line(),
             "+ cargo check -p adam-git-sandbox --no-default-features --tests --locked --target x86_64-pc-windows-gnu"
         );
+    }
+
+    #[test]
+    fn the_engine_is_checked_as_a_library_and_the_others_with_their_tests() {
+        assert_eq!(
+            check_cmd("adam-engine").line(),
+            "+ cargo check -p adam-engine --lib --locked --target x86_64-pc-windows-gnu"
+        );
+        for pkg in PORTED.iter().filter(|p| **p != "adam-engine") {
+            assert_eq!(what(pkg), "--tests", "{pkg}");
+        }
     }
 
     #[test]

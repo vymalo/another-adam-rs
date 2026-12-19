@@ -2,7 +2,7 @@
 
 The file and command tools of an adam-rs agent, as a library (ADR 0047, decision 7), moving here from
 [`adam-coder`](../adam-coder/README.md) in steps behind a `CodeWorkspace` port: the coder implements it over
-worktrees, a host over a person's directory. Unix only. It sits above
+worktrees, a host over a person's directory. The file tools run on Windows too; a command does not yet (see below). It sits above
 [`adam-workspace`](../adam-workspace/README.md) and depends on `adam-llm-agent` and `adam-runtime`, not the
 `adam` facade, so it brings no HTTP client.
 
@@ -24,3 +24,12 @@ Feature `test-util` (`search_files_in`, `read_in`, `write_in`, `edit_in`, `GitAt
 dev-dependency**: `plain` trusts the `.git` a run's commands write.
 Tests: `cargo test -p adam-code-tools` (needs `git`, no database). See
 [`adam-code-tools-testkit`](../adam-code-tools-testkit/README.md).
+
+## Windows (ADR 0114)
+
+The file tools (`list_files`, `find_files`, `search_files`, `read_file`, `write_file`, `edit_file`, `apply_patch`) have a
+Windows build: a name is its WTF-8 bytes there, and a replaced file keeps its read-only attribute. A command
+(`run_command`, `run`, `spawn_seated`, `spawn_prepared`) is refused with `RunError::Unsupported`, which is a
+permanent tool error: the process tree of a command is ended with a process group, Windows has none, and
+[`adam-process-job`](../adam-process-job/README.md) is not wired to these tools yet. This crate's own unit tests
+are not yet built for Windows.

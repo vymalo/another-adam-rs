@@ -10,6 +10,9 @@
 //! - adam-workspace (slice 7): its unit and integration tests. The git sandbox they use is built by
 //!   the test itself (`testing_sandbox`), with its defaults. The tests that read `/proc`, make a
 //!   named pipe in a directory or copy a symbolic link are Unix only, each with its reason.
+//! - adam-engine (slice 8): its unit and integration tests, built here because `windows-check` has no C
+//!   compiler for the dev-dependencies. The tests that need a command, a link or the SQLite store's
+//!   `flock` are Unix only, each with its reason; one Windows test shows that a command is refused.
 
 use anyhow::Result;
 
@@ -36,6 +39,7 @@ fn commands() -> Vec<Cmd> {
         ]),
         // `--no-fail-fast`: one failing suite must not hide the others.
         Cmd::new("cargo").args(["test", "-p", "adam-workspace", "--locked", "--no-fail-fast"]),
+        Cmd::new("cargo").args(["test", "-p", "adam-engine", "--locked", "--no-fail-fast"]),
     ]
 }
 
@@ -51,7 +55,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_three_test_runs() {
+    fn the_four_test_runs() {
         let lines: Vec<String> = commands().iter().map(Cmd::line).collect();
         assert_eq!(
             lines,
@@ -60,6 +64,7 @@ mod tests {
                 "+ cargo test -p adam-git-sandbox --no-default-features --locked",
                 // `--no-fail-fast`: one failing suite must not hide the others.
                 "+ cargo test -p adam-workspace --locked --no-fail-fast",
+                "+ cargo test -p adam-engine --locked --no-fail-fast",
             ]
         );
     }

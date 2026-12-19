@@ -301,5 +301,7 @@ pub fn run_error(redactor: &Redactor, e: &RunError) -> ToolError {
         RunError::Cancelled => cancelled("the command was stopped"),
         RunError::Busy(refused) => ToolError::from_classified(refused),
         RunError::Confine(e) => ToolError::from_classified(e),
+        // Not retried: the same call fails the same way on this system.
+        RunError::Unsupported(why) => ToolError::Permanent((*why).to_owned()),
     }
 }
