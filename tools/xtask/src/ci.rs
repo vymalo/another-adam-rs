@@ -5,6 +5,7 @@ mod dashboards;
 mod pooler;
 mod rustdoc;
 mod scan_image;
+mod scenarios;
 mod stronger;
 mod windows_test;
 
@@ -30,6 +31,8 @@ pub enum Cmd {
     Pooler,
     /// The property and race suites of every store crate, behind the `stronger` feature (ADR 0095, T5)
     Stronger(stronger::Opts),
+    /// The Gherkin scenarios of adam-scenarios, one nextest test each
+    Scenarios,
     /// The tests that run on a Windows runner (ADR 0114); run it there
     WindowsTest,
 }
@@ -41,6 +44,7 @@ pub fn run(cmd: Cmd) -> Result<()> {
         Cmd::ScanImage { target } => scan_image::run(&target),
         Cmd::Pooler => pooler::run(),
         Cmd::Stronger(opts) => stronger::run(opts),
+        Cmd::Scenarios => scenarios::run(),
         Cmd::WindowsTest => windows_test::run(),
     }
 }
