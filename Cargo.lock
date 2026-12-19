@@ -1530,7 +1530,6 @@ dependencies = [
  "async-trait",
  "jiff 0.2.37",
  "rusqlite",
- "rustix",
  "serde_json",
  "tokio",
  "uuid",

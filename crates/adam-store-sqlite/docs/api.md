@@ -16,4 +16,4 @@
 ## Not supported
 
 Several processes per file; signals across processes (`adam-service` gives a `LocalNotifier`); `JSONB` SQL (`state` is
-text, so use SQLite's JSON functions); Windows and macOS (the lock is `flock`); TLS, roles and pools.
+text, so use SQLite's JSON functions); macOS (untested); TLS, roles and pools.

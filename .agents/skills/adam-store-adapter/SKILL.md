@@ -204,8 +204,8 @@ trait at your rev: its doc comments are the contract.
   the wrapper's `load_run`, which serves the head in the contract release, so a wrapper that omits it
   is correct but pays the full read on every poll; forward it to keep the projected read (and a
   wrapper over a store that keeps no bodies answers the whole state either way).
-* **A store that owns a file holds one process.** `adam-store-sqlite` takes an exclusive `flock` on
-  `<path>.lock` and refuses a second process with `InvalidInput`; the operating system releases it
+* **A store that owns a file holds one process.** `adam-store-sqlite` takes an exclusive lock (`flock`, or
+  `LockFileEx` on Windows) on `<path>.lock` and refuses a second process with `InvalidInput`; the operating system releases it
   on `SIGKILL`, and `migrate` then clears every lease it finds, because the lock proves no other
   process is alive. A killed process's runs are claimable at once, not after a lease expires. Write
   the schema version to a `meta` table and refuse a file stamped **newer** than the binary, rather
