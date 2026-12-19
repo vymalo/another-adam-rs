@@ -220,6 +220,11 @@ pub struct CoderSettings {
     pub identity: GitIdentity,
     /// Open pull requests as drafts.
     pub draft_pull_requests: bool,
+    /// Publish through the code host's API ([`Worktree::push_signed`](adam_workspace::Worktree::push_signed))
+    /// and not `git push`, so that the host signs every commit. On whenever the coder acts as a
+    /// GitHub App: its commits are then *Verified*, with no switch to turn that off. A host that
+    /// cannot sign fails the push; it is not pushed unsigned.
+    pub signed_commits: bool,
     /// The host `owner/name` stands for when the person writes a repository that way: the first
     /// of `ALLOWED_REPO_HOSTS` in the binary.
     pub default_repo_host: String,
@@ -335,6 +340,7 @@ impl CoderSettings {
             checks_output: checks::DEFAULT_OUTPUT,
             identity: GitIdentity::new("adam-coder", "adam-coder@users.noreply.github.com"),
             draft_pull_requests: false,
+            signed_commits: false,
             default_repo_host: named::DEFAULT_HOST.to_owned(),
             create_repo_owners: Vec::new(),
             create_for_installed_owners: false,

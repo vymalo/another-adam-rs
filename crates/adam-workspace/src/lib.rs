@@ -84,7 +84,8 @@ mod worktree;
 pub use code_host::MemoryCodeHost;
 pub use code_host::{
     Checks, CodeHost, CreatedRepository, DynCodeHost, MergeMethod, MergePullRequest,
-    MergedPullRequest, NewPullRequest, NewRepository, OwnerKind, PullRequest, PullRequestStatus,
+    MergedPullRequest, NewPullRequest, NewRepository, NewSignedCommit, OwnerKind, PullRequest,
+    PullRequestStatus, TreeChange, TreeChangeKind,
 };
 pub use confine::{
     Confine, ConfineError, Confined, Confinement, DynConfine, Ended, Enforcement, Isolation,

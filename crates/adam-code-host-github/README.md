@@ -7,8 +7,9 @@ consumer is [`adam-coder`](../adam-coder/README.md).
 
 | Item | What it is |
 |---|---|
-| `GitHub` | a `CodeHost` over the REST API (`GitHub::new(creds)`; `with_api_base` for Enterprise `https://<host>/api/v3` or a mock): pull requests, repositories, checks, merges |
+| `GitHub` | a `CodeHost` over the REST API (`GitHub::new(creds)`; `with_api_base` for Enterprise `https://<host>/api/v3` or a mock): pull requests, repositories, checks, merges, and **signed commits**: `create_signed_commit` (blobs only for non-text, trees of at most 100 entries, then a commit with no author or committer, so GitHub signs it as the App) and `move_branch` (fast-forward only, never forced) |
 | `GitHubApp` | a `GitCredentials`: signs the App's RS256 JWT, trades it for an installation token (cached until five minutes before expiry). `new` names the installation; `discovering` finds each owner's. Wrap in `HostScoped` to check the host first |
+| `BotIdentity` | `GitHubApp::bot_identity()`: the App's `<slug>[bot]` and its `<id>+<slug>[bot]@users.noreply.github.com` email, read from `GET /app` and `GET /users/<slug>[bot]` |
 | `AppKey` | the private key, parsed once (`from_pem`), so a bad key fails at startup |
 | `GitHubRepoAccess` | what a person may do on a repository: [details](docs/repo-access.md) |
 

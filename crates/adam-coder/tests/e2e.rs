@@ -5571,6 +5571,80 @@ async fn the_coders_commands_in_its_own_container_are_reported_as_not_measured()
     assert_eq!(usage["sandbox"], json!({"environment": "local"}), "{usage}");
 }
 
+/// As a GitHub App the coder commits and publishes through the host's API: the branch holds the
+/// host's commit (signed there), on exactly the files the checks passed on, and the pull request is
+/// opened. Not a `git push` of the run's own commit.
+#[tokio::test]
+async fn as_a_github_app_the_coder_publishes_through_the_api_and_opens_the_pull_request() {
+    let fx = Fixture::signing().await;
+    fx.commit_to_main("greet.sh", "echo \"helo world\"\n");
+    let mock = Arc::new(MockModel::new());
+    mock.push_tool_calls(vec![call(
+        "f1",
+        "prepare_workspace",
+        json!({"repo_url": fx.remote_url(), "base_branch": "main"}),
+    )])
+    .push_tool_calls(vec![call(
+        "f3",
+        "apply_patch",
+        json!({"patch": "--- a/greet.sh\n+++ b/greet.sh\n@@ -1 +1 @@\n-echo \"helo world\"\n+echo \"hello world\"\n"}),
+    )])
+    .push_tool_calls(vec![call(
+        "f4",
+        "run_checks",
+        json!({"command": "test \"$(sh greet.sh)\" = 'hello world'"}),
+    )])
+    .push_tool_calls(vec![call(
+        "f5",
+        "commit_and_push",
+        json!({"message": "fix: spell hello"}),
+    )])
+    .push_tool_calls(vec![call(
+        "f6",
+        "open_pull_request",
+        json!({"title": "fix: spell hello", "body": "Fixes the typo.\n\n## Verification\n- `sh greet.sh`: hello world"}),
+    )])
+    .push_text("Opened the pull request.");
+    let server = Server::start(coder_with(&fx, &mock, Arc::new(MemoryStore::new()))).await;
+    let worker = spawn_worker(&server.coder);
+    let seen = run_to_end(
+        &server,
+        &format!(
+            "In {} (base branch main) fix the spelling in greet.sh",
+            fx.remote_url()
+        ),
+    )
+    .await;
+    worker.stop().await;
+
+    assert_eq!(
+        seen.last_state,
+        Some(TaskState::Completed),
+        "{:?}",
+        seen.labels
+    );
+    let branches = fx.agent_branches();
+    assert_eq!(branches.len(), 1, "{branches:?}");
+    assert_eq!(fx.file_on(&branches[0], "greet.sh"), "echo \"hello world\"");
+    assert_eq!(fx.commits_ahead(&branches[0]), 1);
+    // The commit on the branch is the host's, not the run's: it carries no author of ours.
+    let author = common::git(&fx.remote, &["log", "-1", "--format=%an", &branches[0]]);
+    assert_eq!(author, common::SIGNING_HOST);
+    // The checks verdict is bound to the commit that is on the branch.
+    let pushed = common::git(&fx.remote, &["rev-parse", &branches[0]]);
+    let checks: Vec<_> = seen
+        .artifacts
+        .iter()
+        .filter(|(n, _)| n == "checks")
+        .collect();
+    let a2a::PartContent::Data(bound) = &checks.last().unwrap().1.parts[0].content else {
+        panic!("data part expected")
+    };
+    assert_eq!(bound["passed"], true, "{bound}");
+    assert_eq!(bound["commit"], pushed.as_str(), "{bound}");
+    assert_eq!(fx.created_pulls().await.len(), 1);
+}
+
 /// Every case runs once per store: in memory always, and on PostgreSQL when
 /// `ADAM_TEST_POSTGRES_URL` is set (each case gets a private database).
 macro_rules! coder_suite {

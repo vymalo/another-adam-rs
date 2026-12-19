@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.39.4](https://github.com/vymalo/another-adam-rs/compare/v0.39.3...v0.39.4) (2026-12-18)
+
+
+### Documentation
+
+* **roadmap:** re-read the parity gaps and the roadmap rows against main ([#1015](https://github.com/vymalo/another-adam-rs/issues/1015)) ([6d3b0aa](https://github.com/vymalo/another-adam-rs/commit/6d3b0aaaf9d31a413131114e5161a67077cac270))
+* **roadmap:** record the green hooks e2e run on main ([#1014](https://github.com/vymalo/another-adam-rs/issues/1014)) ([656fc52](https://github.com/vymalo/another-adam-rs/commit/656fc52f42a714c20f2d1eca341ffc7b2066e0c1))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-bad392c ([2476af6](https://github.com/vymalo/another-adam-rs/commit/2476af6a0832053fb6abbbdd580360b56cd6d939))
+
 ## [0.39.3](https://github.com/vymalo/another-adam-rs/compare/v0.39.2...v0.39.3) (2026-12-18)
 
 

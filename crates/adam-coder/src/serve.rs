@@ -34,6 +34,7 @@ use adam_service::{Agents, RuntimeOptions, claim_scope_for};
 use adam_workspace::{DynCodeHost, DynEnvironment, GitIdentity};
 use anyhow::Context as _;
 
+use crate::GitHubAuth;
 use crate::agent::CoderStarter;
 use crate::github_mcp::{GitHubReadBearer, SERVER_NAME as GITHUB_SERVER};
 use crate::janitor::Janitor;
@@ -174,6 +175,19 @@ async fn build_agent(
     settings.model_urgency = worker.model.urgency;
     settings.draft_pull_requests = worker.pr_draft;
     settings.identity = GitIdentity::new(&worker.git_author_name, &worker.git_author_email);
+    // As a GitHub App the coder commits as the App's bot (`<slug>[bot]`) and always publishes
+    // through the API, so GitHub signs every commit. An author named with `GIT_AUTHOR_NAME` or
+    // `GIT_AUTHOR_EMAIL` is kept. If the bot cannot be read the default identity stays, which is
+    // only the local author: the host signs what it publishes.
+    if let GitHubAuth::App(app) = &worker.github {
+        settings.signed_commits = true;
+        if !worker.git_author_is_set
+            && let Some(bot) = crate::repos::bot_identity(worker, app).await
+        {
+            settings.identity = GitIdentity::new(bot.name(), bot.email());
+            tracing::info!(bot = %bot.name(), "commits are authored as the GitHub App's bot");
+        }
+    }
     // The deployment's L2 lesson store (`MEMORY_URL`): a prepared repository's approved lessons
     // follow its `AGENTS.md` block (ADR 0081 decisions 4, 5 and 11). A store that cannot be reached
     // is a warning and no lessons (decision 12).
