@@ -6,7 +6,7 @@ It is an `LlmAgent` with 20 tools of its own. It adds the screen's `questions`, 
 It runs on the durable runtime, over A2A. Crate: [`crates/adam-coder`](../../crates/adam-coder/README.md).
 
 Two read-only subagents, `explorer` and `reviewer` (`crates/adam-coder/agent/subagents/`), share the worktree and budgets
-of the **root run** (`ToolCtx::root_run_id`). The `reviewer` is `sealed` (ADR 0045): it stays open after its report, so the coder sends it a second round (`subagent_send`) and closes it (`subagent_close`). **The tools enforce the rules**, whatever the prompt says.
+of the **root run** (`ToolCtx::root_run_id`). The `explorer` and the `reviewer` are `sealed` (ADR 0045): each stays open after its report, so the coder sends it a second round (`subagent_send`) and closes it (`subagent_close`). An open one is in the conversation, so it is still there at the person's next message. **The tools enforce the rules**, whatever the prompt says.
 
 - [Continuing a task](coder-agent/continuing.md)
 - [Where state lives](coder-agent/state.md)
