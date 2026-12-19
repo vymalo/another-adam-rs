@@ -1,0 +1,28 @@
+[package]
+name = "adam-scenarios"
+description = "Gherkin scenarios that cross crates, run one per test under cargo nextest (cucumber for the steps, libtest-mimic for the listing)"
+readme = "README.md"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+adam-error = { workspace = true }
+cucumber = { workspace = true }
+futures = { workspace = true }
+regex = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[dev-dependencies]
+libtest-mimic = { workspace = true }
+
+[[test]]
+name = "scenarios"
+path = "tests/scenarios.rs"
+harness = false
+
+[lints]
+workspace = true
