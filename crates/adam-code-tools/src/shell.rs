@@ -849,7 +849,13 @@ fn spawn_confined(
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let child = spawn_held(&mut cmd).map_err(SpawnError::Io)?;
+    // A backend that holds the command in a Job Object starts it itself (suspended, then in the job);
+    // any other leaves the start to the process tree of this module.
+    let child = match confined.spawn(&mut cmd) {
+        Some(started) => started,
+        None => spawn_held(&mut cmd),
+    }
+    .map_err(SpawnError::Io)?;
     Ok((child, confined))
 }
 
