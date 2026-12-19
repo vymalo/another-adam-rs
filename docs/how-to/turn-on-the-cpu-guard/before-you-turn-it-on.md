@@ -14,3 +14,5 @@ A build, test or compile runs inside a tool call, so a command the run waits on 
 With `action: stop` the coder **cancels the run first** (reason `cpu_guard`), then deletes the pod. It refuses to make a pod for that run again, because deleting the pod alone would let the next command make another. The person sees one line: stopped by a safety check, reason `cpu_guard`, with no number or threshold.
 
 At the defaults a miner can burn about 15 minutes of a pod's limit (5 quiet, 10 sustained) before it is stopped.
+
+The idle sweep spares a pod the guard reads as high on CPU, so the guard can judge it. Once the guard flags or stops the pod, or its CPU falls, the sweep may delete it as usual. With no readable metrics the sweep deletes an idle pod as before.

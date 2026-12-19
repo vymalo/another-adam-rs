@@ -59,9 +59,15 @@ pub trait RunStopper: Send + Sync {
 }
 
 /// What the guard keeps of a pod between two looks.
+#[derive(Clone)]
 pub(crate) struct Tracked {
     uid: Option<String>,
     window: PodWindow,
+    /// When the guard last read the pod at or above `high_fraction`; `None` after a lower reading
+    /// or one it could not take. The idle sweep spares the pod while this is fresh.
+    high_at: Option<Instant>,
+    /// The guard flagged the pod (R1) while it was high: it has acted, so the sweep may reap it.
+    flagged: bool,
     unavailable_logged: bool,
     no_limit_logged: bool,
 }
@@ -74,6 +80,23 @@ pub(crate) struct StopState {
 }
 
 impl crate::environment::Inner {
+    /// Whether the CPU guard sees the pod `name` as busy: its last reading is at or above the
+    /// guard's `high_fraction`, no older than a gap (two sample periods), and the guard has not
+    /// flagged or stopped it yet. The idle sweep spares such a pod, so the guard can judge it. A
+    /// guard that is off, a pod it never read and a reading it could not take are `false`: the
+    /// sweep then frees the pod as before.
+    pub(crate) fn guard_sees_busy(&self, name: &str) -> bool {
+        let Some(guard) = self.settings.cpu_guard else {
+            return false;
+        };
+        let fresh = guard.thresholds.sample * 2;
+        self.tracked.read(|state| {
+            state
+                .get(name)
+                .is_some_and(|t| !t.flagged && t.high_at.is_some_and(|at| at.elapsed() <= fresh))
+        })
+    }
+
     /// Whether the guard stopped `run`.
     pub(crate) fn is_stopped(&self, run: &str) -> bool {
         self.stopped.read(|state| state.contains_key(run))
@@ -205,13 +228,16 @@ impl KubeEnvironment {
         let inner = &self.inner;
         let uid = pod.metadata.uid.clone();
         // A pod made again (another uid) starts over, and so does a pod this sweep never saw.
+        // The entry stays in the map while the pod is looked at: the idle sweep reads it.
         let mut tracked = inner
             .tracked
-            .with(|state| state.remove(name))
+            .read(|state| state.get(name).cloned())
             .filter(|t| t.uid == uid)
             .unwrap_or_else(|| Tracked {
                 uid,
                 window: PodWindow::new(Instant::now()),
+                high_at: None,
+                flagged: false,
                 unavailable_logged: false,
                 no_limit_logged: false,
             });
@@ -219,6 +245,9 @@ impl KubeEnvironment {
         let verdict = tracked
             .window
             .judge(observation, &guard.thresholds, Instant::now());
+        if matches!(verdict, Verdict::Flag(_)) {
+            tracked.flagged = true;
+        }
         inner
             .tracked
             .with(|state| state.insert(name.to_owned(), tracked));
@@ -241,6 +270,7 @@ impl KubeEnvironment {
                 tracked.no_limit_logged = true;
                 tracing::warn!(pod = %name, "a run pod has no CPU limit and no CPU request; the CPU guard cannot judge it");
             }
+            tracked.high_at = None;
             return Observation::Unavailable;
         };
         let sample = match cpu.usage(name).await {
@@ -255,11 +285,18 @@ impl KubeEnvironment {
                     };
                     tracing::warn!(pod = %name, source = cpu.name(), %detail, "the CPU of a run pod cannot be read; the CPU guard does not judge it until it can");
                 }
+                tracked.high_at = None;
                 return Observation::Unavailable;
             }
         };
         tracked.unavailable_logged = false;
         let fraction = budget.fraction(&sample);
+        if fraction >= guard.thresholds.high_fraction {
+            tracked.high_at = Some(Instant::now());
+        } else {
+            tracked.high_at = None;
+            tracked.flagged = false;
+        }
         let since_last_call = inner.idle_for(run);
         // The tools only matter when the CPU is high: no pod is asked otherwise.
         if fraction < guard.thresholds.high_fraction {
@@ -803,6 +840,126 @@ mod tests {
         }
         assert!(log.text().contains("run_pod_flagged"));
         assert_eq!(fx.pod_names(), [pod_name(RUN)]);
+    }
+
+    // ----- the idle sweep and the guard --------------------------------------------------------
+
+    /// A rig whose idle sweep deletes a pod no command used for 30 ms.
+    fn rig_idle(guard: GuardSettings) -> Rig {
+        let mut settings = settings();
+        settings.cpu_guard = Some(guard);
+        settings.idle = Some(Duration::from_millis(30));
+        let cpu = Arc::new(FakeCpuSource::new());
+        let fx = fixture_with_cpu(settings, Some(Arc::clone(&cpu) as Arc<dyn CpuSource>));
+        let recorder = Arc::new(Recorder::default());
+        fx.env
+            .set_stopper(Arc::clone(&recorder) as Arc<dyn RunStopper>);
+        fx.exec.with(|state| state.active = Some(0));
+        Rig { fx, cpu, recorder }
+    }
+
+    /// Let the pod be idle for longer than the idle timeout.
+    async fn go_idle() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    #[tokio::test]
+    async fn a_pod_the_guard_reads_as_busy_is_spared_by_the_idle_sweep() {
+        let rig = rig_idle(guard(GuardAction::Flag));
+        pod_for(&rig, RUN).await;
+        rig.cpu.script(&pod_name(RUN), usage(BUSY));
+        go_idle().await;
+        rig.fx.env.guard_sweep().await.unwrap();
+        assert!(rig.fx.env.reap_idle().await.unwrap().is_empty());
+        assert_eq!(rig.fx.pod_names(), [pod_name(RUN)]);
+    }
+
+    #[tokio::test]
+    async fn a_quiet_pod_is_reaped_as_before() {
+        let rig = rig_idle(guard(GuardAction::Flag));
+        pod_for(&rig, RUN).await;
+        rig.cpu.script(&pod_name(RUN), usage(IDLE));
+        go_idle().await;
+        rig.fx.env.guard_sweep().await.unwrap();
+        assert_eq!(rig.fx.env.reap_idle().await.unwrap(), [RUN.to_owned()]);
+        assert!(rig.fx.pod_names().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_pod_that_was_busy_and_then_quiet_is_reaped() {
+        let rig = rig_idle(guard(GuardAction::Flag));
+        pod_for(&rig, RUN).await;
+        go_idle().await;
+        rig.cpu.script(&pod_name(RUN), usage(BUSY));
+        rig.fx.env.guard_sweep().await.unwrap();
+        assert!(rig.fx.env.reap_idle().await.unwrap().is_empty());
+        rig.cpu.script(&pod_name(RUN), usage(IDLE));
+        rig.fx.env.guard_sweep().await.unwrap();
+        assert_eq!(rig.fx.env.reap_idle().await.unwrap(), [RUN.to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn a_busy_reading_that_is_old_or_gone_does_not_spare_the_pod() {
+        let rig = rig_idle(guard(GuardAction::Flag));
+        pod_for(&rig, RUN).await;
+        go_idle().await;
+        rig.cpu.script(&pod_name(RUN), usage(BUSY));
+        rig.fx.env.guard_sweep().await.unwrap();
+        // The guard has not read the pod for more than two sample periods (200 ms here).
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(rig.fx.env.reap_idle().await.unwrap(), [RUN.to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn metrics_that_cannot_be_read_leave_the_pod_to_the_idle_sweep() {
+        for reply in [Reply::Unavailable, Reply::TimesOut, Reply::NoData] {
+            let rig = rig_idle(guard(GuardAction::Flag));
+            pod_for(&rig, RUN).await;
+            go_idle().await;
+            // Busy once, then unreadable: the last busy reading is dropped.
+            rig.cpu.script(&pod_name(RUN), usage(BUSY));
+            rig.fx.env.guard_sweep().await.unwrap();
+            rig.cpu.script(&pod_name(RUN), reply);
+            rig.fx.env.guard_sweep().await.unwrap();
+            assert_eq!(rig.fx.env.reap_idle().await.unwrap(), [RUN.to_owned()]);
+        }
+        // A guard that is off spares nothing either.
+        let mut settings = settings();
+        settings.idle = Some(Duration::from_millis(30));
+        let fx = fixture_with_cpu(settings, None);
+        fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
+        fx.exec.with(|state| state.active = Some(0));
+        go_idle().await;
+        assert_eq!(fx.env.reap_idle().await.unwrap(), [RUN.to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn the_guard_still_flags_a_spared_pod_and_then_the_sweep_may_reap_it() {
+        let (log, _guard) = capture();
+        let rig = rig_idle(guard(GuardAction::Flag));
+        pod_for(&rig, RUN).await;
+        rig.cpu.script(&pod_name(RUN), usage(BUSY));
+        go_idle().await;
+        // Past the idle timeout, well inside the guard's 120 ms window: spared at every sweep.
+        for _ in 0..2 {
+            rig.fx.env.guard_sweep().await.unwrap();
+            assert!(rig.fx.env.reap_idle().await.unwrap().is_empty());
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        assert!(!log.text().contains("run_pod_flagged"), "{}", log.text());
+        // The window closes: the guard flags the pod, and the sweep may then reap it.
+        let mut reaped = Vec::new();
+        for _ in 0..30 {
+            rig.fx.env.guard_sweep().await.unwrap();
+            reaped = rig.fx.env.reap_idle().await.unwrap();
+            if !reaped.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        let text = log.text();
+        assert!(text.contains("run_pod_flagged"), "{text}");
+        assert_eq!(reaped, [RUN.to_owned()], "{text}");
     }
 
     #[test]
