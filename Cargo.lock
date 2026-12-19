@@ -1360,14 +1360,22 @@ dependencies = [
 
 [[package]]
 name = "adam-scenarios"
-version = "0.39.4"
+version = "0.40.0"
 dependencies = [
+ "adam-a2a-runtime",
  "adam-error",
+ "adam-llm-agent",
+ "adam-mcp",
+ "adam-mcp-testkit",
+ "adam-runtime",
+ "adam-ui",
  "cucumber",
  "futures",
  "libtest-mimic",
  "regex",
+ "serde_json",
  "tokio",
+ "wiremock",
 ]
 
 [[package]]

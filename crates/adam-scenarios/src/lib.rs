@@ -2,4 +2,5 @@
 
 pub mod harness;
 pub mod steps;
+pub mod uploads;
 pub mod world;
