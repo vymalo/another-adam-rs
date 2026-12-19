@@ -18,7 +18,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
@@ -222,7 +222,7 @@ mod tests {
         PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
     };
 
     use super::*;
@@ -259,13 +259,34 @@ mod tests {
         found
     }
 
-    /// Wait up to ten seconds for the grandchild of `child` to exist.
-    async fn grandchild(child: &Child) -> u32 {
+    /// Whether the process `pid` is in `job`. A process that is gone, or that this test may not
+    /// open, is not.
+    fn in_job(job: &Job, pid: u32) -> bool {
+        // SAFETY: no pointer argument.
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if process.is_null() {
+            return false;
+        }
+        // SAFETY: the call returned a handle that this test owns; `OwnedHandle` closes it.
+        let process = unsafe { OwnedHandle::from_raw_handle(process as RawHandle) };
+        let mut result = 0;
+        // SAFETY: both handles are open, and `result` is a valid out pointer.
+        let ok =
+            unsafe { IsProcessInJob(as_handle(&process), as_handle(&job.handle), &mut result) };
+        ok != 0 && result != 0
+    }
+
+    /// Wait up to ten seconds for a grandchild of `child` that is in `job` to exist.
+    ///
+    /// A child of `child` is not always in the job: Windows may start `conhost.exe` for it, outside
+    /// the job, and that process ends on its own time. Only a process in the job is a grandchild
+    /// that the job must end.
+    async fn grandchild(job: &Job, child: &Child) -> u32 {
         let pid = child.id().unwrap();
         let until = Instant::now() + Duration::from_secs(10);
         loop {
-            if let Some(found) = children_of(pid).first() {
-                return *found;
+            if let Some(found) = children_of(pid).into_iter().find(|p| in_job(job, *p)) {
+                return found;
             }
             assert!(Instant::now() < until, "the child never started a process");
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -326,7 +347,7 @@ mod tests {
     async fn the_child_and_its_grandchild_are_in_the_job() {
         let job = Job::new().unwrap();
         let child = job.spawn(&mut tree()).unwrap();
-        let _ = grandchild(&child).await;
+        let _ = grandchild(&job, &child).await;
         assert!(job.active_processes().unwrap() >= 2);
         job.terminate().unwrap();
     }
@@ -336,7 +357,7 @@ mod tests {
     async fn a_timeout_that_ends_the_job_kills_the_tree() {
         let job = Job::new().unwrap();
         let mut child = job.spawn(&mut tree()).unwrap();
-        let grandchild = grandchild(&child).await;
+        let grandchild = grandchild(&job, &child).await;
         let waited = tokio::time::timeout(Duration::from_millis(300), child.wait()).await;
         assert!(waited.is_err(), "the command was to still run");
 
@@ -351,7 +372,7 @@ mod tests {
     async fn dropping_the_job_kills_the_tree() {
         let job = Job::new().unwrap();
         let mut child = job.spawn(&mut tree()).unwrap();
-        let grandchild = grandchild(&child).await;
+        let grandchild = grandchild(&job, &child).await;
 
         drop(job);
 
