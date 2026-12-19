@@ -1836,11 +1836,18 @@ async fn start(want: &Want<'_>) -> Result<Arc<Server>, StartError> {
     let pull = capabilities
         .get("diagnosticProvider")
         .is_some_and(|v| !v.is_null() && *v != json!(false));
+    // rust-analyzer's answer does not name `serverStatusNotification` (it reports because the client
+    // asked for it, in the `initialize` above), but it names itself. Taken as not reporting, nothing
+    // says it is working until its first status, and a call answers from the empty set it publishes
+    // first.
+    let is_rust_analyzer =
+        result.pointer("/serverInfo/name").and_then(Value::as_str) == Some("rust-analyzer");
     shared.reports_status.store(
-        capabilities
-            .pointer("/experimental/serverStatusNotification")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        is_rust_analyzer
+            || capabilities
+                .pointer("/experimental/serverStatusNotification")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         Ordering::Release,
     );
     // A full rust-analyzer checks the project after it is quiet, and a rustc error comes with that.
