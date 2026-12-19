@@ -121,10 +121,21 @@ jobs:
               --jq '.workflow_runs[] | "\(.id) \(.status) \(.conclusion // "none")"' > "$runs"
             passed=
             pending=
-            while read -r id status _; do
+            newest=
+            newest_job=
+            newest_run=
+            while read -r id status run_conclusion; do
               # The image job decides, not the run: a later job (the bump) may be cancelled or fail.
               job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" \
                 --jq ".jobs[] | select(.name == \"$JOB\") | .conclusion // \"none\"")
+              # A run with no such job (cancelled before the job was created) reads as "none".
+              : "${job:=none}"
+              # The API lists the newest run first: it decides what the error says.
+              if [ -z "$newest" ]; then
+                newest=$id
+                newest_job=$job
+                newest_run=$run_conclusion
+              fi
               if [ "$job" = success ]; then
                 passed=$id
               elif [ "$status" != completed ]; then
@@ -136,7 +147,16 @@ jobs:
               exit 0
             fi
             if [ -s "$runs" ] && [ -z "$pending" ]; then
-              echo "::error::no coder.yml run on $GITHUB_SHA passed its image job. Re-run it, or run coder.yml by hand on this tag (workflow_dispatch), then re-run this workflow."
+              # Cancelled (runner capacity, a queued push job) is not a failure of the image: say a re-run is needed.
+              # Either way the gate fails: a cancel never counts as a pass.
+              case "$newest_job:$newest_run" in
+                cancelled:*|none:cancelled|skipped:cancelled)
+                  echo "::error::re-run needed: coder.yml run $newest on $GITHUB_SHA was cancelled before its image job passed (no image was built). Run 'gh run rerun $newest --repo $GITHUB_REPOSITORY', or run coder.yml by hand on this tag (workflow_dispatch), wait for it to pass, then re-run this workflow."
+                  ;;
+                *)
+                  echo "::error::failed: no coder.yml run on $GITHUB_SHA passed its image job (newest run $newest: image job $newest_job). Fix it and re-run coder.yml, or run coder.yml by hand on this tag (workflow_dispatch), then re-run this workflow."
+                  ;;
+              esac
               exit 1
             fi
             if [ "$(date +%s)" -gt "$deadline" ]; then
@@ -714,17 +734,18 @@ jobs:
     # or it reports a missing release as a smoke failure.
     if: ${{ !cancelled() && needs.gate.result == 'success' && needs.adam-agent-preflight.result == 'success' && (needs.adam-agent-publish.result == 'success' || (needs.adam-agent-preflight.outputs.assets == 'complete' && needs.adam-agent-publish.result == 'skipped')) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    # macOS jobs took 53 to 280 s in v0.37.0, v0.38.0 and v0.39.0 (Linux 47 to 57 s): 10 minutes is over 2x the slowest.
+    timeout-minutes: ${{ matrix.timeout }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux amd64, runner: ubuntu-24.04 }
-          - { name: Linux arm64, runner: ubuntu-24.04-arm }
-          - { name: macOS arm64, runner: macos-26 }
-          - { name: macOS amd64, runner: macos-26-intel }
+          - { name: Linux amd64, runner: ubuntu-24.04, timeout: 25 }
+          - { name: Linux arm64, runner: ubuntu-24.04-arm, timeout: 25 }
+          - { name: macOS arm64, runner: macos-26, timeout: 10 }
+          - { name: macOS amd64, runner: macos-26-intel, timeout: 10 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

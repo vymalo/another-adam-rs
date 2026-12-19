@@ -357,6 +357,10 @@ pub async fn list_files_within(
     let Some(git) = at.command().await else {
         return Err(ListError::Unavailable);
     };
+    // On Windows git skips a directory whose path is over `MAX_PATH` unless it is told to use long
+    // paths, and lists nothing for it, with no error. Listing is read only, so the setting is safe.
+    #[cfg(windows)]
+    let git = git.args(["-c", "core.longpaths=true"]);
     let mut git = git.args([
         "--literal-pathspecs",
         "ls-files",
@@ -511,6 +515,9 @@ mod list_tests {
         assert_eq!(got, [b"x/ok.txt".to_vec()]);
     }
 
+    /// Unix only, by the filesystem: a Windows name is UTF-16 and cannot hold the byte `\xff`, so the
+    /// file is made with the replacement character instead (the Windows rule is tested in `osbytes`).
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_name_that_is_not_utf8_is_listed_as_the_bytes_it_is() {
         let dir = repo();

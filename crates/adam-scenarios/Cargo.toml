@@ -1,0 +1,40 @@
+[package]
+name = "adam-scenarios"
+description = "Gherkin scenarios that cross crates, run one per test under cargo nextest (cucumber for the steps, libtest-mimic for the listing)"
+readme = "README.md"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+adam-a2a-runtime = { workspace = true, default-features = true }
+adam-engine = { workspace = true }
+adam-error = { workspace = true }
+adam-llm-agent = { workspace = true }
+adam-mcp = { workspace = true }
+# The fake thread-tools endpoint (`request_upload`), a test double the steps drive the real client against.
+adam-mcp-testkit = { workspace = true }
+adam-runtime = { workspace = true }
+adam-ui = { workspace = true, default-features = true }
+cucumber = { workspace = true }
+futures = { workspace = true }
+regex = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+# The in-process presign target: the bucket the agent `PUT`s to.
+wiremock = { workspace = true }
+
+[dev-dependencies]
+libtest-mimic = { workspace = true }
+
+[[test]]
+name = "scenarios"
+path = "tests/scenarios.rs"
+harness = false
+
+[lints]
+workspace = true

@@ -1672,6 +1672,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::test_support::symlink;
 
     /// The place at `root`, opened as the tools open it: the check and the hold of a directory.
     fn open(root: &Path) -> Result<SlotDir, String> {
@@ -2142,17 +2143,14 @@ mod tests {
     /// shows that it fails for a write made in place.
     #[test]
     fn a_write_or_an_edit_replaces_the_file_and_never_changes_the_one_a_read_holds() {
+        use crate::test_support::identity;
         use std::io::Read as _;
-        use std::os::unix::fs::MetadataExt as _;
         let dir = root();
         let path = dir.path().join("src/shared.txt");
         let (old, new) = ("alpha\n".repeat(2_000), "bravo\n".repeat(2_000));
         let open_old = |text: &str| {
             fs::write(&path, text).unwrap();
-            (
-                fs::File::open(&path).unwrap(),
-                fs::metadata(&path).unwrap().ino(),
-            )
+            (fs::File::open(&path).unwrap(), identity(&path))
         };
         let seen = |mut held: fs::File| {
             let mut text = String::new();
@@ -2170,14 +2168,14 @@ mod tests {
         write_in(dir.path(), "src/shared.txt", &new).unwrap();
         assert_eq!(seen(held), old, "the open file is untouched");
         assert_eq!(fs::read_to_string(&path).unwrap(), new);
-        assert_ne!(fs::metadata(&path).unwrap().ino(), ino, "a new file");
+        assert_ne!(identity(&path), ino, "a new file");
 
         // `edit_file`.
         let (held, ino) = open_old(&old);
         edit_in(dir.path(), "src/shared.txt", "alpha", "bravo", true).unwrap();
         assert_eq!(seen(held), old, "the open file is untouched");
         assert_eq!(fs::read_to_string(&path).unwrap(), new);
-        assert_ne!(fs::metadata(&path).unwrap().ino(), ino, "a new file");
+        assert_ne!(identity(&path), ino, "a new file");
     }
 
     /// The same, as readers and a writer that run at the same time: no read is half of each.
@@ -2262,6 +2260,22 @@ mod tests {
         );
     }
 
+    /// The Windows twin of the mode tests: the permission bits that exist there are the read-only
+    /// attribute, which a replaced file keeps.
+    #[cfg(windows)]
+    #[test]
+    fn a_replaced_file_keeps_its_read_only_attribute() {
+        let dir = root();
+        let path = dir.path().join("fixed.txt");
+        fs::write(&path, "old\n").unwrap();
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions).unwrap();
+        write_in(dir.path(), "fixed.txt", "new\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
+        assert!(fs::metadata(&path).unwrap().permissions().readonly());
+    }
+
     #[test]
     fn too_much_content_is_refused_before_anything_is_written() {
         let dir = root();
@@ -2271,13 +2285,12 @@ mod tests {
         assert!(write_in(dir.path(), "ok.txt", &"x".repeat(WRITE_CAP)).is_ok());
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_write_through_a_symlink_changes_nothing() {
         let dir = root();
         let outside = tempfile::tempdir().unwrap();
         fs::write(outside.path().join("target"), "keep").unwrap();
-        std::os::unix::fs::symlink(outside.path().join("target"), dir.path().join("link")).unwrap();
+        symlink(outside.path().join("target"), dir.path().join("link")).unwrap();
         assert!(
             write_in(dir.path(), "link", "overwritten")
                 .unwrap_err()
@@ -2867,15 +2880,13 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_symlink_is_not_edited_through() {
         let dir = with_main();
         let outside = tempfile::tempdir().unwrap();
         fs::write(outside.path().join("secret"), "s3cr3t").unwrap();
-        std::os::unix::fs::symlink(outside.path().join("secret"), dir.path().join("link")).unwrap();
-        std::os::unix::fs::symlink(dir.path().join("src/main.rs"), dir.path().join("inside"))
-            .unwrap();
+        symlink(outside.path().join("secret"), dir.path().join("link")).unwrap();
+        symlink(dir.path().join("src/main.rs"), dir.path().join("inside")).unwrap();
         for rel in ["link", "inside"] {
             let why = edit_in(dir.path(), rel, "s3cr3t", "x", false).unwrap_err();
             assert!(why.contains("symlink"), "{rel}: {why}");

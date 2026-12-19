@@ -45,5 +45,9 @@ proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true }
 
+# The file id of a file, for a test (the inode's equal on Windows).
+[target.'cfg(windows)'.dev-dependencies]
+adam-beneath-root.workspace = true
+
 [lints]
 workspace = true

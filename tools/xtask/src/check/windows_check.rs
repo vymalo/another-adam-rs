@@ -11,6 +11,9 @@
 //! - adam-store-sqlite is one since slice 10: its lock is `File::try_lock` (`LockFileEx` on Windows). The bundled
 //!   SQLite is a C build, so this check gives the C compiler and archiver of the target the no-op `true`: nothing is
 //!   compiled or linked here, only type-checked. `windows-test` builds SQLite for real on a Windows runner.
+//! - adam-code-tools is one since slice 11, with its unit tests: a test of a Unix-only feature (the permission
+//!   bits, a FIFO, `/proc`, a non-UTF-8 name) is `#[cfg(unix)]`, each with its reason; the symbolic-link and
+//!   file-identity tests run on both (`src/test_support.rs`).
 //! - No file is tolerated: there is no list of files that fail. A crate that is not in `PORTED` has
 //!   not been ported.
 //!
@@ -25,7 +28,7 @@ use clap::ValueEnum;
 use crate::util::{Cmd, FileGuard};
 
 const TARGET: &str = "x86_64-pc-windows-gnu";
-const PORTED: [&str; 7] = [
+const PORTED: [&str; 8] = [
     "adam-owner-pipe",
     "adam-process-job",
     "adam-beneath-root",
@@ -33,6 +36,7 @@ const PORTED: [&str; 7] = [
     "adam-workspace",
     "adam-engine",
     "adam-store-sqlite",
+    "adam-code-tools",
 ];
 const PLANTED: &str = "use std::os::unix::fs::PermissionsExt as _;\n";
 const SELF_TEST_FILES: [&str; 7] = [
@@ -179,6 +183,14 @@ mod tests {
             "+ cargo check -p adam-store-sqlite --tests --locked --target x86_64-pc-windows-gnu"
         );
         assert!(PORTED.contains(&"adam-store-sqlite"));
+    }
+
+    #[test]
+    fn the_code_tools_are_checked_with_their_unit_tests() {
+        assert_eq!(
+            check_cmd("adam-code-tools").line(),
+            "+ cargo check -p adam-code-tools --tests --locked --target x86_64-pc-windows-gnu"
+        );
     }
 
     #[test]

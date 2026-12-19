@@ -1004,6 +1004,35 @@ async fn a_server_that_reports_its_status_is_not_ready_until_it_says_it_is_quies
 }
 
 #[tokio::test]
+async fn rust_analyzer_is_not_ready_before_its_first_status_even_though_its_answer_does_not_say_it_reports_one()
+ {
+    // What the release gate of PR 1046 saw: rust-analyzer's `initialize` answer does not name
+    // `serverStatusNotification` (it reports because the client asked), and its first status comes
+    // after `SETTLE`. The empty set it publishes before that was taken as final, and the call
+    // answered "no errors" after under a second.
+    let lsp = Lsp::new(json!({
+        "status_unadvertised": true,
+        "status_ms": 600,
+        "status_delay_ms": 700,
+        "check_delay_ms": 100,
+        "check_ms": 200,
+        "empty_diagnostics_after_ms": 100,
+        "real_diagnostics_after_ms": 2000,
+        "diagnostics": [diag(1, 0, 0, "after the check")]
+    }))
+    .await;
+    rust_project(&lsp);
+    let out = lsp
+        .diagnostics(json!({"path": "src/lib.rs", "wait": 60}))
+        .await;
+    assert!(
+        out.content.contains("after the check") && !out.content.contains("still indexing"),
+        "{}",
+        out.content
+    );
+}
+
+#[tokio::test]
 async fn a_full_rust_analyzer_is_not_done_when_it_is_quiet_but_has_not_checked_yet() {
     // What the release gate of v0.31.0 saw: rust-analyzer says it is quiet, publishes an empty set,
     // and its check run (the source of a rustc error) begins after the settle times of the client

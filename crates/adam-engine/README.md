@@ -7,7 +7,7 @@ model client the host gives, and no server, no protocol and nothing on the netwo
 |---|---|
 | [Approvals](docs/approvals.md) | a hook asks the person before a tool call |
 | [Questions](docs/questions.md) | `questions/v1`, answered as values |
-| [Parts, tier, effort](docs/parts-and-tier.md) | data and files in a message, access tier, reasoning level |
+| [Parts, tier, mode, effort](docs/parts-and-tier.md) | data and files in a message, access tier, mode, reasoning level |
 | [MCP and features](docs/mcp-and-features.md) | `mcp`, `remote`, `uploads/v1` |
 
 ## Built from

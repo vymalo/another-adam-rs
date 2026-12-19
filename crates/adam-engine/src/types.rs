@@ -129,6 +129,10 @@ pub struct Say {
     /// ([`with_reasoning_effort`](Self::with_reasoning_effort), ADR 0063); `None`: the level an
     /// earlier message of the run asked for, or the model's own when this message names a model.
     pub reasoning_effort: Option<adam_model::ReasoningEffort>,
+    /// The mode of the agent's folder this message asks its run to work in
+    /// ([`with_mode`](Self::with_mode), `agent-mode/v1`, ADR 0039); `None`: the folder's default, or
+    /// the one an earlier message of the run named.
+    pub mode: Option<String>,
 }
 
 impl Say {
@@ -147,6 +151,7 @@ impl Say {
             prompt_statement: None,
             tier: None,
             reasoning_effort: None,
+            mode: None,
         }
     }
 
@@ -182,6 +187,21 @@ impl Say {
     #[must_use]
     pub fn with_tier(mut self, tier: adam_a2a::AccessTier) -> Self {
         self.tier = Some(tier);
+        self
+    }
+
+    /// Work this message's run in the mode `name` of the agent's folder (`modes/<name>.md`,
+    /// `agent-mode/v1`, ADR 0039 decision 3), as a served front does when a message names one: the
+    /// agent withholds the tools the mode does not list and adds the mode's words to its
+    /// instructions. A mode only narrows: the access tier ([`with_tier`](Self::with_tier)) still
+    /// caps. The engine refuses a name the folder does not declare, or any name when the folder
+    /// declares no modes, with [`EngineError::Invalid`] whose sentence begins `mode_not_offered`
+    /// (the served sentence), and writes nothing. The choice holds for the run until a later message
+    /// names another. A message to a child session cannot name one: the session's mode is its
+    /// helper's.
+    #[must_use]
+    pub fn with_mode(mut self, name: impl Into<String>) -> Self {
+        self.mode = Some(name.into());
         self
     }
 
