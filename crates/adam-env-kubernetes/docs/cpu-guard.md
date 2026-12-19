@@ -18,3 +18,6 @@ Detects a mining run pod. Off unless `Settings::cpu_guard` is `Some(GuardSetting
   `release`. A failure is retried next sweep.
 - Logs carry the 12-hex run hash, never run id, command, path or secret. Counters
   `adam.run_pod.cpu_guard.{flags,samples,stops}` ([`adam-otel`](../../adam-otel/README.md)).
+- The idle sweep (`reap_idle`) spares a pod while the guard's last reading of it (no older than `2 x sample`) is at or above
+  `high_fraction` and the guard has not flagged it (R1) or stopped it. Without that, a quiet pod would be reaped (default 300 s)
+  before R1 can fire (quiet + sustained). Unreadable metrics, or a guard that is off, spare nothing: the sweep frees the pod as before.
