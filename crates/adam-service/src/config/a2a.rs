@@ -1,6 +1,7 @@
-//! The optional features of the A2A server: push, card signing, schedules, the catalogue.
+//! The optional features of the A2A server: push, card signing, schedules, resources, the catalogue.
 
 use super::*;
+use secrecy::ExposeSecret as _;
 
 /// The optional features of the A2A server: **nothing is on by default**.
 #[derive(Clone, Debug, Default)]
@@ -21,6 +22,9 @@ pub struct A2aSettings {
     /// `A2A_SCHEDULES` (`a2a.schedules`): `schedules/v1`. `None` (the default): the card lists nothing and the calls are
     /// refused.
     pub schedules: Option<SchedulesSettings>,
+    /// `A2A_RESOURCES` (`a2a.resources`): `resources/v1` (ADR 0117). **On by default**, and then it reports only to the
+    /// callers of `A2A_RESOURCES_BEARER_TOKENS`: with none, nobody receives anything. `None`: off, the card lists nothing.
+    pub resources: Option<ResourcesSettings>,
     /// `A2A_CATALOG` (`a2a.catalog`): the public API catalogue's section, as JSON. `None`: the catalogue lists the A2A endpoint
     /// at the origin of `PUBLIC_URL` (ADR 0103).
     pub catalog: Option<adam_a2a::CatalogSection>,
@@ -55,6 +59,57 @@ impl SchedulesSettings {
                 max_prompt_bytes: usize::try_from(prompt).unwrap_or(16_384),
             },
         })
+    }
+}
+
+/// `resources/v1` as the deployment has it (`A2A_RESOURCES*`, ADR 0117).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResourcesSettings {
+    /// The A2A subjects (`token-<index>` of `A2A_BEARER_TOKENS`) of the tokens in `A2A_RESOURCES_BEARER_TOKENS`. Empty: no
+    /// recipient, which is not an error.
+    pub recipients: Vec<String>,
+}
+
+impl ResourcesSettings {
+    /// `None` when `A2A_RESOURCES` is `false`; **on** when it is unset. A token of `A2A_RESOURCES_BEARER_TOKENS` that is not in
+    /// `a2a_tokens` is a problem (the process exits 78): a recipient must be a caller the server authenticates.
+    fn parse(
+        get: &impl Fn(&str) -> Option<String>,
+        a2a_tokens: &[SecretString],
+        problems: &mut Vec<String>,
+    ) -> Option<Self> {
+        let on = match get("A2A_RESOURCES").as_deref() {
+            None => true,
+            Some(_) => parse_flag(get, "A2A_RESOURCES", problems),
+        };
+        if !on {
+            return None;
+        }
+        let mut recipients = Vec::new();
+        for token in get("A2A_RESOURCES_BEARER_TOKENS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
+            // The server's subject is the position of the token in the list; the last one wins when a token is listed twice.
+            let found = a2a_tokens
+                .iter()
+                .rposition(|a2a| a2a.expose_secret() == token);
+            match found {
+                Some(index) => {
+                    let subject = format!("token-{index}");
+                    if !recipients.contains(&subject) {
+                        recipients.push(subject);
+                    }
+                }
+                None => problems.push(
+                    "A2A_RESOURCES_BEARER_TOKENS names a token that A2A_BEARER_TOKENS does not hold: a recipient must be a caller of the A2A server"
+                        .into(),
+                ),
+            }
+        }
+        Some(Self { recipients })
     }
 }
 
@@ -245,8 +300,13 @@ impl ServiceConfig {
 }
 
 impl A2aSettings {
-    /// Read the optional A2A variables, adding a problem for each unusable one.
-    pub fn parse(lookup: &impl Fn(&str) -> Option<String>, problems: &mut Vec<String>) -> Self {
+    /// Read the optional A2A variables, adding a problem for each unusable one. `a2a_tokens` is `A2A_BEARER_TOKENS`, which
+    /// the tokens of `A2A_RESOURCES_BEARER_TOKENS` must be among.
+    pub fn parse(
+        lookup: &impl Fn(&str) -> Option<String>,
+        a2a_tokens: &[SecretString],
+        problems: &mut Vec<String>,
+    ) -> Self {
         let get = |name: &str| not_blank(lookup, name);
         let docs = parse_flag(&get, "A2A_DOCS", problems);
         if get("A2A_STANDARD").is_some() {
@@ -280,6 +340,7 @@ impl A2aSettings {
             standard,
             signed,
             schedules: SchedulesSettings::parse(&get, problems),
+            resources: ResourcesSettings::parse(&get, a2a_tokens, problems),
             catalog,
         }
     }

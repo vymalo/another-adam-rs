@@ -223,6 +223,13 @@ impl Service {
         self
     }
 
+    /// Serve `resources/v1` ([`RuntimeTaskBackend::with_resources`]); the caller lists the extension on the card.
+    #[must_use]
+    pub fn with_resources(mut self, resources: adam_a2a_runtime::Resources) -> Self {
+        self.backend = self.backend.with_resources(resources);
+        self
+    }
+
     /// Serve `agent-mode/v1` for an agent whose card declares `modes`
     /// ([`RuntimeTaskBackend::with_agent_modes`]); `None` changes nothing.
     #[must_use]

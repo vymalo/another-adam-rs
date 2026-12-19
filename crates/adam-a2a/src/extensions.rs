@@ -1,6 +1,6 @@
 //! The A2A extensions an agent that draws on a screen declares: the URIs, and the card entries.
 //!
-//! Twenty-one extensions, each optional (a client that does not know one ignores it), detected by the
+//! Twenty-two extensions, each optional (a client that does not know one ignores it), detected by the
 //! client from the card it reads, and removable without breaking plain A2A:
 //!
 //! | Extension | URI | What it is |
@@ -28,6 +28,7 @@
 //! | `model-pick/v1` | [`MODEL_PICK_EXTENSION`] | the card lists the model aliases the deployment offers, and an activated message names one (`model`) for its run; an alias outside the list is refused as `model_not_offered` (ADR 0064, amended 2026-11-23) |
 //! | `schedules/v1` | [`SCHEDULES_EXTENSION`] | the card lists the timetable kinds and limits; a client that activates it creates, lists and deletes schedules owned by the caller, and each firing is a task of the caller's |
 //! | `agent-mode/v1` | [`AGENT_MODE_EXTENSION`] | the card lists the primary modes the folder declares (`build`, `plan`) and the default; an activated message names one (`mode`) and it holds until another is picked; a mode outside the list is refused, and a mode only narrows (ADR 0039, decision 3) |
+//! | `resources/v1` | [`RESOURCES_EXTENSION`] | the agent reports its pools (`limit`, `inUse`, `waiting`) in the metadata of `working` status updates, at the start of work and at most every 2 s, only to a caller whose token the deployment named (ADR 0117) |
 //!
 //! The contracts are the orchestration layer's (`docs/api/ui-catalog-v2.md`,
 //! `docs/api/thread-tools-v1.md`, `docs/api/steps-v1.md`, `docs/api/text-stream-v1.md`,
@@ -107,6 +108,14 @@ pub const BUILD_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/buil
 /// to a client whose request activated it, and writes a task's totals in the task's `metadata` under
 /// this URI when the task ends or waits, whoever asked (ADR 0032).
 pub const USAGE_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/usage/v1";
+
+/// The URI of the `resources/v1` extension: the agent reports what its pools hold (`{"pools": {"<pool>":
+/// {"limit": n|null, "inUse": n, "waiting": n}}, "tokens"?: {"limit", "available"}}`) as a `working`
+/// status update with no message and the report in `metadata` under this URI, when the task starts to
+/// work and then at most every 2 seconds. Only a caller whose bearer token is in
+/// `A2A_RESOURCES_BEARER_TOKENS` is sent it; any other caller gets nothing and no error. The card entry
+/// has no `params` (ADR 0117, accepted 2026-12-19).
+pub const RESOURCES_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/resources/v1";
 
 /// The URI of the `access-tier/v1` extension: a message that activates it carries, in its metadata
 /// under this URI, `{"tier": "plan" | "edits" | "auto" | "bypass"}`, how much the agent may do alone
@@ -590,6 +599,15 @@ impl ExtensionConfig {
         let mut extension = Self::new(USAGE_EXTENSION);
         extension.description =
             Some("Reports the tokens of each model call and the task's totals.".into());
+        extension
+    }
+
+    /// The `resources/v1` extension: the agent reports what its pools hold to the callers the deployment
+    /// named. Optional, no parameters; the description is the contract's.
+    pub fn resources() -> Self {
+        let mut extension = Self::new(RESOURCES_EXTENSION);
+        extension.description =
+            Some("Reports what the agent's pools hold, to callers the deployment named.".into());
         extension
     }
 
@@ -1310,6 +1328,7 @@ mod tests {
             ExtensionConfig::mentions(),
             ExtensionConfig::steer(),
             ExtensionConfig::usage(),
+            ExtensionConfig::resources(),
             ExtensionConfig::prompt_statement(),
         ] {
             assert!(!e.required, "{}", e.uri);
@@ -1323,6 +1342,11 @@ mod tests {
         assert_eq!(ExtensionConfig::mentions().uri, MENTIONS_EXTENSION);
         assert_eq!(ExtensionConfig::steer().uri, STEER_EXTENSION);
         assert_eq!(ExtensionConfig::usage().uri, USAGE_EXTENSION);
+        assert_eq!(ExtensionConfig::resources().uri, RESOURCES_EXTENSION);
+        assert_eq!(
+            RESOURCES_EXTENSION,
+            "https://agents.vymalo.com/a2a/extensions/resources/v1"
+        );
         // The card entry is the contract's, word for word.
         assert_eq!(
             ExtensionConfig::usage().description.as_deref(),

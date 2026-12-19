@@ -164,6 +164,28 @@
           },
           "type": "object"
         },
+        "resources": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": true,
+          "description": "lists the `resources/v1` extension and sends the process's pools (`limit`, `inUse`, `waiting`) to the callers of `A2A_RESOURCES_BEARER_TOKENS` while a task works, at its start and then at most every 2 seconds; nothing is listed or sent w...",
+          "x-adam-env": "A2A_RESOURCES"
+        },
+        "resources_bearer_tokens": {
+          "description": "comma-separated tokens that receive the report; each must also be in `A2A_BEARER_TOKENS`, or the process exits 78. A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+          "items": {
+            "$ref": "#/$defs/reference"
+          },
+          "type": "array",
+          "x-adam-env": "A2A_RESOURCES_BEARER_TOKENS",
+          "x-adam-secret": "reference"
+        },
         "schedules": {
           "anyOf": [
             {

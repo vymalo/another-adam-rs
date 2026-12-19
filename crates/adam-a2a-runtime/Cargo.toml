@@ -20,6 +20,7 @@ a2a-lf.workspace = true
 adam-person.workspace = true
 adam-a2a = { workspace = true }
 adam-agent-fs.workspace = true
+adam-budget.workspace = true
 adam-core.workspace = true
 adam-runtime.workspace = true
 adam-schedule.workspace = true
@@ -78,3 +79,7 @@ required-features = ["push"]
 
 [lints]
 workspace = true
+
+[[test]]
+name = "resources"
+required-features = ["push"]

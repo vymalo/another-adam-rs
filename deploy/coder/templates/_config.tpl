@@ -33,6 +33,8 @@ A2A_PUSH_ALLOWED_URLS a2a.push.allowed_urls l
 A2A_PUSH_ALLOW_PRIVATE a2a.push.allow_private b
 A2A_PUSH_GIVE_UP_AFTER_SECS a2a.push.give_up_after_secs i
 A2A_PUSH_REQUEST_TIMEOUT_SECS a2a.push.request_timeout_secs i
+A2A_RESOURCES a2a.resources b
+A2A_RESOURCES_BEARER_TOKENS a2a.resources_bearer_tokens l
 A2A_SCHEDULES a2a.schedules b
 A2A_SCHEDULES_MAX_PER_CALLER a2a.schedules_max_per_caller i
 A2A_SCHEDULES_MAX_PROMPT_BYTES a2a.schedules_max_prompt_bytes i

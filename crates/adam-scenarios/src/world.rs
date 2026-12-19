@@ -31,6 +31,8 @@ pub struct ScenarioWorld {
     pub engine: Option<EngineRun>,
     /// The state of the `uploads/v1` scenarios.
     pub uploads: crate::uploads::Rig,
+    /// The state of the `resources/v1` scenarios.
+    pub resources: crate::resources::Rig,
 }
 
 // By hand, not `#[derive(World)]`: cucumber's macros expand to `std::sync::LazyLock`, which ADR 0101 bans.

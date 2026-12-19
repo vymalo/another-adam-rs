@@ -11,6 +11,8 @@ rust-version.workspace = true
 
 [dependencies]
 adam-a2a-runtime = { workspace = true, default-features = true }
+adam-admission-local = { workspace = true }
+adam-budget = { workspace = true }
 adam-engine = { workspace = true }
 adam-error = { workspace = true }
 adam-llm-agent = { workspace = true }

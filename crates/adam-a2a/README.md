@@ -17,6 +17,8 @@ inside one process.
 | `client` | no | the generated `/rpc` client, `SigningTransport`, `CompactTransport` |
 | `test-util` | no | `InMemoryBackend`, `InMemoryPushStore` |
 
+`RESOURCES_EXTENSION` and `ExtensionConfig::resources` are the URI and the card entry of `resources/v1` (ADR 0117), served by `adam-a2a-runtime`.
+
 `A2A_BINDINGS` (read by `adam-service`) picks which bindings are served. The card lists only what
 is built and enabled. Without `server` (ADR 0047) the crate is data and the port: no HTTP, no TLS.
 

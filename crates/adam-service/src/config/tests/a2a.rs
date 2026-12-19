@@ -308,3 +308,58 @@ fn parse_or_and_parse_flag_collect_problems_and_fall_back() {
         "{problems:?}"
     );
 }
+
+#[test]
+fn resources_are_on_by_default_and_name_no_recipient() {
+    let settings = parse(&full()).unwrap().a2a.resources.unwrap();
+    assert!(settings.recipients.is_empty(), "{settings:?}");
+    // A blank list is no recipient too, and not a problem.
+    let mut vars = full();
+    vars.insert("A2A_RESOURCES_BEARER_TOKENS", " , ");
+    assert!(
+        parse(&vars)
+            .unwrap()
+            .a2a
+            .resources
+            .unwrap()
+            .recipients
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_resources_recipient_is_the_subject_of_its_a2a_token() {
+    let mut vars = full();
+    vars.insert("A2A_RESOURCES_BEARER_TOKENS", " two ,one, two");
+    let settings = parse(&vars).unwrap().a2a.resources.unwrap();
+    // `one, two` are `token-0` and `token-1`; each is named once, in the order given.
+    assert_eq!(settings.recipients, ["token-1", "token-0"]);
+}
+
+#[test]
+fn a_resources_token_that_is_not_an_a2a_token_stops_the_process() {
+    let mut vars = full();
+    vars.insert("A2A_RESOURCES_BEARER_TOKENS", "one,stranger");
+    let error = parse(&vars).unwrap_err();
+    assert!(
+        mentions(&error.problems, "A2A_RESOURCES_BEARER_TOKENS"),
+        "{error:?}"
+    );
+    assert_eq!(crate::exit_code(&error), 78);
+    // Off, the list is not read at all.
+    vars.insert("A2A_RESOURCES", "false");
+    assert!(parse(&vars).is_ok());
+}
+
+#[test]
+fn resources_are_off_with_a2a_resources_false_and_a_bad_flag_is_a_problem() {
+    let mut vars = full();
+    vars.insert("A2A_RESOURCES", "false");
+    assert!(parse(&vars).unwrap().a2a.resources.is_none());
+    vars.insert("A2A_RESOURCES", "maybe");
+    assert!(mentions(&problems_of(&vars), "A2A_RESOURCES"));
+    // A role that does not serve A2A reads none of it.
+    let mut vars = with_role("worker");
+    vars.insert("A2A_RESOURCES_BEARER_TOKENS", "stranger");
+    assert!(parse(&vars).unwrap().a2a.resources.is_none());
+}

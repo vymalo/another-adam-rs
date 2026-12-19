@@ -47,6 +47,7 @@ mod prompt_statement;
 #[cfg(feature = "push")]
 mod push;
 mod reasoning;
+mod resources;
 mod schedules;
 mod session_events;
 mod steps;
@@ -86,6 +87,10 @@ pub use prompt_statement::PAYLOAD_PROMPT_STATEMENT;
 #[cfg(feature = "push")]
 pub use push::StorePushStore;
 pub use reasoning::CONTEXT_REASONING_EFFORT;
+pub use resources::{
+    INTERVAL as RESOURCES_INTERVAL, Resources, UsageSource, report as resources_report,
+    unlimited as unlimited_usage,
+};
 pub use schedules::Schedules;
 pub use tier::CONTEXT_ACCESS_TIER;
 pub use uploads::CONTEXT_UPLOADS;

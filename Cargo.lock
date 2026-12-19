@@ -164,6 +164,7 @@ dependencies = [
  "a2a-lf",
  "adam-a2a",
  "adam-agent-fs",
+ "adam-budget",
  "adam-cell",
  "adam-core",
  "adam-error",
@@ -1364,6 +1365,8 @@ name = "adam-scenarios"
 version = "0.40.0"
 dependencies = [
  "adam-a2a-runtime",
+ "adam-admission-local",
+ "adam-budget",
  "adam-engine",
  "adam-error",
  "adam-llm-agent",

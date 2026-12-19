@@ -2,6 +2,15 @@
 
 Each entry and its refusals: [Extensions](../../../docs/reference/extensions.md). Identity: [identity](identity.md).
 
+## Resources (`resources/v1`)
+
+`with_resources(Resources::new(source, subjects))` serves it (ADR 0117); the card lists `ExtensionConfig::resources`. A
+subscriber whose caller activated the URI and whose subject is in `subjects` is sent a `working` update with no message and
+`metadata[URI] = {"pools": {"modelCalls": {"limit": 2|null, "inUse": 1, "waiting": 0}, ..}, "tokens"?: {..}}`: one when its
+stream starts, then one per 2 s from a timer of the stream, so an idle task is reported too. `resources_report` is the one
+mapping from `adam_budget::Usage`. A source that fails or panics skips that report only; a full queue drops it. Any other
+caller is sent nothing and told nothing. Tests: `tests/resources.rs`.
+
 ## Schedules (`schedules/v1`)
 
 `with_schedules(Schedules::new(runtime, agent, OwnedLimits))` serves it; the card lists

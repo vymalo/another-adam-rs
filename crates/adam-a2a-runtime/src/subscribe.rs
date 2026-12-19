@@ -9,8 +9,8 @@ use a2a::{
     TaskStatusUpdateEvent,
 };
 use adam_a2a::{
-    AccessTier, BackendError, CHILD_SESSIONS_EXTENSION, Caller, STEPS_EXTENSION,
-    TEXT_STREAM_EXTENSION, TaskEvent, USAGE_EXTENSION,
+    AccessTier, BackendError, CHILD_SESSIONS_EXTENSION, Caller, RESOURCES_EXTENSION,
+    STEPS_EXTENSION, TEXT_STREAM_EXTENSION, TaskEvent, USAGE_EXTENSION,
 };
 use adam_runtime::{
     AGENT_TEXT_KIND, ArtifactRef, FileRef, Received, RunEvent, RunSubscription, RunView, StepEvent,
@@ -145,6 +145,22 @@ impl Queue {
             }
         };
         self.tx.send((item, permit)).await.is_ok()
+    }
+
+    /// Queue one report of the pools if there is room now, and drop it if there is not: a later
+    /// report says the same and more, and a slow reader must never hold the pump back for it.
+    /// `false` when the subscriber is gone.
+    fn try_report(&self, event: TaskEvent) -> bool {
+        let item = Ok(event);
+        let want = u32::try_from(item_bytes(&item).min(CHANNEL_BYTES)).unwrap_or(u32::MAX);
+        let Ok(permit) = self.budget.clone().try_acquire_many_owned(want) else {
+            return !self.tx.is_closed();
+        };
+        match self.tx.try_send((item, Some(permit))) {
+            Ok(()) => true,
+            Err(mpsc::error::TrySendError::Full(_)) => true,
+            Err(mpsc::error::TrySendError::Closed(_)) => false,
+        }
     }
 
     /// The bytes of payload queued for this subscriber, for the test of the bound.
@@ -294,6 +310,9 @@ struct Tracker {
     /// The request activated `usage/v1`: each completed model call is reported as a status update with
     /// no message. Without it nothing is said of them (the totals are on the task either way).
     usage: bool,
+    /// The request activated `resources/v1` and its caller is one the deployment named: the pools
+    /// are reported to it (ADR 0117). `None` for any other caller, who is told nothing.
+    resources: Option<crate::Resources>,
     /// The request activated `access-tier/v1`: the tier the subscriber was last told, which a status
     /// update says again when the run's tier changes. `None` when it did not activate it.
     tier: Option<AccessTier>,
@@ -330,6 +349,7 @@ impl Tracker {
         view: &RunView,
         caller: &Caller,
         tier: Option<AccessTier>,
+        resources: Option<crate::Resources>,
     ) -> Self {
         let mut ids = ArtifactIds::default();
         let seen_artifacts = view
@@ -352,6 +372,9 @@ impl Tracker {
             reported: HashMap::new(),
             text_stream: caller.has_extension(TEXT_STREAM_EXTENSION),
             usage: caller.has_extension(USAGE_EXTENSION),
+            resources: resources.filter(|r| {
+                caller.has_extension(RESOURCES_EXTENSION) && r.sends_to(&caller.subject)
+            }),
             tier,
             open_status: quiet(&task.status),
         }
@@ -392,6 +415,13 @@ impl Tracker {
             }));
         }
         events
+    }
+
+    /// The report of the pools, when this subscriber is a recipient and they can be read now.
+    fn resources_report(&self) -> Option<TaskEvent> {
+        self.resources
+            .as_ref()?
+            .event(&self.task_id, &self.context_id)
     }
 
     /// Events for the artifacts this subscriber has not been sent, each mapped from the entry of
@@ -642,7 +672,14 @@ async fn pump(
             version: view.version,
         });
     }
-    let mut tracker = Tracker::new(&task, context_id, &view, caller, told);
+    let mut tracker = Tracker::new(
+        &task,
+        context_id,
+        &view,
+        caller,
+        told,
+        backend.resources.clone(),
+    );
     let ends = task.status.state.is_terminal()
         || matches!(
             task.status.state,
@@ -654,12 +691,33 @@ async fn pump(
 
     let mut ticker = tokio::time::interval(backend.poll);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // `resources/v1`: one report now that the task works, then one per interval, from a timer of its
+    // own, so a task that is idle (no event, no change to poll) is still reported. The first tick of
+    // an interval is at once; that is the report at the start of the work.
+    let mut resources_ticker = tracker.resources.is_some().then(|| {
+        let mut every = tokio::time::interval(crate::resources::INTERVAL);
+        every.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        every
+    });
     let mut failures = 0u32;
     loop {
         let mut poll = false;
         tokio::select! {
             () = queue.tx.closed() => return Ok(()),
             _ = ticker.tick() => poll = true,
+            _ = async {
+                match resources_ticker.as_mut() {
+                    Some(every) => every.tick().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Some(report) = tracker.resources_report()
+                    && !queue.try_report(report)
+                {
+                    return Ok(());
+                }
+                continue;
+            }
             event = async {
                 match live.as_mut() {
                     Some(sub) => sub.recv().await,
@@ -894,7 +952,7 @@ mod tests {
 
     async fn tracker(view: &RunView, backend: &RuntimeTaskBackend) -> Tracker {
         let task = backend.task_of(view, "ctx").await;
-        Tracker::new(&task, "ctx".into(), view, &Caller::new("t"), None)
+        Tracker::new(&task, "ctx".into(), view, &Caller::new("t"), None, None)
     }
 
     /// The ids of the artifacts a sync said.

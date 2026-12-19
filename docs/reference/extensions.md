@@ -5,7 +5,7 @@ check): [Extensions: the evidence](../../.agents/docs/reference/extensions.md).
 
 Extensions are optional: a client activates only listed URIs and ignores unknown ones. Activation: [The A2A server](a2a-server.md). Decision: ADR 0006.
 
-Twenty-three URIs, one row each, in five tables. **Listed** says when the card carries the URI, on the coder
+Twenty-four URIs, one row each, in five tables. **Listed** says when the card carries the URI, on the coder
 (`adam-coder`) and on a folder agent (`adam-agent`). **Served** says whether adam acts on it once a client activates it.
 **Contract** is a page on [the system's site](https://vymalo.github.io/another-agentic-system/api/extensions) (*verified*
 2026-11-26).
