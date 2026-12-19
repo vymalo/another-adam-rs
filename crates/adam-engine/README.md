@@ -33,6 +33,6 @@ engine's tree holds no HTTP client or TLS. An application ships its agent with `
 ## Windows (ADR 0114)
 
 The engine builds for Windows and its tests run there (`cargo xtask check windows-check`, `cargo xtask ci windows-test`).
-The local agent's file tools work. A command (`run_command`, `run`) is refused with a permanent tool error until the
-Job Object holds it ([`adam-code-tools`](../adam-code-tools/README.md)). `adam-store-sqlite` locks its file with
+The local agent's file tools and commands (`run_command`, `run`) work: a command runs in a Job Object, and a timeout or
+a cancel ends its whole tree ([`adam-code-tools`](../adam-code-tools/README.md)). `adam-store-sqlite` locks its file with
 `flock` and has no Windows build, so a host there gives the engine another store.

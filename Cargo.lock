@@ -423,6 +423,7 @@ dependencies = [
  "adam-error",
  "adam-llm-agent",
  "adam-model",
+ "adam-process-job",
  "adam-runtime",
  "adam-workspace",
  "aho-corasick",

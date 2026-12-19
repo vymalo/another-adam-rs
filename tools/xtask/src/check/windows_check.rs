@@ -13,7 +13,7 @@
 //!
 //! `self-test` plants a Unix-only import in the client of the sandbox, in the Windows slot directory
 //! of adam-workspace, in a file of its library that slice 7 ported, in one of its integration
-//! tests and in the file tools of adam-code-tools that slice 8 ported, and expects the check to fail
+//! tests and in the file tools of adam-code-tools that slice 8 ported and its command runner that slice 9 ported, and expects the check to fail
 //! for each.
 
 use anyhow::{Result, bail};
@@ -31,12 +31,13 @@ const PORTED: [&str; 6] = [
     "adam-engine",
 ];
 const PLANTED: &str = "use std::os::unix::fs::PermissionsExt as _;\n";
-const SELF_TEST_FILES: [&str; 5] = [
+const SELF_TEST_FILES: [&str; 6] = [
     "crates/adam-git-sandbox/src/client.rs",
     "crates/adam-workspace/src/safe_fs/slot_dir/windows.rs",
     "crates/adam-workspace/src/environment.rs",
     "crates/adam-workspace/tests/workspace.rs",
     "crates/adam-code-tools/src/find.rs",
+    "crates/adam-code-tools/src/shell.rs",
 ];
 
 #[derive(Clone, Copy, Default, ValueEnum)]
@@ -44,7 +45,7 @@ pub enum Mode {
     /// Check every ported crate
     #[default]
     Check,
-    /// Plant a Unix-only import in five files and expect the check to fail for each
+    /// Plant a Unix-only import in six files and expect the check to fail for each
     SelfTest,
 }
 

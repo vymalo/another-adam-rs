@@ -12,7 +12,11 @@
 //!   named pipe in a directory or copy a symbolic link are Unix only, each with its reason.
 //! - adam-engine (slice 8): its unit and integration tests, built here because `windows-check` has no C
 //!   compiler for the dev-dependencies. The tests that need a command, a link or the SQLite store's
-//!   `flock` are Unix only, each with its reason; one Windows test shows that a command is refused.
+//!   `flock` are Unix only, each with its reason; two Windows tests show that a command runs and that a timeout
+//!   kills its tree (slice 9).
+//! - adam-code-tools (slice 9): only `tests/windows_commands.rs`, a command in a Job Object. Its unit tests
+//!   do not build for Windows yet: the tests of `confine.rs`, `find.rs` and `files.rs` use symbolic links and
+//!   `ino`, and a test of `shell.rs` uses `adam_confine::Rlimits`, which is Unix only.
 
 use anyhow::Result;
 
@@ -40,6 +44,15 @@ fn commands() -> Vec<Cmd> {
         // `--no-fail-fast`: one failing suite must not hide the others.
         Cmd::new("cargo").args(["test", "-p", "adam-workspace", "--locked", "--no-fail-fast"]),
         Cmd::new("cargo").args(["test", "-p", "adam-engine", "--locked", "--no-fail-fast"]),
+        // Only this test target: the unit tests of the crate do not build for Windows yet (see above).
+        Cmd::new("cargo").args([
+            "test",
+            "-p",
+            "adam-code-tools",
+            "--test",
+            "windows_commands",
+            "--locked",
+        ]),
     ]
 }
 
@@ -55,7 +68,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_four_test_runs() {
+    fn the_five_test_runs() {
         let lines: Vec<String> = commands().iter().map(Cmd::line).collect();
         assert_eq!(
             lines,
@@ -65,6 +78,7 @@ mod tests {
                 // `--no-fail-fast`: one failing suite must not hide the others.
                 "+ cargo test -p adam-workspace --locked --no-fail-fast",
                 "+ cargo test -p adam-engine --locked --no-fail-fast",
+                "+ cargo test -p adam-code-tools --test windows_commands --locked",
             ]
         );
     }

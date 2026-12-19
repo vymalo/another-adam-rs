@@ -1,5 +1,5 @@
 //! Running a shell command for `run_checks` and `run_command`: cwd confined to the worktree, a
-//! timeout that kills the whole process group, and an output cap that keeps the tail. The command is
+//! timeout that kills the whole process tree (a process group; on Windows a Job Object), and an output cap that keeps the tail. The command is
 //! prepared by the run's environment ([`EnvSession`]: the coder's own container unless a deployment
 //! says otherwise), and the shell is a login shell (`bash -lc`, or `sh -lc` where there is no bash).
 //! A command the shell cannot find is recognised ([`missing_tool`]) so that it is reported as a
@@ -437,30 +437,65 @@ pub enum RunError {
     #[error("cannot limit the process")]
     Confine(#[source] ConfineError),
     /// This system cannot hold the command's process tree, so nothing ran (`Unsupported`, never
-    /// retried). Only Windows answers it, until its Job Object holds a command (ADR 0114).
+    /// retried). No system answers it now: Windows held no tree until slice 9 of ADR 0114 put a
+    /// command in a Job Object. It stays so that a system that cannot hold a tree is refused, not run loose.
     #[error("{0}")]
     Unsupported(&'static str),
 }
 
-/// Why no command is started on Windows yet.
+/// The process trees of the commands that run on Windows, by the pid of each leader.
+///
+/// Windows has no process group, so a command starts in a Job Object ([`adam_process_job::Job`]), and
+/// the job stands where the group stands on Unix: [`kill_group`], [`kill_leftovers`] and
+/// [`kill_group_blocking`] end the job of a pid. A job that is dropped ends its processes too, so no
+/// command outlives its entry.
 #[cfg(windows)]
-const NO_TREE_ON_WINDOWS: &str = "commands are not available on Windows yet (ADR 0114): the process \
-     tree of a command cannot be ended there, so a timeout or a stop would leave what it started \
-     running";
+mod trees {
+    use std::collections::HashMap;
+    use std::io;
 
-/// Whether this system can hold a command and everything it starts, so that all of it is ended
-/// together: a process group on Unix. Windows has no process group, and its Job Object is not yet
-/// wired to the command tools, so there a command is refused, never started loose.
-#[cfg(unix)]
-#[allow(clippy::unnecessary_wraps)]
-fn tree_can_be_held() -> Result<(), RunError> {
-    Ok(())
+    use adam_cell::{Cell, Lazy};
+    use adam_process_job::Job;
+    use tokio::process::{Child, Command};
+
+    static JOBS: Lazy<Cell<HashMap<u32, Job>>> = Lazy::new(|| Cell::new(HashMap::new()));
+
+    /// Start `command` in a new job, with no moment in which it runs outside it, and keep the job
+    /// under the pid of the process.
+    pub(super) fn spawn(command: &mut Command) -> io::Result<Child> {
+        let job = Job::new()?;
+        let child = job.spawn(command)?;
+        if let Some(pid) = child.id() {
+            // A job left under a reused pid is of a process that has ended: dropping it ends what is left.
+            drop(JOBS.with(|jobs| jobs.insert(pid, job)));
+        }
+        Ok(child)
+    }
+
+    /// End every process of the job of `pid` and forget it. `false` when there is none (it was
+    /// ended already, or the pid is not one that this module started).
+    pub(super) fn end(pid: u32) -> bool {
+        let Some(job) = JOBS.with(|jobs| jobs.remove(&pid)) else {
+            return false;
+        };
+        if let Err(e) = job.terminate() {
+            tracing::warn!(pid, error = %e, "cannot end a job");
+        }
+        true
+    }
 }
 
-/// Whether this system can hold a command and everything it starts: not Windows yet.
+/// Start `cmd`, which is the command's own process tree: a process group on Unix (set by the
+/// caller), a Job Object on Windows.
+#[cfg(unix)]
+fn spawn_held(cmd: &mut Command) -> io::Result<tokio::process::Child> {
+    cmd.spawn()
+}
+
+/// Start `cmd` in a Job Object of its own ([`trees`]).
 #[cfg(windows)]
-fn tree_can_be_held() -> Result<(), RunError> {
-    Err(RunError::Unsupported(NO_TREE_ON_WINDOWS))
+fn spawn_held(cmd: &mut Command) -> io::Result<tokio::process::Child> {
+    trees::spawn(cmd)
 }
 
 /// A command's pool and limits: the process's [`Governor`] and the conversation the seat counts
@@ -579,9 +614,6 @@ async fn run_with(
     capture: bool,
     governed: Option<Governed<'_>>,
 ) -> (Result<ShellOutcome, RunError>, Option<Duration>) {
-    if let Err(e) = tree_can_be_held() {
-        return (Err(e), None);
-    }
     if cancel.is_cancelled() {
         return (Err(RunError::Cancelled), None);
     }
@@ -628,6 +660,10 @@ async fn run_with(
         pid,
         confined: Arc::clone(&confined),
     });
+    // On Windows the job of a command is ended when the command's run is, a command that is not
+    // governed included, so no job outlives its command.
+    #[cfg(windows)]
+    let _tree = TreeGuard(pid);
 
     let tail = Arc::new(Cell::new(Tail {
         buf: Vec::new(),
@@ -745,10 +781,21 @@ async fn run_with(
     )
 }
 
+/// Ends the Job Object of a command when it goes out of scope.
+#[cfg(windows)]
+struct TreeGuard(Option<u32>);
+
+#[cfg(windows)]
+impl Drop for TreeGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            trees::end(pid);
+        }
+    }
+}
+
 /// Ends the process group and the confinement of a governed command when it goes out of scope.
 struct GroupGuard {
-    // Read by the Unix drop only: on Windows no command is started ([`tree_can_be_held`]).
-    #[cfg_attr(windows, allow(dead_code))]
     pid: Option<u32>,
     confined: Arc<Confined>,
 }
@@ -765,6 +812,10 @@ impl Drop for GroupGuard {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
+        }
+        #[cfg(windows)]
+        if let Some(pid) = self.pid {
+            trees::end(pid);
         }
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let confined = Arc::clone(&self.confined);
@@ -798,7 +849,7 @@ fn spawn_confined(
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let child = cmd.spawn().map_err(SpawnError::Io)?;
+    let child = spawn_held(&mut cmd).map_err(SpawnError::Io)?;
     Ok((child, confined))
 }
 
@@ -856,7 +907,6 @@ pub fn spawn_seated(
     seat: Option<Permit>,
     stdin: Stdio,
 ) -> Result<(tokio::process::Child, Option<Hold>), RunError> {
-    tree_can_be_held()?;
     match (governor, seat) {
         (Some(governor), Some(seat)) => {
             let (child, confined) =
@@ -881,7 +931,7 @@ pub fn spawn_seated(
                 .kill_on_drop(true);
             #[cfg(unix)]
             cmd.process_group(0);
-            Ok((cmd.spawn().map_err(RunError::Spawn)?, None))
+            Ok((spawn_held(&mut cmd).map_err(RunError::Spawn)?, None))
         }
     }
 }
@@ -895,7 +945,6 @@ pub fn spawn_seated(
 pub fn spawn_prepared(
     prepared: &adam_workspace::PreparedCommand,
 ) -> io::Result<tokio::process::Child> {
-    tree_can_be_held().map_err(|e| io::Error::new(io::ErrorKind::Unsupported, e.to_string()))?;
     let mut cmd = prepared.command();
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -903,7 +952,7 @@ pub fn spawn_prepared(
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    cmd.spawn()
+    spawn_held(&mut cmd)
 }
 
 /// SIGKILL the process group led by `pid` (it was started with
@@ -911,8 +960,7 @@ pub fn spawn_prepared(
 /// builtin: this crate forbids `unsafe`, and `kill(1)` may be absent from slim
 /// images.
 ///
-/// Unix only in effect: no command is started on Windows ([`RunError::Unsupported`]), so there is
-/// no group to end there.
+/// On Windows it ends the Job Object of the command that `pid` leads (ADR 0114), and every process in it.
 ///
 /// **`pid` must be that of a child this process started with [`spawn_prepared`]**
 /// (its own group), never one read from elsewhere: whatever group it names is killed.
@@ -938,7 +986,20 @@ pub enum GroupKill {
     Failed(String),
 }
 
+/// End the Job Object of the command that `pid` leads: killed, or already gone (the job was ended, or
+/// `pid` is not a command this module started).
+#[cfg(windows)]
+#[allow(clippy::unused_async)]
+pub async fn try_kill_group(pid: u32) -> GroupKill {
+    if trees::end(pid) {
+        GroupKill::Killed
+    } else {
+        GroupKill::Gone
+    }
+}
+
 /// SIGKILL the process group led by `pid`, telling "already gone" apart from a real failure.
+#[cfg(unix)]
 pub async fn try_kill_group(pid: u32) -> GroupKill {
     let out = Command::new("sh")
         .arg("-c")
@@ -1000,6 +1061,7 @@ pub fn group_members(group: u32) -> Vec<u32> {
 }
 
 /// SIGKILL these processes (the shell's `kill`: this crate forbids `unsafe`).
+#[cfg(unix)]
 async fn kill_pids(pids: &[u32]) {
     if pids.is_empty() {
         return;
@@ -1017,11 +1079,21 @@ async fn kill_pids(pids: &[u32]) {
 
 /// What a command's process group left after the leader ended: killed (they are ours: a group id
 /// is not reused while a member lives).
+#[cfg(unix)]
 pub async fn kill_leftovers(group: u32) {
     kill_pids(&group_members(group)).await;
 }
 
+/// What a command's Job Object holds after the leader ended: ended, with the job. Nothing is left to
+/// kill when the job was ended already.
+#[cfg(windows)]
+#[allow(clippy::unused_async)]
+pub async fn kill_leftovers(group: u32) {
+    trees::end(group);
+}
+
 /// SIGKILL these processes, waiting for the shell (for a `Drop`).
+#[cfg(unix)]
 fn kill_pids_blocking(pids: &[u32], group: Option<u32>) {
     let mut targets: Vec<String> = pids.iter().map(u32::to_string).collect();
     if let Some(group) = group {
@@ -1040,8 +1112,15 @@ fn kill_pids_blocking(pids: &[u32], group: Option<u32>) {
 }
 
 /// SIGKILL the process group `pid` leads, and what is left of it, without waiting on a runtime.
+#[cfg(unix)]
 pub fn kill_group_blocking(pid: u32) {
     kill_pids_blocking(&group_members(pid), Some(pid));
+}
+
+/// End the Job Object of the command that `pid` leads, without waiting on a runtime.
+#[cfg(windows)]
+pub fn kill_group_blocking(pid: u32) {
+    trees::end(pid);
 }
 
 #[cfg(test)]
