@@ -168,6 +168,73 @@ pub trait CodeHost: Send + Sync + 'static {
             "this code host cannot delete repositories".to_owned(),
         ))
     }
+
+    /// Create a commit on top of `new.parent` through the host's API, with no author or committer
+    /// of our own, so that the host signs it (GitHub marks a commit that an App makes this way
+    /// *Verified*). The commit is not on any branch yet: [`move_branch`](Self::move_branch) puts
+    /// it there. Returns the new commit's id.
+    ///
+    /// The default is [`WorkspaceError::Unsupported`]: a host that cannot sign need not say how.
+    /// This is a new method with a default, so no implementation has to change.
+    async fn create_signed_commit(&self, new: NewSignedCommit) -> Result<String, WorkspaceError> {
+        let _ = new;
+        Err(WorkspaceError::Unsupported(
+            "this code host cannot create signed commits".to_owned(),
+        ))
+    }
+
+    /// Point `branch` of `repo` at `commit`, creating it if it does not exist. **Never forced**:
+    /// a branch that `commit` does not fast-forward is [`WorkspaceError::Conflict`].
+    ///
+    /// The default is [`WorkspaceError::Unsupported`], as for
+    /// [`create_signed_commit`](Self::create_signed_commit).
+    async fn move_branch(
+        &self,
+        repo: &RepoRef,
+        branch: &str,
+        commit: &str,
+    ) -> Result<(), WorkspaceError> {
+        let _ = (repo, branch, commit);
+        Err(WorkspaceError::Unsupported(
+            "this code host cannot move branches".to_owned(),
+        ))
+    }
+}
+
+/// A commit for [`CodeHost::create_signed_commit`]: the changes on top of one parent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewSignedCommit {
+    /// The repository.
+    pub repo: RepoRef,
+    /// The commit it is made on top of, which the host already has.
+    pub parent: String,
+    /// The commit message.
+    pub message: String,
+    /// What changes against `parent`, by path.
+    pub changes: Vec<TreeChange>,
+}
+
+/// One path that a [`NewSignedCommit`] changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeChange {
+    /// The path, relative to the repository's root.
+    pub path: String,
+    /// What happens to it.
+    pub kind: TreeChangeKind,
+}
+
+/// What happens to a path in a [`TreeChange`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TreeChangeKind {
+    /// The path holds `content` with git file mode `mode` (`100644`, `100755` or `120000`).
+    Write {
+        /// The git mode.
+        mode: String,
+        /// The file's bytes (a symbolic link's target, for `120000`).
+        content: Vec<u8>,
+    },
+    /// The path is removed.
+    Delete,
 }
 
 /// How a pull request is merged: the three ways a host offers. Closed on purpose: a new way is a

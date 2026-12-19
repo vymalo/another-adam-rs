@@ -4,6 +4,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::code_host::{CodeHost, NewSignedCommit, TreeChange, TreeChangeKind};
 use crate::error::{WorkspaceError, WorkspaceResult};
 use crate::git::{GitCmd, GitPin};
 use crate::repo::RepoRef;
@@ -462,7 +463,12 @@ impl Worktree {
             .await?;
         self.record_pushed(&self.local).await;
 
-        // Equivalent of `--set-upstream`, done by hand.
+        self.set_upstream().await?;
+        Ok(())
+    }
+
+    /// Equivalent of `--set-upstream`, done by hand.
+    async fn set_upstream(&self) -> WorkspaceResult<()> {
         let key = |k: &str| format!("branch.{}.{k}", self.local);
         self.ws
             .mirror_git(&self.mirror)
@@ -479,6 +485,198 @@ impl Worktree {
             .run()
             .await?;
         Ok(())
+    }
+
+    /// Publish the run's branch through the host's API, so that the host signs the commits
+    /// ([`CodeHost::create_signed_commit`]), instead of `git push`.
+    ///
+    /// Each local commit that the remote does not have is replayed, in order, as one commit on the
+    /// host with the same message and the same changes, on top of the remote's tip of this branch
+    /// (or of `origin/<base_branch>` when the branch is new). A change of many files is still one
+    /// commit. The branch is then moved to the last one, **never forced**, and the worktree's
+    /// branch is moved onto it (the trees are identical, so the files and the index stay as they
+    /// are). The local commits' authors are not sent: that is what lets the host sign.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError::Unsupported`] when the host cannot sign, or the commits cannot be replayed
+    /// (a merge commit, a submodule, a branch that does not descend from the remote's): nothing was
+    /// changed on the host, and a caller may push with [`push`](Self::push) instead.
+    /// [`WorkspaceError::Conflict`] when the branch moved on the host. [`WorkspaceError::Corrupt`]
+    /// if the host's commit does not have the tree of the local one (the host may have commits made
+    /// on it that are not the run's): the local branch was not moved.
+    #[tracing::instrument(skip(self, host), fields(run = %self.run, branch = %self.local))]
+    pub async fn push_signed(&self, host: &dyn CodeHost) -> WorkspaceResult<()> {
+        self.writable("a push")?;
+        let loc = self.repo.locate()?;
+        let auth = self.ws.authorize(&self.repo, &loc).await?;
+        let _guard = self.ws.lock_mirror(&self.mirror).await?;
+        let unsupported = |why: &str| WorkspaceError::Unsupported(why.to_owned());
+
+        // Where the host's copy of the branch is, as far as this mirror knows: its own tip, or the
+        // base it starts from.
+        let tracked = |branch: &str| {
+            let rev = format!("{REMOTE_TRACKING_PREFIX}{branch}^{{commit}}");
+            async move {
+                let out = self
+                    .git()
+                    .args(["rev-parse", "--verify", "--quiet"])
+                    .arg(rev)
+                    .run_status()
+                    .await?;
+                let sha = out.stdout_text();
+                WorkspaceResult::Ok((out.success && !sha.is_empty()).then_some(sha))
+            }
+        };
+        let parent = match tracked(&self.local).await? {
+            Some(tip) => tip,
+            None => self
+                .base_commit()
+                .await?
+                .ok_or_else(|| unsupported("the branch has no base commit to build on"))?,
+        };
+        let head = self.head_commit().await?;
+        if head == parent {
+            return Ok(());
+        }
+        let is_ancestor = self
+            .git()
+            .args(["merge-base", "--is-ancestor"])
+            .arg(&parent)
+            .arg(&head)
+            .run_status()
+            .await?;
+        if !is_ancestor.success {
+            return Err(unsupported(
+                "the branch does not descend from the host's copy of it",
+            ));
+        }
+        let listed = self
+            .git()
+            .args(["rev-list", "--reverse", "--topo-order", "--parents"])
+            .arg(format!("{parent}..{head}"))
+            .run()
+            .await?
+            .stdout_text();
+        let mut commits: Vec<(String, String)> = Vec::new();
+        for line in listed.lines() {
+            let mut ids = line.split_whitespace();
+            let (Some(commit), Some(before), None) = (ids.next(), ids.next(), ids.next()) else {
+                return Err(unsupported(
+                    "a commit of the run is a merge or a root commit",
+                ));
+            };
+            commits.push((commit.to_owned(), before.to_owned()));
+        }
+
+        // Replay each commit on the host. Nothing is on a branch until the last line.
+        let mut onto = parent.clone();
+        for (commit, before) in &commits {
+            let raw = self
+                .git()
+                .args(["diff-tree", "-r", "-z", "--no-renames", "--no-commit-id"])
+                .arg(before)
+                .arg(commit)
+                .run()
+                .await?
+                .stdout;
+            let mut changes = Vec::new();
+            let mut fields = raw.split(|b| *b == 0).filter(|f| !f.is_empty());
+            while let Some(meta) = fields.next() {
+                let meta = String::from_utf8_lossy(meta).into_owned();
+                let path = fields
+                    .next()
+                    .map(|p| String::from_utf8_lossy(p).into_owned())
+                    .ok_or_else(|| {
+                        WorkspaceError::Corrupt("git diff-tree ended in a path".into())
+                    })?;
+                // ":<old mode> <new mode> <old sha> <new sha> <status>"
+                let parts: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
+                let [_, new_mode, _, new_sha, status] = parts.as_slice() else {
+                    return Err(WorkspaceError::Corrupt(
+                        "git diff-tree output not understood".into(),
+                    ));
+                };
+                if *status == "D" {
+                    changes.push(TreeChange {
+                        path,
+                        kind: TreeChangeKind::Delete,
+                    });
+                    continue;
+                }
+                if !matches!(*new_mode, "100644" | "100755" | "120000") {
+                    return Err(unsupported(&format!(
+                        "`{path}` has git mode {new_mode}, which a commit through the API does not carry"
+                    )));
+                }
+                let content = self
+                    .git()
+                    .args(["cat-file", "blob"])
+                    .arg(new_sha)
+                    .run()
+                    .await?
+                    .stdout;
+                changes.push(TreeChange {
+                    path,
+                    kind: TreeChangeKind::Write {
+                        mode: (*new_mode).to_owned(),
+                        content,
+                    },
+                });
+            }
+            let message = self
+                .git()
+                .args(["log", "-1", "--format=%B"])
+                .arg(commit)
+                .run()
+                .await?
+                .stdout_text();
+            onto = host
+                .create_signed_commit(NewSignedCommit {
+                    repo: self.repo.clone(),
+                    parent: onto,
+                    message,
+                    changes,
+                })
+                .await?;
+        }
+        host.move_branch(&self.repo, &self.local, &onto).await?;
+
+        // Bring the host's commit here and put the branch on it: the same tree, so nothing in the
+        // worktree changes.
+        let url = loc.remote_url(&self.repo.url);
+        self.ws
+            .run_network(&self.mirror, url, auth, |git| {
+                git.args(["fetch", "--quiet", "--no-tags"])
+                    .arg(url)
+                    .arg(format!("refs/heads/{}", self.local))
+            })
+            .await?;
+        let tree_of = |rev: String| async move {
+            WorkspaceResult::Ok(
+                self.git()
+                    .args(["rev-parse", "--verify"])
+                    .arg(format!("{rev}^{{tree}}"))
+                    .run()
+                    .await?
+                    .stdout_text(),
+            )
+        };
+        if tree_of(onto.clone()).await? != tree_of(head.clone()).await? {
+            return Err(WorkspaceError::Corrupt(format!(
+                "the host's commit {onto} does not hold the files of the run's commit {head}; the \
+                 local branch was not moved"
+            )));
+        }
+        self.git()
+            .args(["update-ref"])
+            .arg(format!("refs/heads/{}", self.local))
+            .arg(&onto)
+            .arg(&head)
+            .run()
+            .await?;
+        self.record_pushed(&self.local).await;
+        self.set_upstream().await
     }
 
     /// Move the branch this worktree continues ([`branch`](Self::branch)) forward to the run's

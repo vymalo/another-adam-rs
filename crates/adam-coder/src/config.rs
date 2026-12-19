@@ -45,7 +45,7 @@
 //! | `LANGUAGE_SERVER_IDLE_SECS` | how long a language server that no call uses is kept before it is stopped, 30 to 86400; `0` is refused (exit 78) | `600` |
 //! | `LANGUAGE_SERVERS_MAX` | the most language servers this worker holds at once, for all its runs (the least recently used one that is not working is stopped for the next), 1 to 32; `0` is refused (exit 78) | `4` |
 //! | `CHECK_OUTPUT_TAIL_BYTES` | the bound of a tool result the model reads whole: the output tail `run_checks`, `run` and `run_command` show, and the most bytes of an MCP server's result shown before it is kept and paged ([`WorkerConfig::mcp_policy`], ADR 0090) | `16384` |
-//! | `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` | identity of the commits | `adam-coder`, `adam-coder@users.noreply.github.com` |
+//! | `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` | identity of the commits. As a GitHub App, unset: the App's bot, `<slug>[bot]` with its `<id>+<slug>[bot]@users.noreply.github.com` email, read from GitHub at startup; and the commits are published through the API, so GitHub signs them (Verified) | `adam-coder`, `adam-coder@users.noreply.github.com` |
 //! | `PR_DRAFT` | open pull requests as drafts (`true`/`false`) | `false` |
 //! | `MCP_ALLOW_STDIO` | let an agent folder's `mcp.json` start local processes (`command` servers) | `false` |
 //! | `MCP_ALLOW_INSECURE` | let it reach plain-`http` MCP servers on other machines (development only) | `false` |
@@ -516,6 +516,9 @@ pub struct WorkerConfig {
     pub git_author_name: String,
     /// `GIT_AUTHOR_EMAIL`.
     pub git_author_email: String,
+    /// Either of `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL` was set: the author is the deployment's
+    /// choice, and a GitHub App's bot does not replace it.
+    pub git_author_is_set: bool,
     /// `PR_DRAFT`.
     pub pr_draft: bool,
     /// `MCP_ALLOW_*`: what the MCP servers of the agent folder's `mcp.json` may be.
@@ -1610,6 +1613,8 @@ impl WorkerConfig {
             git_author_name: get("GIT_AUTHOR_NAME").unwrap_or_else(|| "adam-coder".to_owned()),
             git_author_email: get("GIT_AUTHOR_EMAIL")
                 .unwrap_or_else(|| "adam-coder@users.noreply.github.com".to_owned()),
+            git_author_is_set: get("GIT_AUTHOR_NAME").is_some()
+                || get("GIT_AUTHOR_EMAIL").is_some(),
             pr_draft,
             run_environment,
             allow_commands_next_to_secrets,

@@ -304,6 +304,219 @@ pub async fn mount_repository(github: &MockServer, slug: &str) {
         .await;
 }
 
+/// Make `github` serve the git data API of the repository `slug` (`owner/name`) over the bare
+/// repository `remote`, the way GitHub does it: the commits, trees, blobs and branches that a client
+/// makes through the API are real objects and refs of `remote`, so a later `git fetch` of the repository
+/// finds them. Every commit is made under [`SIGNING_HOST`] (GitHub signs a commit that has no author).
+/// A branch that is not a fast-forward is refused with 422, and one that does not exist is a 404 on
+/// the update, as on GitHub.
+pub async fn mount_git_data(github: &MockServer, slug: &str, remote: &Path) {
+    let base = slug.replace('.', r"\.");
+    let remote = remote.to_path_buf();
+    for (verb, pattern, route) in [
+        ("GET", format!(r"^/repos/{base}/git/commits/[0-9a-f]+$"), 0),
+        ("POST", format!(r"^/repos/{base}/git/blobs$"), 1),
+        ("POST", format!(r"^/repos/{base}/git/trees$"), 2),
+        ("POST", format!(r"^/repos/{base}/git/commits$"), 3),
+        ("POST", format!(r"^/repos/{base}/git/refs$"), 4),
+        ("PATCH", format!(r"^/repos/{base}/git/refs/heads/.+$"), 5),
+    ] {
+        Mock::given(method(verb))
+            .and(wiremock::matchers::path_regex(pattern))
+            .respond_with(GitData {
+                remote: remote.clone(),
+                route,
+            })
+            .mount(github)
+            .await;
+    }
+}
+
+/// One route of [`mount_git_data`].
+struct GitData {
+    remote: PathBuf,
+    route: u8,
+}
+
+/// `git` on the bare repository, without the panic: its stdout, or `None` when it failed.
+fn plumbing_try(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("git runs");
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%'
+            && let Some(byte) = text
+                .get(at + 1..at + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(byte);
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+impl Respond for GitData {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        use base64::Engine as _;
+        let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+        let remote = self.remote.as_path();
+        let failure = |status: u16, message: &str| {
+            ResponseTemplate::new(status).set_body_json(json!({"message": message}))
+        };
+        match self.route {
+            // GET commits/<sha>: the commit and its tree.
+            0 => {
+                let sha = request.url.path().rsplit('/').next().unwrap_or_default();
+                match plumbing_try(
+                    remote,
+                    &["rev-parse", "--verify", &format!("{sha}^{{tree}}")],
+                ) {
+                    Some(tree) => ResponseTemplate::new(200)
+                        .set_body_json(json!({"sha": sha, "tree": {"sha": tree}})),
+                    None => failure(404, "Not Found"),
+                }
+            }
+            // POST blobs.
+            1 => {
+                let content = body["content"].as_str().unwrap_or_default();
+                let bytes = if body["encoding"] == "base64" {
+                    base64::engine::general_purpose::STANDARD
+                        .decode(content)
+                        .unwrap_or_default()
+                } else {
+                    content.as_bytes().to_vec()
+                };
+                let sha = plumbing(
+                    remote,
+                    &["hash-object", "-w", "--stdin"],
+                    Some(&bytes),
+                    None,
+                );
+                ResponseTemplate::new(201).set_body_json(json!({"sha": sha}))
+            }
+            // POST trees: `base_tree` with each entry written (text inline, or by blob) or removed.
+            2 => {
+                let scratch = tempfile::tempdir().unwrap();
+                let index = scratch.path().join("index");
+                let base_tree = body["base_tree"].as_str().unwrap_or_default();
+                if plumbing_try(remote, &["cat-file", "-e", base_tree]).is_none() {
+                    return failure(422, "base_tree does not exist");
+                }
+                plumbing(remote, &["read-tree", base_tree], None, Some(&index));
+                for entry in body["tree"].as_array().into_iter().flatten() {
+                    let path = entry["path"].as_str().unwrap_or_default();
+                    let mode = entry["mode"].as_str().unwrap_or("100644");
+                    if let Some(text) = entry["content"].as_str() {
+                        let blob = plumbing(
+                            remote,
+                            &["hash-object", "-w", "--stdin"],
+                            Some(text.as_bytes()),
+                            None,
+                        );
+                        plumbing(
+                            remote,
+                            &[
+                                "update-index",
+                                "--add",
+                                "--cacheinfo",
+                                &format!("{mode},{blob},{path}"),
+                            ],
+                            None,
+                            Some(&index),
+                        );
+                    } else if let Some(blob) = entry["sha"].as_str() {
+                        plumbing(
+                            remote,
+                            &[
+                                "update-index",
+                                "--add",
+                                "--cacheinfo",
+                                &format!("{mode},{blob},{path}"),
+                            ],
+                            None,
+                            Some(&index),
+                        );
+                    } else {
+                        // A null sha removes the path.
+                        plumbing(
+                            remote,
+                            &["update-index", "--force-remove", path],
+                            None,
+                            Some(&index),
+                        );
+                    }
+                }
+                let tree = plumbing(remote, &["write-tree"], None, Some(&index));
+                ResponseTemplate::new(201).set_body_json(json!({"sha": tree}))
+            }
+            // POST commits: a commit made by the host, as GitHub does for a request with no author.
+            3 => {
+                let tree = body["tree"].as_str().unwrap_or_default();
+                let message = body["message"].as_str().unwrap_or_default();
+                let mut args = vec!["commit-tree".to_owned(), tree.to_owned()];
+                for parent in body["parents"].as_array().into_iter().flatten() {
+                    args.push("-p".to_owned());
+                    args.push(parent.as_str().unwrap_or_default().to_owned());
+                }
+                args.extend(["-m".to_owned(), message.to_owned()]);
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                let sha = plumbing(remote, &args, None, None);
+                ResponseTemplate::new(201).set_body_json(json!({"sha": sha}))
+            }
+            // POST refs: a new branch.
+            4 => {
+                let name = body["ref"].as_str().unwrap_or_default();
+                let sha = body["sha"].as_str().unwrap_or_default();
+                if plumbing_try(remote, &["rev-parse", "--verify", "-q", name]).is_some() {
+                    return failure(422, "Reference already exists");
+                }
+                plumbing(remote, &["update-ref", name, sha], None, None);
+                ResponseTemplate::new(201)
+                    .set_body_json(json!({"ref": name, "object": {"sha": sha}}))
+            }
+            // PATCH refs/heads/<branch>: only a fast-forward unless `force`.
+            _ => {
+                let path = request.url.path();
+                let branch =
+                    percent_decoded(path.split("/git/refs/heads/").nth(1).unwrap_or_default());
+                let name = format!("refs/heads/{branch}");
+                let sha = body["sha"].as_str().unwrap_or_default();
+                let Some(current) = plumbing_try(remote, &["rev-parse", "--verify", "-q", &name])
+                else {
+                    return failure(404, "Not Found");
+                };
+                let forced = body["force"].as_bool().unwrap_or(false);
+                if !forced
+                    && plumbing_try(remote, &["merge-base", "--is-ancestor", &current, sha])
+                        .is_none()
+                {
+                    return failure(422, "Update is not a fast forward");
+                }
+                plumbing(remote, &["update-ref", &name, sha], None, None);
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"ref": name, "object": {"sha": sha}}))
+            }
+        }
+    }
+}
+
 /// Make the mock GitHub answer every API call with `status` from now on.
 pub async fn github_fails_with(github: &MockServer, status: u16, message: &str) {
     Mock::given(wiremock::matchers::any())
@@ -333,6 +546,47 @@ pub async fn comments_fail_with(github: &MockServer, status: u16) {
 struct GithubBehindMock {
     inner: GitHub,
     slug: RepoRef,
+    /// The bare repository that stands for the host's copy: when set, the host signs, making each
+    /// commit on it under its own identity (`GitHub`, like GitHub does for an App with no author).
+    signing_remote: Option<PathBuf>,
+}
+
+/// The identity the host signs with in these tests.
+pub const SIGNING_HOST: &str = "GitHub";
+
+/// `git` on the bare repository, with an optional index file and input; panics with git's stderr.
+fn plumbing(dir: &Path, args: &[&str], stdin: Option<&[u8]>, index: Option<&Path>) -> String {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", SIGNING_HOST)
+        .env("GIT_AUTHOR_EMAIL", "noreply@github.com")
+        .env("GIT_COMMITTER_NAME", SIGNING_HOST)
+        .env("GIT_COMMITTER_EMAIL", "noreply@github.com")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(index) = index {
+        cmd.env("GIT_INDEX_FILE", index);
+    }
+    let mut child = cmd.spawn().expect("git runs");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.unwrap_or_default())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
 #[async_trait]
@@ -374,6 +628,79 @@ impl CodeHost for GithubBehindMock {
         self.inner
             .comment_on_pull_request(&self.slug, number, body)
             .await
+    }
+
+    async fn create_signed_commit(
+        &self,
+        new: adam_workspace::NewSignedCommit,
+    ) -> Result<String, WorkspaceError> {
+        use adam_workspace::TreeChangeKind;
+        let Some(remote) = &self.signing_remote else {
+            return Err(WorkspaceError::Unsupported(
+                "this host does not sign".into(),
+            ));
+        };
+        let scratch = tempfile::tempdir().unwrap();
+        let index = scratch.path().join("index");
+        plumbing(remote, &["read-tree", &new.parent], None, Some(&index));
+        for change in &new.changes {
+            match &change.kind {
+                TreeChangeKind::Write { mode, content } => {
+                    let blob = plumbing(
+                        remote,
+                        &["hash-object", "-w", "--stdin"],
+                        Some(content),
+                        None,
+                    );
+                    plumbing(
+                        remote,
+                        &[
+                            "update-index",
+                            "--add",
+                            "--cacheinfo",
+                            &format!("{mode},{blob},{}", change.path),
+                        ],
+                        None,
+                        Some(&index),
+                    );
+                }
+                TreeChangeKind::Delete => {
+                    plumbing(
+                        remote,
+                        &["update-index", "--index-info"],
+                        Some(format!("0 {}\t{}\n", "0".repeat(40), change.path).as_bytes()),
+                        Some(&index),
+                    );
+                }
+            }
+        }
+        let tree = plumbing(remote, &["write-tree"], None, Some(&index));
+        Ok(plumbing(
+            remote,
+            &["commit-tree", &tree, "-p", &new.parent, "-m", &new.message],
+            None,
+            None,
+        ))
+    }
+
+    async fn move_branch(
+        &self,
+        _repo: &RepoRef,
+        branch: &str,
+        commit: &str,
+    ) -> Result<(), WorkspaceError> {
+        let Some(remote) = &self.signing_remote else {
+            return Err(WorkspaceError::Unsupported(
+                "this host does not sign".into(),
+            ));
+        };
+        plumbing(
+            remote,
+            &["update-ref", &format!("refs/heads/{branch}"), commit],
+            None,
+            None,
+        );
+        Ok(())
     }
 
     async fn merge_pull_request(
@@ -774,6 +1101,23 @@ impl Fixture {
 
     /// Like [`new`](Self::new), adjusting the settings first.
     pub async fn with(tweak: impl FnOnce(&mut CoderSettings)) -> Self {
+        Self::build(false, tweak).await
+    }
+
+    /// A fixture whose host signs, as GitHub does for a GitHub App: the coder acts as the App's bot
+    /// (`another-coder[bot]`) and publishes through the API ([`CoderSettings::signed_commits`]).
+    pub async fn signing() -> Self {
+        Self::build(true, |settings| {
+            settings.signed_commits = true;
+            settings.identity = adam_workspace::GitIdentity::new(
+                "another-coder[bot]",
+                "424242+another-coder[bot]@users.noreply.github.com",
+            );
+        })
+        .await
+    }
+
+    async fn build(signing: bool, tweak: impl FnOnce(&mut CoderSettings)) -> Self {
         let tmp = tempfile::tempdir().expect("tempdir");
         let remote = tmp.path().join("remote.git");
         let seed = tmp.path().join("seed");
@@ -809,6 +1153,7 @@ impl Fixture {
                 .expect("client")
                 .with_api_base(github.uri()),
             slug: RepoRef::new("https://github.com/octo/widgets.git", "main"),
+            signing_remote: signing.then(|| remote.clone()),
         });
 
         let mut settings = CoderSettings::new();

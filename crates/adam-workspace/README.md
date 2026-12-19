@@ -9,6 +9,11 @@ implementations that need no network: `StaticToken`, `ScopedToken`, `HostScoped`
 The GitHub adapter is [`adam-code-host-github`](../adam-code-host-github/README.md), so this crate compiles neither
 `reqwest` nor a TLS provider. No implementation detail appears in a trait signature.
 
+`Worktree::push_signed(&dyn CodeHost)` publishes through the host's API instead of `git push`: each local commit
+is replayed as one commit on the host (`CodeHost::create_signed_commit`, no author of ours, so the host signs it),
+the branch is moved (`move_branch`, never forced) and the worktree's branch follows onto the same tree. The two
+methods are new, with an `Unsupported` default, so no implementation has to change.
+
 No default feature; `test-util` adds `MemoryCodeHost`. It shells out to the `git` CLI, so behaviour is the real tool's.
 
 ## Pages
