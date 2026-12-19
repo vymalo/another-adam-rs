@@ -4,10 +4,10 @@
 //!   adam-git-sandbox is one since slice 4 and adam-workspace since slice 7: every file of each has a
 //!   Windows implementation, or a test that is Unix only for a stated reason (`#[cfg(unix)]` on the
 //!   test, never on the code).
-//! - adam-engine is one since slice 8, checked as a library (`--lib`): its tests need a C compiler
-//!   for the target (`ring`, `aws-lc`), which this runner has not. Its tests are built and run by
-//!   `windows-test`, on a Windows runner. Its Windows port is `adam-code-tools`, which it uses for
-//!   the file tools of the local agent.
+//! - adam-engine is one since slice 8, with its tests since slice 12 (they need a C compiler for the target:
+//!   `ring`, `aws-lc`, SQLite, so, like adam-store-sqlite, it gets the no-op `true`: type-checked, not built).
+//!   `windows-test` builds and runs them on a Windows runner. Its Windows port is `adam-code-tools`, which it
+//!   uses for the file tools of the local agent.
 //! - adam-store-sqlite is one since slice 10: its lock is `File::try_lock` (`LockFileEx` on Windows). The bundled
 //!   SQLite is a C build, so this check gives the C compiler and archiver of the target the no-op `true`: nothing is
 //!   compiled or linked here, only type-checked. `windows-test` builds SQLite for real on a Windows runner.
@@ -69,29 +69,19 @@ fn flags(pkg: &str) -> Vec<&'static str> {
     }
 }
 
-/// What of the crate is checked: its library and tests, or the library alone where a dev-dependency
-/// needs a C compiler for the target (adam-engine; its tests run in `windows-test`).
-fn what(pkg: &str) -> &'static str {
-    if pkg == "adam-engine" {
-        "--lib"
-    } else {
-        "--tests"
-    }
-}
-
 fn check_cmd(pkg: &str) -> Cmd {
     let mut c = Cmd::new("cargo")
         // CI sets CARGO_TERM_COLOR=always; the error lines are matched as plain text.
         .env("CARGO_TERM_COLOR", "never")
         .args(["check", "-p", pkg]);
     c = c.args(flags(pkg));
-    if pkg == "adam-store-sqlite" {
-        // Type-checked, not built: the bundled SQLite's C build gets a no-op compiler and archiver.
+    if pkg == "adam-store-sqlite" || pkg == "adam-engine" {
+        // Type-checked, not built: the C builds (the bundled SQLite, `ring`) get a no-op compiler and archiver.
         c = c
             .env("CC_x86_64_pc_windows_gnu", "true")
             .env("AR_x86_64_pc_windows_gnu", "true");
     }
-    c.args([what(pkg), "--locked", "--target", TARGET])
+    c.args(["--tests", "--locked", "--target", TARGET])
 }
 
 fn check() -> Result<()> {
@@ -166,14 +156,12 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_is_checked_as_a_library_and_the_others_with_their_tests() {
+    fn the_engine_is_checked_with_its_tests_and_its_c_builds_are_not_run() {
         assert_eq!(
             check_cmd("adam-engine").line(),
-            "+ cargo check -p adam-engine --lib --locked --target x86_64-pc-windows-gnu"
+            "+ cargo check -p adam-engine --tests --locked --target x86_64-pc-windows-gnu"
         );
-        for pkg in PORTED.iter().filter(|p| **p != "adam-engine") {
-            assert_eq!(what(pkg), "--tests", "{pkg}");
-        }
+        assert!(PORTED.contains(&"adam-engine"));
     }
 
     #[test]

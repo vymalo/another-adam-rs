@@ -1,6 +1,6 @@
 //! A killed process resumes its run (ADR 0047 slice 4's proof): the test runs its own binary again
 //! as a child, which starts an engine on a durable store and sends a message whose model blocks
-//! after the run's first step is committed; the parent kills the child with `SIGKILL`, opens the
+//! after the run's first step is committed; the parent kills the child (`SIGKILL`; `TerminateProcess` on Windows), opens the
 //! same store, and its engine finishes the run without running that step again.
 //!
 //! The store is the SQLite store of ADR 0053 slice 3 (`adam-store-sqlite`), a file in the test's own
@@ -9,17 +9,15 @@
 //! things do that, and the test runs once with each worker id the host may choose:
 //!
 //! * the engine's default, a random id ([`Limits::worker_id`] `None`): the SQLite store's lock on the
-//!   file is the process's, so the killed child's is gone, and its `migrate` clears every lease it
+//!   file (`flock`, `LockFileEx` on Windows) is the process's, so the killed child's is gone, and its `migrate` clears every lease it
 //!   finds, since the lock proves no other process is alive;
 //! * a fixed id, [`WORKER`], in both halves, which checks the two work together: the parent's `start`
 //!   also releases the leases that id holds (`Store::release_worker_leases`), after the clearing, so
 //!   this run does not prove the release alone (`a_restarted_engine_claims_its_old_runs_at_once` in
 //!   `tests/engine.rs` does). The promise a fixed id makes holds: the child is dead before the parent
 //!   opens the store, and the store is this test's alone.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -215,7 +213,12 @@ fn parent(fixed: bool) {
     let run = RunId(uuid::Uuid::parse_str(&wait_for(dir.path(), "run", &mut child)).unwrap());
     child.kill().unwrap();
     let status = child.wait().unwrap();
-    assert_eq!(status.signal(), Some(9), "the child was killed: {status}");
+    assert!(!status.success(), "the child was killed: {status}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        assert_eq!(status.signal(), Some(9), "the child got SIGKILL: {status}");
+    }
 
     runtime().block_on(async {
         // Its script is the run's next step only: had the child's committed step been lost, the

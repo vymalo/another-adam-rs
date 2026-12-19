@@ -73,8 +73,9 @@ secrecy.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true }
 
-# The durable store of the resume proof (`tests/resume_process.rs`, Unix only, as the store's `flock`
-# is): a dev-dependency, so the embedded check (normal dependencies) never sees SQLite.
+# The durable store of the resume proof (`tests/resume_process.rs`): a dev-dependency, so the embedded
+# check (normal dependencies) never sees SQLite.
+adam-store-sqlite.workspace = true
 # The in-process A2A server the remote-subagent tests talk to (`tests/remote.rs`, feature `remote`).
 adam-a2a = { workspace = true, default-features = true, features = ["test-util"] }
 axum.workspace = true
@@ -82,9 +83,6 @@ axum.workspace = true
 [[test]]
 name = "remote"
 required-features = ["remote"]
-
-[target.'cfg(unix)'.dev-dependencies]
-adam-store-sqlite.workspace = true
 
 [lints]
 workspace = true

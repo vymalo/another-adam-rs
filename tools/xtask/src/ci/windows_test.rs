@@ -10,9 +10,10 @@
 //! - adam-workspace (slice 7): its unit and integration tests. The git sandbox they use is built by
 //!   the test itself (`testing_sandbox`), with its defaults. The tests that read `/proc`, make a
 //!   named pipe in a directory or copy a symbolic link are Unix only, each with its reason.
-//! - adam-engine (slice 8): its unit and integration tests, built here because `windows-check` has no C
-//!   compiler for the dev-dependencies. The tests that need a command, a link or the SQLite store's
-//!   `flock` are Unix only, each with its reason; two Windows tests show that a command runs and that a timeout
+//! - adam-engine (slice 8): its unit and integration tests, built here because `windows-check` only
+//!   type-checks them. The tests that need a command or a link are Unix only, each with its reason. The
+//!   resume tests (slice 12) run here: a killed process (`TerminateProcess`) resumes its run over the SQLite
+//!   store, whose lock `LockFileEx` the system releases when the process dies. Two Windows tests show that a command runs and that a timeout
 //!   kills its tree (slice 9).
 //! - adam-store-sqlite (slice 10): its unit and integration tests, with its lock on `LockFileEx`. The
 //!   symbolic-link test is Unix only, for it needs a privilege on Windows; a path with `..` is tested on both.

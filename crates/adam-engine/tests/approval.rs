@@ -296,7 +296,6 @@ fn assert_request(request: &ApprovalRequest, question: &str, arguments: &Value) 
 /// same approval without asking the hook again, takes the yes, runs the call and is dropped while
 /// its next model call waits; engine C finishes the run. The tool ran once, the hook asked once,
 /// and C's model reads the call's result once.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_yes_runs_the_same_call_once_across_restarts() {
     use adam_engine::adam_core::TurnKeys;
