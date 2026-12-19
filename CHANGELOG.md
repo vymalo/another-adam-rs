@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.40.1](https://github.com/vymalo/another-adam-rs/compare/v0.40.0...v0.40.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **process-job:** import IsProcessInJob only in the tests that use it ([#1039](https://github.com/vymalo/another-adam-rs/issues/1039)) ([42a3f10](https://github.com/vymalo/another-adam-rs/commit/42a3f108c5dd66cda8953ad0869c02caabe5fb39))
+
+
+### Continuous Integration
+
+* **release:** say re-run needed when coder.yml was cancelled; time-box the macOS Homebrew jobs ([#1038](https://github.com/vymalo/another-adam-rs/issues/1038)) ([6d9cf2e](https://github.com/vymalo/another-adam-rs/commit/6d9cf2ee044d4fb7b5efb8f8b23a0172c5580fca))
+
 ## [0.40.0](https://github.com/vymalo/another-adam-rs/compare/v0.39.4...v0.40.0) (2026-12-19)
 
 
