@@ -883,19 +883,51 @@ pub fn spawn_prepared(
 /// (its own group), never one read from elsewhere: whatever group it names is killed.
 pub async fn kill_group(pid: Option<u32>) {
     let Some(pid) = pid else { return };
-    let killed = Command::new("sh")
-        .arg("-c")
-        .arg(format!("kill -s KILL -- -{pid}"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
-    if !matches!(killed, Ok(s) if s.success()) {
+    if let GroupKill::Failed(why) = try_kill_group(pid).await {
         tracing::warn!(
             pid,
+            why,
             "could not kill the process group; killing the shell only"
         );
+    }
+}
+
+/// What [`try_kill_group`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupKill {
+    /// The group had members and got SIGKILL.
+    Killed,
+    /// The group was already gone (`ESRCH`): a command that ended and left nothing. Not an error.
+    Gone,
+    /// The group exists or could not be told, and the signal was not delivered (`EPERM`, no `sh`).
+    Failed(String),
+}
+
+/// SIGKILL the process group led by `pid`, telling "already gone" apart from a real failure.
+pub async fn try_kill_group(pid: u32) -> GroupKill {
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(format!("kill -s KILL -- -{pid}"))
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .await;
+    match out {
+        Ok(out) if out.status.success() => GroupKill::Killed,
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            // ESRCH, or a group that /proc shows empty where `kill` words it differently.
+            let empty =
+                std::path::Path::new("/proc/self/stat").exists() && group_members(pid).is_empty();
+            if err.contains("No such process") || empty {
+                GroupKill::Gone
+            } else {
+                GroupKill::Failed(err)
+            }
+        }
+        Err(e) => GroupKill::Failed(e.to_string()),
     }
 }
 
@@ -1335,6 +1367,70 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         true
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn killing_a_group_that_already_ended_is_not_a_failure() {
+        // A command that exited and left nothing: its group id is free, `kill` says "No such process".
+        let mut child = tokio::process::Command::new("true")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = child.id().unwrap();
+        child.wait().await.unwrap();
+        assert_eq!(try_kill_group(pid).await, GroupKill::Gone);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn killing_a_live_group_ends_its_background_children() {
+        let mut child = tokio::process::Command::new("sh")
+            .arg("-c")
+            .arg("sleep 300.333 & wait")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = child.id().unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(try_kill_group(pid).await, GroupKill::Killed);
+        let _ = child.wait().await;
+        assert!(
+            gone_within("300.333", Duration::from_secs(2)).await,
+            "a background child outlived the group kill"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_cancelled_governed_command_ends_its_background_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let governor = governor(1);
+        let cancel = CancelToken::new();
+        let canceller = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            canceller.cancel();
+        });
+        let out = run_timed_governed(
+            &LocalSession,
+            shell_spec(dir.path(), "sleep 300.444 & wait"),
+            LONG,
+            1024,
+            0,
+            &cancel,
+            Some(Governed {
+                governor: &governor,
+                conversation: "c",
+            }),
+        )
+        .await
+        .0;
+        assert!(matches!(out, Err(RunError::Cancelled)), "{out:?}");
+        assert!(
+            gone_within("300.444", Duration::from_secs(2)).await,
+            "a cancelled run left its background child behind"
+        );
     }
 
     #[cfg(target_os = "linux")]

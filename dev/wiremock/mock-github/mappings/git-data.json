@@ -1,0 +1,17 @@
+{
+  "mappings": [
+    {
+      "name": "git data API: blobs, trees, commits and refs are made in git-server's repositories",
+      "priority": 20,
+      "request": {
+        "urlPathPattern": "/repos/[^/]+/[^/]+/git/.+"
+      },
+      "response": {
+        "proxyBaseUrl": "http://git-server:8080"
+      },
+      "metadata": {
+        "note": "The coder as a GitHub App publishes through the git data API so that GitHub signs (Worktree::push_signed). The commit it makes must exist for the `git fetch` that follows, so the request goes to dev/git-server/cgi.sh, which makes it in the bare repository. WireMock journals the request first, so the e2e assertions on the repositories' API still see it."
+      }
+    }
+  ]
+}

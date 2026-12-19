@@ -17,7 +17,9 @@ measurement (one cached before `init` stays the no-op). A dropped `Otel` without
 | `adam.run_pod.cpu_guard.stops` | counter | | | `adam-env-kubernetes` |
 | `adam.store.busy` | gauge | | | `adam-service` |
 | `adam.store.next_due_seconds` | gauge | `s` | | `adam-service` |
-| `adam.store.pool.open`, `.idle`, `.max` | gauge | | `pool` | `adam-service` |
+| `adam.store.pool.open` | gauge | | `pool` | `adam-service` |
+| `adam.store.pool.idle` | gauge | | `pool` | `adam-service` |
+| `adam.store.pool.max` | gauge | | `pool` | `adam-service` |
 
 - `adam.runs` counts transitions, not runs: read a rate.
 - `adam.tool.duration` only when a tool answered. `next_due_seconds` only when something is due (zero would read "due

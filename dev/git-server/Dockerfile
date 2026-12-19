@@ -10,11 +10,12 @@
 # Base image tag verified 2026-09-29 against registry-1.docker.io
 # (library/alpine tags list: 3.22.6 is the newest 3.22.x). The Alpine packages
 # (git, git-daemon which ships git-http-backend, nginx, fcgiwrap) were checked
-# in the v3.22 main/community APKINDEX the same day.
+# in the v3.22 main/community APKINDEX the same day; jq (1.8.2-r0, main) was checked there on
+# 2026-12-18 (it is what cgi.sh reads the git data API's JSON with).
 FROM alpine:3.22.6
 
 # hadolint ignore=DL3018
-RUN apk add --no-cache git git-daemon nginx fcgiwrap \
+RUN apk add --no-cache git git-daemon jq nginx fcgiwrap \
  && addgroup -g 10001 -S git \
  && adduser -u 10001 -S -G git -h /srv/git -s /bin/sh git \
  && install -d -o git -g git /srv/git
