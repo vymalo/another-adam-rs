@@ -300,6 +300,23 @@ jobs:
       # The crates and their flags are in the job, so that they are run the same way by hand.
       - run: cargo xtask ci windows-test
 
+  # The Gherkin scenarios of `adam-scenarios`, one nextest test each (`cargo xtask ci scenarios`). The workspace
+  # run picks them up too; this job fails on a run that lists none. The scenarios tagged `@macos` and `@windows`
+  # get their own legs when the first one exists.
+  scenarios:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - run: cargo xtask ci scenarios
+
   # The same crate in a browser build (a web client draws and checks a set with it).
   wasm-questions:
     runs-on: ubuntu-latest

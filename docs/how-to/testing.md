@@ -8,4 +8,5 @@ CI never passes by skipping.
 * [What the store suite covers](testing/what-the-store-suite-covers.md)
 * [Adding a backend](testing/adding-a-backend.md)
 * [The live probe](testing/live-probe.md)
+* [Write a scenario](testing/write-a-scenario.md): Gherkin tests, one nextest test each
 * [Other checks](testing/other-checks.md) and [image smoke tests](testing/image-smoke-tests.md)
