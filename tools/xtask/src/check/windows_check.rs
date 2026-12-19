@@ -8,12 +8,15 @@
 //!   for the target (`ring`, `aws-lc`), which this runner has not. Its tests are built and run by
 //!   `windows-test`, on a Windows runner. Its Windows port is `adam-code-tools`, which it uses for
 //!   the file tools of the local agent.
+//! - adam-store-sqlite is one since slice 10: its lock is `File::try_lock` (`LockFileEx` on Windows). The bundled
+//!   SQLite is a C build, so this check gives the C compiler and archiver of the target the no-op `true`: nothing is
+//!   compiled or linked here, only type-checked. `windows-test` builds SQLite for real on a Windows runner.
 //! - No file is tolerated: there is no list of files that fail. A crate that is not in `PORTED` has
 //!   not been ported.
 //!
 //! `self-test` plants a Unix-only import in the client of the sandbox, in the Windows slot directory
 //! of adam-workspace, in a file of its library that slice 7 ported, in one of its integration
-//! tests and in the file tools of adam-code-tools that slice 8 ported and its command runner that slice 9 ported, and expects the check to fail
+//! tests and in the file tools of adam-code-tools that slice 8 ported, its command runner that slice 9 ported and the lock of adam-store-sqlite that slice 10 ported, and expects the check to fail
 //! for each.
 
 use anyhow::{Result, bail};
@@ -22,22 +25,24 @@ use clap::ValueEnum;
 use crate::util::{Cmd, FileGuard};
 
 const TARGET: &str = "x86_64-pc-windows-gnu";
-const PORTED: [&str; 6] = [
+const PORTED: [&str; 7] = [
     "adam-owner-pipe",
     "adam-process-job",
     "adam-beneath-root",
     "adam-git-sandbox",
     "adam-workspace",
     "adam-engine",
+    "adam-store-sqlite",
 ];
 const PLANTED: &str = "use std::os::unix::fs::PermissionsExt as _;\n";
-const SELF_TEST_FILES: [&str; 6] = [
+const SELF_TEST_FILES: [&str; 7] = [
     "crates/adam-git-sandbox/src/client.rs",
     "crates/adam-workspace/src/safe_fs/slot_dir/windows.rs",
     "crates/adam-workspace/src/environment.rs",
     "crates/adam-workspace/tests/workspace.rs",
     "crates/adam-code-tools/src/find.rs",
     "crates/adam-code-tools/src/shell.rs",
+    "crates/adam-store-sqlite/src/lib.rs",
 ];
 
 #[derive(Clone, Copy, Default, ValueEnum)]
@@ -45,7 +50,7 @@ pub enum Mode {
     /// Check every ported crate
     #[default]
     Check,
-    /// Plant a Unix-only import in six files and expect the check to fail for each
+    /// Plant a Unix-only import in seven files and expect the check to fail for each
     SelfTest,
 }
 
@@ -76,6 +81,12 @@ fn check_cmd(pkg: &str) -> Cmd {
         .env("CARGO_TERM_COLOR", "never")
         .args(["check", "-p", pkg]);
     c = c.args(flags(pkg));
+    if pkg == "adam-store-sqlite" {
+        // Type-checked, not built: the bundled SQLite's C build gets a no-op compiler and archiver.
+        c = c
+            .env("CC_x86_64_pc_windows_gnu", "true")
+            .env("AR_x86_64_pc_windows_gnu", "true");
+    }
     c.args([what(pkg), "--locked", "--target", TARGET])
 }
 
@@ -159,6 +170,15 @@ mod tests {
         for pkg in PORTED.iter().filter(|p| **p != "adam-engine") {
             assert_eq!(what(pkg), "--tests", "{pkg}");
         }
+    }
+
+    #[test]
+    fn the_store_is_checked_with_its_tests_and_the_sqlite_build_is_not_run() {
+        assert_eq!(
+            check_cmd("adam-store-sqlite").line(),
+            "+ cargo check -p adam-store-sqlite --tests --locked --target x86_64-pc-windows-gnu"
+        );
+        assert!(PORTED.contains(&"adam-store-sqlite"));
     }
 
     #[test]

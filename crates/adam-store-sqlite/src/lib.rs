@@ -41,7 +41,7 @@
 
 use std::cell::RefCell;
 use std::fmt;
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -364,7 +364,8 @@ fn opening_error(err: rusqlite::Error, what: String) -> StoreError {
     }
 }
 
-/// Take an exclusive advisory lock on `<path>.lock`, or say who holds it.
+/// Take an exclusive lock on `<path>.lock`, or say who holds it. `File::try_lock` is `flock` on Unix and `LockFileEx` on
+/// Windows; both belong to the open file, so the operating system releases them when the process dies.
 fn lock_file(path: &Path) -> StoreResult<File> {
     let lock = lock_path(path);
     let file = OpenOptions::new()
@@ -376,17 +377,15 @@ fn lock_file(path: &Path) -> StoreResult<File> {
         .map_err(|e| {
             StoreError::InvalidInput(format!("opening the lock file {}: {e}", lock.display()))
         })?;
-    match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+    match file.try_lock() {
         Ok(()) => Ok(file),
-        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-            Err(StoreError::InvalidInput(format!(
-                "the SQLite database {} is already open by another process: one process per file \
-                 (its lock {} is held)",
-                path.display(),
-                lock.display()
-            )))
-        }
-        Err(e) => Err(StoreError::InvalidInput(format!(
+        Err(TryLockError::WouldBlock) => Err(StoreError::InvalidInput(format!(
+            "the SQLite database {} is already open by another process: one process per file \
+             (its lock {} is held)",
+            path.display(),
+            lock.display()
+        ))),
+        Err(TryLockError::Error(e)) => Err(StoreError::InvalidInput(format!(
             "locking {}: {e}",
             lock.display()
         ))),

@@ -17,10 +17,10 @@ let store: DynStore = Arc::new(store);
 
 ## One file, one process
 
-`open` takes an exclusive `flock` on `<path>.lock`, named after the file's real path so a symlink and its target share
-it. A second process is refused with `InvalidInput` naming the lock.
+`open` takes an exclusive lock on `<path>.lock`: `flock` on Unix, `LockFileEx` on Windows (`File::try_lock`). The lock file
+is named after the file's real path, so a symlink and its target share it. A second process is refused with `InvalidInput` naming the lock.
 
-The OS releases the lock on exit, **even on `SIGKILL`**. `migrate` then clears every lease, because the lock proves no
+The OS releases the lock on exit, **even on `SIGKILL`** or `TerminateProcess`. `migrate` then clears every lease, because the lock proves no
 other process is alive: a killed process's runs are claimable at once.
 
 `adam-service` refuses `sqlite://` with `ROLE=worker` or `control-plane` (exit 78). Use `ROLE=all`, PostgreSQL,
