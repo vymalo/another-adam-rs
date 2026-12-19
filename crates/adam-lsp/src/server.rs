@@ -13,7 +13,7 @@
 //!     Starting --> Failed: its run was stopped meanwhile
 //!     Initializing --> Indexing: initialize answered
 //!     Initializing --> Failed: no answer in 60 s, exited, or its call was dropped
-//!     Indexing --> Ready: no progress open, quiet for 300 ms
+//!     Indexing --> Ready: no progress open, quiet for 300 ms (a full rust-analyzer: and its first check run has ended)
 //!     Ready --> Indexing: progress begins
 //!     Ready --> Stopped: idle, park, run over, the environment made again, release, worker stops, room for another
 //!     Indexing --> Stopped: idle, park, run over, the environment made again, release, worker stops, room for another
@@ -70,6 +70,13 @@ pub const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const STDERR_KEPT: usize = 16 * 1024;
 /// How long a server is quiet (no progress begins or ends) before it counts as ready.
 pub const SETTLE: Duration = Duration::from_millis(300);
+/// How long after rust-analyzer says it is quiet a check run (`cargo check`, the source of a rustc
+/// error) is waited for. It says nothing of the check, which begins a moment after "quiet" (0.1 s to
+/// 0.2 s when idle, longer on a loaded machine): a server that never starts one (no Cargo project)
+/// is taken as ready after this long, once.
+pub const CHECK_START_GRACE: Duration = Duration::from_secs(10);
+/// The progress token prefix of rust-analyzer's check runs.
+const CHECK_TOKEN: &str = "rust-analyzer/flycheck";
 /// How long a call waits for a first `publishDiagnostics` of a file from a server that is not
 /// indexing, before it answers that none was received ([`Diagnostics::Nothing`]: not a clean file).
 pub const FIRST_PUBLISH_GRACE: Duration = Duration::from_secs(3);
@@ -134,6 +141,10 @@ struct Live {
     /// The tokens of the progress that is open, oldest first, at most [`MAX_PROGRESS`].
     progress: Vec<String>,
     quiescent: Option<bool>,
+    /// When the server last said it is quiescent (`None` while it is not).
+    quiet_at: Option<Instant>,
+    /// A check run of rust-analyzer has ended since it started.
+    check_ran: bool,
     last_event: Option<Instant>,
     /// What the server published last, by the file's normal address: one entry per file, at most
     /// [`MAX_OPEN_FILES`] (the oldest publication is dropped for the next).
@@ -171,6 +182,9 @@ pub(super) struct Shared {
     /// rust-analyzer's): it is then not ready before it says `quiescent: true`, however quiet it
     /// has been.
     reports_status: AtomicBool,
+    /// The server runs a check after it is quiet (a full rust-analyzer): until one has ended, or
+    /// [`CHECK_START_GRACE`] has passed, an empty set is not its last word.
+    expects_check: AtomicBool,
 }
 
 impl Shared {
@@ -181,6 +195,7 @@ impl Shared {
             changed: watch::channel(0).0,
             started: Instant::now(),
             reports_status: AtomicBool::new(false),
+            expects_check: AtomicBool::new(false),
         })
     }
 
@@ -194,6 +209,22 @@ impl Shared {
         !live.progress.is_empty()
             || live.quiescent == Some(false)
             || (self.reports_status.load(Ordering::Acquire) && live.quiescent != Some(true))
+            || self.check_due(live).is_some()
+    }
+
+    /// When the wait for the first check run of the server ends, while it is waited for: the server
+    /// is quiet, no check has ended, and [`CHECK_START_GRACE`] has not passed.
+    fn check_due(&self, live: &Live) -> Option<Instant> {
+        if !self.expects_check.load(Ordering::Acquire) || live.check_ran {
+            return None;
+        }
+        let end = live.quiet_at? + CHECK_START_GRACE;
+        (Instant::now() < end).then_some(end)
+    }
+
+    /// The next moment the clock alone changes whether the server is working.
+    fn clock_wake(&self) -> Option<Instant> {
+        self.live.with(|live| self.check_due(live))
     }
 
     /// Whether the server is indexing now.
@@ -218,7 +249,8 @@ impl Shared {
                 return !busy;
             }
             let until = if busy {
-                deadline
+                self.clock_wake()
+                    .map_or(deadline, |wake| wake.min(deadline))
             } else {
                 deadline.min(since + SETTLE)
             };
@@ -282,7 +314,8 @@ impl Shared {
             });
             let now = Instant::now();
             let give_up = if working {
-                deadline
+                self.clock_wake()
+                    .map_or(deadline, |wake| wake.min(deadline))
             } else {
                 let quiet = last_event.map_or(begun, |e| (e + SETTLE).max(begun));
                 // Final: made while it was not working, and after the last it did.
@@ -328,7 +361,12 @@ impl Peer for Shared {
                                 }
                             }
                         }
-                        "end" => live.progress.retain(|open| *open != token),
+                        "end" => {
+                            live.progress.retain(|open| *open != token);
+                            if token.starts_with(CHECK_TOKEN) {
+                                live.check_ran = true;
+                            }
+                        }
                         _ => {}
                     }
                     live.last_event = Some(Instant::now());
@@ -372,6 +410,7 @@ impl Peer for Shared {
             // rust-analyzer's own: `quiescent` is false while it works.
             "experimental/serverStatus" => self.live.with(|live| {
                 live.quiescent = params.get("quiescent").and_then(Value::as_bool);
+                live.quiet_at = (live.quiescent == Some(true)).then(Instant::now);
                 live.last_event = Some(Instant::now());
             }),
             _ => return,
@@ -1804,6 +1843,13 @@ async fn start(want: &Want<'_>) -> Result<Arc<Server>, StartError> {
             .unwrap_or(false),
         Ordering::Release,
     );
+    // A full rust-analyzer checks the project after it is quiet, and a rustc error comes with that.
+    shared.expects_check.store(
+        language == Language::Rust
+            && want.mode == Mode::Full
+            && shared.reports_status.load(Ordering::Acquire),
+        Ordering::Release,
+    );
     if let Err(e) = client.notify("initialized", json!({})).await {
         let exit = stop_unheld(
             &mut child,
@@ -2089,6 +2135,35 @@ mod tests {
         let open = shared.live.with(|state| state.progress.len());
         assert!(open <= 64, "{open} tokens are held");
         assert!(shared.indexing(), "what is held still counts as working");
+    }
+
+    #[test]
+    fn a_full_rust_analyzer_is_working_until_its_first_check_has_ended() {
+        let shared = shared();
+        shared.reports_status.store(true, Ordering::Release);
+        shared.expects_check.store(true, Ordering::Release);
+        let status = |quiescent| {
+            shared.notification(
+                "experimental/serverStatus",
+                json!({"health": "ok", "quiescent": quiescent}),
+            )
+        };
+        let progress = |kind| {
+            shared.notification(
+                "$/progress",
+                json!({"token": "rust-analyzer/flycheck/0", "value": {"kind": kind}}),
+            )
+        };
+        status(false);
+        status(true);
+        assert!(shared.indexing(), "quiet, but the check has not run");
+        progress("begin");
+        assert!(shared.indexing());
+        progress("end");
+        assert!(!shared.indexing(), "the first check has ended");
+        status(false);
+        status(true);
+        assert!(!shared.indexing(), "only the first check is waited for");
     }
 
     /// A stream that fails once, then gives its text, then ends.

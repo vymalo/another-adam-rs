@@ -1004,6 +1004,31 @@ async fn a_server_that_reports_its_status_is_not_ready_until_it_says_it_is_quies
 }
 
 #[tokio::test]
+async fn a_full_rust_analyzer_is_not_done_when_it_is_quiet_but_has_not_checked_yet() {
+    // What the release gate of v0.31.0 saw: rust-analyzer says it is quiet, publishes an empty set,
+    // and its check run (the source of a rustc error) begins after the settle times of the client
+    // (here 700 ms after the quiet, which is at 200 ms; the empty set is at 250 ms). The call must wait for the check to end.
+    let lsp = Lsp::new(json!({
+        "status_ms": 200,
+        "check_delay_ms": 700,
+        "check_ms": 600,
+        "empty_diagnostics_after_ms": 250,
+        "real_diagnostics_after_ms": 1600,
+        "diagnostics": [diag(1, 0, 0, "after the check")]
+    }))
+    .await;
+    rust_project(&lsp);
+    let out = lsp
+        .diagnostics(json!({"path": "src/lib.rs", "wait": 60}))
+        .await;
+    assert!(
+        out.content.contains("after the check") && !out.content.contains("still indexing"),
+        "{}",
+        out.content
+    );
+}
+
+#[tokio::test]
 async fn a_server_that_crashes_mid_request_is_reported_with_its_scrubbed_stderr_and_started_again()
 {
     let lsp = Lsp::new(json!({
