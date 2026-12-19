@@ -18,6 +18,7 @@
 //! | `progress_ms` | after `initialized`, a `$/progress` that begins and ends after that long |
 //! | `progress_delay_ms` | the begin is sent that long after `initialized` (a client that has not read it yet), the end `progress_ms` after the begin |
 //! | `status_ms` | says it reports `experimental/serverStatus`: not quiescent after `initialized`, quiescent after that long |
+//! | `status_unadvertised` | with `status_ms`: the `initialize` answer does not name `experimental.serverStatusNotification` and the server names itself `rust-analyzer`, as the real one does (it reports because the client asks) |
 //! | `status_delay_ms` | the "not quiescent" is sent that long after `initialized`, the quiescent `status_ms` after it |
 //! | `check_delay_ms`, `check_ms` | a check run (`$/progress` of the token `rust-analyzer/flycheck/0`) begins that long after the quiescent status, and ends `check_ms` after |
 //! | `diagnostics` | `[{severity, message, line, character}]` for every opened file |
@@ -271,7 +272,7 @@ fn main() {
                 if script.str("position_encoding") == Some("utf-8") && offered {
                     capabilities["positionEncoding"] = json!("utf-8");
                 }
-                if script.u64("status_ms").is_some() {
+                if script.u64("status_ms").is_some() && !script.bool("status_unadvertised") {
                     capabilities["experimental"] = json!({"serverStatusNotification": true});
                 }
                 if script.bool("pull") {
@@ -282,7 +283,7 @@ fn main() {
                     &out,
                     &json!({"jsonrpc": "2.0", "id": id, "result": {
                         "capabilities": capabilities,
-                        "serverInfo": {"name": "adam-lsp-script"},
+                        "serverInfo": {"name": if script.bool("status_unadvertised") { "rust-analyzer" } else { "adam-lsp-script" }},
                     }}),
                 );
             }
