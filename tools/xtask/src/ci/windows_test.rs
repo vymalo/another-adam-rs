@@ -16,9 +16,9 @@
 //!   kills its tree (slice 9).
 //! - adam-store-sqlite (slice 10): its unit and integration tests, with its lock on `LockFileEx`. The
 //!   symbolic-link test is Unix only, for it needs a privilege on Windows; a path with `..` is tested on both.
-//! - adam-code-tools (slice 9): only `tests/windows_commands.rs`, a command in a Job Object. Its unit tests
-//!   do not build for Windows yet: the tests of `confine.rs`, `find.rs` and `files.rs` use symbolic links and
-//!   `ino`, and a test of `shell.rs` uses `adam_confine::Rlimits`, which is Unix only.
+//! - adam-code-tools (slice 11): its unit tests and `tests/windows_commands.rs` (slice 9). The symbolic-link tests
+//!   run here (the runner has the privilege). The tests of the permission bits, a FIFO, `/proc` and a non-UTF-8
+//!   name are Unix only, each with its reason.
 
 use anyhow::Result;
 
@@ -54,14 +54,13 @@ fn commands() -> Vec<Cmd> {
             "--locked",
             "--no-fail-fast",
         ]),
-        // Only this test target: the unit tests of the crate do not build for Windows yet (see above).
+        // `--no-fail-fast`: one failing suite must not hide the others.
         Cmd::new("cargo").args([
             "test",
             "-p",
             "adam-code-tools",
-            "--test",
-            "windows_commands",
             "--locked",
+            "--no-fail-fast",
         ]),
     ]
 }
@@ -90,7 +89,8 @@ mod tests {
                 "+ cargo test -p adam-engine --locked --no-fail-fast",
                 // `--no-fail-fast`: one failing suite must not hide the others.
                 "+ cargo test -p adam-store-sqlite --locked --no-fail-fast",
-                "+ cargo test -p adam-code-tools --test windows_commands --locked",
+                // `--no-fail-fast`: one failing suite must not hide the others.
+                "+ cargo test -p adam-code-tools --locked --no-fail-fast",
             ]
         );
     }

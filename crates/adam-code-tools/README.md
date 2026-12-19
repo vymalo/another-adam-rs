@@ -37,6 +37,6 @@ included. The shell is the first `bash.exe`, else `sh.exe`, on `PATH` ([`login_s
 The job sets no memory or CPU limit, as `adam-process-job` offers none; `RunError::Unsupported` stays for a
 system that cannot hold a tree, and none answers it now.
 
-This crate's unit tests are not yet built for Windows: the tests of `confine.rs`, `find.rs` and `files.rs` use
-symbolic links and `ino`, and one test of `shell.rs` uses `adam_confine::Rlimits` (Unix only). The Windows
-tests of commands are in `tests/windows_commands.rs`; `cargo xtask ci windows-test` runs that target.
+The unit tests run on Windows (slice 11), and `cargo xtask ci windows-test` runs them with `tests/windows_commands.rs`.
+The symbolic-link and file-identity tests run on both platforms through `src/test_support.rs`. The tests of the
+permission bits, a FIFO, `/proc` and a name that is not UTF-8 are Unix only (`#[cfg(unix)]`), each for its reason.

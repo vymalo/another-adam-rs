@@ -891,8 +891,8 @@ pub(crate) fn non_empty(text: &str) -> Option<&str> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use crate::test_support::symlink;
     use std::fs;
-    use std::os::unix::fs::symlink;
     use std::process::Command;
     use std::time::Instant;
 
