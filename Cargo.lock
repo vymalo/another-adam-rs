@@ -1364,6 +1364,7 @@ name = "adam-scenarios"
 version = "0.40.0"
 dependencies = [
  "adam-a2a-runtime",
+ "adam-engine",
  "adam-error",
  "adam-llm-agent",
  "adam-mcp",
@@ -1375,6 +1376,7 @@ dependencies = [
  "libtest-mimic",
  "regex",
  "serde_json",
+ "tempfile",
  "tokio",
  "wiremock",
 ]

@@ -15,6 +15,9 @@ use crate::world::ScenarioWorld;
 /// The OS tags. A scenario that carries one or more of them runs only on those systems.
 const OS_TAGS: [&str; 3] = ["linux", "macos", "windows"];
 
+/// The tag of a scenario that states a behaviour not built yet (see [`judge`]).
+pub const PENDING_TAG: &str = "pending";
+
 /// cucumber's default parser, runner and writer, spelled out: the `World::cucumber()` shortcut needs the `macros` feature.
 type Defaults = Cucumber<
     ScenarioWorld,
@@ -43,6 +46,11 @@ impl Found {
     /// `area::feature::scenario`, the name nextest shows and `--exact` selects.
     pub fn trial_name(&self) -> String {
         trial_name(&self.area, &self.file, &self.scenario)
+    }
+
+    /// Whether the scenario is tagged `@pending`: it must fail until the work it states lands.
+    pub fn is_pending(&self) -> bool {
+        self.tags.iter().any(|t| t == PENDING_TAG)
     }
 
     /// Whether the scenario runs on this system.
@@ -159,13 +167,58 @@ fn read_dir_sorted(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
+/// Why a scenario did not pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// A step failed, was skipped or has no definition, or a feature did not parse.
+    Steps(String),
+    /// No scenario matched, so nothing ran. Never a pending scenario's expected red.
+    NothingRan(String),
+}
+
+impl Failure {
+    fn message(&self) -> &str {
+        match self {
+            Self::Steps(m) | Self::NothingRan(m) => m,
+        }
+    }
+}
+
 /// Runs exactly this scenario. It fails when a step fails, is skipped or has no definition, and when
-/// no scenario matched, so a renamed scenario cannot pass by running nothing.
+/// no scenario matched, so a renamed scenario cannot pass by running nothing. A `@pending` tag does
+/// not change this: use [`run_trial`] to judge a scenario by its tags.
 pub fn run_one(found: &Found) -> Result<(), String> {
+    run_scenario(found).map_err(|f| f.message().to_owned())
+}
+
+/// What the test of `found` reports: [`run_one`], judged by [`judge`].
+pub fn run_trial(found: &Found) -> Result<(), String> {
+    judge(found.is_pending(), &found.trial_name(), run_scenario(found))
+}
+
+/// A `@pending` scenario states a behaviour that is not built yet. It still runs, and it must
+/// fail on a step: that red is the guardrail, shown and kept. When it passes, the work has landed
+/// and the test fails until the tag is removed, so a pending scenario cannot rot green. A scenario
+/// that ran nothing is no red: a renamed one cannot hide behind the tag.
+pub fn judge(pending: bool, name: &str, outcome: Result<(), Failure>) -> Result<(), String> {
+    match (pending, outcome) {
+        (false, outcome) => outcome.map_err(|f| f.message().to_owned()),
+        (true, Ok(())) => Err(format!(
+            "{name}: tagged @{PENDING_TAG} but it passes; remove the tag so it guards the behaviour"
+        )),
+        (true, Err(failure @ Failure::NothingRan(_))) => Err(failure.message().to_owned()),
+        (true, Err(Failure::Steps(why))) => {
+            eprintln!("{name}: PENDING, fails as expected: {why}");
+            Ok(())
+        }
+    }
+}
+
+fn run_scenario(found: &Found) -> Result<(), Failure> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|e| format!("cannot start the runtime: {e}"))?;
+        .map_err(|e| Failure::Steps(format!("cannot start the runtime: {e}")))?;
     let (area, file, name) = (found.area.clone(), found.file.clone(), found.trial_name());
     let writer = runtime.block_on(
         Defaults::new()
@@ -179,18 +232,18 @@ pub fn run_one(found: &Found) -> Result<(), String> {
     );
     let ran = writer.passed_steps() + writer.skipped_steps() + writer.failed_steps();
     if writer.execution_has_failed() {
-        Err(format!(
+        Err(Failure::Steps(format!(
             "{}: {} step(s) failed, {} skipped or undefined, {} parsing error(s)",
             found.trial_name(),
             writer.failed_steps(),
             writer.skipped_steps(),
             writer.parsing_errors()
-        ))
+        )))
     } else if ran == 0 {
-        Err(format!(
+        Err(Failure::NothingRan(format!(
             "{}: no scenario matched; nothing ran",
             found.trial_name()
-        ))
+        )))
     } else {
         Ok(())
     }
@@ -210,6 +263,34 @@ mod tests {
             trial_name("mode", "say", "A declared mode: narrows the tools!"),
             "mode::say::a_declared_mode_narrows_the_tools"
         );
+    }
+
+    #[test]
+    fn a_pending_scenario_must_fail_on_a_step() {
+        let red = Err(Failure::Steps("1 step(s) failed".to_owned()));
+        assert_eq!(judge(true, "a::b::c", red), Ok(()));
+    }
+
+    #[test]
+    fn a_pending_scenario_that_passes_fails_until_the_tag_goes() {
+        let err = judge(true, "a::b::c", Ok(())).expect_err("green but pending");
+        assert!(err.contains("remove the tag"), "{err}");
+    }
+
+    #[test]
+    fn a_pending_scenario_that_ran_nothing_still_fails() {
+        let nothing = Err(Failure::NothingRan("nothing ran".to_owned()));
+        assert_eq!(
+            judge(true, "a::b::c", nothing),
+            Err("nothing ran".to_owned())
+        );
+    }
+
+    #[test]
+    fn an_ordinary_scenario_is_judged_as_it_ran() {
+        assert_eq!(judge(false, "n", Ok(())), Ok(()));
+        let red = Err(Failure::Steps("red".to_owned()));
+        assert_eq!(judge(false, "n", red), Err("red".to_owned()));
     }
 
     #[test]

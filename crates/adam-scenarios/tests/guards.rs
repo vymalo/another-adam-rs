@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use adam_scenarios::harness::{Found, run_one};
+use adam_scenarios::harness::{Found, run_one, run_trial};
 
 fn fixture(scenario: &str) -> Found {
     Found {
@@ -36,4 +36,34 @@ fn an_undefined_step_fails() {
 fn a_scenario_that_matches_nothing_fails() {
     let err = run_one(&fixture("a name nobody wrote")).expect_err("nothing matched");
     assert!(err.contains("no scenario matched"), "{err}");
+}
+
+fn pending(scenario: &str) -> Found {
+    Found {
+        tags: vec!["pending".to_owned()],
+        ..fixture(scenario)
+    }
+}
+
+#[test]
+fn a_pending_scenario_that_fails_on_a_step_is_expected_red() {
+    assert_eq!(run_trial(&pending("a step fails")), Ok(()));
+    assert_eq!(run_trial(&pending("a step has no definition")), Ok(()));
+}
+
+#[test]
+fn a_pending_scenario_that_passes_fails() {
+    let err = run_trial(&pending("passes")).expect_err("green but tagged pending");
+    assert!(err.contains("remove the tag"), "{err}");
+}
+
+#[test]
+fn a_pending_scenario_that_matches_nothing_fails() {
+    let err = run_trial(&pending("a name nobody wrote")).expect_err("nothing ran");
+    assert!(err.contains("no scenario matched"), "{err}");
+}
+
+#[test]
+fn an_untagged_failing_scenario_still_fails_through_run_trial() {
+    assert!(run_trial(&fixture("a step fails")).is_err());
 }
