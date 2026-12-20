@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.41.0](https://github.com/vymalo/another-adam-rs/compare/v0.40.0...v0.41.0) (2026-12-20)
+
+
+### Features
+
+* **a2a:** feed the process's real pools to resources/v1 in adam-agent and the coder (ADR 0117) ([#1053](https://github.com/vymalo/another-adam-rs/issues/1053)) ([7448d6f](https://github.com/vymalo/another-adam-rs/commit/7448d6f7b0bccd16971c1212b40a74f356bd78f1))
+* **a2a:** report the process's pools as resources/v1 (ADR 0117, gap 27) ([#1050](https://github.com/vymalo/another-adam-rs/issues/1050)) ([fd4d134](https://github.com/vymalo/another-adam-rs/commit/fd4d134b13224f97169f3491e231322f44ea6c34))
+* **coder:** keep the explorer open and helpers across messages (ADR 0045 slice 8) ([#1040](https://github.com/vymalo/another-adam-rs/issues/1040)) ([30a2967](https://github.com/vymalo/another-adam-rs/commit/30a29670100f05827ccad57bd3c044ebecaa2d74))
+* **confine:** hold a Windows command to its limits with a Job Object ([#1051](https://github.com/vymalo/another-adam-rs/issues/1051)) ([f937368](https://github.com/vymalo/another-adam-rs/commit/f937368ef4883b316e1cef29e5d1acd7e058fb30))
+* **engine:** Say::with_mode picks the mode of a message's run (gap 33) ([#1046](https://github.com/vymalo/another-adam-rs/issues/1046)) ([58f2db1](https://github.com/vymalo/another-adam-rs/commit/58f2db1e6a0caa73d88f4cdb386efdbc2d552470))
+
+
+### Bug Fixes
+
+* **env-kubernetes:** the idle sweep spares a pod the CPU guard sees burning CPU ([#1049](https://github.com/vymalo/another-adam-rs/issues/1049)) ([556b4b4](https://github.com/vymalo/another-adam-rs/commit/556b4b47217ac2aa66e699e41579fa56fb7c9a2c))
+* **lsp:** treat rust-analyzer as reporting its status before its first one ([#1047](https://github.com/vymalo/another-adam-rs/issues/1047)) ([e9a8e32](https://github.com/vymalo/another-adam-rs/commit/e9a8e32467078407600e34a29ebc28a314bd4bf5))
+* **process-job:** import IsProcessInJob only in the tests that use it ([#1039](https://github.com/vymalo/another-adam-rs/issues/1039)) ([42a3f10](https://github.com/vymalo/another-adam-rs/commit/42a3f108c5dd66cda8953ad0869c02caabe5fb39))
+
+
+### Tests
+
+* **code-tools:** the unit tests of adam-code-tools run on Windows (ADR 0114 slice 11) ([#1035](https://github.com/vymalo/another-adam-rs/issues/1035)) ([322bc41](https://github.com/vymalo/another-adam-rs/commit/322bc4175c594159f7b22123645076c593455fa2))
+* **engine:** run the engine's resume tests on Windows (ADR 0114 slice 12) ([#1048](https://github.com/vymalo/another-adam-rs/issues/1048)) ([f53246c](https://github.com/vymalo/another-adam-rs/commit/f53246cbcf51eb2e4c2f7fd46a8136f06a40b460))
+* **scenarios:** add adam-scenarios, one nextest test per Gherkin scenario ([#1041](https://github.com/vymalo/another-adam-rs/issues/1041)) ([bce4c2b](https://github.com/vymalo/another-adam-rs/commit/bce4c2b484e08c87804846d2038bb8562ba0fd5f))
+* **scenarios:** add the uploads/v1 scenarios for the agent's client ([#1045](https://github.com/vymalo/another-adam-rs/issues/1045)) ([8d59ff1](https://github.com/vymalo/another-adam-rs/commit/8d59ff17198fff5aa83a406de09723c66ea8e777))
+* **scenarios:** state what a Say mode means as pending scenarios (gap 33) ([#1044](https://github.com/vymalo/another-adam-rs/issues/1044)) ([ef58a41](https://github.com/vymalo/another-adam-rs/commit/ef58a412f72b4477905c9b8f6a2e08b8c60dfeb1))
+
+
+### Continuous Integration
+
+* **release:** say re-run needed when coder.yml was cancelled; time-box the macOS Homebrew jobs ([#1038](https://github.com/vymalo/another-adam-rs/issues/1038)) ([6d9cf2e](https://github.com/vymalo/another-adam-rs/commit/6d9cf2ee044d4fb7b5efb8f8b23a0172c5580fca))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-01f72a4 ([c52aa95](https://github.com/vymalo/another-adam-rs/commit/c52aa954974cfb7a52726993faa08adbb54b5474))
+* **deploy:** bump coder to sha-30a2967 ([4017426](https://github.com/vymalo/another-adam-rs/commit/4017426a332be786bfbab6831009168ac4fb3f5a))
+* **deploy:** bump coder to sha-556b4b4 ([03afa97](https://github.com/vymalo/another-adam-rs/commit/03afa97c85e212078ee3eb067bcbfff4f345adcc))
+* **deploy:** bump coder to sha-58f2db1 ([df1df92](https://github.com/vymalo/another-adam-rs/commit/df1df9226845256e0d310b3b27ec21c0c0e92494))
+* **deploy:** bump coder to sha-6d9cf2e ([fb63bbe](https://github.com/vymalo/another-adam-rs/commit/fb63bbeb2efb46dd67c81c95bd352086d5dcc55f))
+* **deploy:** bump coder to sha-8d59ff1 ([1283548](https://github.com/vymalo/another-adam-rs/commit/12835487c90d837e8288e2ef04a9c0df53f7b962))
+* **deploy:** bump coder to sha-ef58a41 ([d197cdd](https://github.com/vymalo/another-adam-rs/commit/d197cdd48cbbf4af34b05c00524b887ac70836e0))
+* **deploy:** bump coder to sha-f53246c ([2bfd602](https://github.com/vymalo/another-adam-rs/commit/2bfd6021e6dc9cde24a5e95111b60add75898472))
+* **deploy:** bump coder to sha-fd4d134 ([fcb1985](https://github.com/vymalo/another-adam-rs/commit/fcb1985c6e9cd57f5f20feab4dc51858bd589015))
+
 ## [0.40.0](https://github.com/vymalo/another-adam-rs/compare/v0.39.4...v0.40.0) (2026-12-19)
 
 
