@@ -31,6 +31,8 @@ pub struct ScenarioWorld {
     pub engine: Option<EngineRun>,
     /// The state of the `uploads/v1` scenarios.
     pub uploads: crate::uploads::Rig,
+    /// The state of the `resources/v1` scenarios.
+    pub resources: crate::resources::Rig,
     /// The state of the `confine` scenarios (Windows).
     #[cfg(windows)]
     pub confine: crate::confine::Rig,

@@ -285,6 +285,8 @@ pub struct RuntimeTaskBackend {
     pub(crate) commands: Option<crate::Commands>,
     /// `schedules/v1`, when the deployment turned it on and the card lists it.
     pub(crate) schedules: Option<crate::Schedules>,
+    /// `resources/v1`, when the deployment turned it on and the card lists it.
+    pub(crate) resources: Option<crate::Resources>,
     /// The helpers of `child-sessions/v1` this agent serves, when its card lists them.
     pub(crate) child_sessions: Option<crate::ChildSessions>,
     /// The gate of `identity/v1`, when the deployment turned it on and the card lists it.
@@ -318,6 +320,7 @@ impl RuntimeTaskBackend {
             reasoning_efforts: None,
             commands: None,
             schedules: None,
+            resources: None,
             child_sessions: None,
             person: None,
             person_access: None,
@@ -438,6 +441,16 @@ impl RuntimeTaskBackend {
     #[must_use]
     pub fn with_schedules(mut self, schedules: crate::Schedules) -> Self {
         self.schedules = Some(schedules);
+        self
+    }
+
+    /// Serve `resources/v1` ([`Resources`](crate::Resources)): a caller named in it is sent the process's
+    /// pools while a task works. The card must list
+    /// [`ExtensionConfig::resources`](adam_a2a::ExtensionConfig::resources), or no request activates
+    /// it.
+    #[must_use]
+    pub fn with_resources(mut self, resources: crate::Resources) -> Self {
+        self.resources = Some(resources);
         self
     }
 

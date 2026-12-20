@@ -257,6 +257,10 @@ pub struct Agents {
     /// (`identity/v1`, ADR 0072), when the binary checks what the person may do on a repository.
     /// Only a process that serves A2A with `PERSON_MODE` on uses it.
     pub person_access: Option<Arc<adam_person::PersonAccess>>,
+    /// Where `resources/v1` reads the process's pools (ADR 0117): `Admission::snapshot`, or `Engine::resources().usage()`.
+    /// `None`: every pool is reported with no ceiling and nothing held, as an engine with no admission does. Only the
+    /// roles that serve A2A use it.
+    pub resources: Option<adam_a2a_runtime::UsageSource>,
     /// The components the binary adds to the worker tier ([`Agents::worker_component`]).
     components: Vec<(String, StartComponent)>,
 }
@@ -282,6 +286,7 @@ impl Agents {
             uploads_inline_max_bytes: None,
             signing: None,
             person_access: None,
+            resources: None,
             components: Vec::new(),
         }
     }
@@ -355,6 +360,16 @@ impl Agents {
         f: impl Fn(&a2a::Message) -> Result<adam_runtime::Inbound, String> + Send + Sync + 'static,
     ) -> Self {
         self.inbound = Some(std::sync::Arc::new(f));
+        self
+    }
+}
+
+impl Agents {
+    /// `resources/v1` reads the process's pools from `source`. See
+    /// [`Agents::resources`](struct@Agents#structfield.resources).
+    #[must_use]
+    pub fn resources(mut self, source: adam_a2a_runtime::UsageSource) -> Self {
+        self.resources = Some(source);
         self
     }
 }
@@ -1036,6 +1051,7 @@ async fn run(
         uploads_inline_max_bytes,
         signing,
         person_access,
+        resources,
         components,
     } = agents;
     if role.runs_control_plane() && card.is_none() {
@@ -1234,6 +1250,25 @@ async fn run(
                 card.extensions.push(extension);
             }
             service.with_schedules(schedules)
+        }
+        _ => service,
+    };
+
+    // `resources/v1` (ADR 0117), when the deployment has it on (the default), this process serves A2A
+    // and at least one caller may receive it: the card lists it and the backend reports, or neither
+    // does. With no recipient nothing could be sent, so the card says nothing of it.
+    let service = match (&config.a2a.resources, role.runs_control_plane()) {
+        (Some(settings), true) if !settings.recipients.is_empty() => {
+            if let Some(card) = card.as_mut() {
+                card.extensions.push(adam_a2a::ExtensionConfig::resources());
+            }
+            let source = resources.unwrap_or_else(|| {
+                std::sync::Arc::new(|| Some(adam_a2a_runtime::unlimited_usage()))
+            });
+            service.with_resources(adam_a2a_runtime::Resources::new(
+                source,
+                settings.recipients.iter().cloned(),
+            ))
         }
         _ => service,
     };

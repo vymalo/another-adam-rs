@@ -376,6 +376,13 @@ pub const KEYS: &[Key] = &[
         Kind::Int,
     )
     .default_value("16384"),
+    k("a2a.resources", "A2A_RESOURCES", Kind::Bool).default_value("true"),
+    k(
+        "a2a.resources_bearer_tokens",
+        "A2A_RESOURCES_BEARER_TOKENS",
+        Kind::List,
+    )
+    .secret(),
     k("notify.local_only", "NOTIFY_LOCAL_ONLY", Kind::Bool).default_value("false"),
     k(
         "uploads.inline_max_bytes",

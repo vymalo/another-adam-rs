@@ -3,6 +3,7 @@
 #[cfg(windows)]
 pub mod confine;
 pub mod harness;
+pub mod resources;
 pub mod steps;
 pub mod uploads;
 pub mod world;

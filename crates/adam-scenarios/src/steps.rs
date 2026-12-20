@@ -325,5 +325,5 @@ pub fn collection() -> Collection<ScenarioWorld> {
         .then(None, re(r"^the model got no request$"), no_request);
     #[cfg(windows)]
     let collection = crate::confine::register(collection);
-    crate::uploads::register(collection)
+    crate::resources::register(crate::uploads::register(collection))
 }

@@ -181,7 +181,7 @@ impl ServiceConfig {
             .runs_workers()
             .then(|| WorkerSettings::parse(lookup, problems));
         let a2a = if front {
-            A2aSettings::parse(lookup, problems)
+            A2aSettings::parse(lookup, &a2a_bearer_tokens, problems)
         } else {
             A2aSettings::default()
         };

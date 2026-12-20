@@ -175,6 +175,8 @@ fn each_key_alone_in_a_file_equals_its_variable_alone() {
         ("ACTIVITY_LISTEN_ADDR", "127.0.0.1:9001"),
         ("ACTIVITY_BEARER_TOKENS", "act"),
         ("A2A_BEARER_TOKENS", "tok1"),
+        // A secret list goes into the file as one `${...}` element, so its sample has no comma; `one` is a token of the base.
+        ("A2A_RESOURCES_BEARER_TOKENS", "one"),
         ("MODEL_BASE_URL", "https://other.example/v1"),
         ("MODEL_API_KEY", "sk-other"),
         ("MODEL_EXTRA_BODY", r#"{"temperature":0}"#),

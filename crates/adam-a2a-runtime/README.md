@@ -23,7 +23,9 @@ an upper bound otherwise. Another agent's runs and unreadable records are not li
 | [Question sets](docs/questions.md) | `questions/v1`, `sessionSend` |
 | [Identity](docs/identity.md) | `identity/v1` person gate |
 | [Parked runs](docs/parked-runs.md) | a run waiting on the model, resume |
-| [Extensions](docs/extensions.md) | schedules, model and effort picks, prompt statement |
+| [Extensions](docs/extensions.md) | schedules, resources, model and effort picks, prompt statement |
 | [Usage and push](docs/usage-and-push.md) | `usage/v1` members, push storage |
+
+`resources/v1` (ADR 0117): `Resources` and `resources_report` send the process's pools (`adam-budget`'s `Usage`) to the callers a deployment names, while a task works. See [Extensions](docs/extensions.md).
 
 Detail on the wire is in [the A2A server reference](../../docs/reference/a2a-server.md).
