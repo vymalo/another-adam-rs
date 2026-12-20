@@ -656,7 +656,6 @@ async fn a_memory_store_signs_with_an_ephemeral_turn_key() {
 
 /// The other half of decision 9: the file a run outlives the process in needs the host's key, and
 /// `start` names the builder method rather than making one that would die with the process.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_store_that_outlives_the_process_needs_a_turn_key() {
     let dir = tempfile::tempdir().unwrap();
@@ -3150,8 +3149,7 @@ async fn a_model_picked_with_no_level_starts_at_its_own() {
 /// has no question set and no approval to say) starts with a `Snapshot` of the run. A fast run parks
 /// before its host has subscribed (the agent's default `general` is enough to change the timing),
 /// and a stream that said nothing would leave a host that stops at the first sign of a wait
-/// without one for ever. Unix only: the SQLite store locks its file with `flock`.
-#[cfg(unix)]
+/// without one for ever.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_model_switch_parks_for_the_person_when_the_agent_has_general() {
     let dir = tempfile::tempdir().unwrap();
