@@ -88,8 +88,8 @@ pub use prompt_statement::PAYLOAD_PROMPT_STATEMENT;
 pub use push::StorePushStore;
 pub use reasoning::CONTEXT_REASONING_EFFORT;
 pub use resources::{
-    INTERVAL as RESOURCES_INTERVAL, Resources, UsageSource, report as resources_report,
-    unlimited as unlimited_usage,
+    INTERVAL as RESOURCES_INTERVAL, Resources, UsageSource, admission_source as admission_usage,
+    report as resources_report, unlimited as unlimited_usage,
 };
 pub use schedules::Schedules;
 pub use tier::CONTEXT_ACCESS_TIER;

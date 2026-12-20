@@ -32,3 +32,4 @@ With `LEAF_SOURCE` the process signs model calls itself (`MODEL_AUTH=leaf`;
 [settings](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications-05.md#the-processs-own-leaf-and-the-signature-of-a-model-call)).
 Any `TURN_*` or `RUN_CERT_*` setting exits 78. With `PERSON_MODE` on, each verified person gets
 their own git mirrors ([page](../../.agents/docs/reference/person-mirrors.md)).
+`CoderAgent::admission` gives the process pools the agent asks; `serve` reports them as `resources/v1` (ADR 0117).

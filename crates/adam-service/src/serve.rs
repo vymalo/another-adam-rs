@@ -365,6 +365,15 @@ impl Agents {
 }
 
 impl Agents {
+    /// `resources/v1` reports `admission`, the process's pools, when there is one; `None` changes nothing.
+    #[must_use]
+    pub fn resources_of(self, admission: Option<adam_budget::DynAdmission>) -> Self {
+        match admission {
+            Some(admission) => self.resources(adam_a2a_runtime::admission_usage(admission)),
+            None => self,
+        }
+    }
+
     /// `resources/v1` reads the process's pools from `source`. See
     /// [`Agents::resources`](struct@Agents#structfield.resources).
     #[must_use]

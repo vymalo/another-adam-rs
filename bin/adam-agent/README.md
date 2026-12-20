@@ -20,3 +20,4 @@ It sits on [`adam-service`](../../crates/adam-service/README.md). Two [profiles]
 - [Files from a server](docs/mcp-files.md) and [large uploads](docs/uploads.md)
 - [Signing](docs/signing.md)
 - [The process and its exit codes](docs/process.md)
+- Pools: a worker builds one `LocalAdmission` from `MAX_MODEL_CALLS`, `MAX_TOOL_CALLS_IN_FLIGHT` and the other ceilings, gives it to the agent (`WorkerParts::admission`) and reports it as `resources/v1` (ADR 0117)

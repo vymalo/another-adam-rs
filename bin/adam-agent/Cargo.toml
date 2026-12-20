@@ -31,6 +31,8 @@ adam-store-postgres = { workspace = true, features = ["memory"] }
 adam = { workspace = true, default-features = true, features = ["a2a", "compact", "mcp"] }
 adam-a2a = { workspace = true, default-features = true }
 adam-a2a-runtime = { workspace = true, default-features = true }
+adam-admission-local.workspace = true
+adam-budget.workspace = true
 adam-error.workspace = true
 adam-export.workspace = true
 adam-hook-exec.workspace = true
