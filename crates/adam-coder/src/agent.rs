@@ -163,6 +163,12 @@ pub struct CoderAgent {
 }
 
 impl CoderAgent {
+    /// The process's pools this agent and its subagents ask (ADR 0065), which `resources/v1` reports (ADR 0117).
+    #[must_use]
+    pub fn admission(&self) -> Option<adam_budget::DynAdmission> {
+        self.env.settings.admission.clone()
+    }
+
     /// The coder over `model` (gateway alias `model_alias`) with the standard
     /// tools.
     ///

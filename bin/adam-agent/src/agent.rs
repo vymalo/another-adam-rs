@@ -129,6 +129,10 @@ pub struct WorkerParts<'a> {
     /// of the assembly keeps to the tier of its message, never above this, with
     /// [`adam::assembly::AccessTierSource`]. `auto` is the default of the binary.
     pub max_access_tier: adam_a2a::AccessTier,
+    /// The process's pools (`MAX_MODEL_CALLS`, `MAX_TOOL_CALLS_IN_FLIGHT`, ADR 0065): every agent of the
+    /// assembly asks it for each model call and tool call, and `resources/v1` reports it (ADR 0117).
+    /// `None` admits everything and reports every pool unlimited.
+    pub admission: Option<adam_budget::DynAdmission>,
 }
 
 /// Whether a folder's `tools:` names `share_text`, which makes the tool (and only then) available.
@@ -233,6 +237,8 @@ pub async fn assemble_limited_with_profiles(
         adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES,
         // No cap set: the binaries' default, `auto`.
         adam_a2a::AccessTier::Auto,
+        // A host that builds no admission admits everything.
+        None,
     )
     .await
 }
@@ -255,6 +261,7 @@ async fn assemble_parked(
     hooks: HookSet,
     inline_upload_threshold: u64,
     max_access_tier: adam_a2a::AccessTier,
+    admission: Option<adam_budget::DynAdmission>,
 ) -> Result<Assembly, AgentError> {
     // The person's screen as tools (`questions` with choices, `show`, `ui_catalog`) and the tools of the
     // conversation's endpoint, offered at every model turn. The endpoint is an MCP server: the
@@ -304,6 +311,10 @@ async fn assemble_parked(
         bound
     } else {
         bound.hooks(hooks)
+    };
+    let bound = match admission {
+        Some(admission) => bound.admission(admission),
+        None => bound,
     };
     bound
         .model_profiles(profiles)
@@ -370,6 +381,7 @@ pub async fn agents(
                 parts.hooks,
                 parts.inline_upload_threshold,
                 parts.max_access_tier,
+                parts.admission.clone(),
             )
             .await?;
             // The reasoning levels of each agent's model (`reasoning/v1`): what the backend checks
@@ -410,6 +422,7 @@ pub async fn agents(
             // two cannot disagree (ADR 0054 decision 2).
             let session_bounds = assembly.session_bounds().to_vec();
             let root = name.clone();
+            let pools = parts.admission.clone();
             let scheduler = adam_schedule::SchedulerAgent::new(&name);
             (
                 // The agent's scheduler steps the folder's schedules beside it (ADR 0060), and the
@@ -419,6 +432,7 @@ pub async fn agents(
                     assembly.register(builder).agent(scheduler)
                 })
                 .options(parts.options)
+                .resources_of(pools)
                 .worker_component("schedules", move |store, stop| async move {
                     adam_schedule::reconcile_until_stopped(store, root, schedules, stop)
                         .await

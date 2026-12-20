@@ -89,6 +89,13 @@ impl Resources {
     }
 }
 
+/// A source that reads `admission`, the process's pools ([`adam_budget::Admission::snapshot`]): what
+/// a binary that built an admission gives [`Resources`].
+#[must_use]
+pub fn admission_source(admission: adam_budget::DynAdmission) -> UsageSource {
+    Arc::new(move || Some(admission.snapshot()))
+}
+
 /// What a deployment that gave the process no admission reports: every pool with no ceiling and
 /// nothing held, as `Engine::resources` says for an engine with no admission.
 #[must_use]

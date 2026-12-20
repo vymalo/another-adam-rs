@@ -150,6 +150,11 @@ pub async fn serve(
                 config.service.uploads_inline_max_bytes,
             ),
             max_access_tier: config.max_access_tier,
+            // One admission per process (ADR 0065), from the deployment's ceilings: the pools the agent
+            // asks and `resources/v1` reports (ADR 0117).
+            admission: Some(std::sync::Arc::new(
+                adam_admission_local::LocalAdmission::new(settings.budget()),
+            )),
         }),
         _ => None,
     };

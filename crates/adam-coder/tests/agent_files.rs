@@ -2218,3 +2218,32 @@ async fn the_coder_takes_the_reasoning_levels_of_its_models_profile() {
         "{error:?}"
     );
 }
+
+/// `resources/v1` (ADR 0117) reports the very pools the agent asks: the admission the worker built
+/// is the one the agent gives, and the source over it says its ceilings and what is held.
+#[tokio::test]
+async fn the_agent_gives_the_pools_it_asks_for_resources() {
+    let budget = adam_budget::Budget::builder().model_calls(3).build();
+    let admission: adam_budget::DynAdmission =
+        Arc::new(adam_admission_local::LocalAdmission::new(budget));
+    let fx = Fixture::with({
+        let admission = Arc::clone(&admission);
+        move |s| s.admission = Some(admission)
+    })
+    .await;
+    let model: DynModel = Arc::new(MockModel::new());
+    let agent = CoderAgent::new(model, "test-model", fx.env.clone());
+    let source = adam_a2a_runtime::admission_usage(agent.admission().expect("the pools"));
+    let usage = source().expect("the pools can be read");
+    let report = adam_a2a_runtime::resources_report(&usage);
+    assert_eq!(
+        report["pools"]["modelCalls"],
+        serde_json::json!({"limit": 3, "inUse": 0, "waiting": 0})
+    );
+    let _seat = admission
+        .admit(adam_budget::Ask::new(adam_budget::Pool::ModelCalls, "c1"))
+        .await
+        .expect("a seat");
+    let held = adam_a2a_runtime::resources_report(&source().unwrap());
+    assert_eq!(held["pools"]["modelCalls"]["inUse"], 1);
+}

@@ -245,6 +245,8 @@ dependencies = [
  "adam",
  "adam-a2a",
  "adam-a2a-runtime",
+ "adam-admission-local",
+ "adam-budget",
  "adam-cell",
  "adam-code-host-github",
  "adam-coder",

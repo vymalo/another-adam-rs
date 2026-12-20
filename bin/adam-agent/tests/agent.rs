@@ -76,6 +76,7 @@ fn worker(model: DynModel, mcp: McpPolicy) -> WorkerParts<'static> {
         urgency: adam_model::UrgencyPolicy::default(),
         inline_upload_threshold: adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES,
         max_access_tier: adam_a2a::AccessTier::Auto,
+        admission: None,
     }
 }
 
@@ -3320,4 +3321,108 @@ async fn a_plugin_nobody_registered_is_refused_by_the_chat_profile() {
         .await
         .expect_err("snapshot is not registered");
     assert_eq!(exit_code(&error), 78, "{error}");
+}
+
+// ------------------------------------------------------------------- resources/v1 (ADR 0117)
+
+/// A model that holds its call until the test lets it go, so a model-call seat of the process's
+/// pools is taken while the task works.
+struct HeldModel {
+    release: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait::async_trait]
+impl adam_model::ModelClient for HeldModel {
+    async fn complete(
+        &self,
+        _req: adam_model::ModelRequest,
+    ) -> Result<adam_model::ModelResponse, adam_model::ModelError> {
+        self.release.notified().await;
+        Ok(adam_model::ModelResponse::text("done"))
+    }
+
+    async fn stream(
+        &self,
+        req: adam_model::ModelRequest,
+    ) -> Result<
+        futures::stream::BoxStream<'static, Result<adam_model::ModelDelta, adam_model::ModelError>>,
+        adam_model::ModelError,
+    > {
+        let response = self.complete(req).await?;
+        Ok(futures::StreamExt::boxed(futures::stream::iter([Ok(
+            adam_model::ModelDelta::Finished(response),
+        )])))
+    }
+}
+
+/// The reports `who` reads of a task that holds a model call for a moment, from an agent built with
+/// the pools the binary gives (`WorkerParts::admission`) and `token-1` named as the one recipient.
+async fn resources_read_by(who: Caller) -> Vec<serde_json::Value> {
+    use futures::StreamExt as _;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let held: DynModel = Arc::new(HeldModel {
+        release: Arc::clone(&release),
+    });
+    let budget = adam_budget::Budget::builder().model_calls(2).build();
+    let mut parts = worker_parts(held);
+    parts.admission = Some(Arc::new(adam_admission_local::LocalAdmission::new(budget)));
+    let agents = build(def_of(&chat()), None, Some(parts)).await.unwrap();
+    let source = agents.resources.clone().expect("the binary gives a source");
+    let service = service_over(agents, &store()).with_resources(adam_a2a_runtime::Resources::new(
+        source,
+        ["token-1".to_owned()],
+    ));
+    let worker = Worker::start(&service);
+    let task = service
+        .backend
+        .submit(who.clone(), user("go"), None, None)
+        .await
+        .expect("submit");
+    let mut stream = service.backend.subscribe(&who, &task.id);
+    let reader = tokio::spawn(async move {
+        let mut events = Vec::new();
+        while let Ok(Some(item)) =
+            tokio::time::timeout(Duration::from_secs(20), stream.next()).await
+        {
+            events.push(item.expect("no error"));
+        }
+        events
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    release.notify_one();
+    let events = reader.await.unwrap();
+    worker.stop().await;
+    events
+        .iter()
+        .filter_map(|event| match event {
+            TaskEvent::Status(update) => update
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get(adam_a2a::RESOURCES_EXTENSION))
+                .cloned(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A recipient that activated `resources/v1` reads the real pools: the model-call pool has the
+/// deployment's ceiling and the seat the held call takes.
+#[tokio::test]
+async fn a_recipient_is_sent_the_pools_the_process_really_holds() {
+    let caller = Caller::new("token-1").with_extensions([adam_a2a::RESOURCES_EXTENSION]);
+    let told = resources_read_by(caller).await;
+    assert!(!told.is_empty(), "no report");
+    let seen = told
+        .iter()
+        .any(|r| r["pools"]["modelCalls"] == json!({"limit": 2, "inUse": 1, "waiting": 0}));
+    assert!(seen, "no report shows the held model call: {told:#?}");
+    assert!(told.iter().all(|r| r["pools"]["runs"]["limit"].is_null()));
+}
+
+/// Another caller, or a recipient that did not activate the extension, gets nothing.
+#[tokio::test]
+async fn a_caller_that_is_not_a_recipient_is_sent_nothing() {
+    let other = Caller::new("token-2").with_extensions([adam_a2a::RESOURCES_EXTENSION]);
+    assert!(resources_read_by(other).await.is_empty());
+    assert!(resources_read_by(Caller::new("token-1")).await.is_empty());
 }

@@ -758,6 +758,8 @@ pub async fn serve(
             // The reasoning levels of the root's model (`reasoning/v1`), which its card lists and
             // the backend checks a message's effort against.
             let efforts = agent.reasoning_efforts();
+            // The pools `resources/v1` reports (ADR 0117): the very admission the agent asks.
+            let pools = agent.admission();
             let agents = {
                 {
                     let agents = Agents::new(AGENT_NAME, move |builder| {
@@ -771,6 +773,7 @@ pub async fn serve(
                     }
                 }
                 .options(options_of(worker))
+                .resources_of(pools)
                 .model_choices(choices)
                 .reasoning_efforts(efforts)
                 // Beside the runtime's worker: the sweep of the workspaces of finished runs.
