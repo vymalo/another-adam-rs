@@ -11,4 +11,4 @@ Admission says whether a command may start. The OS holds it to what it was given
 | `JobLimits` (Windows) | one Job Object per command: memory of the whole tree, a hard CPU rate cap, user CPU time, process count, kill on close, below-normal priority | `Partial(["file size"])` |
 | `NoConfine` | nothing (the command runs elsewhere) | `None` |
 
-`adam-coder` probes at start (`adam_confine::best_effort`) and logs what is enforced. The command must start through `Confined::spawn`, so the Job Object holds it before it runs. The macOS backend is not built. The Windows backend is *unverified* until `windows-test` has run it.
+`adam-coder` probes at start (`adam_confine::best_effort`) and logs what is enforced. The command must start through `Confined::spawn`, so the Job Object holds it before it runs. The macOS backend is not built. The Windows backend's tests passed in `windows-test` on 2026-12-20.
