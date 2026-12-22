@@ -13,9 +13,7 @@ use adam_llm_agent::{
 use adam_model::{
     DynModel, MockModel, ModelError, ModelRequest, Park, ReasoningEffort, SwitchConfirm,
 };
-use adam_runtime::{
-    CollectingSink, Inbound, ManualClock, RetryPolicy, RunEvent, RunView, Runtime, StepState,
-};
+use adam_runtime::{CollectingSink, Inbound, ManualClock, RetryPolicy, RunEvent, RunView, Runtime};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
@@ -164,8 +162,10 @@ fn picking_own() -> Value {
     json!({"text": "go", "context": {MODEL_CONTEXT_KEY: {"model": OWN}}})
 }
 
+type Configure = fn(LlmAgentBuilder) -> LlmAgentBuilder;
+
 /// Every setting that could start a switch: a fallback, and the confirmation on and off.
-fn settings() -> [(&'static str, fn(LlmAgentBuilder) -> LlmAgentBuilder); 2] {
+fn settings() -> [(&'static str, Configure); 2] {
     [
         ("confirm on", |b| {
             b.model_fallback(lite())
