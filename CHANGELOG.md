@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.42.0](https://github.com/vymalo/another-adam-rs/compare/v0.41.0...v0.42.0) (2026-12-22)
+
+
+### Features
+
+* **model-pick:** accept the name of a person's own model ([#1060](https://github.com/vymalo/another-adam-rs/issues/1060)) ([2ba5beb](https://github.com/vymalo/another-adam-rs/commit/2ba5bebe17570ac030adff540bf4a1288f29c073))
+
+
+### Bug Fixes
+
+* **llm-agent:** log a refused repeat and a run that fails at a limit ([#1059](https://github.com/vymalo/another-adam-rs/issues/1059)) ([386653c](https://github.com/vymalo/another-adam-rs/commit/386653c2e4c123d5ff7fffadca914296623c0de9))
+* **release:** wait for the registry when a pushed chart cannot be tagged yet ([#1058](https://github.com/vymalo/another-adam-rs/issues/1058)) ([ebad07f](https://github.com/vymalo/another-adam-rs/commit/ebad07f3c7fc974c6dbebb39ae1124d4c49c9648))
+
+
+### Documentation
+
+* **windows:** say why the workspace refuses every symbolic link ([#1054](https://github.com/vymalo/another-adam-rs/issues/1054)) ([d12359a](https://github.com/vymalo/another-adam-rs/commit/d12359af6a9e5566a4ca58613e8a92933f99d92f))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-aa03090 ([354c33b](https://github.com/vymalo/another-adam-rs/commit/354c33b350d2f4f6b96a3f28ed59130c7d33a00d))
+* **deploy:** bump coder to sha-d12359a ([91c548d](https://github.com/vymalo/another-adam-rs/commit/91c548d95079b9289e28a11bd5917ab94b87ea4d))
+* **deploy:** bump coder to sha-ebad07f ([7c9a2da](https://github.com/vymalo/another-adam-rs/commit/7c9a2daab6b570361a09f31bde0a873f53a86438))
+
 ## [0.41.0](https://github.com/vymalo/another-adam-rs/compare/v0.40.0...v0.41.0) (2026-12-20)
 
 
