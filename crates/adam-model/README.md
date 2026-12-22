@@ -12,5 +12,6 @@ Implementations **never retry**. `Classify::is_retryable` and `retry_after` ([`a
 - [Urgency policy](docs/urgency-policy.md): fields added by ADR 0098.
 - [Profiles](docs/profiles.md) and [their refusals](docs/profile-rules.md): per-model settings, `MODEL_ALIASES_FILE`.
 - [Refusals](docs/refusals.md): parking a run, and the person's signature.
+- Own model names: `is_own_model_alias` tells the shape of `own.<provider>.<slug>`, the name of a person's own model; the gateway decides whose it is.
 
 No features, no environment. Every wire passes `model_client_conformance!` ([`adam-model-testkit`](../adam-model-testkit/README.md)).

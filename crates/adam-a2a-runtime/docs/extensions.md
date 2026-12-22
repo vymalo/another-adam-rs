@@ -26,6 +26,10 @@ An effort is read against the levels the card lists for the **picked** model. A 
 none keeps the agent's levels. The agent's own model, `params.defaultModel`, is not a pick: naming it is
 `model_not_offered`.
 
+A pick named `own.` plus a well-formed name (ASCII letters, digits, `.`, `_`, `-`, at most 64 bytes in all)
+is a person's own model: it is accepted without being in the card, never listed, and sent to the gateway
+unchanged, which decides whether it is the caller's. The loop calls it as named with the agent's own limits.
+
 ## Prompt statement (`prompt-statement/v1`)
 
 Metadata `{"user": <envelope>, "binding": <preimage>}` (both required; the old `statement` shape is

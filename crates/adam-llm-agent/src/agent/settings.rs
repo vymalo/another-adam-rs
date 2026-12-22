@@ -5,26 +5,38 @@ use super::*;
 impl LlmAgent {
     /// The model a model call of this run is made to now: after a switch, the fallback; else the
     /// one the run's context names when the agent was given a binding for it; else the agent's own.
-    pub(super) fn live_model(&self, state: &Conversation) -> LiveModel<'_> {
+    pub(super) fn live_model<'a>(&'a self, state: &'a Conversation) -> LiveModel<'a> {
+        // A refused switch keeps the run on the model it was on, while the context still names
+        // the one the person refused (ADR 0097).
+        let picked = if state.model_switch.is_some() {
+            None
+        } else {
+            let named = context_model(&state.context);
+            match (named, &state.model_hold) {
+                (Some(n), Some(hold)) if n == hold.declined => Some(hold.keep.as_str()),
+                _ => named,
+            }
+        };
         let bound = if state.model_switch.is_some() {
             self.fallback.as_ref()
         } else {
-            // A refused switch keeps the run on the model it was on, while the context still names
-            // the one the person refused (ADR 0097).
-            let named = context_model(&state.context);
-            let alias = match (named, &state.model_hold) {
-                (Some(n), Some(hold)) if n == hold.declined => Some(hold.keep.as_str()),
-                _ => named,
-            };
-            alias.and_then(|alias| self.choices.iter().find(|b| b.alias == alias))
+            picked.and_then(|alias| self.choices.iter().find(|b| b.alias == alias))
         };
-        let mut live = match bound {
-            Some(b) => LiveModel {
+        // A person's own model has no binding in the agent: the gateway holds the key and decides
+        // whether the name is the caller's. It is called as named, with the agent's own limits.
+        let own = picked.filter(|alias| bound.is_none() && adam_model::is_own_model_alias(alias));
+        let mut live = match (bound, own) {
+            (Some(b), _) => LiveModel {
                 alias: &b.alias,
                 max_output_tokens: b.max_output_tokens,
                 reasoning_effort: b.reasoning_effort,
             },
-            None => LiveModel {
+            (None, Some(alias)) => LiveModel {
+                alias,
+                max_output_tokens: self.limits.max_output_tokens,
+                reasoning_effort: self.reasoning_effort,
+            },
+            (None, None) => LiveModel {
                 alias: &self.model_alias,
                 max_output_tokens: self.limits.max_output_tokens,
                 reasoning_effort: self.reasoning_effort,
