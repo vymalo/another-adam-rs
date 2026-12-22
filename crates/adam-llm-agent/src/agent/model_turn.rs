@@ -1038,6 +1038,7 @@ impl LlmAgent {
         if let Some(limit) = state.limit.as_ref().map(|hit| hit.limit) {
             let said = state.announced.clone().unwrap_or(text);
             if said.trim().is_empty() {
+                tracing::warn!(run = %ctx.run_id(), limit = limit.as_str(), "a run failed at a limit");
                 return Ok((
                     Flow::Fail(self.limit_message(state, limit)),
                     early,
