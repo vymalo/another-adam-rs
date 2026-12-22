@@ -339,6 +339,10 @@ jobs:
       # `helm push` overwrites a published version silently, so ask first. Published and signed: someone already
       # released it, stop. Published and not signed: an earlier run died between push and sign, sign it. Not
       # published: push. Anything else: the registry did not answer, stop.
+      #
+      # GHCR can take a moment to see what it has just stored: `helm push` then fails to tag it, or the version is
+      # not found right after a push. Those two, and nothing else, are waited for: five tries, a minute in all.
+      # tools/release/test/push-chart.test.mjs runs this very block with stubs.
       - name: Push the chart, unless it is published
         id: chart
         env:
@@ -346,21 +350,50 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eu
-          rc=0
-          digest=$(cargo xtask release registry-digest "$CHART" "$VERSION") || rc=$?
+          waits=(4 8 16 32) # seconds
+          # Sets rc 0 and `digest` when the version is published, rc 3 when it is not; stops on any other answer.
+          look_up() {
+            rc=0
+            digest=$(cargo xtask release registry-digest "$CHART" "$VERSION") || rc=$?
+            if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
+              echo "::error::could not tell whether $CHART:$VERSION is published; not pushing past that"
+              exit 1
+            fi
+          }
+          # $1 is the try that just failed. After the fifth, stop with $2.
+          wait_or_stop() {
+            [ "$1" -lt 5 ] || { echo "::error::$2"; exit 1; }
+            echo "the registry does not see the pushed chart yet (try $1 of 5): waiting ${waits[$1 - 1]} s"
+            sleep "${waits[$1 - 1]}"
+          }
+          look_up
           if [ "$rc" -eq 0 ]; then
             if cosign download signature "$CHART@$digest" > /dev/null 2>&1; then
               echo "::error::$CHART:$VERSION is already published and signed ($digest)"
               exit 1
             fi
             echo "$CHART:$VERSION is published ($digest) and not signed: signing it, not pushing"
-          elif [ "$rc" -eq 3 ]; then
-            printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USER" --password-stdin
-            helm push "$RUNNER_TEMP/chart/out/coder-$VERSION.tgz" "$CHART_REPO"
-            digest=$(cargo xtask release registry-digest "$CHART" "$VERSION")
           else
-            echo "::error::could not tell whether $CHART:$VERSION is published; not pushing past that"
-            exit 1
+            printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USER" --password-stdin
+            log="$RUNNER_TEMP/push.log"
+            for try in 1 2 3 4 5; do
+              pushed=0
+              helm push "$RUNNER_TEMP/chart/out/coder-$VERSION.tgz" "$CHART_REPO" > "$log" 2>&1 || pushed=$?
+              cat "$log"
+              [ "$pushed" -ne 0 ] || break
+              # One failure only is retried: the registry does not yet see the manifest it has just stored, so cannot tag it.
+              grep -Eqx 'Error: failed to perform "Tag" on destination: sha256:[0-9a-f]{64}: not found' "$log" || exit 1
+              wait_or_stop "$try" "$CHART:$VERSION is still not tagged after 5 tries; it is not signed"
+              # Never pushed over: published meanwhile, its digest is the one to sign.
+              look_up
+              [ "$rc" -eq 3 ] || break
+            done
+            for try in 1 2 3 4 5; do
+              [ -z "$digest" ] || break
+              look_up
+              [ "$rc" -eq 3 ] || break
+              wait_or_stop "$try" "$CHART:$VERSION was pushed and is still not found after 5 tries; it is not signed"
+            done
           fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
