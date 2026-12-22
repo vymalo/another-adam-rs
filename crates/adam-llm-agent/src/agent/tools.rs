@@ -57,6 +57,18 @@ impl LlmAgent {
             {
                 repeats.refused += 1;
                 let ending = repeats.refused >= DOOM_LOOP_REFUSALS;
+                // The name is the model's: it is logged only when it is shown to be a tool's (the
+                // agent's own, one a source noted, or one whose call repeated here answered without
+                // an error, which a name nobody has never does).
+                let real = self.tool(&call.name).is_some()
+                    || self.source_note(&state.source_notes, &call.name).is_some()
+                    || repeats.failing == 0;
+                tracing::warn!(
+                    run = %ctx.run_id(),
+                    tool = if real { call.name.as_str() } else { "unknown" },
+                    count = repeats.refused,
+                    "a repeated tool call was refused"
+                );
                 let said = repeated_call(&call.name);
                 let silent = silent_call(self, state, &call.name);
                 let style = self.style_of(&call.name, &state.source_notes);

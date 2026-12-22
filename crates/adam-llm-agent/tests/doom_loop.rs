@@ -17,6 +17,7 @@ use adam_runtime::{CollectingSink, RunView, Runtime};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
+use tracing_subscriber::fmt::MakeWriter;
 
 fn call(id: &str, name: &str, args: Value) -> ToolCall {
     ToolCall {
@@ -741,4 +742,101 @@ async fn failures_with_different_repeat_keys_are_not_the_same_result() {
     let view = h.run("go").await;
     assert_eq!(runs.load(SeqCst), 4);
     assert_eq!(view.output.unwrap()["text"], "done");
+}
+
+#[derive(Clone, Default)]
+struct Captured(Arc<Cell<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.with(|state| state.extend_from_slice(buf));
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for Captured {
+    type Writer = Self;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// Capture what the current thread logs (a `#[tokio::test]` runs on one) at `WARN` and above.
+fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
+    let sink = Captured::default();
+    let guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(sink.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .finish(),
+    );
+    (sink, guard)
+}
+
+/// The captured lines that hold `message`.
+fn lines(sink: &Captured, message: &str) -> Vec<String> {
+    let text = String::from_utf8(sink.0.get()).expect("utf-8");
+    text.lines()
+        .filter(|line| line.contains(message))
+        .map(str::to_owned)
+        .collect()
+}
+
+const REFUSED: &str = "a repeated tool call was refused";
+const AT_LIMIT: &str = "a run failed at a limit";
+
+#[tokio::test]
+async fn a_refusal_and_a_run_that_fails_at_a_limit_are_warned_without_content() {
+    let (sink, _guard) = capture();
+    let (a, _) = Scripted::new("a", &["SECRET-RESULT"]);
+    let h = Harness::new(|b| b.tool(a));
+    // Four identical calls: two run, two are refused. The closing turn then says nothing.
+    for i in 1..=5 {
+        h.mock.push_tool_calls(vec![call(
+            &format!("c{i}"),
+            "a",
+            json!({"q": "SECRET-ARG"}),
+        )]);
+    }
+    let view = h.run("SECRET-PROMPT").await;
+    assert_eq!(view.status, RunStatus::Failed);
+
+    let run = view.id.to_string();
+    let refused = lines(&sink, REFUSED);
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    for (line, count) in refused.iter().zip(["count=1", "count=2"]) {
+        assert!(line.contains(&run), "{line}");
+        assert!(line.contains("tool=\"a\""), "{line}");
+        assert!(line.contains(count), "{line}");
+    }
+    let failed = lines(&sink, AT_LIMIT);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].contains(&run), "{failed:?}");
+    assert!(failed[0].contains("limit=\"repeated_call\""), "{failed:?}");
+    for line in refused.iter().chain(&failed) {
+        assert!(!line.contains("SECRET"), "{line}");
+    }
+}
+
+#[tokio::test]
+async fn a_name_the_model_made_up_is_logged_as_unknown() {
+    let (sink, _guard) = capture();
+    let (a, _) = Scripted::new("a", &["same"]);
+    let h = Harness::new(|b| b.tool(a));
+    for i in 1..=3 {
+        h.mock
+            .push_tool_calls(vec![call(&format!("c{i}"), "SECRET-NAME", json!({}))]);
+    }
+    h.mock.push_text("done");
+    let view = h.run("go").await;
+    assert_eq!(view.status, RunStatus::Done);
+
+    let refused = lines(&sink, REFUSED);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].contains("tool=\"unknown\""), "{refused:?}");
+    assert!(!refused[0].contains("SECRET"), "{refused:?}");
 }
