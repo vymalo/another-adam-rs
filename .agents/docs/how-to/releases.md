@@ -52,6 +52,10 @@ Written at `ce99d98` plus this change on 2026-11-27, amended the same day for AN
    * published and unsigned: sign only;
    * 404: push;
    * anything else: stop.
+
+   GHCR can lag behind what it just stored. A push that fails only to tag it, or a 404 right after a push, is retried: five
+   tries, a minute in all. A version published meanwhile is signed, never pushed over.
+   `tools/release/test/push-chart.test.mjs` runs that step.
 6. **The release image is built from the tag's commit with coder.yml's build arguments** (`ADAM_BUILD_REVISION`, the
    revision label). It is built only after `coder.yml`'s job `push the image once the checks pass` (`cargo xtask check gate-job` holds the name equal in both files) concluded `success`
    on that commit, from any event (`gate`, `:87-122`). Renaming that job breaks the gate.
