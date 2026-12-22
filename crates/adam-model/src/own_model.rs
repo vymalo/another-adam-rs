@@ -11,7 +11,7 @@ pub const OWN_MODEL_PREFIX: &str = "own.";
 pub const MAX_OWN_MODEL_NAME: usize = 64;
 
 /// Whether `alias` is the shape of a person's own model: [`OWN_MODEL_PREFIX`], at least one more
-/// character, only ASCII letters, digits, `.`, `_` and `-`, and at most [`MAX_OWN_MODEL_NAME`] bytes.
+/// character, only `a-z`, `0-9`, `.`, `_` and `-`, and at most [`MAX_OWN_MODEL_NAME`] bytes.
 ///
 /// It says nothing about whether the name exists or belongs to anyone.
 #[must_use]
@@ -22,7 +22,7 @@ pub fn is_own_model_alias(alias: &str) -> bool {
             .is_some_and(|rest| !rest.is_empty())
         && alias
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
 }
 
 #[cfg(test)]
@@ -31,7 +31,7 @@ mod tests {
 
     #[test]
     fn the_shape_of_an_own_name() {
-        for ok in ["own.openai.gpt-4.1", "own.x", "own.A_b-1.2"] {
+        for ok in ["own.openai.gpt-4.1", "own.x", "own.a_b-1.2"] {
             assert!(is_own_model_alias(ok), "{ok}");
         }
         let longest = format!("own.{}", "a".repeat(60));
@@ -41,6 +41,8 @@ mod tests {
             "own",
             "own.",
             "Own.x",
+            "own.A",
+            "own.deepinfra.Qwen_Q-1.5",
             "own.a b",
             "own.a/b",
             "own.a:b",

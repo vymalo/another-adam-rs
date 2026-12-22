@@ -6,25 +6,24 @@ impl LlmAgent {
     /// The model a model call of this run is made to now: after a switch, the fallback; else the
     /// one the run's context names when the agent was given a binding for it; else the agent's own.
     pub(super) fn live_model<'a>(&'a self, state: &'a Conversation) -> LiveModel<'a> {
-        // A refused switch keeps the run on the model it was on, while the context still names
-        // the one the person refused (ADR 0097).
-        let picked = if state.model_switch.is_some() {
-            None
-        } else {
-            let named = context_model(&state.context);
-            match (named, &state.model_hold) {
-                (Some(n), Some(hold)) if n == hold.declined => Some(hold.keep.as_str()),
-                _ => named,
-            }
+        // The model the context names (a refused switch keeps the run on the model it was on, while the context still
+        // names the one the person refused, ADR 0097).
+        let named = context_model(&state.context);
+        let named = match (named, &state.model_hold) {
+            (Some(n), Some(hold)) if n == hold.declined => Some(hold.keep.as_str()),
+            _ => named,
         };
-        let bound = if state.model_switch.is_some() {
+        // A person's own model has no binding in the agent: the gateway holds the key and decides whether the name is the
+        // caller's. It is called as named, with the agent's own limits. It wins over a switch to the fallback: the person
+        // chose their own key, and a platform model would be charged to us (ADR 0137).
+        let own = named.filter(|alias| adam_model::is_own_model_alias(alias));
+        let bound = if own.is_some() {
+            None
+        } else if state.model_switch.is_some() {
             self.fallback.as_ref()
         } else {
-            picked.and_then(|alias| self.choices.iter().find(|b| b.alias == alias))
+            named.and_then(|alias| self.choices.iter().find(|b| b.alias == alias))
         };
-        // A person's own model has no binding in the agent: the gateway holds the key and decides
-        // whether the name is the caller's. It is called as named, with the agent's own limits.
-        let own = picked.filter(|alias| bound.is_none() && adam_model::is_own_model_alias(alias));
         let mut live = match (bound, own) {
             (Some(b), _) => LiveModel {
                 alias: &b.alias,
@@ -332,6 +331,11 @@ impl LlmAgent {
         Ok(None)
     }
 
+    /// Whether the run's next model call is to a person's own model.
+    pub(super) fn on_own_model(&self, state: &Conversation) -> bool {
+        adam_model::is_own_model_alias(self.live_model(state).alias)
+    }
+
     /// A 402, the person's usage limit reached for the model the call named, takes the switch of a
     /// `model_locked` refusal once (ADR 0064, amended 2026-11-25): the run asks another model, and
     /// parks as over limit only when none is left. `None` when the failure is no 402, or when the
@@ -344,6 +348,14 @@ impl LlmAgent {
     ) -> Result<Option<Flow>, AgentError> {
         if !failure.park.as_ref().is_some_and(|p| p.status == 402) {
             return Ok(None);
+        }
+        // A run on a person's own model is never handed to another one, and a refusal of it is not parked: it ends with
+        // what the gateway said (ADR 0137).
+        if self.on_own_model(state) {
+            return Ok(Some(Flow::Fail(format!(
+                "model call failed: {}",
+                failure.message
+            ))));
         }
         let from = self.live_model(state).alias.to_owned();
         match self
@@ -369,6 +381,11 @@ impl LlmAgent {
         locked: &str,
         message: &str,
     ) -> Flow {
+        // The one rule for every start of a switch on a failure (a turn's lock, a summary's lock, a 402): a run on a person's
+        // own model never switches to a platform model, whatever the answer was (ADR 0137).
+        if self.on_own_model(state) {
+            return Flow::Fail(format!("model call failed: {message}"));
+        }
         let Some(fallback) = &self.fallback else {
             return Flow::Fail(format!("model call failed: {message}"));
         };

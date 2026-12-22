@@ -219,3 +219,54 @@ async fn a_degenerate_tool_call_is_one_request_and_a_final_error_without_the_ups
     .await;
     assert!(matches!(error, ModelError::OutputInvalid), "{error:?}");
 }
+
+fn problem(status: u16, code: &str, message: &str) -> ResponseTemplate {
+    ResponseTemplate::new(status)
+        .insert_header("Retry-After", "120")
+        .set_body_json(
+            serde_json::json!({"error": {"code": code, "message": message, "type": "x"}}),
+        )
+}
+
+/// A call to a person's own model that its key's state or cap refuses is final: not parked, not retried, never handed to
+/// another model. The gateway's own sentence reaches the run; nothing else of the body does.
+#[tokio::test]
+async fn an_own_key_refusal_is_final_and_is_never_parked() {
+    for (status, code, message) in [
+        (
+            403,
+            "own_key_refused",
+            "Your OpenAI key was refused by OpenAI.",
+        ),
+        (
+            429,
+            "own_key_cap_reached",
+            "Your daily cap on your OpenAI key is reached. It resets at 00:00 UTC.",
+        ),
+    ] {
+        let error = refused_with(problem(status, code, message)).await;
+        let ModelError::OwnKey {
+            status: got,
+            code: got_code,
+            message: got_message,
+        } = &error
+        else {
+            panic!("{code}: not parked, a final own-key error; got {error:?}");
+        };
+        assert_eq!(
+            (*got, got_code.as_str(), got_message.as_str()),
+            (status, code, message)
+        );
+        assert!(!adam_error::Classify::is_retryable(&error), "{code}");
+        assert_eq!(adam_error::Classify::retry_after(&error), None, "{code}");
+    }
+}
+
+/// The other gateway answers for an own model keep the ways they had: a busy provider waits, a missing one is final.
+#[tokio::test]
+async fn the_other_own_key_answers_keep_their_old_reading() {
+    let error = refused_with(problem(429, "provider_limited", "The provider is busy.")).await;
+    assert!(!matches!(error, ModelError::OwnKey { .. }), "{error:?}");
+    let error = refused_with(problem(404, "model_not_found", "no such model")).await;
+    assert!(!matches!(error, ModelError::OwnKey { .. }), "{error:?}");
+}

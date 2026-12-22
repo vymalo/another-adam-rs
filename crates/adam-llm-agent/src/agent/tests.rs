@@ -1040,3 +1040,43 @@ mod call_span_tests {
         }
     }
 }
+
+mod own_model_tests {
+    use super::*;
+    use adam_model::MockModel;
+
+    fn agent_with_fallback() -> LlmAgent {
+        let model: DynModel = Arc::new(MockModel::new());
+        LlmAgent::builder("t", model, "base")
+            .model_fallback(ModelBinding::new("lite", 2048))
+            .build()
+    }
+
+    fn naming(alias: &str) -> Conversation {
+        let mut state = Conversation::new("work");
+        state
+            .context
+            .insert(MODEL_CONTEXT_KEY.to_owned(), json!({ "model": alias }));
+        state
+    }
+
+    /// A run that already switched to the fallback and whose person then picks an own model is on the own model: the earlier
+    /// switch does not win over the pick, because a platform model would be charged to us (ADR 0137).
+    #[test]
+    fn a_pick_of_an_own_model_wins_over_an_earlier_switch() {
+        let agent = agent_with_fallback();
+        let mut state = naming("own.openai.gpt-4.1");
+        state.model_switch = Some(ModelSwitch {
+            from: "base".into(),
+            to: "lite".into(),
+            turn: 1,
+        });
+        assert_eq!(agent.live_model(&state).alias, "own.openai.gpt-4.1");
+        assert!(agent.on_own_model(&state));
+        // Any other pick still follows the switch, as before.
+        let mut other = naming("unbound");
+        other.model_switch = state.model_switch.clone();
+        assert_eq!(agent.live_model(&other).alias, "lite");
+        assert!(!agent.on_own_model(&other));
+    }
+}

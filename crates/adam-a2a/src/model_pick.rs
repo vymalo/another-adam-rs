@@ -540,7 +540,7 @@ mod tests {
 
     #[test]
     fn a_well_formed_own_name_is_a_pick_without_being_offered() {
-        for alias in ["own.openai.gpt-4.1", "own.deepinfra.Qwen_Q-1.5", "own.x"] {
+        for alias in ["own.openai.gpt-4.1", "own.deepinfra.qwen_q-1.5", "own.x"] {
             assert_eq!(
                 choices().requested(&saying(Some(
                     serde_json::json!({ MODEL_PICK_MEMBER: alias })
@@ -568,6 +568,8 @@ mod tests {
             "own.a:b",
             "own.a\u{e9}",
             "Own.openai.x",
+            "own.deepinfra.Qwen_Q-1.5",
+            "own.openai.GPT",
             "other.openai.x",
         ] {
             let why = refused(&saying(Some(

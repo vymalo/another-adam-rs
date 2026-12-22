@@ -173,6 +173,14 @@ pub const MAX_PARK: Duration = Duration::from_secs(24 * 60 * 60);
 /// ([`ModelError::ModelLocked`] for every provider, ADR 0067 decision 7).
 pub const MODEL_LOCKED_SLUG: &str = "model_locked";
 
+/// The slug of the gateway's refusal of a call to a person's own model whose key its provider refused
+/// (HTTP 403): [`ModelError::OwnKey`].
+pub const OWN_KEY_REFUSED_SLUG: &str = "own_key_refused";
+
+/// The slug of the gateway's refusal of a call to a person's own model whose daily cap is reached (HTTP 429):
+/// [`ModelError::OwnKey`].
+pub const OWN_KEY_CAP_REACHED_SLUG: &str = "own_key_cap_reached";
+
 /// The slug a refusal of status `402` reads as, whatever the gateway's problem type called it: the
 /// person's usage limit is reached for the model the call named, so a run tries another model and
 /// parks until it is woken when none is left (ADR 0067 decision 3, amended 2026-11-25).

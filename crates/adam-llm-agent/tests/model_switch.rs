@@ -595,6 +595,7 @@ async fn a_pick_that_is_not_a_well_formed_own_name_keeps_the_agents_model() {
         "own.a/b",
         "own.a:b",
         "Own.openai.x",
+        "own.openai.GPT-4",
         "other.openai.x",
         "unbound-model",
     ] {
