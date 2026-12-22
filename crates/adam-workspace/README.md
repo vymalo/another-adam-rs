@@ -14,6 +14,9 @@ is replayed as one commit on the host (`CodeHost::create_signed_commit`, no auth
 the branch is moved (`move_branch`, never forced) and the worktree's branch follows onto the same tree. The two
 methods are new, with an `Unsupported` default, so no implementation has to change.
 
+On Windows, adam's file operations refuse every symbolic link, also one that points inside the workspace
+([why, and what it costs](docs/slot-dir.md#links-on-windows)).
+
 No default feature; `test-util` adds `MemoryCodeHost`. It shells out to the `git` CLI, so behaviour is the real tool's.
 
 ## Pages

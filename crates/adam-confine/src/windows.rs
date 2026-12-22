@@ -1,8 +1,8 @@
 //! The Windows backend of [`Confine`](adam_workspace::Confine): one Job Object per command.
 //!
 //! The Win32 calls are in `adam-process-job`, which holds the only `unsafe`; this module is safe
-//! code over its [`Job`]. None of it could be run where it was written (Linux): the behaviour is
-//! *unverified* until the tests of this crate have run on a Windows runner (CI job `windows-test`).
+//! code over its [`Job`]. The behaviour is covered by `tests/windows_limits.rs`, which runs on a Windows
+//! runner (CI job `windows-test`).
 
 use std::io;
 use std::sync::Arc;

@@ -756,6 +756,54 @@ mod tests {
         assert!(slot.open_following(Path::new("alias"), &|_| false).is_err());
     }
 
+    /// Unix follows such a link on a read. Windows does not (see the module docs): a junction, a
+    /// directory symlink and a file symlink that all point inside the slot are refused.
+    #[test]
+    fn a_link_that_points_inside_the_slot_is_refused_too() {
+        use std::os::windows::fs::{symlink_dir, symlink_file};
+
+        let tmp = volume();
+        let slot_path = tmp.path().join("slot");
+        junction(&slot_path.join("sub"), &slot_path.join("junction"));
+        symlink_dir("sub", slot_path.join("dir"))
+            .expect("a symlink is made (needs the symlink privilege)");
+        symlink_file("a.txt", slot_path.join("file"))
+            .expect("a symlink is made (needs the symlink privilege)");
+        // The links are good ones: by path, outside the slot's rules, each leads to its target.
+        for (rel, text) in [
+            ("junction/b.txt", "b\n"),
+            ("dir/b.txt", "b\n"),
+            ("file", "a\n"),
+        ] {
+            assert_eq!(
+                std::fs::read_to_string(slot_path.join(rel)).expect(rel),
+                text
+            );
+        }
+        let slot = open(&tmp);
+        for dir in ["junction", "dir"] {
+            let below = Path::new(dir).join("b.txt");
+            let refused = slot.open_regular_below(&below).unwrap_err();
+            assert!(is_link(&refused), "{dir}: {refused}");
+            assert!(
+                matches!(
+                    slot.walk(Path::new(dir), false),
+                    Err(super::super::WalkError::Link(0))
+                ),
+                "{dir}"
+            );
+            assert!(slot.open_following(&below, &|_| false).is_err(), "{dir}");
+        }
+        assert!(slot.open_regular_below(Path::new("file")).is_err());
+        assert!(slot.open_following(Path::new("file"), &|_| false).is_err());
+        // The targets are read by their own names.
+        assert_eq!(
+            slot.read_regular_text_below(Path::new("sub/b.txt"), 64)
+                .expect("read"),
+            "b\n"
+        );
+    }
+
     #[test]
     fn a_dot_dot_a_drive_a_stream_and_a_device_never_leave_the_slot() {
         let tmp = volume();
