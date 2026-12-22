@@ -442,6 +442,13 @@ impl HttpEndpoint {
             if tier && refusal.slug().is_none() && errors::no_capacity(status.as_u16(), &text) {
                 return Err(ModelError::NoCapacity { retry_after });
             }
+            // A call to a person's own model that its key's state or cap refuses is final: it is not parked, not retried, and
+            // never answered by another model. This is read before the credentials may park it.
+            if let Some(slug) = refusal.slug()
+                && let Some(error) = errors::own_key_refusal(status.as_u16(), slug, &text)
+            {
+                return Err(error);
+            }
             let park = self.credentials.parks(&refusal);
             // A `402` is the person's usage limit reached for the model the call named, whatever the
             // gateway called it (`over_limit`, `model_locked`, or no problem document): a run with

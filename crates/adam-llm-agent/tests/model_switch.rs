@@ -566,3 +566,45 @@ async fn a_continued_run_carries_the_last_call() {
     assert_eq!(next.last_call.as_ref().unwrap().binding.model, LITE);
     rig.stop().await;
 }
+
+/// A pick that names a person's own model (`own.` and a well-formed name) is called as named, with no
+/// binding for it in the agent: the gateway is the authority on whether it is the person's.
+/// Later turns keep it. Anything else with no binding runs on the agent's own model.
+#[tokio::test]
+async fn an_own_model_pick_is_called_as_named_and_kept() {
+    let rig = Rig::new(|b| b.model_switch_confirm(SwitchConfirm::Off));
+    let run = asking(&rig).await;
+    rig.mock.push_tool_calls(ask_call());
+    rig.answer_with_pick(run, "own.openai.gpt-4.1").await;
+    rig.parked_on(run, "ask").await;
+    rig.mock.push_text("done");
+    rig.say(run, "again", "go on").await;
+    rig.status(run, RunStatus::Done).await;
+    assert_eq!(
+        models(&rig.mock.requests()),
+        [BASE, "own.openai.gpt-4.1", "own.openai.gpt-4.1"]
+    );
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn a_pick_that_is_not_a_well_formed_own_name_keeps_the_agents_model() {
+    for alias in [
+        "own.",
+        "own.a b",
+        "own.a/b",
+        "own.a:b",
+        "Own.openai.x",
+        "own.openai.GPT-4",
+        "other.openai.x",
+        "unbound-model",
+    ] {
+        let rig = Rig::new(|b| b.model_switch_confirm(SwitchConfirm::Off));
+        let run = asking(&rig).await;
+        rig.mock.push_text("done");
+        rig.answer_with_pick(run, alias).await;
+        rig.status(run, RunStatus::Done).await;
+        assert_eq!(models(&rig.mock.requests()), [BASE, BASE], "{alias:?}");
+        rig.stop().await;
+    }
+}

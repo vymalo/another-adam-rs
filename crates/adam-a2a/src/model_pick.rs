@@ -12,7 +12,10 @@
 //!   ([`Caller::has_extension`](crate::Caller::has_extension)), as for every extension; the runtime
 //!   wires it.
 //! * **Only an offered alias is accepted, fail closed.** A pick outside [`ModelChoices::aliases`]
-//!   is refused with [`MODEL_NOT_OFFERED`] and the choices, before anything is written.
+//!   is refused with [`MODEL_NOT_OFFERED`] and the choices, before anything is written. The one
+//!   exception is the name of a person's own model (`own.` and a well-formed name,
+//!   [`adam_model::is_own_model_alias`]): it passes unchanged, is never listed, and the gateway
+//!   decides whether it is the caller's.
 //! * **The gateway still decides.** A pick is a request, never an authorisation: the model call
 //!   goes through the deployment's gateway as any other, and a locked model is refused there
 //!   (`model_locked`, ADR 0067).
@@ -283,7 +286,9 @@ impl ModelChoices {
                      {MODEL_PICK_MEMBER:?}"
                 ))
             })?;
-        if !self.offers(alias) {
+        // A person's own model is the gateway's to judge (it knows whose it is): the shape passes, the
+        // name is not in the choices, and a call to it by anyone else is refused there.
+        if !self.offers(alias) && !adam_model::is_own_model_alias(alias) {
             return Err(self.refusal(format!(
                 "the message names the model {alias:?}, which this agent does not offer"
             )));
@@ -531,5 +536,60 @@ mod tests {
             assert!(set.default_params().is_empty());
         }
         assert!(ModelChoices::new().default_params().is_empty());
+    }
+
+    #[test]
+    fn a_well_formed_own_name_is_a_pick_without_being_offered() {
+        for alias in ["own.openai.gpt-4.1", "own.deepinfra.qwen_q-1.5", "own.x"] {
+            assert_eq!(
+                choices().requested(&saying(Some(
+                    serde_json::json!({ MODEL_PICK_MEMBER: alias })
+                ))),
+                Ok(alias.to_owned()),
+                "{alias}"
+            );
+        }
+        // Also when the agent offers nothing else.
+        assert_eq!(
+            ModelChoices::new().requested(&saying(Some(
+                serde_json::json!({ MODEL_PICK_MEMBER: "own.openai.gpt-4.1" })
+            ))),
+            Ok("own.openai.gpt-4.1".to_owned())
+        );
+    }
+
+    #[test]
+    fn an_own_name_that_is_not_well_formed_is_refused_as_before() {
+        for alias in [
+            "own.",
+            "own",
+            "own.a b",
+            "own.a/b",
+            "own.a:b",
+            "own.a\u{e9}",
+            "Own.openai.x",
+            "own.deepinfra.Qwen_Q-1.5",
+            "own.openai.GPT",
+            "other.openai.x",
+        ] {
+            let why = refused(&saying(Some(
+                serde_json::json!({ MODEL_PICK_MEMBER: alias }),
+            )));
+            assert!(why.starts_with(MODEL_NOT_OFFERED), "{alias}: {why}");
+        }
+        let long = format!("own.{}", "a".repeat(61));
+        assert!(
+            refused(&saying(Some(
+                serde_json::json!({ MODEL_PICK_MEMBER: long })
+            )))
+            .starts_with(MODEL_NOT_OFFERED)
+        );
+    }
+
+    #[test]
+    fn an_own_name_is_still_not_listed_in_the_choices() {
+        let set = choices();
+        assert!(!set.offers("own.openai.gpt-4.1"));
+        assert_eq!(set.aliases(), ["alias-a", "alias-b"]);
     }
 }

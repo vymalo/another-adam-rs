@@ -64,6 +64,28 @@ pub fn from_http(status: StatusCode, retry_after: Option<Duration>, body: &str) 
     }
 }
 
+/// The gateway's refusal of a call to a person's own model that no wait and no other model cures
+/// ([`ModelError::OwnKey`]): its key was refused by the provider, or the day's cap on it is reached. `None` for any other slug.
+/// The message is the gateway's own sentence, cut; a body that has none gets a fixed one.
+#[must_use]
+pub fn own_key_refusal(status: u16, slug: &str, body: &str) -> Option<ModelError> {
+    if slug != adam_model::OWN_KEY_REFUSED_SLUG && slug != adam_model::OWN_KEY_CAP_REACHED_SLUG {
+        return None;
+    }
+    let message = serde_json::from_str::<Value>(body)
+        .ok()
+        .as_ref()
+        .and_then(error_message)
+        .map(|m| clip(&m, MAX_DETAIL))
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or_else(|| "Your own model key cannot be used right now.".to_owned());
+    Some(ModelError::OwnKey {
+        status,
+        code: slug.to_owned(),
+        message,
+    })
+}
+
 /// Whether an answer of `status` with `body` says that a cheaper service tier has **no capacity**
 /// (ADR 0098 slice D7), as against an ordinary rate limit.
 ///

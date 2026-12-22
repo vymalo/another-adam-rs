@@ -131,6 +131,20 @@ pub enum ModelError {
         /// How long the provider asked us to wait, when it said.
         retry_after: Option<Duration>,
     },
+    /// The gateway refused a call to a person's own model for a reason that waiting and another model do not cure: the key was
+    /// refused by its provider (`own_key_refused`, HTTP 403) or the person's daily cap on it is reached
+    /// (`own_key_cap_reached`, HTTP 429). It is final for the call ([`ErrorClass::Rejected`], never retried, never parked), and a
+    /// run **never falls back to a platform model** on it: the person chose their own key, and ours would be charged. `message` is
+    /// the gateway's own fixed sentence, which the run shows; it holds no provider words.
+    #[error("{message} ({code})")]
+    OwnKey {
+        /// The status the gateway answered.
+        status: u16,
+        /// The gateway's code: `own_key_refused` or `own_key_cap_reached`.
+        code: String,
+        /// The gateway's sentence, cut.
+        message: String,
+    },
     /// No connection to the endpoint could be made (refused, no route, a name that does not
     /// resolve): not a timeout, not a stream cut off. Retryable, so a short drop costs seconds.
     #[error("the model endpoint could not be reached")]
@@ -224,7 +238,9 @@ impl Classify for ModelError {
                 503 => ErrorClass::Transient,
                 _ => ErrorClass::Rejected,
             },
-            Self::ModelLocked { .. } | Self::OutputInvalid => ErrorClass::Rejected,
+            Self::ModelLocked { .. } | Self::OutputInvalid | Self::OwnKey { .. } => {
+                ErrorClass::Rejected
+            }
             Self::Unsupported { .. } => ErrorClass::Unsupported,
             Self::NotFound { .. } => ErrorClass::NotFound,
         }
@@ -270,9 +286,9 @@ mod tests {
                 503 => (ErrorClass::Transient, true),
                 _ => (ErrorClass::Rejected, false),
             },
-            ModelError::ModelLocked { .. } | ModelError::OutputInvalid => {
-                (ErrorClass::Rejected, false)
-            }
+            ModelError::ModelLocked { .. }
+            | ModelError::OutputInvalid
+            | ModelError::OwnKey { .. } => (ErrorClass::Rejected, false),
             ModelError::Unreachable { .. } | ModelError::NoCapacity { .. } => {
                 (ErrorClass::Transient, true)
             }
@@ -314,6 +330,11 @@ mod tests {
             },
             ModelError::unreachable(),
             ModelError::OutputInvalid,
+            ModelError::OwnKey {
+                status: 429,
+                code: "own_key_cap_reached".into(),
+                message: "Your daily cap on your OpenAI key is reached.".into(),
+            },
             ModelError::unsupported("no mechanism serves bulk"),
             ModelError::not_found("job j1"),
         ]

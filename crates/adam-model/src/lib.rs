@@ -92,6 +92,7 @@ mod error;
 mod jobs;
 mod mock;
 mod mock_jobs;
+mod own_model;
 mod peak;
 mod profiles;
 mod prompt;
@@ -105,13 +106,14 @@ pub use client::{DynModel, ModelClient};
 pub use credentials::{
     AfterRejection, CredentialHeaders, CredentialRequest, DynCredentials, FIRST_PARK, InjectedRun,
     MAX_PARK, MODEL_LOCKED_SLUG, MODEL_OUTPUT_INVALID_SLUG, ModelCredentials, OVER_LIMIT_SLUG,
-    Park, ProblemType, RUN_HEADER, Refusal, Rejection, RenewingCredentials, SignedBody,
-    StaticBearer, StaticKeyHeader,
+    OWN_KEY_CAP_REACHED_SLUG, OWN_KEY_REFUSED_SLUG, Park, ProblemType, RUN_HEADER, Refusal,
+    Rejection, RenewingCredentials, SignedBody, StaticBearer, StaticKeyHeader,
 };
 pub use error::ModelError;
 pub use jobs::{JobId, JobKey, JobPoll, JobScope, ModelJobs};
 pub use mock::{MockModel, RecordedCall};
 pub use mock_jobs::MockJobs;
+pub use own_model::{MAX_OWN_MODEL_NAME, OWN_MODEL_PREFIX, is_own_model_alias};
 pub use peak::{OffPeakClient, PeakHours, PeakHoursError};
 pub use profiles::{
     DEFAULT_MAX_OUTPUT_TOKENS, MAX_CONTEXT_WINDOW, MAX_MODEL_TEMPERATURE, ModelProfile,
