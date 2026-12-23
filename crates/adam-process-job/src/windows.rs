@@ -399,7 +399,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Foundation::{
-        ERROR_NOT_ENOUGH_QUOTA, GetHandleInformation, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0,
+        GetHandleInformation, HANDLE_FLAG_INHERIT, STATUS_QUOTA_EXCEEDED, WAIT_OBJECT_0,
     };
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -602,10 +602,12 @@ mod tests {
         // interval is not documented). So there is no wall time to bound this wait with. It waits
         // for the process to end, and the exit status says that the job's time limit ended it. A
         // limit that is never enforced hangs until the CI job's own `timeout-minutes`.
+        // The documentation names the Win32 code `ERROR_NOT_ENOUGH_QUOTA`; the process gets the
+        // NTSTATUS `STATUS_QUOTA_EXCEEDED` (0xC0000044). Verified 2026-12-23, CI run 51220254015.
         let status = child.wait().await.unwrap();
         assert_eq!(
             status.code(),
-            i32::try_from(ERROR_NOT_ENOUGH_QUOTA).ok(),
+            Some(STATUS_QUOTA_EXCEEDED),
             "the job's time limit did not end the spinner: {status:?}"
         );
         let used = job.accounting().unwrap();
