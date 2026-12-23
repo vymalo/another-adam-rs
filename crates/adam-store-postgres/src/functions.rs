@@ -104,6 +104,7 @@ pub(crate) fn run_store_functions(p: &str) -> Vec<String> {
         lease_until(p, &runs),
         activity(p, &runs),
         activity_epochs(p, &runs),
+        activity_by_epoch(p, &runs),
         list_runs(p, &runs, true),
         list_runs(p, &runs, false),
         count_runs(p, &runs, true),
@@ -229,6 +230,30 @@ fn activity_epochs(p: &str, runs: &str) -> String {
                FROM {runs} r
               WHERE r.status IN ('runnable', 'parked') AND r.agent = ANY(in_agents)
               GROUP BY r.replay_epoch ORDER BY r.replay_epoch;
+         END"
+    )
+}
+
+/// `<prefix>activity_by_epoch(agents, now)` (schema version 17): [`activity`] and
+/// [`activity_epochs`] in **one pass** over the open runs of `agents`, which is what
+/// `Store::activity` calls. One row for each journal epoch with open runs, none when no run is
+/// open: its busy runs, the earliest time one of the others is due, and its open runs. A run with a
+/// `sched_at` is open (`sched_at` is `NULL` for done and failed), so the filter on the status loses
+/// none of them. The two older functions stay for the binaries of the release before, which call
+/// them during a rolling deploy; they are dropped a release later.
+fn activity_by_epoch(p: &str, runs: &str) -> String {
+    format!(
+        "CREATE OR REPLACE FUNCTION {p}activity_by_epoch(in_agents text[], in_now timestamptz)
+         RETURNS TABLE (replay_epoch bigint, busy bigint, next_due_at timestamptz, open_runs bigint)
+         LANGUAGE sql STABLE
+         BEGIN ATOMIC
+             SELECT r.replay_epoch,
+                    count(*) FILTER (WHERE r.sched_at IS NOT NULL AND r.lease_until > in_now),
+                    min(r.sched_at) FILTER (WHERE r.lease_until IS NULL OR r.lease_until <= in_now),
+                    count(*)
+               FROM {runs} r
+              WHERE r.status IN ('runnable', 'parked') AND r.agent = ANY(in_agents)
+              GROUP BY r.replay_epoch;
          END"
     )
 }

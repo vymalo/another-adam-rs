@@ -535,28 +535,28 @@ impl Store for PgStore {
             .query(&stmt, &[&at, &agents])
             .await
             .map_err(classify)?;
-        // `activity` is an aggregate: it is exactly one row, repeated once per epoch by the join.
-        let first = rows
-            .first()
-            .ok_or_else(|| StoreError::Corrupt("activity returned no row".into()))?;
-        let busy: i64 = decode_at(first, 0)?;
-        let next_due_at = opt_time(first, "next_due_at")?;
+        // One row for each epoch with open runs, none when no run is open.
+        let mut busy = 0_u64;
+        let mut next_due_at: Option<Timestamp> = None;
         let mut open_runs = std::collections::BTreeMap::new();
         for row in &rows {
-            let epoch: Option<i64> = decode(row, "replay_epoch")?;
-            let open: Option<i64> = decode(row, "open_runs")?;
-            if let (Some(epoch), Some(open)) = (epoch, open) {
-                open_runs.insert(
-                    u32::try_from(epoch)
-                        .map_err(|_| StoreError::Corrupt(format!("replay epoch {epoch}")))?,
-                    u64::try_from(open)
-                        .map_err(|_| StoreError::Corrupt(format!("negative count {open}")))?,
-                );
+            let epoch: i64 = decode(row, "replay_epoch")?;
+            let held: i64 = decode(row, "busy")?;
+            let open: i64 = decode(row, "open_runs")?;
+            busy += u64::try_from(held)
+                .map_err(|_| StoreError::Corrupt(format!("negative count {held}")))?;
+            if let Some(due) = opt_time(row, "next_due_at")? {
+                next_due_at = Some(next_due_at.map_or(due, |soonest| soonest.min(due)));
             }
+            open_runs.insert(
+                u32::try_from(epoch)
+                    .map_err(|_| StoreError::Corrupt(format!("replay epoch {epoch}")))?,
+                u64::try_from(open)
+                    .map_err(|_| StoreError::Corrupt(format!("negative count {open}")))?,
+            );
         }
         Ok(StoreActivity {
-            busy: u64::try_from(busy)
-                .map_err(|_| StoreError::Corrupt(format!("negative count {busy}")))?,
+            busy,
             next_due_at,
             open_runs: Some(open_runs),
         })

@@ -1,5 +1,5 @@
--- The schema version 16 that adam-store-postgres emits.
--- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_16_fixture
+-- The schema version 17 that adam-store-postgres emits.
+-- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_17_fixture
 CREATE TABLE IF NOT EXISTS adam_meta (
                     key   TEXT PRIMARY KEY,
                     value TEXT NOT NULL
@@ -446,6 +446,19 @@ CREATE OR REPLACE FUNCTION adam_activity_epochs(in_agents text[])
               GROUP BY r.replay_epoch ORDER BY r.replay_epoch;
          END;
 
+CREATE OR REPLACE FUNCTION adam_activity_by_epoch(in_agents text[], in_now timestamptz)
+         RETURNS TABLE (replay_epoch bigint, busy bigint, next_due_at timestamptz, open_runs bigint)
+         LANGUAGE sql STABLE
+         BEGIN ATOMIC
+             SELECT r.replay_epoch,
+                    count(*) FILTER (WHERE r.sched_at IS NOT NULL AND r.lease_until > in_now),
+                    min(r.sched_at) FILTER (WHERE r.lease_until IS NULL OR r.lease_until <= in_now),
+                    count(*)
+               FROM adam_runs r
+              WHERE r.status IN ('runnable', 'parked') AND r.agent = ANY(in_agents)
+              GROUP BY r.replay_epoch;
+         END;
+
 CREATE OR REPLACE FUNCTION adam_list_runs_prefix(
              in_agent text, in_statuses text[], in_since timestamptz, in_after_at timestamptz,
              in_after_id uuid, in_limit bigint, in_scope text, in_upper text)
@@ -822,6 +835,6 @@ CREATE OR REPLACE FUNCTION adam_memory_retire(
          END
          $fn$;
 
-INSERT INTO adam_meta (key, value) VALUES ('schema_version', '16')
+INSERT INTO adam_meta (key, value) VALUES ('schema_version', '17')
              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
               WHERE adam_meta.value::INT < EXCLUDED.value::INT;
