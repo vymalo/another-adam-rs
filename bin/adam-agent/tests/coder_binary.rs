@@ -2506,6 +2506,15 @@ async fn a_control_plane_and_a_worker_process_complete_a_task_over_one_database(
             "the control plane logged model or GitHub configuration ({absent}):\n{front_out}"
         );
     }
+    // A control plane reads no run environment, so its card declares no sandbox.
+    let (_, card) = common::raw(front_addr, "GET", "/.well-known/agent-card.json", None).await;
+    let params = common::json_of(&card)["capabilities"]["extensions"]
+        .as_array()
+        .and_then(|all| all.iter().find(|e| e["uri"] == adam_a2a::USAGE_EXTENSION))
+        .map(|entry| entry["params"].clone())
+        .expect("the card lists usage/v1");
+    assert_eq!(params, Value::Null);
+
     let client = common::a2a_client(front_addr, A2A_TOKEN).await;
     let mut stream = client
         .send_streaming_message(&SendMessageRequest {
@@ -3915,4 +3924,65 @@ async fn export_over_an_empty_store_writes_nothing_and_exits_0() {
     assert_eq!(random_key["fields"]["variable"], "EXPORT_PSEUDONYM_KEY");
     assert_eq!(export(&["--agent", "nobody"]).await.status.code(), Some(78));
     assert_eq!(export(&["--current-tools"]).await.status.code(), Some(64));
+}
+
+/// The card says where a run's commands run and the limits of that place (`usage/v1`,
+/// `params.sandbox`): the coder's own container, or a run pod with the **limits** of the template's
+/// run container, never its requests. A SQLite file and a kubeconfig that points nowhere: no server is called to serve a card.
+#[tokio::test]
+async fn the_card_declares_the_sandbox_the_coder_runs_commands_in() {
+    let workspace = tempfile::tempdir().expect("a workspace");
+    let dir = tempfile::tempdir().expect("a directory");
+    let template = dir.path().join("pod.yaml");
+    std::fs::write(
+        &template,
+        format!(
+            "apiVersion: v1\nkind: Pod\nspec:\n  automountServiceAccountToken: false\n  restartPolicy: Never\n  volumes:\n    - name: work\n      emptyDir: {{}}\n  \
+             containers:\n    - name: run\n      image: example.invalid/run:1\n      resources:\n        \
+             requests: {{cpu: 250m, memory: 512Mi}}\n        limits: {{memory: 2Gi}}\n      \
+             volumeMounts:\n        - name: work\n          mountPath: {}\n",
+            workspace.path().display()
+        ),
+    )
+    .expect("the template");
+    let kubeconfig = dir.path().join("kubeconfig");
+    std::fs::write(
+        &kubeconfig,
+        "apiVersion: v1\nkind: Config\ncurrent-context: c\nclusters:\n- name: c\n  cluster:\n    server: http://127.0.0.1:9\ncontexts:\n- name: c\n  context: {cluster: c, user: u}\nusers:\n- name: u\n  user: {}\n",
+    )
+    .expect("the kubeconfig");
+    let pods = [
+        ("RUN_ENVIRONMENT", "kubernetes".to_owned()),
+        ("RUN_POD_TEMPLATE_FILE", template.display().to_string()),
+        ("RUN_POD_NAMESPACE", "adam".to_owned()),
+        ("RUN_POD_INSTANCE", "adam".to_owned()),
+        ("KUBECONFIG", kubeconfig.display().to_string()),
+    ];
+    let cases = [
+        (false, json!({"sandbox": {"environment": "local"}})),
+        (
+            true,
+            json!({"sandbox": {"environment": "kubernetes",
+                               "limits": {"memoryBytes": 2_147_483_648_u64}}}),
+        ),
+    ];
+    for (i, (in_pods, expected)) in cases.into_iter().enumerate() {
+        let url = format!("sqlite://{}", dir.path().join(format!("{i}.db")).display());
+        let mut env = valid_env(&url, workspace.path());
+        if in_pods {
+            env.extend(pods.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+        }
+        let mut p = Proc::spawn(&env);
+        let addr = p.ready().await;
+        let (_, card) = common::raw(addr, "GET", "/.well-known/agent-card.json", None).await;
+        let params = common::json_of(&card)["capabilities"]["extensions"]
+            .as_array()
+            .and_then(|all| all.iter().find(|e| e["uri"] == adam_a2a::USAGE_EXTENSION))
+            .map(|entry| entry["params"].clone())
+            .expect("the card lists usage/v1");
+        assert_eq!(params, expected, "run pods {in_pods}: {}", p.logs());
+        p.sigterm().await;
+        let status = p.exit_within(Duration::from_secs(15)).await;
+        assert_eq!(status.code(), Some(0), "run pods {in_pods}: {}", p.logs());
+    }
 }

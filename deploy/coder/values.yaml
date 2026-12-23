@@ -698,6 +698,8 @@ runPods:
   container: run
   # What a run pod may use. The memory limit is the 2Gi the owner approved on 2026-10-05; it is also what the quota
   # counts. A Rust build is limited to two jobs (cargoBuildJobs) so that it stays inside it.
+  # The card declares these limits. There is no CPU limit, so a client's CPU size rule refuses the coder until
+  # limits.cpu is set (docs/sandbox-size.md).
   resources:
     requests:
       cpu: 250m

@@ -17,7 +17,7 @@ helm template coder deploy/coder -f deploy/coder/examples/production.values.yaml
 - [A private CA](docs/private-ca.md)
 - [The pod's signing leaf](docs/leaf.md)
 - [The check of a call on `/rpc`](docs/rpc-check.md) and [who the person is](docs/person.md)
-- [Where a run's commands run](docs/run-commands.md)
+- [Where a run's commands run](docs/run-commands.md) and [passing a sandbox size rule](docs/sandbox-size.md)
 - [Secrets](docs/secrets.md)
 - [Hook programs](docs/hooks.md)
 - [One main process per memory folder](docs/memory-folder.md)

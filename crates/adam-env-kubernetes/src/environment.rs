@@ -45,7 +45,7 @@ use crate::names::{
 use crate::session::KubeSession;
 use crate::settings::Settings;
 use crate::sweep::{RunStopper, Tracked};
-use crate::template::{Placement, PodTemplate};
+use crate::template::{Placement, PodTemplate, SandboxLimits};
 
 /// The id of the one step of making a run pod.
 const STEP: &str = "run-pod";
@@ -303,6 +303,12 @@ impl KubeEnvironment {
             .await
             .map_err(|e| env_error(&e, "connecting to the cluster"))?;
         Ok(Self::new(client, settings, template))
+    }
+
+    /// The limits of the run container of the pod template this environment makes its pods from
+    /// ([`PodTemplate::sandbox_limits`]).
+    pub fn sandbox_limits(&self) -> SandboxLimits {
+        self.inner.template.sandbox_limits()
     }
 
     /// Sweep the idle pods in the background, for as long as the runtime lives

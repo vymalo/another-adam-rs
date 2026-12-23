@@ -27,7 +27,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use adam_a2a::AccessTier;
+use adam_a2a::{AccessTier, SandboxDeclaration};
 use adam_code_host_github::GitHub;
 use adam_model::DynModel;
 use adam_service::{Agents, RuntimeOptions, claim_scope_for};
@@ -84,6 +84,7 @@ async fn build_agent(
     CommandsSweep,
     Option<adam_service::PromotionRun>,
     Option<adam_env_kubernetes::KubeEnvironment>,
+    SandboxDeclaration,
 )> {
     // The deployment's hook programs that apply to the coder (ADR 0050, slice P2b), started now
     // and before anything connects: a program that cannot start is a mistake in the deployment's
@@ -254,7 +255,7 @@ async fn build_agent(
         registered = protected.registered,
         "variables the MCP servers refer to are hidden from the processes of runs, and their values never reach the model"
     );
-    let (environment, guarded) = environment_with_guard(worker, &root).await?;
+    let (environment, guarded, sandbox) = environment_with_guard(worker, &root).await?;
     let environment = crate::mcp_secrets::hiding(environment, &protected.hidden);
     // The process's pools (ADR 0065): the tool calls, model calls and processes in flight of every
     // run, one admission per process shared by the agent and its subagents. The folder's `limits:`
@@ -371,7 +372,7 @@ async fn build_agent(
     )
     .map_err(|e| *e)
     .context("assembling the coder agent")?;
-    Ok((agent, janitor, sweep, promotion, guarded))
+    Ok((agent, janitor, sweep, promotion, guarded, sandbox))
 }
 
 /// The database `MEMORY_URL` selects when its path names none, as in `bin/adam-agent`.
@@ -563,23 +564,43 @@ pub async fn environment_for(
     Ok(environment_with_guard(worker, root).await?.0)
 }
 
+/// What the card declares of the environment the runs' commands run in (`usage/v1`,
+/// `params.sandbox`): the limits of the run container of the pod template, or this container.
+fn declaration_of(pods: Option<&adam_env_kubernetes::KubeEnvironment>) -> SandboxDeclaration {
+    match pods {
+        Some(pods) => {
+            let limits = pods.sandbox_limits();
+            SandboxDeclaration::Kubernetes {
+                cpu_millis: limits.cpu_millis,
+                memory_bytes: limits.memory_bytes,
+            }
+        }
+        None => SandboxDeclaration::Local,
+    }
+}
+
 /// [`environment_for`], and the run pod environment again when the CPU guard is on
 /// (`RUN_POD_CPU_GUARD`): the guard runs as a worker component, which gives it its stopper.
 async fn environment_with_guard(
     worker: &WorkerConfig,
     root: &std::path::Path,
-) -> anyhow::Result<(DynEnvironment, Option<adam_env_kubernetes::KubeEnvironment>)> {
+) -> anyhow::Result<(
+    DynEnvironment,
+    Option<adam_env_kubernetes::KubeEnvironment>,
+    SandboxDeclaration,
+)> {
     match &worker.run_environment {
         RunEnvironment::Local => {
             tracing::info!(
                 "commands run in this container; a repository's own environment is a run pod of its image"
             );
-            Ok((Arc::new(adam_workspace::Local), None))
+            Ok((Arc::new(adam_workspace::Local), None, declaration_of(None)))
         }
         RunEnvironment::Kubernetes(pods) => {
             let environment = kubernetes_environment(worker, pods, root).await?;
             let guarded = pods.cpu_guard.is_some().then(|| environment.clone());
-            Ok((Arc::new(environment), guarded))
+            let declared = declaration_of(Some(&environment));
+            Ok((Arc::new(environment), guarded, declared))
         }
     }
 }
@@ -726,9 +747,11 @@ pub async fn serve(
     // Only a role that runs workers builds the agent: model, GitHub client, workspaces, MCP
     // servers. A control plane starts, delivers to, cancels and views runs, which needs the
     // agent's name and `init` only (`CoderStarter`), so it takes no model or GitHub configuration.
-    let (agents, prompts, session_bounds) = match &config.worker {
+    // `sandbox` is what the card declares of where commands run; a control plane reads no run
+    // environment, so it declares nothing.
+    let (agents, prompts, session_bounds, sandbox) = match &config.worker {
         Some(worker) => {
-            let (agent, janitor, sweep, promotion, guarded) = build_agent(
+            let (agent, janitor, sweep, promotion, guarded, sandbox) = build_agent(
                 worker,
                 config.max_access_tier,
                 Redactor::from_config(&config),
@@ -801,7 +824,7 @@ pub async fn serve(
                 }),
                 None => agents,
             };
-            (agents, prompts, session_bounds)
+            (agents, prompts, session_bounds, Some(sandbox))
         }
         // The starters of the helpers too, so a person's session round can be started here and a
         // worker steps it.
@@ -815,6 +838,7 @@ pub async fn serve(
                 }),
                 Vec::new(),
                 session_bounds,
+                None,
             )
         }
     };
@@ -862,7 +886,11 @@ pub async fn serve(
                 .map_err(|e| *e)
                 .context("building the agent card")?,
         )
-        .map(|card| adam_service::card_with_commands(card, &listed)),
+        .map(|card| adam_service::card_with_commands(card, &listed))
+        .map(|card| match sandbox {
+            Some(sandbox) => card.declare_sandbox(sandbox),
+            None => card,
+        }),
         None => None,
     };
 

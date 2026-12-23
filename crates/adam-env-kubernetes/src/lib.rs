@@ -90,4 +90,4 @@ pub use settings::{
     CLIENT_ENV, DEFAULT_CONTAINER, GuardAction, GuardSettings, Settings, TOOLS_DIR,
 };
 pub use sweep::{RunStopper, STOP_REASON};
-pub use template::{Placement, PodTemplate};
+pub use template::{Placement, PodTemplate, SandboxLimits};

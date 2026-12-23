@@ -159,6 +159,21 @@ pub async fn serve(
         _ => None,
     };
 
+    // Where this agent's commands run, for its card (`usage/v1`): it has no command tool of its
+    // own, so only a `command` MCP server the deployment allows or a hook program starts one, in
+    // this container. A control plane reads neither setting and declares nothing.
+    let sandbox = config.worker.as_ref().zip(parts.as_ref()).map(|(w, p)| {
+        if w.mcp.allow_stdio || !p.hooks.is_empty() {
+            adam_a2a::SandboxDeclaration::Local
+        } else {
+            adam_a2a::SandboxDeclaration::None
+        }
+    });
+    let card = card.map(|card| match sandbox {
+        Some(sandbox) => card.declare_sandbox(sandbox),
+        None => card,
+    });
+
     // The promotion pass, when the deployment switched it on (ADR 0096): built from this process's
     // L1 and L2 and the model its reviewer asks, before `parts` is spent by the assembly.
     let promotion = match (&config.worker, &parts, memories) {
