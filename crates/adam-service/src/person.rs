@@ -372,6 +372,11 @@ struct LeaseAnswer {
     token: String,
     token_type: String,
     expires_at: String,
+    /// The handle that renews the lease with no fresh assertion: sent unless the orchestrator has
+    /// renewal off (`links.github.leaseRenewMaxSecs: 0`). This agent does not renew, it redeems the
+    /// job's assertion again, so the handle, a secret, is skipped and never held.
+    #[serde(default, rename = "renewal")]
+    _renewal: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
