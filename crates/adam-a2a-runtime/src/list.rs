@@ -71,7 +71,7 @@ impl RuntimeTaskBackend {
             }
             None => {
                 let (_, context) = decode_conversation(rec.conversation_id.as_deref()?)?;
-                Some(self.task_of(&view, &context).await)
+                Some(self.listed_task(&view, &context).await)
             }
         }
     }

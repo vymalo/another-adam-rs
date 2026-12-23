@@ -2146,7 +2146,7 @@ impl RuntimeTaskBackend {
             by_person: rec.parent_id == Some(rec.id),
             view,
         };
-        let mut task = self.task_of(&round.view, context).await;
+        let mut task = self.listed_task(&round.view, context).await;
         task.metadata.get_or_insert_with(HashMap::new).insert(
             CHILD_SESSIONS_EXTENSION.to_owned(),
             self.round_object(session, &round),

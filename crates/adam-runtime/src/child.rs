@@ -425,6 +425,14 @@ impl ChildStarter {
                 }))
     }
 
+    /// [`Runtime::owed_usage`](crate::Runtime::owed_usage) of `run`, whose agent state is `state`,
+    /// for totals that go into this run's state: each helper's stored signature is checked, as for
+    /// every read of a child. `run` is a child of this run or a round of its conversation that the
+    /// caller has just read. Not journaled.
+    pub async fn owed_usage(&self, run: RunId, state: &serde_json::Value) -> crate::OwedUsage {
+        self.runtime.walk_owed(run, state, true).await
+    }
+
     /// [`round_state`](Self::round_state) with the round's status: what a parent needs to count the
     /// tokens of a round only once it has ended (`Done` or `Failed`, a cancel included). Not journaled.
     ///

@@ -96,6 +96,7 @@ mod head;
 mod lines;
 mod metrics;
 mod notify;
+mod owed;
 mod retry;
 mod runtime;
 mod seal;
@@ -133,6 +134,7 @@ pub use file::{
 };
 pub use lines::{SystemLine, is_system_line, safe_file_name};
 pub use notify::{Delivery, DynNotifier, LocalNotifier, Notifier, Signal};
+pub use owed::{OwedUsage, ROUND_STARTING_CALLS};
 pub use retry::{
     MAX_CONSECUTIVE_FAILURES, MAX_RETRY_AFTER, RUNTIME_RETRY_KEY, RetryClasses, RetryPolicy,
     StepRetry,

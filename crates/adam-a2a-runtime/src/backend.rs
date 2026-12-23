@@ -1149,7 +1149,18 @@ impl RuntimeTaskBackend {
     ///
     /// A file artifact is fetched by its blob, once: the runtime's bounded cache answers every
     /// later read of the same file, so a poll of an unchanged run transfers no bytes.
+    ///
+    /// The totals of a cancelled or failed task also hold the helpers its run had not counted
+    /// (`uncounted`), which costs one read per such helper. A list asks
+    /// [`listed_task`](Self::listed_task) instead.
     pub(crate) async fn task_of(&self, view: &RunView, context_id: &str) -> Task {
+        let view = self.with_uncounted(view).await;
+        self.listed_task(&view, context_id).await
+    }
+
+    /// The task of `view` with the totals the run itself counted: what `ListTasks` serves, which
+    /// reads no run beyond the ones it lists.
+    pub(crate) async fn listed_task(&self, view: &RunView, context_id: &str) -> Task {
         let artifacts = self.artifacts_of(view).await;
         task_from_view(view, context_id, &self.prompt, artifacts)
     }

@@ -13,6 +13,28 @@ Task `totals` never carry them.
 
 Tests: `src/usage.rs`.
 
+## Task totals of a cancelled or failed task
+
+A run adds a helper's totals to its own when it takes the helper's answer or ends. A cancelled or
+failed run does neither for the helpers it still owes. A read of its task adds their tokens and
+`sandbox` time, and those of their own helpers, as each helper's state holds them now (ADR 0032).
+Nothing is written.
+
+| Read | Totals | Extra cost for a cancelled or failed task |
+|---|---|---|
+| `GetTask`, the answer to `CancelTask`, the first frame of `SubscribeToTask` | with the helpers | one record read per helper, at most 200 |
+| `ListTasks` | what the run counted | none |
+
+A task in a list can show lower totals than `GetTask` when it was cancelled or failed with helpers it
+had not counted; use `GetTask` for the record. A helper that cannot be read is left out, with a
+warning; the task is still served. A round a person started is not added. A call still in flight is
+not in the totals yet. A completed task is read as before.
+
+A parent that counts a helper which ended without counting its own helpers adds those too, to its
+own state, so every read of the parent holds them, `ListTasks` included.
+
+Tests: `tests/child_sessions.rs`.
+
 ## Push notifications
 
 The `Store` keeps configs and delivery progress (`push_put`, `push_list`, `push_delete`,

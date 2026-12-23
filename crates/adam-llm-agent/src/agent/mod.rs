@@ -177,7 +177,8 @@ pub use tool_rules::*;
 ///   ([`ToolCtx::root_run_id`]): a child run's report names the root's step it works under
 ///   (`Conversation::root_step`), so the task's client counts a subagent apart. The tokens are also
 ///   counted in [`Conversation::usage_totals`], and a child's totals are added to its parent's when it
-///   answers (ADR 0032);
+///   answers, with what it still owed of its own helpers if it ended without counting them
+///   (ADR 0032);
 /// * `Artifact` for each artifact a tool returns (also durable);
 /// * `Custom { kind: "input_required", payload: {question, call_id} }` before parking;
 /// * `Custom { kind: "answer_refused", payload: {call_id, question, rule} }` when the tool that asked read the

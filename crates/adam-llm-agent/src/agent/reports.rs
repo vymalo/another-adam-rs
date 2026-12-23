@@ -45,8 +45,14 @@ impl LlmAgent {
 
     /// Count the model calls of the child run `child`, which has just answered, in this run's
     /// totals: the totals its state keeps (`usage_totals`, its own children's included), and the
-    /// sandbox usage its state keeps (`sandbox_usage`, likewise). A child whose state says none
-    /// (another kind of agent, or one purged) adds nothing.
+    /// sandbox usage its state keeps (`sandbox_usage`, likewise), and what it still owes of its own
+    /// helpers when it ended without counting them ([`ChildStarter::owed_usage`]). A child whose
+    /// state says none (another kind of agent, or one purged) adds nothing.
+    ///
+    /// A live read, not a journaled step, as the read of the child's state is: a journal written
+    /// before owed helpers were counted keeps its step list.
+    ///
+    /// [`ChildStarter::owed_usage`]: adam_runtime::ChildStarter::owed_usage
     pub(super) async fn count_child(
         ctx: &Ctx,
         state: &mut Conversation,
@@ -55,22 +61,54 @@ impl LlmAgent {
         let Some(child_state) = ctx.child_state(child).await? else {
             return Ok(());
         };
-        let totals = child_state
-            .get("usage_totals")
-            .cloned()
-            .and_then(|totals| serde_json::from_value::<UsageTotals>(totals).ok());
+        let (totals, sandbox) = Self::counted_of(&ctx.child_starter(), child, &child_state)
+            .await
+            .map_err(|why| {
+                AgentError::transient(format!(
+                    "reading a helper to count its tokens failed: {why}"
+                ))
+            })?;
         if let Some(totals) = totals {
             state.usage_totals.merge(&totals);
         }
         // The child's commands ran in the root run's sandbox: they are the task's.
-        let sandbox = child_state
-            .get("sandbox_usage")
-            .cloned()
-            .and_then(|usage| serde_json::from_value::<SandboxUsage>(usage).ok());
         if let Some(sandbox) = sandbox {
             state.sandbox_usage.merge(&sandbox);
         }
         Ok(())
+    }
+
+    /// What the helper `run`, whose state is `state`, adds to its parent's totals: its own, and
+    /// what it still owes of its own helpers. `Err` says why one of those could not be read, when
+    /// trying again may read it.
+    async fn counted_of(
+        starter: &ChildStarter,
+        run: RunId,
+        state: &Value,
+    ) -> Result<(Option<UsageTotals>, Option<SandboxUsage>), String> {
+        let mut totals = state
+            .get("usage_totals")
+            .cloned()
+            .and_then(|totals| serde_json::from_value::<UsageTotals>(totals).ok());
+        let mut sandbox = state
+            .get("sandbox_usage")
+            .cloned()
+            .and_then(|usage| serde_json::from_value::<SandboxUsage>(usage).ok());
+        let owed = starter.owed_usage(run, state).await;
+        if let Some(error) = owed.unread.filter(Classify::is_retryable) {
+            return Err(report(&error));
+        }
+        if !owed.totals.is_empty() {
+            totals
+                .get_or_insert_with(UsageTotals::default)
+                .merge(&owed.totals);
+        }
+        if owed.sandbox != SandboxUsage::default() {
+            sandbox
+                .get_or_insert_with(SandboxUsage::default)
+                .merge(&owed.sandbox);
+        }
+        Ok((totals, sandbox))
     }
 
     /// What the model call needs to be told the reports of ended rounds, if this agent has session
@@ -367,16 +405,14 @@ impl LlmAgent {
                     match starter.round_record(round).await {
                         Ok(None) => Ok(RoundUsage::Gone),
                         Ok(Some((status, _))) if !status.is_terminal() => Ok(RoundUsage::Working),
-                        Ok(Some((_, child_state))) => Ok(RoundUsage::Counted {
-                            totals: child_state
-                                .get("usage_totals")
-                                .cloned()
-                                .and_then(|t| serde_json::from_value::<UsageTotals>(t).ok()),
-                            sandbox: child_state
-                                .get("sandbox_usage")
-                                .cloned()
-                                .and_then(|u| serde_json::from_value::<SandboxUsage>(u).ok()),
-                        }),
+                        Ok(Some((_, child_state))) => {
+                            match Self::counted_of(&starter, round, &child_state).await {
+                                Ok((totals, sandbox)) => {
+                                    Ok(RoundUsage::Counted { totals, sandbox })
+                                }
+                                Err(why) => Err((true, why)),
+                            }
+                        }
                         Err(e) => Err((e.is_retryable(), report(&e))),
                     }
                 })
