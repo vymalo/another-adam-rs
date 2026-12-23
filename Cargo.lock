@@ -1240,6 +1240,7 @@ dependencies = [
  "adam-cell",
  "adam-core",
  "adam-error",
+ "adam-person",
  "async-trait",
  "base64 0.22.1",
  "ed25519-dalek",
