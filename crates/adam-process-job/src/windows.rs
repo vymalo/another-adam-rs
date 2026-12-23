@@ -51,7 +51,9 @@ pub struct Limits {
     /// A hard cap on the CPU of the whole job, in hundredths of a percent of all processors
     /// (`10_000` is all of them). A command over it is slowed, never stopped.
     pub cpu_rate: Option<u32>,
-    /// The user-mode CPU time the whole job may use, in seconds. Past it Windows ends the job.
+    /// The user-mode CPU time the whole job may use, in seconds. Past it Windows ends the job, at
+    /// its next periodic check: the interval is not documented, so a job runs for some seconds past
+    /// the limit.
     pub cpu_seconds: Option<u64>,
     /// The processes the job may have alive at once, the first one included.
     pub processes: Option<u32>,
@@ -397,7 +399,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Foundation::{
-        GetHandleInformation, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0,
+        ERROR_NOT_ENOUGH_QUOTA, GetHandleInformation, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0,
     };
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -596,7 +598,16 @@ mod tests {
             .args(["-NoProfile", "-Command", "while ($true) { }"])
             .kill_on_drop(true);
         let mut child = job.spawn(&mut command).unwrap();
-        assert!(ended(&mut child).await, "the spinner outlived its CPU time");
+        // Windows does not end a job when it passes its time: it "periodically checks" (the
+        // interval is not documented). So there is no wall time to bound this wait with. It waits
+        // for the process to end, and the exit status says that the job's time limit ended it. A
+        // limit that is never enforced hangs until the CI job's own `timeout-minutes`.
+        let status = child.wait().await.unwrap();
+        assert_eq!(
+            status.code(),
+            i32::try_from(ERROR_NOT_ENOUGH_QUOTA).ok(),
+            "the job's time limit did not end the spinner: {status:?}"
+        );
         let used = job.accounting().unwrap();
         assert!(used.user_time >= TICKS_PER_SECOND, "{used:?}");
     }

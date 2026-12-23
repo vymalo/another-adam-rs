@@ -14,7 +14,7 @@ another review.
 | Everything dies with the job | `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. The server holds the only handle, so a killed server takes its commands with it |
 | No breakaway | a child of a child is in the job too |
 | No process runs before it is in the job | `Job::spawn` creates it suspended, assigns it, then resumes its thread |
-| Limits | `Job::with_limits(&Limits)`: a memory limit for the whole job, a hard CPU rate cap, a user CPU time limit (the job ends past it), an active-process limit and the below-normal priority class |
+| Limits | `Job::with_limits(&Limits)`: a memory limit for the whole job, a hard CPU rate cap, a user CPU time limit (past it, Windows ends the job at its next periodic check, some seconds later), an active-process limit and the below-normal priority class |
 | What it used | `Job::accounting`: live processes, user CPU time, peak memory |
 | End a command | `Job::terminate` ends every process now |
 | No child holds the job | the handle is not inheritable, the job has no name |
