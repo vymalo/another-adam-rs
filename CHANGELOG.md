@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.43.0](https://github.com/vymalo/another-adam-rs/compare/v0.42.0...v0.43.0) (2026-12-23)
+
+
+### Features
+
+* **a2a:** declare the sandbox and its limits on the usage/v1 card entry ([#1063](https://github.com/vymalo/another-adam-rs/issues/1063)) ([3b8bec0](https://github.com/vymalo/another-adam-rs/commit/3b8bec034bcae3a6e0aecc7157f0d0b56682c2bd))
+
+
+### Bug Fixes
+
+* **a2a-runtime:** count the helpers a stopped or failed run had not counted ([#1067](https://github.com/vymalo/another-adam-rs/issues/1067)) ([bb482b8](https://github.com/vymalo/another-adam-rs/commit/bb482b8a1a937a6df1d931b1d57813800d60f6bd))
+* **images:** move the workspace image to 1.100.0-6fde59f, without domutils ([#1066](https://github.com/vymalo/another-adam-rs/issues/1066)) ([3cab219](https://github.com/vymalo/another-adam-rs/commit/3cab219d2d3589fd61f7b8a13aaeae35292bb888))
+* **runtime:** log a run that ends failed or cancelled ([#1061](https://github.com/vymalo/another-adam-rs/issues/1061)) ([f3497f3](https://github.com/vymalo/another-adam-rs/commit/f3497f36996196eb4af3115ec8158023536b1453))
+
+
+### Performance
+
+* **store-postgres:** read activity in one pass over the open runs ([#1065](https://github.com/vymalo/another-adam-rs/issues/1065)) ([7841baa](https://github.com/vymalo/another-adam-rs/commit/7841baab070766047c0ec9f5f5bbd9e4bf07ba7a)), closes [#1056](https://github.com/vymalo/another-adam-rs/issues/1056)
+
+
+### Tests
+
+* **process-job:** wait for the job's time limit to end the spinner ([#1062](https://github.com/vymalo/another-adam-rs/issues/1062)) ([3b910bd](https://github.com/vymalo/another-adam-rs/commit/3b910bd56419f09ed0a1165675f33d70d32bd682))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-3cab219 ([9557ccf](https://github.com/vymalo/another-adam-rs/commit/9557ccf6ba2316603976909016d460b3f4bff1f1))
+* **deploy:** bump coder to sha-a6fa35d ([4b1e77f](https://github.com/vymalo/another-adam-rs/commit/4b1e77f5696d75cc995bce5d57892dde411d0535))
+
 ## [0.42.0](https://github.com/vymalo/another-adam-rs/compare/v0.41.0...v0.42.0) (2026-12-22)
 
 
