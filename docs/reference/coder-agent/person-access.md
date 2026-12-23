@@ -12,7 +12,7 @@ than the person does, so it is never the answer to "may they".
    journal or a log.
 2. The first check of a job redeems a lease of the person's token: `POST {PERSON_ISSUER}/thread-tools/{thread}/person/lease`
    (lease key as bearer, assertion as body). The token stays in memory until 30 s before it ends, then is leased again
-   while the assertion lasts.
+   while the assertion lasts. The coder doesn't renew a lease: it skips the answer's `renewal` handle.
 3. `GET /repos/{owner}/{name}` with that token says whether the person may. The tool refuses before anything is cloned or
    pushed, in one sentence naming no token, key or host.
 

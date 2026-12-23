@@ -95,6 +95,23 @@ async fn every_refusal_of_the_contract_is_its_own_error() {
 }
 
 #[tokio::test]
+async fn an_answer_with_a_renewal_handle_is_a_lease() {
+    // What the orchestrator answers unless renewal is turned off.
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(route()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "token": TOKEN, "tokenType": "bearer", "expiresAt": "2026-12-14T10:15:00Z",
+            "renewal": "a.renewal.handle"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let leases = leases_from(&server).await;
+    leases.redeem(THREAD, &assertion()).await.expect("a lease");
+}
+
+#[tokio::test]
 async fn an_answer_that_is_not_the_contracts_is_no_lease() {
     for body in [
         json!({"token": "", "tokenType": "bearer", "expiresAt": "2026-12-14T10:15:00Z"}),
