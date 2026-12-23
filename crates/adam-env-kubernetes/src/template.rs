@@ -43,6 +43,16 @@ pub struct PodTemplate {
     container: String,
     workspace: WorkspaceVolume,
     shape: SandboxShape,
+    limits: SandboxLimits,
+}
+
+/// The **limits** of the run container: the most a run's sandbox may use. `None` is unbounded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SandboxLimits {
+    /// CPU, in thousandths of a core.
+    pub cpu_millis: Option<u64>,
+    /// Memory, in bytes.
+    pub memory_bytes: Option<u64>,
 }
 
 /// The one mount of the workspace volume the template has, which the code replaces.
@@ -113,11 +123,13 @@ impl PodTemplate {
         let root = std::path::absolute(workspace_root).unwrap_or_else(|_| workspace_root.into());
         let workspace = locate_workspace(&pod, container, &root).map_err(wrong)?;
         let shape = requests_of(&pod, container).map_err(wrong)?;
+        let limits = limits_of(&pod, container).map_err(wrong)?;
         Ok(Self {
             pod,
             container: container.to_owned(),
             workspace,
             shape,
+            limits,
         })
     }
 
@@ -201,6 +213,16 @@ impl PodTemplate {
     /// ([`EnvSession::sandbox_shape`](adam_workspace::EnvSession::sandbox_shape)).
     pub fn sandbox_shape(&self) -> SandboxShape {
         self.shape
+    }
+
+    /// The **limits** of the container the processes run in, never its requests: what a run's
+    /// sandbox may use at most. A resource with no limit, or a limit of zero (the kubelet bounds
+    /// nothing with it), is `None`. A fraction of a millicore or of a byte is rounded up.
+    ///
+    /// The template is all that is read: a `LimitRange` of the namespace, which adds a default at
+    /// admission, is not seen, so such a resource reads as unbounded.
+    pub fn sandbox_limits(&self) -> SandboxLimits {
+        self.limits
     }
 
     /// Where the template mounts the workspace volume: the volume's root is this directory, and the
@@ -484,6 +506,33 @@ fn requests_of(pod: &Pod, container: &str) -> Result<SandboxShape, String> {
         read("cpu", quantity::cpu_millis)?,
         read("memory", quantity::bytes)?,
     ))
+}
+
+/// The limits of the run container. A limit that is not a quantity is an error, as for a request.
+fn limits_of(pod: &Pod, container: &str) -> Result<SandboxLimits, String> {
+    let limits = pod
+        .spec
+        .iter()
+        .flat_map(|spec| &spec.containers)
+        .find(|c| c.name == container)
+        .and_then(|c| c.resources.as_ref())
+        .and_then(|r| r.limits.as_ref());
+    let read = |name: &str, parse: fn(&str) -> Option<u64>| -> Result<Option<u64>, String> {
+        let Some(quantity) = limits.and_then(|limits| limits.get(name)) else {
+            return Ok(None);
+        };
+        let value = parse(&quantity.0).ok_or_else(|| {
+            format!(
+                "the container {container:?} has a limit of {name} {:?}, which is not a Kubernetes quantity",
+                quantity.0
+            )
+        })?;
+        Ok((value > 0).then_some(value))
+    };
+    Ok(SandboxLimits {
+        cpu_millis: read("cpu", quantity::cpu_millis)?,
+        memory_bytes: read("memory", quantity::bytes)?,
+    })
 }
 
 /// The run container's mount of the workspace volume, which the code replaces by the mounts of the run.
@@ -781,6 +830,87 @@ spec:
             t.sandbox_shape(),
             SandboxShape::new(Some(250), Some(512 * 1024 * 1024))
         );
+    }
+
+    fn limits_of_template(resources: &str) -> SandboxLimits {
+        let text = template_text("/work")
+            .replace("requests: {cpu: 250m, memory: 512Mi}\n", "")
+            .replace("limits: {memory: 2Gi}", resources);
+        PodTemplate::parse(&text, Path::new("pod.yaml"), "run", Path::new("/work"))
+            .unwrap()
+            .sandbox_limits()
+    }
+
+    #[test]
+    fn the_limits_are_the_run_containers_and_never_its_requests() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        // The chart's default pod: a memory limit and no CPU limit.
+        assert_eq!(
+            template().sandbox_limits(),
+            SandboxLimits {
+                cpu_millis: None,
+                memory_bytes: Some(2 * GIB)
+            }
+        );
+        assert_eq!(
+            limits_of_template("limits: {cpu: '2', memory: 2Gi}"),
+            SandboxLimits {
+                cpu_millis: Some(2000),
+                memory_bytes: Some(2 * GIB)
+            }
+        );
+        assert_eq!(
+            limits_of_template("limits: {cpu: 500m}"),
+            SandboxLimits {
+                cpu_millis: Some(500),
+                memory_bytes: None
+            }
+        );
+        assert_eq!(
+            limits_of_template("requests: {cpu: '1', memory: 1Gi}"),
+            SandboxLimits::default()
+        );
+        // A fraction of a unit is rounded up, as Kubernetes does.
+        assert_eq!(
+            limits_of_template("limits: {cpu: 100u, memory: 1500m}"),
+            SandboxLimits {
+                cpu_millis: Some(1),
+                memory_bytes: Some(2)
+            }
+        );
+        // A limit of zero bounds nothing in the kubelet.
+        assert_eq!(
+            limits_of_template("limits: {cpu: '0', memory: '0'}"),
+            SandboxLimits::default()
+        );
+        // The init container's limits are not the run container's.
+        let sidecar = template_text("/work").replace(
+            "      command: [sh, -c, 'cp -L /opt/adam/bin/* /tools/']",
+            "      command: [sh, -c, 'cp -L /opt/adam/bin/* /tools/']\n      resources: {limits: {cpu: 8, memory: 64Gi}}",
+        );
+        let t =
+            PodTemplate::parse(&sidecar, Path::new("pod.yaml"), "run", Path::new("/work")).unwrap();
+        assert_eq!(
+            t.sandbox_limits(),
+            SandboxLimits {
+                cpu_millis: None,
+                memory_bytes: Some(2 * GIB)
+            }
+        );
+    }
+
+    /// A limit beside a request is read too: it must not vanish from what the card declares.
+    #[test]
+    fn a_limit_that_is_not_a_quantity_fails_the_start_and_says_which() {
+        for (wrong, name) in [("{memory: 2gb}", "memory"), ("{cpu: 2x}", "cpu")] {
+            let text = template_text("/work").replace("{memory: 2Gi}", wrong);
+            let reason = refused(&text);
+            assert!(
+                reason.contains(&format!("has a limit of {name}"))
+                    && reason.contains("not a Kubernetes quantity"),
+                "{reason}"
+            );
+        }
     }
 
     #[test]

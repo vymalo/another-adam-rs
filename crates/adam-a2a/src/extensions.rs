@@ -37,7 +37,7 @@
 
 use serde_json::json;
 
-use crate::card::ExtensionConfig;
+use crate::card::{AgentCardConfig, ExtensionConfig};
 use crate::locale::Locale;
 use crate::reasoning::ReasoningEfforts;
 use crate::tier::AccessTiers;
@@ -515,6 +515,74 @@ pub fn build_version(package_version: &str, revision: Option<&str>) -> String {
     format!("{package_version}{joiner}{short}")
 }
 
+/// The member of the `usage/v1` card entry's `params` that says where commands run and how big
+/// that place is.
+pub const SANDBOX_MEMBER: &str = "sandbox";
+
+/// The largest limit a card declares: the largest integer a JSON number holds exactly.
+const MAX_DECLARED_LIMIT: u64 = (1 << 53) - 1;
+
+/// Where an agent's commands run and how big that place may get: `params.sandbox` of the
+/// `usage/v1` card entry. A closed enum on purpose: a new place must fail to compile here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SandboxDeclaration {
+    /// A pod of the run's own. The values are the command container's **limits**, never its
+    /// requests; `None` is unbounded.
+    Kubernetes {
+        /// The CPU limit, in millicores.
+        cpu_millis: Option<u64>,
+        /// The memory limit, in bytes.
+        memory_bytes: Option<u64>,
+    },
+    /// The agent's own container.
+    Local,
+    /// The agent runs no commands.
+    None,
+}
+
+impl AgentCardConfig {
+    /// The card with `sandbox` declared in the `params` of its `usage/v1` entry (owner decision
+    /// 2026-12-23 on vymalo/another-agentic-system#1077). A card that does not list the extension
+    /// is returned as it is.
+    ///
+    /// `params.sandbox` is `{"environment": "kubernetes" | "local" | "none", "limits"?:
+    /// {"cpuMillis"?, "memoryBytes"?}}`. `limits` is there for `kubernetes` alone. A limit that is
+    /// absent is unbounded; one outside 1 to 2^53-1 is left out, never sent as zero or cut down.
+    #[must_use]
+    pub fn declare_sandbox(mut self, sandbox: SandboxDeclaration) -> Self {
+        let value = sandbox.to_json();
+        for extension in &mut self.extensions {
+            if extension.uri == USAGE_EXTENSION {
+                extension
+                    .params
+                    .insert(SANDBOX_MEMBER.into(), value.clone());
+            }
+        }
+        self
+    }
+}
+
+impl SandboxDeclaration {
+    fn to_json(self) -> serde_json::Value {
+        match self {
+            Self::Kubernetes {
+                cpu_millis,
+                memory_bytes,
+            } => {
+                let mut limits = serde_json::Map::new();
+                for (name, value) in [("cpuMillis", cpu_millis), ("memoryBytes", memory_bytes)] {
+                    if let Some(value) = value.filter(|v| (1..=MAX_DECLARED_LIMIT).contains(v)) {
+                        limits.insert(name.into(), json!(value));
+                    }
+                }
+                json!({"environment": "kubernetes", "limits": limits})
+            }
+            Self::Local => json!({"environment": "local"}),
+            Self::None => json!({"environment": "none"}),
+        }
+    }
+}
+
 impl ExtensionConfig {
     /// The `build/v1` extension: `params` are `{"revision": <the build's revision, or "unknown">,
     /// "folderDigest": <the digest of the agent files>}`. Optional; the revision is [`revision_of`]
@@ -594,7 +662,9 @@ impl ExtensionConfig {
     }
 
     /// The `usage/v1` extension: the agent reports the tokens of each model call and the task's
-    /// totals. Optional, no parameters; the description is the contract's.
+    /// totals. Optional; the description is the contract's. It has no parameters of its own: a
+    /// process that knows where its commands run adds `params.sandbox`
+    /// ([`AgentCardConfig::declare_sandbox`]).
     pub fn usage() -> Self {
         let mut extension = Self::new(USAGE_EXTENSION);
         extension.description =
@@ -1753,5 +1823,80 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(without.extension_uris(), [USAGE_EXTENSION.to_owned()]);
+    }
+
+    /// A card with no extension of its own.
+    fn bare_card() -> AgentCardConfig {
+        AgentCardConfig::new(
+            "a",
+            "d",
+            "https://agents.example.com/".parse().expect("a URL"),
+            "1",
+        )
+    }
+
+    /// The `usage/v1` entry of a card that declares `sandbox`, as served.
+    fn declared(sandbox: SandboxDeclaration) -> serde_json::Value {
+        let card = bare_card()
+            .with_extension(ExtensionConfig::usage())
+            .declare_sandbox(sandbox);
+        serde_json::Value::Object(card.extensions[0].params.clone())
+    }
+
+    #[test]
+    fn the_usage_entry_declares_the_sandbox_of_each_environment() {
+        assert_eq!(
+            declared(SandboxDeclaration::Kubernetes {
+                cpu_millis: Some(2000),
+                memory_bytes: Some(2_147_483_648),
+            }),
+            json!({"sandbox": {"environment": "kubernetes",
+                               "limits": {"cpuMillis": 2000, "memoryBytes": 2_147_483_648_u64}}})
+        );
+        // An unbounded resource is left out, never zero.
+        assert_eq!(
+            declared(SandboxDeclaration::Kubernetes {
+                cpu_millis: None,
+                memory_bytes: Some(1),
+            }),
+            json!({"sandbox": {"environment": "kubernetes", "limits": {"memoryBytes": 1}}})
+        );
+        assert_eq!(
+            declared(SandboxDeclaration::Local),
+            json!({"sandbox": {"environment": "local"}})
+        );
+        assert_eq!(
+            declared(SandboxDeclaration::None),
+            json!({"sandbox": {"environment": "none"}})
+        );
+    }
+
+    /// 1 to 2^53-1: a value outside it is left out, which reads as unbounded.
+    #[test]
+    fn a_limit_outside_the_range_of_the_member_is_left_out() {
+        assert_eq!(
+            declared(SandboxDeclaration::Kubernetes {
+                cpu_millis: Some(0),
+                memory_bytes: Some(1 << 53),
+            }),
+            json!({"sandbox": {"environment": "kubernetes", "limits": {}}})
+        );
+        assert_eq!(
+            declared(SandboxDeclaration::Kubernetes {
+                cpu_millis: Some((1 << 53) - 1),
+                memory_bytes: None,
+            }),
+            json!({"sandbox": {"environment": "kubernetes",
+                               "limits": {"cpuMillis": 9_007_199_254_740_991_u64}}})
+        );
+    }
+
+    #[test]
+    fn declaring_a_sandbox_touches_the_usage_entry_alone() {
+        let card = bare_card()
+            .with_extension(ExtensionConfig::steps())
+            .declare_sandbox(SandboxDeclaration::Local);
+        assert!(card.extensions[0].params.is_empty());
+        assert_eq!(card.extensions.len(), 1);
     }
 }

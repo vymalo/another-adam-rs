@@ -18,7 +18,7 @@ use common::{
     text_reply, tool_reply,
 };
 use futures::StreamExt;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use wiremock::matchers::{header, method, path};
@@ -506,6 +506,39 @@ async fn serves_the_card_of_its_folder_and_stops_cleanly_on_sigterm() {
         "{out}"
     );
     db.finish().await;
+}
+
+/// `params` of the `usage/v1` entry of the card the process at `addr` serves.
+async fn usage_params(addr: SocketAddr) -> Value {
+    let (_, card) = common::raw(addr, "GET", "/.well-known/agent-card.json", None).await;
+    common::json_of(&card)["capabilities"]["extensions"]
+        .as_array()
+        .and_then(|all| all.iter().find(|e| e["uri"] == adam_a2a::USAGE_EXTENSION))
+        .map(|entry| entry["params"].clone())
+        .expect("the card lists usage/v1")
+}
+
+/// The card says where the agent's commands run (`usage/v1`, `params.sandbox`): nowhere for an
+/// agent that may start no program, its own container for one that may. A SQLite file, so it needs
+/// no server. A control plane, which reads neither setting, is asserted where one runs.
+#[tokio::test]
+async fn the_card_declares_where_the_agents_commands_run() {
+    let agent = assistant();
+    for (allow_stdio, expected) in [
+        (false, json!({"sandbox": {"environment": "none"}})),
+        (true, json!({"sandbox": {"environment": "local"}})),
+    ] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let url = format!("sqlite://{}", dir.path().join("adam.db").display());
+        let mut env = valid_env(&url, agent.path());
+        if allow_stdio {
+            env.push(pair("MCP_ALLOW_STDIO", "true"));
+        }
+        let mut p = Proc::spawn(&env);
+        let addr = p.ready().await;
+        assert_eq!(usage_params(addr).await, expected, "{allow_stdio}");
+        p.stop_cleanly().await;
+    }
 }
 
 /// A folder that declares `references:` starts, and the process says once that it does not serve
@@ -1088,6 +1121,8 @@ async fn a_control_plane_and_a_worker_process_complete_a_task_over_one_database(
     );
     let (_, card) = common::raw(front_addr, "GET", "/.well-known/agent-card.json", None).await;
     assert_eq!(common::json_of(&card)["name"], "Chat", "{card}");
+    // A control plane reads neither the MCP policy nor the hooks, so it declares no sandbox.
+    assert_eq!(usage_params(front_addr).await, Value::Null);
 
     let client = common::a2a_client(front_addr, A2A_TOKEN).await;
     let mut stream = client
