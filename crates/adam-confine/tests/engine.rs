@@ -455,6 +455,52 @@ fn the_probe_says_full_only_when_every_layer_holds() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// Mode, owner and entries of a folder.
+fn state(dir: &std::path::Path) -> (u32, u32, u32, Vec<std::ffi::OsString>) {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(dir).unwrap();
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    (m.mode(), m.uid(), m.gid(), names)
+}
+
+/// The probe works in a folder of its own beside the IPC directory, and leaves the folder that holds both as it found
+/// it. One that others can rename in (writable, not sticky) is not probed beside, and not changed either.
+#[test]
+fn the_probe_does_not_change_the_folder_that_holds_the_ipc_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    if !capable() {
+        return;
+    }
+    let base = tempfile::tempdir().unwrap();
+    for (mode, probed) in [
+        (0o755, true),
+        (0o1777, true),
+        (0o775, false),
+        (0o777, false),
+    ] {
+        let parent = base.path().join(format!("host-{mode:o}"));
+        let ipc = parent.join("ipc");
+        std::fs::create_dir_all(&ipc).unwrap();
+        std::fs::write(parent.join("kept"), "x").unwrap();
+        std::fs::set_permissions(&ipc, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(mode)).unwrap();
+        let before = state(&parent);
+        let probe = Sandbox::probe_engine(&EngineProfile::new(&ipc).with_helper(HELPER));
+        assert_eq!(state(&parent), before, "{mode:o}");
+        if probed {
+            assert!(probe.not_tried.is_none(), "{mode:o}: {:?}", probe.not_tried);
+            assert!(probe.layers_hold(), "{mode:o}: {:?}", probe.failed);
+        } else {
+            let why = probe.not_tried.as_deref().unwrap_or_default();
+            assert!(why.contains("can be written by others"), "{mode:o}: {why}");
+        }
+    }
+}
+
 // --- the second review's findings (each ran against the head before it was fixed) ------------------
 
 /// The type of an `AF_UNIX` socket is an allow-list: `SOCK_RAW` is a datagram socket in the kernel.

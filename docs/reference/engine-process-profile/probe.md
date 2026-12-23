@@ -4,6 +4,10 @@
 data: `layers_hold()`, `failed` (each with its `EngineLayer`, name and message), `landlock_abi`, `path_connect_open`,
 `not_tried`.
 
+The probe works in an `engine-probe-…` folder of its own (`0700`), made in the folder that holds the IPC directory,
+and removes it. It does not change that folder. The probe is `not_tried` when that folder is a link or another user's,
+or when others can write to it and it is not sticky.
+
 `EngineProbe::isolation(namespace_closes_path_connect)` is `Full` only when all hold:
 
 - a file outside the allowed paths cannot be opened, made or have its metadata changed;

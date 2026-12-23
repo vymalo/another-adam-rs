@@ -944,7 +944,7 @@ fn probe(profile: &EngineProfile) -> EngineProbe {
         .ipc_dir
         .parent()
         .map_or_else(std::env::temp_dir, Path::to_path_buf);
-    let dir = match crate::sandbox::make_private_dir(&root, "engine-probe") {
+    let dir = match crate::sandbox::make_probe_dir(&root) {
         Ok(d) => d,
         Err(e) => return not_tried(format!("no private directory to probe in: {e}"), abi),
     };
