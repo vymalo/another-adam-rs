@@ -592,7 +592,7 @@ spec:
         - {name: tools, mountPath: /tools}
   containers:
     - name: run
-      image: ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-e0ada7d
+      image: ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-6fde59f
       command: [tini, --, sleep, infinity]
       env:
         - name: CARGO_BUILD_JOBS
@@ -735,7 +735,7 @@ spec:
         let t = template();
         assert_eq!(
             t.image(),
-            Some("ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-e0ada7d")
+            Some("ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-6fde59f")
         );
         assert_eq!(t.container(), "run");
         assert_eq!(t.workspace_path(), Path::new("/work"));
@@ -1003,7 +1003,7 @@ spec:
                 .unwrap()
                 .image
                 .as_deref(),
-            Some("ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-e0ada7d")
+            Some("ghcr.io/vymalo/another-agentic-images/workspace:1.100.0-6fde59f")
         );
     }
 
