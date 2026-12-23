@@ -443,13 +443,10 @@ impl Sql {
             release_lease: Arc::from(format!("SELECT {p}release_lease($1, $2)")),
             lease_until: Arc::from(format!("SELECT {p}lease_until($1) AS lease_until")),
             // One statement (the budget of `activity` is 1, ADR 0095 T4, and one statement reads one
-            // snapshot): the single row of `activity` joined to the epoch rows, which are none when no
-            // run is open, so the row of `activity` still comes back once with NULL epoch columns.
+            // snapshot) and one pass over the open runs: a row for each journal epoch.
             activity: Arc::from(format!(
-                "SELECT a.busy, a.next_due_at, e.replay_epoch, e.open_runs
-                   FROM {p}activity($2, $1) a
-                   LEFT JOIN {p}activity_epochs($2) e ON true
-                  ORDER BY e.replay_epoch"
+                "SELECT replay_epoch, busy, next_due_at, open_runs
+                   FROM {p}activity_by_epoch($2, $1)"
             )),
             purge: Arc::from(format!(
                 "SELECT purged_runs, purged_blobs FROM {p}purge_finished($1, $2, $3)"

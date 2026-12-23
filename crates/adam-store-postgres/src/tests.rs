@@ -118,9 +118,9 @@ async fn a_pool_size_out_of_range_is_refused_before_connecting() {
 /// fixture: a start on a current schema runs no DDL, so such a change would never reach a
 /// database (ADR 0082, decision 10).
 #[test]
-fn the_statements_equal_the_version_16_fixture() {
+fn the_statements_equal_the_version_17_fixture() {
     assert_eq!(
-        SCHEMA_VERSION, 16,
+        SCHEMA_VERSION, 17,
         "a new version gets a fixture of its own"
     );
     let sql = Sql::new("adam_");
@@ -129,16 +129,16 @@ fn the_statements_equal_the_version_16_fixture() {
         "the fixture must hold the whole migration"
     );
     let mut generated = String::from(
-        "-- The schema version 16 that adam-store-postgres emits.\n\
-             -- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_16_fixture\n",
+        "-- The schema version 17 that adam-store-postgres emits.\n\
+             -- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_17_fixture\n",
     );
     generated.push_str(&sql.migrate.join(";\n\n"));
     generated.push_str(";\n");
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema-v16.sql");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema-v17.sql");
     if std::env::var_os("ADAM_WRITE_FIXTURE").is_some() {
         std::fs::write(path, &generated).expect("write the fixture");
     }
-    let fixture = include_str!("../tests/fixtures/schema-v16.sql");
+    let fixture = include_str!("../tests/fixtures/schema-v17.sql");
     assert_eq!(
         normalise(&(sql.migrate.join("; ") + ";")),
         normalise(fixture)
@@ -474,15 +474,15 @@ async fn the_listing_index_upgrade_does_not_wait_for_live_traffic() {
     }
 }
 
-/// `activity` is gated at one statement (ADR 0095, T4, `tests/budgets.toml`). The epoch counts of
-/// ANR-1575 once made it two round trips and turned the stronger budgets red; they ride on the
-/// same statement, joined to the single row of `activity`, so a run reads one snapshot.
+/// `activity` is gated at one statement (ADR 0095, T4, `tests/budgets.toml`). It reads the busy
+/// runs, the next due time and the epoch counts of ANR-1575 from one function, which passes over
+/// the open runs once: a second pass turned the latency budget red on the deep run (#1056).
 #[test]
-fn activity_is_one_statement_that_reads_the_epoch_counts() {
+fn activity_is_one_statement_that_reads_the_runs_once() {
     let sql = Sql::new("adam_");
     let statement: &str = &sql.activity;
-    assert!(statement.contains("adam_activity("), "{statement}");
-    assert!(statement.contains("adam_activity_epochs("), "{statement}");
+    assert_eq!(statement.matches("adam_activity").count(), 1, "{statement}");
+    assert!(statement.contains("adam_activity_by_epoch("), "{statement}");
     assert!(
         !statement.contains(';'),
         "one statement, not a batch: {statement}"

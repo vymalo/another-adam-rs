@@ -44,6 +44,11 @@ const FUNCTIONS: &[(&str, &str, &str)] = &[
         "SELECT * FROM {p}activity(ARRAY['nobody'], now())",
     ),
     (
+        "activity_by_epoch",
+        "in_agents text[], in_now timestamp with time zone",
+        "SELECT * FROM {p}activity_by_epoch(ARRAY['nobody'], now())",
+    ),
+    (
         "activity_epochs",
         "in_agents text[]",
         "SELECT * FROM {p}activity_epochs(ARRAY['nobody'])",
