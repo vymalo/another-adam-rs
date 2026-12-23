@@ -7,6 +7,10 @@
 //! `pods` of one namespace, with the answers a test turns on: a quota that refuses, a pod that takes
 //! some polls to be ready, one that never schedules, an image that cannot be pulled. Commands in a
 //! pod are another seam ([`PodExec`]) and have their own fake.
+//!
+//! The tests run with tokio's clock paused, so a deadline such as `ready_timeout` passes only when
+//! nothing is left to run, never because the machine is busy. `git` runs on the real clock
+//! (`in_real_time`).
 
 use adam_cell::Cell;
 use std::collections::BTreeMap;
@@ -545,6 +549,17 @@ pub(crate) fn fixture_with_cpu(
     }
 }
 
+/// Run `work`, which waits for something outside this process (a `git` command), on the real clock.
+///
+/// The tests run with tokio's clock paused: it moves only when every task waits, straight to the next
+/// timer. A child process is not a task, so a paused clock would jump to `git`'s own timeout at once.
+async fn in_real_time<T>(work: impl Future<Output = T>) -> T {
+    tokio::time::resume();
+    let done = work.await;
+    tokio::time::pause();
+    done
+}
+
 /// `git` in `dir`, which must succeed; its output.
 fn git(dir: &std::path::Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
@@ -737,7 +752,7 @@ mod tests {
         (capture, tracing::subscriber::set_default(subscriber))
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn ensure_makes_the_pod_of_the_run_from_the_template_and_waits_for_it() {
         let fx = fixture(settings());
         fx.api.with(|state| state.ready_after = 2);
@@ -796,7 +811,7 @@ mod tests {
         })
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn ensure_twice_is_one_pod_and_the_second_says_nothing() {
         let fx = fixture(settings());
         let first = fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -814,7 +829,7 @@ mod tests {
     /// A pod that takes a while to come up is waited on with one watch of that pod, not a read per
     /// `ready_poll`: the fake's pod becomes ready after 10 observations, which polling would spend
     /// ten sleeps on and the watch delivers at once.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_that_takes_its_time_is_watched_not_read_over_and_over() {
         // Long enough for the old spin (one read per round trip) to be counted, not timed out.
         let mut settings = settings();
@@ -823,11 +838,11 @@ mod tests {
         fx.api.with(|state| state.ready_after = 10);
         fx.api
             .with(|state| state.watch_delay = Duration::from_millis(60));
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
         assert!(
             started.elapsed() >= Duration::from_millis(60),
-            "the wait was real: {:?}",
+            "the watch was waited for: {:?}",
             started.elapsed()
         );
         let name = pod_name(RUN);
@@ -867,7 +882,7 @@ mod tests {
     /// An API that refuses the watch is the poll's, as it always was: the pod still comes up, and
     /// the refusal is reported once (a missing `watch` RBAC is then visible without a line every
     /// few seconds).
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_comes_up_when_the_watch_is_refused() {
         let fx = fixture(settings());
         fx.api.with(|state| state.ready_after = 2);
@@ -892,7 +907,7 @@ mod tests {
 
     /// An API that never answers the watch does not outlive `ready_timeout`: the wait is bounded
     /// by the same deadline as everything else.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_watch_that_never_answers_ends_at_the_deadline() {
         let mut settings = settings();
         settings.ready_timeout = Duration::from_millis(200);
@@ -900,7 +915,7 @@ mod tests {
         fx.api.with(|state| state.ready_after = 100);
         fx.api
             .with(|state| state.watch_delay = Duration::from_secs(30));
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         let error = fx
             .env
             .ensure(&fx.ws(RUN), &Steps::default())
@@ -920,7 +935,7 @@ mod tests {
 
     /// An `ERROR` event (a version the server no longer has) is reported and the poll takes over:
     /// the pod still comes up, and the event is not mistaken for a change of the pod.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_error_event_is_reported_and_the_poll_takes_over() {
         let fx = fixture(settings());
         fx.api.with(|state| state.ready_after = 2);
@@ -945,7 +960,7 @@ mod tests {
     /// The fake's watch protocol, which the client's loop is written against: `resourceVersion=0`
     /// replays the pod as it is now (one `Added`, no change), and the version a read returned gets
     /// the next change.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_watch_replays_at_zero_and_delivers_the_next_change_from_a_version() {
         use futures::TryStreamExt as _;
         use kube::api::{PostParams, WatchParams};
@@ -993,7 +1008,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn two_concurrent_ensures_of_a_run_make_one_pod() {
         let fx = fixture(settings());
         fx.api.with(|state| state.ready_after = 3);
@@ -1011,7 +1026,7 @@ mod tests {
         assert_eq!(fx.pod_names().len(), 1);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_another_worker_made_is_reused_not_made_again() {
         // The pod another worker made a moment ago, as this process finds it: made from the same template
         // for the same workspace, and not yet seen here.
@@ -1038,7 +1053,7 @@ mod tests {
         assert_eq!(other.requests("DELETE"), 0);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_create_that_finds_the_pod_already_there_goes_on_with_it() {
         // This process looked a moment too early: the read said "not found", the create says
         // "already exists" (another worker, or a call whose future was dropped), and the pod is used.
@@ -1054,7 +1069,7 @@ mod tests {
         assert_eq!(fx.pod_names().len(), 1);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_quota_is_unavailable_and_transient_and_makes_no_pod() {
         let fx = fixture(settings());
         fx.api.with(|state| state.quota = true);
@@ -1080,7 +1095,7 @@ mod tests {
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_admission_refusal_is_refused_not_unavailable() {
         let fx = fixture(settings());
         fx.api.with(|state| state.refuse = Some((
@@ -1098,7 +1113,7 @@ mod tests {
         assert!(error.to_string().contains("denied request"));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_that_never_gets_a_node_is_unavailable_and_deleted() {
         let fx = fixture(settings());
         fx.api.with(|state| state.stuck = Some(unschedulable()));
@@ -1116,7 +1131,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_image_that_cannot_be_pulled_is_a_build_error_and_deleted() {
         let fx = fixture(settings());
         fx.api.with(|state| state.stuck = Some(pull_failure()));
@@ -1132,7 +1147,7 @@ mod tests {
         assert!(fx.pod_names().is_empty());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_that_is_just_slow_is_a_timeout_and_stays() {
         let fx = fixture(settings());
         fx.api.with(|state| {
@@ -1158,7 +1173,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_that_ended_is_replaced() {
         let fx = fixture(settings());
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -1180,7 +1195,7 @@ mod tests {
         }));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_name_that_collides_with_another_run_is_refused() {
         let fx = fixture(settings());
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -1205,7 +1220,7 @@ mod tests {
         assert!(matches!(error, EnvError::Refused(_)), "{error}");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn release_deletes_the_pod_and_is_idempotent() {
         let fx = fixture(settings());
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -1242,7 +1257,7 @@ mod tests {
         })
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_run_that_chose_an_image_has_its_pod_made_again_with_it() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -1335,7 +1350,7 @@ mod tests {
 
     /// ADR 0052 decision 5: a repository's variables are variables of the pod; the pod records their
     /// names and a digest, never a value, and is made again only when they change.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_runs_repository_variables_are_in_its_pod_and_the_record_holds_no_value() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -1408,7 +1423,7 @@ mod tests {
     /// The sentinel: a repository cannot replace a variable the template or the coder sets, or one
     /// the run environment reserves. One collision refuses the whole set, names the variable, and
     /// leaves the pod and the choice as they were.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_repository_cannot_override_a_template_or_coder_variable_and_the_refusal_has_no_value()
      {
         let fx = fixture(settings());
@@ -1449,7 +1464,7 @@ mod tests {
     }
 
     /// ADR 0052: the session says which bytes the node pulled, from the run container's `imageID`.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_session_reports_the_digest_the_node_pulled() {
         let fx = fixture(settings());
         let session = fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -1506,7 +1521,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_made_again_is_another_instance_and_one_pod_stays_the_same() {
         let fx = fixture(idle_settings(Duration::from_millis(30)));
         let first = fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -1525,7 +1540,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_second_repository_image_replaces_the_pod_again() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -1552,7 +1567,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn going_back_to_the_deployment_image_replaces_the_pods_image_again() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -1589,7 +1604,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_that_runs_a_command_is_not_replaced_for_another_image() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -1639,7 +1654,7 @@ mod tests {
     /// The pod's annotation is the durable record: a coder that restarts with nothing in its memory
     /// finds the pod another worker made and keeps the repository's image instead of replacing it
     /// with the deployment's.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_another_worker_made_with_a_repository_image_is_adopted() {
         let other = fixture(settings());
         let ws = other.ws(RUN);
@@ -1678,12 +1693,12 @@ mod tests {
     /// The owner's ruling of 2026-11-27: "reused" is within a run, and the pod's mounts carry the
     /// slot's generation. A pod another worker made for the **same** generation is the pod: adopting
     /// the slot changes nothing, and only a new generation makes it again.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_another_worker_made_for_the_same_slot_generation_is_reused() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
         let remote = fx.remote("alpha");
-        let slot = ws.add_repository(&remote).await.unwrap();
+        let slot = in_real_time(ws.add_repository(&remote)).await.unwrap();
         let admin = admin_of(&slot);
         // The pod another worker made, from the same workspace and the slot's own generation.
         let mounts = fx.env.inner.template.mounts_for(&ws).await.unwrap();
@@ -1722,12 +1737,12 @@ mod tests {
 
     /// The same rule for a pod of a repository's own image: the image is the pod's choice and the
     /// slot's generation is its mounts, so an adopted pod with the same generation keeps both.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_another_worker_made_for_the_same_slot_generation_keeps_its_repository_image() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
         let remote = fx.remote("alpha");
-        let slot = ws.add_repository(&remote).await.unwrap();
+        let slot = in_real_time(ws.add_repository(&remote)).await.unwrap();
         let admin = admin_of(&slot);
         let mounts = fx.env.inner.template.mounts_for(&ws).await.unwrap();
         let mut theirs = fx.env.inner.template.render(
@@ -1767,14 +1782,14 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_empty_image_is_refused() {
         let fx = fixture(settings());
         let error = fx.env.set_image(RUN, Some("  ")).await.unwrap_err();
         assert!(matches!(error, EnvError::Refused(_)), "{error}");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn held_runs_lists_the_run_ids_of_this_deployments_pods_only() {
         let fx = fixture(settings());
         fx.env
@@ -1822,7 +1837,7 @@ mod tests {
         assert!(list.contains("managed-by"), "{list}");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_cluster_that_is_down_is_unavailable_and_transient() {
         let fx = fixture(settings());
         fx.api.with(|state| state.down = true);
@@ -1848,7 +1863,7 @@ mod tests {
         s
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_idle_pod_is_deleted_and_the_next_ensure_makes_another() {
         let fx = fixture(idle_settings(Duration::from_millis(30)));
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -1872,7 +1887,7 @@ mod tests {
 
     /// ADR 0052: the image choice is the run's, not the pod's. The idle sweep deletes the pod, and
     /// the next command must make another with the same image, not the template's.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_idle_pod_swept_keeps_the_runs_image_choice() {
         let fx = fixture(idle_settings(Duration::from_millis(30)));
         let ws = fx.ws(RUN);
@@ -1897,7 +1912,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_that_runs_a_command_is_never_idle() {
         let fx = fixture(idle_settings(Duration::from_millis(20)));
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -1911,7 +1926,7 @@ mod tests {
         assert_eq!(fx.exec.with(|state| state.commands.len()), asked);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_that_cannot_be_asked_stays_for_the_next_sweep() {
         let fx = fixture(idle_settings(Duration::from_millis(20)));
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -1921,7 +1936,7 @@ mod tests {
         assert_eq!(fx.pod_names().len(), 1);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn another_workers_pod_and_a_disabled_timeout_are_left_alone() {
         let fx = fixture(idle_settings(Duration::from_millis(10)));
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -2011,7 +2026,7 @@ mod tests {
         slot.worktree().unwrap().git_dir().unwrap().to_owned()
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_run_pod_mounts_the_runs_own_directory_and_none_of_the_rest_of_the_volume() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -2046,11 +2061,13 @@ mod tests {
         })
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_worktree_slot_adds_its_mirror_read_only_and_its_own_directory_in_it_read_write() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        let slot = ws.add_repository(&fx.remote("app")).await.unwrap();
+        let slot = in_real_time(ws.add_repository(&fx.remote("app")))
+            .await
+            .unwrap();
         let mirror = slot.worktree().unwrap().mirror().to_owned();
         let admin = admin_of(&slot);
         assert!(admin.starts_with(mirror.join("worktrees")));
@@ -2076,22 +2093,27 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn several_worktrees_and_a_scratch_project_are_mounted_by_what_each_needs() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        let a = ws.add_repository(&fx.remote("alpha")).await.unwrap();
-        let b = ws.add_repository(&fx.remote("beta")).await.unwrap();
-        let notes = ws
-            .add_scratch(
-                "notes",
-                &adam_workspace::GitIdentity::new("Adam", "a@example.com"),
-            )
+        let a = in_real_time(ws.add_repository(&fx.remote("alpha")))
             .await
             .unwrap();
+        let b = in_real_time(ws.add_repository(&fx.remote("beta")))
+            .await
+            .unwrap();
+        let notes = in_real_time(ws.add_scratch(
+            "notes",
+            &adam_workspace::GitIdentity::new("Adam", "a@example.com"),
+        ))
+        .await
+        .unwrap();
         // Another run's worktree of the same repository: its directory in the mirror is not this run's.
         let other = fx.ws(OTHER);
-        let theirs = other.add_repository(&fx.remote("alpha")).await.unwrap();
+        let theirs = in_real_time(other.add_repository(&fx.remote("alpha")))
+            .await
+            .unwrap();
         assert_ne!(admin_of(&a), admin_of(&theirs));
 
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
@@ -2121,17 +2143,18 @@ mod tests {
     /// A reference of a run's workspace is mounted read-only in the run's pod, with its directory in
     /// the mirror, and a repository slot beside it is not. A pod made before the reference was added is
     /// made again for it.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_reference_is_mounted_read_only_and_a_pod_is_made_again_when_one_is_added() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        let app = ws.add_repository(&fx.remote("app")).await.unwrap();
+        let app = in_real_time(ws.add_repository(&fx.remote("app")))
+            .await
+            .unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         fx.exec.with(|state| state.active = Some(0));
         let before = fx.annotation(&pod_name(RUN), "adam.vymalo.com/workspace-mounts");
 
-        let design = ws
-            .add_reference(&fx.remote("design"), "design")
+        let design = in_real_time(ws.add_reference(&fx.remote("design"), "design"))
             .await
             .unwrap();
         assert!(!design.writable());
@@ -2172,12 +2195,11 @@ mod tests {
 
     /// A run that has a reference and no repository gets a pod: the reference is mounted read-only
     /// and a command runs in it.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_run_with_only_a_reference_gets_a_pod_and_runs_commands_in_it() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        let design = ws
-            .add_reference(&fx.remote("design"), "design")
+        let design = in_real_time(ws.add_reference(&fx.remote("design"), "design"))
             .await
             .unwrap();
         let session = fx.env.ensure(&ws, &Steps::default()).await.unwrap();
@@ -2203,11 +2225,13 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_legacy_worktree_of_a_run_is_outside_its_directory_and_gets_no_mount() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        let legacy = fx.workspaces.prepare(&fx.remote("old"), RUN).await.unwrap();
+        let legacy = in_real_time(fx.workspaces.prepare(&fx.remote("old"), RUN))
+            .await
+            .unwrap();
         assert!(!legacy.path().starts_with(ws.path()));
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!(
@@ -2216,12 +2240,16 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_run_that_rewrites_its_git_file_does_not_get_another_runs_directory_mounted() {
         let fx = fixture(settings());
         let (ws, other) = (fx.ws(RUN), fx.ws(OTHER));
-        let mine = ws.add_repository(&fx.remote("app")).await.unwrap();
-        let theirs = other.add_repository(&fx.remote("app")).await.unwrap();
+        let mine = in_real_time(ws.add_repository(&fx.remote("app")))
+            .await
+            .unwrap();
+        let theirs = in_real_time(other.add_repository(&fx.remote("app")))
+            .await
+            .unwrap();
         let (my_dir, their_dir) = (admin_of(&mine), admin_of(&theirs));
         assert_ne!(my_dir, their_dir);
         // The commands of this run write its `.git` file: it names the other run's directory.
@@ -2248,7 +2276,7 @@ mod tests {
 
     /// ADR 0041, the amendment on decision 3 (issue 122): with a mirror for each person, the pod of a
     /// run mounts its own person's mirror and nothing under another person's directory of `git/`.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_mounts_the_mirror_of_its_own_person_and_nothing_of_another() {
         use adam_workspace::PersonLabel;
         let fx = fixture(settings());
@@ -2261,8 +2289,12 @@ mod tests {
             people.for_person(Some(&ada)).run(RUN).unwrap(),
             people.for_person(Some(&bob)).run(OTHER).unwrap(),
         );
-        let mine = ws.add_repository(&fx.remote("app")).await.unwrap();
-        let theirs = other.add_repository(&fx.remote("app")).await.unwrap();
+        let mine = in_real_time(ws.add_repository(&fx.remote("app")))
+            .await
+            .unwrap();
+        let theirs = in_real_time(other.add_repository(&fx.remote("app")))
+            .await
+            .unwrap();
         let my_mirror = mine.worktree().unwrap().mirror().to_owned();
         let their_mirror = theirs.worktree().unwrap().mirror().to_owned();
         assert_ne!(my_mirror, their_mirror);
@@ -2296,12 +2328,14 @@ mod tests {
         assert!(!mounts.iter().any(|(path, _, _)| Path::new(path) == git));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_slot_whose_directory_in_the_mirror_cannot_be_told_gets_no_git_mounts_and_the_run_goes_on()
      {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        let slot = ws.add_repository(&fx.remote("app")).await.unwrap();
+        let slot = in_real_time(ws.add_repository(&fx.remote("app")))
+            .await
+            .unwrap();
         let mirror = slot.worktree().unwrap().mirror().to_owned();
         let admin = admin_of(&slot);
         let meta = fx
@@ -2353,11 +2387,13 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_worktree_directory_whose_entries_are_not_what_git_wrote_gets_no_git_mounts() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        let slot = ws.add_repository(&fx.remote("app")).await.unwrap();
+        let slot = in_real_time(ws.add_repository(&fx.remote("app")))
+            .await
+            .unwrap();
         let mirror = slot.worktree().unwrap().mirror().to_owned();
         let admin = admin_of(&slot);
         let only_the_run = expected(&fx, &[(ws.path(), false), (slot.path(), false)]);
@@ -2403,7 +2439,7 @@ mod tests {
         assert_eq!(sorted(fx.work_mounts(&pod_name(RUN))), whole);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_workspace_outside_where_the_template_mounts_the_volume_is_refused() {
         let fx = fixture(settings());
         let elsewhere = tempfile::tempdir().unwrap();
@@ -2422,11 +2458,13 @@ mod tests {
         assert!(fx.pod_names().is_empty(), "no pod was made");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_worktree_added_after_the_pod_exists_is_mounted_by_making_the_pod_again() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        let a = ws.add_repository(&fx.remote("alpha")).await.unwrap();
+        let a = in_real_time(ws.add_repository(&fx.remote("alpha")))
+            .await
+            .unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         fx.exec.with(|state| state.active = Some(0));
 
@@ -2435,7 +2473,9 @@ mod tests {
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (1, 0));
         assert!(fx.exec.with(|state| state.commands.is_empty()));
 
-        let b = ws.add_repository(&fx.remote("beta")).await.unwrap();
+        let b = in_real_time(ws.add_repository(&fx.remote("beta")))
+            .await
+            .unwrap();
         let steps = Steps::default();
         fx.env.ensure(&ws, &steps).await.unwrap();
         assert_eq!(
@@ -2476,13 +2516,13 @@ mod tests {
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_slot_made_again_under_the_same_name_has_the_pod_made_again_because_its_mounts_follow_the_old_directory()
      {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
         let remote = fx.remote("alpha");
-        let slot = ws.add_repository(&remote).await.unwrap();
+        let slot = in_real_time(ws.add_repository(&remote)).await.unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         fx.exec.with(|state| state.active = Some(0));
         let pod = pod_name(RUN);
@@ -2505,7 +2545,7 @@ mod tests {
         // The slot's directory is lost and the repository is added again: the same slot, the same
         // name of its directory in the mirror, and another directory under it.
         std::fs::remove_dir_all(slot.path()).unwrap();
-        let again = ws.add_repository(&remote).await.unwrap();
+        let again = in_real_time(ws.add_repository(&remote)).await.unwrap();
         assert_eq!(admin_of(&again), admin, "the name is the same");
         assert!(admin.join("HEAD").is_file());
 
@@ -2535,7 +2575,7 @@ mod tests {
         adam_workspace::GitIdentity::new("Adam", "a@example.com")
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_scratch_project_added_after_the_pod_exists_is_mounted_by_making_the_pod_again() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -2543,7 +2583,7 @@ mod tests {
         fx.exec.with(|state| state.active = Some(0));
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (1, 0));
 
-        let notes = ws.add_scratch("notes", &me()).await.unwrap();
+        let notes = in_real_time(ws.add_scratch("notes", &me())).await.unwrap();
         let steps = Steps::default();
         fx.env.ensure(&ws, &steps).await.unwrap();
         assert_eq!(
@@ -2573,11 +2613,11 @@ mod tests {
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_scratch_project_made_again_under_the_same_name_has_the_pod_made_again() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        let notes = ws.add_scratch("notes", &me()).await.unwrap();
+        let notes = in_real_time(ws.add_scratch("notes", &me())).await.unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         fx.exec.with(|state| state.active = Some(0));
         let before = fx
@@ -2589,7 +2629,7 @@ mod tests {
         // The directory is lost and the project is started again: the same name, another directory,
         // which the pod's mount of the old one does not follow.
         std::fs::remove_dir_all(notes.path()).unwrap();
-        ws.add_scratch("notes", &me()).await.unwrap();
+        in_real_time(ws.add_scratch("notes", &me())).await.unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
         let after = fx
@@ -2600,11 +2640,11 @@ mod tests {
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_scratch_project_from_before_generations_keeps_the_pod_made_for_it() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        let notes = ws.add_scratch("notes", &me()).await.unwrap();
+        let notes = in_real_time(ws.add_scratch("notes", &me())).await.unwrap();
         // Metadata written before the generation was recorded.
         let meta = fx
             .workspaces
@@ -2636,12 +2676,14 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_made_before_slots_were_mounted_is_made_again_for_them() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        let slot = ws.add_repository(&fx.remote("alpha")).await.unwrap();
-        let notes = ws.add_scratch("notes", &me()).await.unwrap();
+        let slot = in_real_time(ws.add_repository(&fx.remote("alpha")))
+            .await
+            .unwrap();
+        let notes = in_real_time(ws.add_scratch("notes", &me())).await.unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         fx.exec.with(|state| state.active = Some(0));
         // What an earlier version recorded: the run's directory and the git directories, no slot.
@@ -2679,13 +2721,17 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_that_runs_a_command_is_waited_for_not_deleted() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        ws.add_repository(&fx.remote("alpha")).await.unwrap();
+        in_real_time(ws.add_repository(&fx.remote("alpha")))
+            .await
+            .unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        ws.add_repository(&fx.remote("beta")).await.unwrap();
+        in_real_time(ws.add_repository(&fx.remote("beta")))
+            .await
+            .unwrap();
 
         fx.exec.with(|state| state.active = Some(1));
         let error = fx
@@ -2719,13 +2765,17 @@ mod tests {
 
     /// A development server a run started to keep running is not a command that holds the pod: a new
     /// slot makes the pod again, and the server ends with it.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_new_mount_deletes_a_pod_with_only_background_commands() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        ws.add_repository(&fx.remote("alpha")).await.unwrap();
+        in_real_time(ws.add_repository(&fx.remote("alpha")))
+            .await
+            .unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        ws.add_repository(&fx.remote("beta")).await.unwrap();
+        in_real_time(ws.add_repository(&fx.remote("beta")))
+            .await
+            .unwrap();
 
         // Two live records, both of them `bg-`: nothing the run waits for.
         {
@@ -2748,7 +2798,9 @@ mod tests {
         );
 
         // A command that is not one of them still holds the pod.
-        ws.add_repository(&fx.remote("gamma")).await.unwrap();
+        in_real_time(ws.add_repository(&fx.remote("gamma")))
+            .await
+            .unwrap();
         {
             fx.exec.with(|exec| {
                 exec.active = Some(2);
@@ -2767,7 +2819,7 @@ mod tests {
 
     /// The idle sweep asks `active`, which counts every command: a pod with a development server in
     /// it is never idle.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_idle_sweep_spares_a_pod_with_a_background_command() {
         let fx = fixture(idle_settings(Duration::from_millis(20)));
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -2793,13 +2845,17 @@ mod tests {
 
     /// A pod made by an older image has an `adam-exec` that does not know `active-fg`: the pod is
     /// asked `active` instead, and behaves as it did before (every command holds the pod).
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_adam_exec_without_active_fg_waits_as_before() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        ws.add_repository(&fx.remote("alpha")).await.unwrap();
+        in_real_time(ws.add_repository(&fx.remote("alpha")))
+            .await
+            .unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        ws.add_repository(&fx.remote("beta")).await.unwrap();
+        in_real_time(ws.add_repository(&fx.remote("beta")))
+            .await
+            .unwrap();
         {
             fx.exec.with(|exec| {
                 exec.active = Some(1);
@@ -2830,7 +2886,7 @@ mod tests {
         assert_eq!(asked, ["active-fg", "active", "active-fg", "active"]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_made_before_mounts_were_recorded_is_made_again_and_a_spare_mount_is_harmless() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -2876,11 +2932,13 @@ mod tests {
 
     // ----- seal ---------------------------------------------------------------------------------
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn seal_deletes_a_pod_that_lacks_a_slot_when_no_command_runs_in_it() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        ws.add_repository(&fx.remote("alpha")).await.unwrap();
+        in_real_time(ws.add_repository(&fx.remote("alpha")))
+            .await
+            .unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         fx.exec.with(|state| state.active = Some(0));
         let pod = pod_name(RUN);
@@ -2888,9 +2946,11 @@ mod tests {
         // Each kind of slot, right after it was added.
         for slot in ["worktree", "scratch"] {
             if slot == "worktree" {
-                ws.add_repository(&fx.remote("beta")).await.unwrap();
+                in_real_time(ws.add_repository(&fx.remote("beta")))
+                    .await
+                    .unwrap();
             } else {
-                ws.add_scratch("notes", &me()).await.unwrap();
+                in_real_time(ws.add_scratch("notes", &me())).await.unwrap();
             }
             let (posts, deletes) = (fx.requests("POST"), fx.requests("DELETE"));
             fx.env.seal(&ws).await.unwrap();
@@ -2920,12 +2980,12 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn seal_leaves_a_pod_alone_while_a_command_runs_in_it_and_says_why() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        let notes = ws.add_scratch("notes", &me()).await.unwrap();
+        let notes = in_real_time(ws.add_scratch("notes", &me())).await.unwrap();
 
         fx.exec.with(|state| state.active = Some(1));
         let error = fx.env.seal(&ws).await.expect_err("a command runs");
@@ -2955,12 +3015,14 @@ mod tests {
         assert_eq!(fx.requests("DELETE"), 1);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn seal_with_no_pod_does_nothing_and_never_makes_one() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        ws.add_repository(&fx.remote("alpha")).await.unwrap();
-        ws.add_scratch("notes", &me()).await.unwrap();
+        in_real_time(ws.add_repository(&fx.remote("alpha")))
+            .await
+            .unwrap();
+        in_real_time(ws.add_scratch("notes", &me())).await.unwrap();
         fx.env.seal(&ws).await.unwrap();
         assert!(fx.pod_names().is_empty());
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (0, 0));
@@ -2974,12 +3036,14 @@ mod tests {
         assert!(!fresh.path().exists());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn seal_leaves_a_pod_that_has_every_mount_and_asks_nothing_of_it() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
-        ws.add_repository(&fx.remote("alpha")).await.unwrap();
-        ws.add_scratch("notes", &me()).await.unwrap();
+        in_real_time(ws.add_repository(&fx.remote("alpha")))
+            .await
+            .unwrap();
+        in_real_time(ws.add_scratch("notes", &me())).await.unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         fx.exec.with(|state| state.active = Some(1));
         fx.env.seal(&ws).await.unwrap();
@@ -3005,7 +3069,7 @@ mod tests {
         assert_eq!(fx.requests("DELETE"), 0);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn seal_deletes_a_pod_that_is_not_ready_without_asking_it() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -3017,20 +3081,20 @@ mod tests {
                 st.pods.get_mut(&pod_name(RUN)).unwrap().status = Some(pull_failure());
             })
         }
-        ws.add_scratch("notes", &me()).await.unwrap();
+        in_real_time(ws.add_scratch("notes", &me())).await.unwrap();
         fx.env.seal(&ws).await.unwrap();
         assert_eq!(fx.requests("DELETE"), 1);
         assert!(fx.exec.with(|state| state.commands.is_empty()));
         assert_eq!(fx.requests("POST"), 1, "and none is made");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn seal_leaves_the_pod_of_another_run_alone() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         fx.exec.with(|state| state.active = Some(0));
-        ws.add_scratch("notes", &me()).await.unwrap();
+        in_real_time(ws.add_scratch("notes", &me())).await.unwrap();
         // The name of the run's pod is another run's (a collision of the names).
         fx.api.with(|state| {
             state
@@ -3047,7 +3111,7 @@ mod tests {
         assert_eq!(fx.requests("DELETE"), 0, "it is not this run's to delete");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn seal_with_the_cluster_down_is_unavailable_and_transient() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -3060,7 +3124,7 @@ mod tests {
 
     // ----- the session ----------------------------------------------------------------------------
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn prepare_makes_adam_kube_exec_with_the_pod_the_cwd_and_the_words() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -3114,7 +3178,7 @@ mod tests {
         assert!(!args.iter().any(|a| a.contains("MODEL_API_KEY=")));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn prepare_quotes_nothing_it_passes_every_word_as_its_own_argument() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -3157,7 +3221,7 @@ mod tests {
         assert_eq!(remote.last().unwrap(), ":--");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn prepare_ids_are_unique_and_a_cwd_outside_the_run_is_refused() {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
@@ -3212,7 +3276,7 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn kill_runs_adam_exec_kill_by_id_in_the_pod_and_never_fails() {
         let fx = fixture(settings());
         let session = fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -3231,7 +3295,7 @@ mod tests {
         session.kill(&ExecId::new("kp-1-9")).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_session_says_the_shape_of_its_pod_which_is_the_templates_requests() {
         let fx = fixture(settings());
         let session = fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
@@ -3259,7 +3323,7 @@ mod tests {
 
     /// ADR 0038: a run pod carries no agent binary and no model key. The environment gives its
     /// commands neither, and the pod made from a template that names none has none.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_run_pod_spec_has_no_model_key_and_no_opencode() {
         let fx = fixture(settings());
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
