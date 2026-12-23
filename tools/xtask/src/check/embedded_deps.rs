@@ -1,7 +1,8 @@
 //! The embedded feature set (ADR 0047 decision 2), checked.
 //!
 //! - `all` (the default): every split crate builds with its defaults off and with each feature
-//!   alone, clippy `-D warnings`, and no dev-dependency turns its gate back on; then adam-engine's tree.
+//!   alone, clippy `-D warnings` (without defaults, the library alone and then with its tests), and no
+//!   dev-dependency turns its gate back on; then adam-engine's tree.
 //! - `tree`: adam-engine's tree only.
 //! - `self-test`: the tree check fails on a planted crate (axum, then rustls), and passes on a planted
 //!   aws-lc-rs, which is allowed: it adds each to adam-engine's manifest in this working tree, expects
@@ -263,8 +264,21 @@ enum Step {
 fn split_steps(krate: &str, feature: &str) -> Vec<Step> {
     let c = || Cmd::new("cargo");
     vec![
-        // Tests included: a test that needs the feature says so with `required-features`.
         Step::Say(format!("embedded-deps: {krate}, no default feature")),
+        // The library as a host builds it, first: `--all-targets` below adds the features its dev-dependencies ask for, which can
+        // hide an item used without its gate (adam-a2a-runtime's tests take adam-a2a's `standard`, and so `server`).
+        Step::Run(c().args([
+            "clippy",
+            "--locked",
+            "-q",
+            "-p",
+            krate,
+            "--no-default-features",
+            "--",
+            "-D",
+            "warnings",
+        ])),
+        // Tests included: a test that needs the feature says so with `required-features`.
         Step::Run(c().args([
             "clippy",
             "--locked",
@@ -611,6 +625,7 @@ mod tests {
             lines(&split_steps("adam-ui", "thread-tools")),
             [
                 "embedded-deps: adam-ui, no default feature",
+                "+ cargo clippy --locked -q -p adam-ui --no-default-features -- -D warnings",
                 "+ cargo clippy --locked -q -p adam-ui --no-default-features --all-targets -- -D warnings",
                 "+ cargo doc --locked -q -p adam-ui --no-deps --no-default-features",
                 "+ cargo test --locked -q -p adam-ui --no-default-features --lib --tests",

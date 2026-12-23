@@ -38,6 +38,9 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# `tests/backend.rs` serves the standard A2A bindings (`A2aServer::standard_router`). `push` asks for `server` alone, so without
+# this line a test of this crate alone gets a server with no JSON-RPC and no HTTP+JSON.
+adam-a2a = { workspace = true, features = ["standard"] }
 adam-person = { workspace = true, features = ["testkit"] }
 adam-cell.workspace = true
 proptest.workspace = true
