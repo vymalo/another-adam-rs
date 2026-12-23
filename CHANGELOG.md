@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.43.1](https://github.com/vymalo/another-adam-rs/compare/v0.43.0...v0.43.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **confine:** keep the mode of folders the sandbox did not make ([#1071](https://github.com/vymalo/another-adam-rs/issues/1071)) ([37115df](https://github.com/vymalo/another-adam-rs/commit/37115df1e7af7427b9919c87a0015f3ffeb5d996))
+
+
+### Tests
+
+* **a2a-runtime,person:** ask for the features each crate's own tests need ([#1069](https://github.com/vymalo/another-adam-rs/issues/1069)) ([395398d](https://github.com/vymalo/another-adam-rs/commit/395398d34d9efdd9f437f8c36332bb3e9e9bf20e))
+
 ## [0.43.0](https://github.com/vymalo/another-adam-rs/compare/v0.42.0...v0.43.0) (2026-12-23)
 
 
