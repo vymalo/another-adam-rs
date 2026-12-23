@@ -655,20 +655,20 @@ runPods:
   # workers; config.extraEnv may not set it.
   allowCommandsNextToSecrets: false
   # The run container's image: the workspace image of another-agentic-images (the toolchains, user 10001, /work),
-  # by tag AND digest. *Verified 2026-12-17*: an anonymous ghcr.io token and a manifest request for the tag
+  # by tag AND digest. *Verified 2026-12-23*: an anonymous ghcr.io token and a manifest request for the tag
   # returned this digest (a single linux/amd64 manifest), and CI's `workspace-signature` job runs `cosign verify` with the
   # certificate identity https://github.com/vymalo/another-agentic-images/.github/workflows/workspace.yml@refs/heads/main
   # and the OIDC issuer https://token.actions.githubusercontent.com (the command is in docker/coder/Dockerfile).
-  # The tag is the merge of another-agentic-images#47 (commit e0ada7d, 2026-12-16: Go 1.27.5 at /opt/go, gopls rebuilt with it;
-  # Go 1.27.4 had six HIGH standard-library advisories). It keeps what #43 added (the six language servers of ADR 0091, #41, and a pinned CPython
+  # The tag is the merge of another-agentic-images#53 (commit 6fde59f, 2026-12-23: no Markdown language server, which nothing here
+  # uses, and so no `domutils` 3.2.2 with its two HIGH advisories). It keeps Go 1.27.5 at /opt/go (#47) and what #43 added (the six language servers of ADR 0091, #41, and a pinned CPython
   # 3.14.11 at /opt/python, #42, on the Debian 13.8 base of #36; no pnpm release, corepack fetches a project's own; no
   # npm and no npx, #35). It keeps the user `agent`, `Entrypoint: [tini, --]` and the package
   # caches under /cache (`CARGO_HOME=/cache/cargo`, ADR 0040). It is the image the coder is built on, and the one with the ten
   # language servers (another-agentic-images#15 and #41, ADR 0044 slice 17, ADR 0091). A node pulls it once: `readyTimeoutSecs`.
   image:
     repository: ghcr.io/vymalo/another-agentic-images/workspace
-    tag: 1.100.0-e0ada7d
-    digest: sha256:87f3f416b8edec05ecb97656f33781ad8e92ccfb38b757620d8826cafe90fde4
+    tag: 1.100.0-6fde59f
+    digest: sha256:ace24c9e635e3561a72f45a8ece787e200178dee241eee7dc9332d65db850eb7
     pullPolicy: IfNotPresent
   # The init container copies adam-exec out of the coder's image (/opt/adam/bin) into the
   # pod: empty is `image.repository:image.tag` of the coder above.
