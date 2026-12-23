@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.43.2](https://github.com/vymalo/another-adam-rs/compare/v0.43.1...v0.43.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **service:** accept a lease answer that holds a renewal handle ([#1074](https://github.com/vymalo/another-adam-rs/issues/1074)) ([0b28c60](https://github.com/vymalo/another-adam-rs/commit/0b28c60cd3b10cbfab72e042f0f795f0c1210fa0))
+
+
+### Tests
+
+* **env-kubernetes:** run the pod tests on a paused clock ([#1073](https://github.com/vymalo/another-adam-rs/issues/1073)) ([bd95c53](https://github.com/vymalo/another-adam-rs/commit/bd95c53accc5d810b890173bfdc391ecbc0db98c))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-b721aaf ([fde3148](https://github.com/vymalo/another-adam-rs/commit/fde3148133c63e217284785f585a39681a85f130))
+
 ## [0.43.1](https://github.com/vymalo/another-adam-rs/compare/v0.43.0...v0.43.1) (2026-12-23)
 
 
