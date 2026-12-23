@@ -508,8 +508,6 @@ async fn serves_the_card_of_its_folder_and_stops_cleanly_on_sigterm() {
     db.finish().await;
 }
 
-/// A folder that declares `references:` starts, and the process says once that it does not serve
-/// them: only the coder reads them.
 /// `params` of the `usage/v1` entry of the card the process at `addr` serves.
 async fn usage_params(addr: SocketAddr) -> Value {
     let (_, card) = common::raw(addr, "GET", "/.well-known/agent-card.json", None).await;
@@ -543,6 +541,8 @@ async fn the_card_declares_where_the_agents_commands_run() {
     }
 }
 
+/// A folder that declares `references:` starts, and the process says once that it does not serve
+/// them: only the coder reads them.
 #[tokio::test]
 async fn a_folder_that_declares_references_starts_and_says_they_are_not_served() {
     let Some(db) = TestDb::create().await else {
