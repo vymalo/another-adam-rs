@@ -880,6 +880,9 @@ impl Inner {
                         self.fire_cancel(run);
                         return Ok(());
                     };
+                    // Before the token fires, for the same reason as below. The reason is not
+                    // logged: a caller may pass a person's words.
+                    tracing::info!(%run, agent = %rec.agent, "a run was cancelled");
                     // First, and on a task of its own: firing the token below lets the step end,
                     // and the worker then drops the cancel watch that may be running this very
                     // call, so anything awaited after it can be cut short.
@@ -2217,7 +2220,7 @@ impl Runtime {
     /// runtime: after a successful cancel commit it calls [`Agent::on_cancelled`] of the run's agent
     /// (on a spawned task, best effort, once per commit, and only in a process that registered the
     /// full agent), and the agent decides. Asking twice, or for a finished run, is a no-op.
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip(self, reason))]
     pub async fn cancel(&self, run: RunId, reason: &str) -> Result<(), RuntimeError> {
         self.inner.cancel_run(run, reason).await
     }
@@ -2236,7 +2239,7 @@ impl Runtime {
     ///
     /// As [`cancel`](Self::cancel), and [`RuntimeError::Corrupt`] when the round's agent state is
     /// not an object or the header does not encode.
-    #[tracing::instrument(skip(self, session))]
+    #[tracing::instrument(skip(self, session, reason))]
     pub async fn delete_session_round(
         &self,
         session: &SessionView,
