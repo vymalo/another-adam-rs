@@ -175,6 +175,7 @@ dependencies = [
  "adam-runtime",
  "adam-schedule",
  "adam-store-postgres",
+ "adam-store-sqlite",
  "adam-store-testkit",
  "async-trait",
  "axum",

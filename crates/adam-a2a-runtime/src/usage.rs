@@ -32,6 +32,9 @@
 //!  "note": {"served": "deferred", "cause": "ceiling"}}}
 //! ```
 //!
+//! The totals of a cancelled or failed task also hold the helpers its run had not counted, in every
+//! read but `ListTasks` (`uncounted`).
+//!
 //! A task that ended (`completed`, `failed`, `canceled`, `rejected`) or waits (`input-required`,
 //! `auth-required`) carries its totals in the **task's** `metadata`, for every reader (a poll,
 //! `ListTasks`, a stream's snapshot), from the `usage_totals` its agent keeps in its state:

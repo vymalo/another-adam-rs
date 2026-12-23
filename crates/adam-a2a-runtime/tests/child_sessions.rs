@@ -16,19 +16,23 @@ use std::time::{Duration, Instant};
 use a2a::{Message, Part, Role, Task, TaskState};
 use adam_a2a::{
     ACCESS_TIER_EXTENSION, AccessTier, AccessTiers, BackendError, CHILD_SESSIONS_EXTENSION, Caller,
-    STEER_EXTENSION, TaskBackend, TaskQuery,
+    STEER_EXTENSION, TaskBackend, TaskEvent, TaskQuery,
 };
 use adam_a2a_runtime::{ChildSessionAgent, ChildSessions, RuntimeTaskBackend};
 use adam_core::{DynStore, MemoryStore, NewRun, RunId, RunStatus, RunUpdate, Timestamp};
-use adam_llm_agent::{LlmAgent, SessionAgent, SessionTools, Tool, ToolCtx, ToolError, ToolOutput};
+use adam_llm_agent::{
+    LlmAgent, SessionAgent, SessionTools, Tool, ToolAccess, ToolCtx, ToolError, ToolOutput,
+};
 use adam_model::{
     DynModel, MockModel, ModelClient, ModelDelta, ModelError, ModelRequest, ModelResponse,
     ToolCall, Usage,
 };
 use adam_runtime::{
     BroadcastSink, ManualClock, Runtime, SessionBounds, SessionEditor, SessionHeader,
-    SessionLimits, parse_session_conversation_id,
+    SessionLimits, child_run_id, parse_session_conversation_id,
 };
+use adam_store_testkit::counting::CountingStore;
+use adam_store_testkit::fault::{FaultyStore, Method};
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
@@ -154,6 +158,30 @@ impl Tool for OneShot {
     }
 }
 
+/// A tool of the parent's that waits at a gate, and may run beside a start.
+struct Slow(Arc<Gate>);
+
+#[async_trait]
+impl Tool for Slow {
+    fn spec(&self) -> adam_model::ToolSpec {
+        adam_model::ToolSpec {
+            name: "slow".into(),
+            description: "takes a while".into(),
+            parameters: json!({"type": "object"}),
+        }
+    }
+
+    fn access(&self, _args: &Value) -> ToolAccess {
+        ToolAccess::Independent
+    }
+
+    async fn call(&self, _ctx: &ToolCtx, _args: Value) -> Result<ToolOutput, ToolError> {
+        self.0.reached.notify_one();
+        self.0.release.notified().await;
+        Ok(ToolOutput::text("ok"))
+    }
+}
+
 struct Rig {
     store: DynStore,
     runtime: Runtime,
@@ -191,6 +219,10 @@ struct Options {
     asks: bool,
     /// The parent has a subagent's own tool on the helper ([`OneShot`]).
     one_shot: bool,
+    /// The helper has [`OneShot`] on the hidden agent, whose second call waits at `hidden_gate`.
+    nested: bool,
+    /// The parent has [`Slow`], which waits at `parent_gate` and may run beside a start.
+    slow: bool,
     /// The bounds the card's helper is held to for a `start.config` (ADR 0054).
     bounds: Option<SessionBounds>,
 }
@@ -210,6 +242,8 @@ impl Options {
             view_poll: Duration::from_millis(10),
             asks: false,
             one_shot: false,
+            nested: false,
+            slow: false,
             bounds: None,
         }
     }
@@ -274,19 +308,34 @@ impl Rig {
                 helper: helper.clone(),
             });
         }
+        if options.slow {
+            parent_agent = parent_agent.tool(Slow(parent_gate.clone()));
+        }
         let events = BroadcastSink::default();
         let mut builder = Runtime::builder(store.clone());
         if let Some((ttl, clock)) = &options.idle {
             builder = builder.session_idle_ttl(*ttl).clock(clock.clone());
         }
+        let hidden_model: DynModel = Arc::new(GateModel {
+            inner: hidden_mock.clone(),
+            calls: AtomicUsize::new(0),
+            hold_on: options.nested.then_some(1),
+            hold_count: 1,
+            gate: Arc::default(),
+        });
         let mut helper_agent = LlmAgent::builder(&helper, helper_model, "m");
+        if options.nested {
+            helper_agent = helper_agent.tool(OneShot {
+                helper: hidden.clone(),
+            });
+        }
         if options.asks {
             helper_agent = helper_agent.tool(Ask);
         }
         let runtime = builder
             .agent(parent_agent.build())
             .agent(helper_agent.build())
-            .agent(LlmAgent::builder(&hidden, hidden_mock.clone() as DynModel, "m").build())
+            .agent(LlmAgent::builder(&hidden, hidden_model, "m").build())
             .event_sink(events.clone())
             .poll_interval(Duration::from_millis(10))
             .build();
@@ -3107,6 +3156,434 @@ async fn the_backend_says_which_sessions_it_serves() {
                 .unwrap(),
         );
         assert!(unregistered.child_sessions().is_none());
+        rig.stop().await;
+    }
+}
+
+/// The task's `usage/v1` totals hold every call the task made, a helper's included, also when the task is
+/// cancelled before the model read the helper's report (`docs/api/usage-v1/totals.md` of the orchestration
+/// layer). The orchestrator takes these totals in place of the calls it counted live.
+/// The stores the totals are tested on: [`stores`], and SQLite.
+async fn totals_stores() -> Vec<DynStore> {
+    let mut all = stores().await;
+    let path = std::env::temp_dir().join(uniq("totals.sqlite"));
+    let store = adam_store_sqlite::SqliteStore::open(path).expect("open SQLite");
+    adam_core::Store::migrate(&store).await.expect("migrate");
+    all.push(Arc::new(store));
+    all
+}
+
+/// A model reply that took `input` tokens: words, or a call of a tool nobody has, so that the
+/// model is called again.
+fn took(input: u64, again: bool) -> ModelResponse {
+    let mut reply = if again {
+        ModelResponse::tool_calls(vec![ToolCall::new("x", "look", json!({}))])
+    } else {
+        ModelResponse::text("helped")
+    };
+    reply.usage = Usage::new(input, 1);
+    reply
+}
+
+fn start_helper(id: &str) -> ToolCall {
+    ToolCall::new(
+        id,
+        "subagent_start",
+        json!({"agent": "helper", "description": "look", "prompt": "go"}),
+    )
+}
+
+fn counted_caller() -> Caller {
+    Caller::new("alice").with_extensions([CHILD_SESSIONS_EXTENSION, adam_a2a::USAGE_EXTENSION])
+}
+
+fn input_tokens(task: &Task) -> u64 {
+    let usage = task
+        .metadata
+        .as_ref()
+        .and_then(|m| m.get(adam_a2a::USAGE_EXTENSION))
+        .cloned()
+        .unwrap_or(Value::Null);
+    usage["totals"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["inputTokens"].as_u64())
+        .sum()
+}
+
+async fn reached(gate: &Gate) {
+    tokio::time::timeout(Duration::from_secs(20), gate.reached.notified())
+        .await
+        .expect("the gate was not reached");
+}
+
+/// The id of the parent's first session's round, once there is one: a start that runs beside a
+/// slow call may not have run when the slow call does.
+async fn first_round(rig: &Rig, caller: &Caller, parent: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let task = rig.task(caller, parent).await;
+        if let Some(round) = object(&task)["sessions"][0]["round"]["taskId"].as_str() {
+            return round.to_owned();
+        }
+        assert!(Instant::now() < deadline, "no round was listed");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// A parent whose helper answered, unread: its second model call waits at `parent_gate`.
+async fn with_an_unread_answer(store: &DynStore) -> (Rig, Task, String) {
+    let rig = Rig::with(
+        store,
+        Options {
+            hold_parent_on: Some(1),
+            ..Options::new()
+        },
+    );
+    rig.helper_mock.push_response(took(600, false));
+    rig.parent_mock
+        .push_tool_calls(vec![ToolCall::new(
+            "c1",
+            "subagent_start",
+            json!({"agent": "helper", "description": "look", "prompt": "go", "keep_open": true}),
+        )])
+        .push_text("done")
+        .push_text("digested");
+    let caller = counted_caller();
+    let parent = rig
+        .submit(&caller, said("start a helper", None), None)
+        .await
+        .unwrap();
+    reached(&rig.parent_gate).await;
+    let round = first_round(&rig, &caller, &parent.id).await;
+    rig.until(&caller, &round, TaskState::Completed).await;
+    (rig, parent, round)
+}
+
+#[tokio::test]
+async fn a_completed_tasks_totals_hold_its_helpers_tokens() {
+    for store in totals_stores().await {
+        let (rig, parent, _) = with_an_unread_answer(&store).await;
+        rig.parent_gate.release.notify_one();
+        let caller = counted_caller();
+        let task = rig.until(&caller, &parent.id, TaskState::Completed).await;
+        assert_eq!(input_tokens(&task), 600);
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_tasks_totals_hold_its_helpers_tokens_and_a_list_does_not() {
+    for store in totals_stores().await {
+        let (rig, parent, _) = with_an_unread_answer(&store).await;
+        let caller = counted_caller();
+        let cancelled = rig.backend.cancel(&caller, &parent.id).await.unwrap();
+        assert_eq!(input_tokens(&cancelled), 600, "the answer to a cancel");
+        let first = rig.until(&caller, &parent.id, TaskState::Canceled).await;
+        assert_eq!(input_tokens(&first), 600);
+        let second = rig.task(&caller, &parent.id).await;
+        assert_eq!(
+            second.metadata, first.metadata,
+            "a second read says the same"
+        );
+        let frame = rig
+            .backend
+            .subscribe(&caller, &parent.id)
+            .next()
+            .await
+            .expect("a frame")
+            .expect("a snapshot");
+        let TaskEvent::Snapshot(frame) = frame else {
+            panic!("the first frame is the task");
+        };
+        assert_eq!(input_tokens(&frame), 600);
+        // stated behaviour: a list reads no run but the ones it lists
+        let page = rig.backend.list(&caller, &TaskQuery::new()).await.unwrap();
+        let listed = page.tasks.iter().find(|t| t.id == parent.id).unwrap();
+        assert_eq!(input_tokens(listed), 0);
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_failed_tasks_totals_hold_its_helpers_tokens() {
+    for store in totals_stores().await {
+        let rig = Rig::with(
+            &store,
+            Options {
+                hold_parent_on: Some(1),
+                ..Options::new()
+            },
+        );
+        rig.helper_mock.push_response(took(600, false));
+        rig.parent_mock
+            .push_tool_calls(vec![start_helper("c1")])
+            .push_error(ModelError::Auth("bad key".into()));
+        let caller = counted_caller();
+        let parent = rig
+            .submit(&caller, said("start a helper", None), None)
+            .await
+            .unwrap();
+        reached(&rig.parent_gate).await;
+        let round = first_round(&rig, &caller, &parent.id).await;
+        rig.until(&caller, &round, TaskState::Completed).await;
+        rig.parent_gate.release.notify_one();
+        let task = rig.until(&caller, &parent.id, TaskState::Failed).await;
+        assert_eq!(input_tokens(&task), 600);
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_blocking_sub_agent_that_has_not_answered_is_in_a_cancelled_tasks_totals() {
+    for store in totals_stores().await {
+        let rig = Rig::with(
+            &store,
+            Options {
+                one_shot: true,
+                hold_helper_on: Some(1),
+                ..Options::new()
+            },
+        );
+        rig.helper_mock
+            .push_response(took(600, true))
+            .push_text("late");
+        rig.parent_mock.push_tool_calls(vec![ToolCall::new(
+            "c1",
+            "helper_once",
+            json!({"message": "go"}),
+        )]);
+        let caller = counted_caller();
+        let parent = rig
+            .submit(&caller, said("ask a helper", None), None)
+            .await
+            .unwrap();
+        reached(&rig.gate).await;
+        rig.backend.cancel(&caller, &parent.id).await.unwrap();
+        let task = rig.until(&caller, &parent.id, TaskState::Canceled).await;
+        assert_eq!(input_tokens(&task), 600);
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_start_whose_step_had_not_committed_is_in_a_cancelled_tasks_totals() {
+    for store in totals_stores().await {
+        let rig = Rig::with(
+            &store,
+            Options {
+                slow: true,
+                ..Options::new()
+            },
+        );
+        rig.helper_mock.push_response(took(600, false));
+        rig.parent_mock.push_tool_calls(vec![
+            start_helper("c1"),
+            ToolCall::new("c2", "slow", json!({})),
+        ]);
+        let caller = counted_caller();
+        let parent = rig
+            .submit(&caller, said("start a helper", None), None)
+            .await
+            .unwrap();
+        reached(&rig.parent_gate).await;
+        let round = first_round(&rig, &caller, &parent.id).await;
+        rig.until(&caller, &round, TaskState::Completed).await;
+        rig.backend.cancel(&caller, &parent.id).await.unwrap();
+        let task = rig.until(&caller, &parent.id, TaskState::Canceled).await;
+        assert_eq!(input_tokens(&task), 600);
+        rig.parent_gate.release.notify_one();
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_helpers_own_helpers_are_in_the_totals() {
+    for store in totals_stores().await {
+        let rig = Rig::with(
+            &store,
+            Options {
+                nested: true,
+                hold_parent_on: Some(1),
+                ..Options::new()
+            },
+        );
+        let mut delegate = ModelResponse::tool_calls(vec![ToolCall::new(
+            "n1",
+            "helper_once",
+            json!({"message": "go"}),
+        )]);
+        delegate.usage = Usage::new(70, 1);
+        rig.helper_mock.push_response(delegate);
+        rig.hidden_mock
+            .push_response(took(600, true))
+            .push_text("late");
+        rig.parent_mock
+            .push_tool_calls(vec![start_helper("c1")])
+            .push_text("done");
+        let caller = counted_caller();
+        let parent = rig
+            .submit(&caller, said("start a helper", None), None)
+            .await
+            .unwrap();
+        reached(&rig.parent_gate).await;
+        // the helper's helper is in its second call
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while rig.hidden_mock.requests().is_empty() {
+            assert!(Instant::now() < deadline, "the inner helper never ran");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        rig.backend.cancel(&caller, &parent.id).await.unwrap();
+        let task = rig.until(&caller, &parent.id, TaskState::Canceled).await;
+        assert_eq!(input_tokens(&task), 670, "both helpers, each once");
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_round_the_run_had_counted_is_not_added_again() {
+    for store in totals_stores().await {
+        let rig = Rig::with(
+            &store,
+            Options {
+                hold_parent_on: Some(1),
+                ..Options::new()
+            },
+        );
+        rig.helper_mock.push_response(took(600, false));
+        rig.parent_mock
+            .push_tool_calls(vec![ToolCall::new(
+                "c1",
+                "subagent_start",
+                json!({"agent": "helper", "description": "look", "prompt": "go", "wait": true}),
+            )])
+            .push_text("done");
+        let caller = counted_caller();
+        let parent = rig
+            .submit(&caller, said("start a helper", None), None)
+            .await
+            .unwrap();
+        // the second call comes after the answer was taken, and the round counted
+        reached(&rig.parent_gate).await;
+        rig.backend.cancel(&caller, &parent.id).await.unwrap();
+        let task = rig.until(&caller, &parent.id, TaskState::Canceled).await;
+        assert_eq!(input_tokens(&task), 600);
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_round_a_person_started_is_not_added() {
+    for store in totals_stores().await {
+        let (rig, parent, round) = with_an_unread_answer(&store).await;
+        let caller = counted_caller();
+        rig.helper_mock.push_response(took(70, false));
+        let child = rig.task(&caller, &round).await.context_id;
+        let persons = rig
+            .submit(&caller, said("and you?", Some(&child)), None)
+            .await
+            .unwrap();
+        rig.until(&caller, &persons.id, TaskState::Completed).await;
+        rig.backend.cancel(&caller, &parent.id).await.unwrap();
+        let task = rig.until(&caller, &parent.id, TaskState::Canceled).await;
+        assert_eq!(input_tokens(&task), 600);
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_helper_that_cannot_be_read_leaves_the_task_served() {
+    for store in totals_stores().await {
+        let faulty = Arc::new(FaultyStore::new(store));
+        let (rig, parent, round) = with_an_unread_answer(&(faulty.clone() as DynStore)).await;
+        let caller = counted_caller();
+        rig.backend.cancel(&caller, &parent.id).await.unwrap();
+        rig.until(&caller, &parent.id, TaskState::Canceled).await;
+        let helper = RunId(Uuid::parse_str(&round).unwrap());
+        faulty.fail_run(Method::LoadHead, helper, 1);
+        let short = rig.task(&caller, &parent.id).await;
+        assert_eq!(short.status.state, TaskState::Canceled);
+        assert_eq!(input_tokens(&short), 0);
+        assert_eq!(input_tokens(&rig.task(&caller, &parent.id).await), 600);
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn only_a_task_that_did_not_complete_reads_its_helpers() {
+    for store in totals_stores().await {
+        for (cancel, more) in [(false, 0), (true, 1)] {
+            let counting = Arc::new(CountingStore::new(store.clone()));
+            let (rig, parent, _) = with_an_unread_answer(&(counting.clone() as DynStore)).await;
+            let caller = Caller::new("alice").with_extensions([adam_a2a::USAGE_EXTENSION]);
+            if cancel {
+                rig.backend.cancel(&caller, &parent.id).await.unwrap();
+            } else {
+                rig.parent_gate.release.notify_one();
+            }
+            let end = if cancel {
+                TaskState::Canceled
+            } else {
+                TaskState::Completed
+            };
+            rig.until(&caller, &parent.id, end).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            counting.reset();
+            rig.task(&caller, &parent.id).await;
+            assert_eq!(
+                counting.calls(Method::LoadHead),
+                1 + more,
+                "cancel: {cancel}"
+            );
+            rig.stop().await;
+        }
+    }
+}
+
+/// A round asked to close while it works is still waited for when the parent ends, so it is
+/// counted; the closing round itself calls no model.
+#[tokio::test]
+async fn a_round_closed_while_it_works_is_in_a_completed_tasks_totals() {
+    for store in totals_stores().await {
+        let rig = Rig::with(
+            &store,
+            Options {
+                hold_parent_on: Some(1),
+                hold_helper_on: Some(1),
+                ..Options::new()
+            },
+        );
+        rig.helper_mock
+            .push_response(took(600, true))
+            .push_response(took(70, false));
+        rig.parent_mock.push_tool_calls(vec![start_helper("c1")]);
+        let caller = counted_caller();
+        let parent = rig
+            .submit(&caller, said("start a helper", None), None)
+            .await
+            .unwrap();
+        reached(&rig.parent_gate).await;
+        reached(&rig.gate).await;
+        let session = child_run_id(RunId(Uuid::parse_str(&parent.id).unwrap()), "c1");
+        rig.parent_mock
+            .push_tool_calls(vec![ToolCall::new(
+                "c2",
+                "subagent_close",
+                json!({"session": session}),
+            )])
+            .push_text("done")
+            .push_text("digested");
+        rig.parent_gate.release.notify_one();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while rig.parent_mock.requests().len() < 3 {
+            assert!(Instant::now() < deadline, "the close was not answered");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        rig.gate.release.notify_one();
+        let task = rig.until(&caller, &parent.id, TaskState::Completed).await;
+        assert_eq!(input_tokens(&task), 670);
         rig.stop().await;
     }
 }

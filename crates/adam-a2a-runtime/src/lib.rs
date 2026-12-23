@@ -54,6 +54,7 @@ mod steps;
 mod subscribe;
 mod text_stream;
 mod tier;
+mod uncounted;
 mod uploads;
 mod usage;
 mod verified_person;

@@ -15,6 +15,9 @@ filter keeps only runs whose state matches, reading at most `MAX_SCAN` (500) per
 gives a short page and a token that continues. `totalSize` is exact with no filter or for `completed`,
 an upper bound otherwise. Another agent's runs and unreadable records are not listed.
 
+A task in a list can show lower totals than `GetTask` when it was cancelled or failed with helpers it
+had not counted; use `GetTask` for the record ([why](docs/usage-and-push.md#task-totals-of-a-cancelled-or-failed-task)).
+
 ## Pages
 
 | Page | Covers |
