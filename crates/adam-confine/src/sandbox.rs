@@ -1497,10 +1497,41 @@ mod tests {
 
     #[test]
     fn a_temporary_root_that_is_not_ours_is_refused_and_not_changed() {
-        use std::os::unix::fs::PermissionsExt;
-        // `/usr` belongs to root: it is not given `0700`, and nothing is made in it.
-        let err = make_private_dir(Path::new("/usr"), "run").unwrap_err();
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // What a refusal must leave as it was: mode, owner and entries.
+        fn state(dir: &Path) -> (u32, u32, u32, Vec<OsString>) {
+            let m = std::fs::metadata(dir).unwrap();
+            let mut names: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            names.sort();
+            (m.mode(), m.uid(), m.gid(), names)
+        }
+        // A folder that is someone else's. For an ordinary user `/usr` is one. For root (or whoever owns `/usr`) it is not,
+        // and a broken check would change the machine: a folder of another user in a temporary directory stands in.
+        let stand_in = tempfile::tempdir().unwrap();
+        let me = rustix::process::geteuid();
+        let theirs = if me.is_root() || std::fs::metadata("/usr").unwrap().uid() == me.as_raw() {
+            let dir = stand_in.path().join("theirs");
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("kept"), "x").unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::os::unix::fs::chown(&dir, Some(65534), Some(65534)).unwrap();
+            dir
+        } else {
+            PathBuf::from("/usr")
+        };
+        let before = state(&theirs);
+        // Not given `0700`, and nothing is made in it. The message says it was the check that refused: for an ordinary user
+        // the system would refuse the change of mode too, with the same kind.
+        let err = make_private_dir(&theirs, "run").unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(
+            err.to_string().ends_with("is not a directory of ours"),
+            "{err}"
+        );
+        assert_eq!(state(&theirs), before);
         // A link to a folder of ours is not followed either: the folder keeps its mode and stays empty.
         let t = tempfile::tempdir().unwrap();
         let target = t.path().join("target");
