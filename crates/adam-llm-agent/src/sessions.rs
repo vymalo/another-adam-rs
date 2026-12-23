@@ -2610,6 +2610,14 @@ mod tests {
     use super::*;
     use adam_runtime::{ReportRound, RoundOutcome};
 
+    #[test]
+    fn the_runtime_knows_the_calls_that_start_a_round() {
+        assert_eq!(
+            adam_runtime::ROUND_STARTING_CALLS,
+            [SUBAGENT_START, SUBAGENT_SEND]
+        );
+    }
+
     /// ADR 0089 slice C3: a filed mode is the default of a start that names none and the widest
     /// one a start may name; no file is `one_shot` up to `open`.
     #[test]

@@ -196,6 +196,8 @@ struct Rig {
     gate: Arc<Gate>,
     /// Holds the parent's model, when `hold_parent_on` says.
     parent_gate: Arc<Gate>,
+    /// Holds the hidden agent's model, when `nested`.
+    hidden_gate: Arc<Gate>,
     helper: String,
     worker: Option<(oneshot::Sender<()>, tokio::task::JoinHandle<()>)>,
 }
@@ -316,12 +318,13 @@ impl Rig {
         if let Some((ttl, clock)) = &options.idle {
             builder = builder.session_idle_ttl(*ttl).clock(clock.clone());
         }
+        let hidden_gate = Arc::new(Gate::default());
         let hidden_model: DynModel = Arc::new(GateModel {
             inner: hidden_mock.clone(),
             calls: AtomicUsize::new(0),
             hold_on: options.nested.then_some(1),
             hold_count: 1,
-            gate: Arc::default(),
+            gate: hidden_gate.clone(),
         });
         let mut helper_agent = LlmAgent::builder(&helper, helper_model, "m");
         if options.nested {
@@ -380,6 +383,7 @@ impl Rig {
             parent,
             gate,
             parent_gate,
+            hidden_gate,
             helper,
             worker: Some((stop, handle)),
         }
@@ -3160,9 +3164,6 @@ async fn the_backend_says_which_sessions_it_serves() {
     }
 }
 
-/// The task's `usage/v1` totals hold every call the task made, a helper's included, also when the task is
-/// cancelled before the model read the helper's report (`docs/api/usage-v1/totals.md` of the orchestration
-/// layer). The orchestrator takes these totals in place of the calls it counted live.
 /// The stores the totals are tested on: [`stores`], and SQLite.
 async fn totals_stores() -> Vec<DynStore> {
     let mut all = stores().await;
@@ -3261,6 +3262,9 @@ async fn with_an_unread_answer(store: &DynStore) -> (Rig, Task, String) {
     (rig, parent, round)
 }
 
+/// The task's `usage/v1` totals hold every call the task made, a helper's included, also when the task is
+/// cancelled before the model read the helper's report (`docs/api/usage-v1/totals.md` of the orchestration
+/// layer). The orchestrator takes these totals in place of the calls it counted live.
 #[tokio::test]
 async fn a_completed_tasks_totals_hold_its_helpers_tokens() {
     for store in totals_stores().await {
@@ -3429,12 +3433,7 @@ async fn a_cancelled_helpers_own_helpers_are_in_the_totals() {
             .unwrap();
         reached(&rig.parent_gate).await;
         // the helper's helper is in its second call
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while rig.hidden_mock.requests().is_empty() {
-            assert!(Instant::now() < deadline, "the inner helper never ran");
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        reached(&rig.hidden_gate).await;
         rig.backend.cancel(&caller, &parent.id).await.unwrap();
         let task = rig.until(&caller, &parent.id, TaskState::Canceled).await;
         assert_eq!(input_tokens(&task), 670, "both helpers, each once");
@@ -3586,4 +3585,65 @@ async fn a_round_closed_while_it_works_is_in_a_completed_tasks_totals() {
         assert_eq!(input_tokens(&task), 670);
         rig.stop().await;
     }
+}
+
+/// A parent that completes after its helper was stopped while the helper's own helper (600) was
+/// still unanswered. The helper made one call (70). `blocking`: the helper is a sub-agent the
+/// parent waits for, else a round it started.
+async fn totals_after_a_helper_is_stopped(blocking: bool) {
+    for store in totals_stores().await {
+        let rig = Rig::with(
+            &store,
+            Options {
+                nested: true,
+                one_shot: blocking,
+                hold_parent_on: (!blocking).then_some(1),
+                ..Options::new()
+            },
+        );
+        let mut delegate = ModelResponse::tool_calls(vec![ToolCall::new(
+            "n1",
+            "helper_once",
+            json!({"message": "go"}),
+        )]);
+        delegate.usage = Usage::new(70, 1);
+        rig.helper_mock.push_response(delegate);
+        rig.hidden_mock
+            .push_response(took(600, true))
+            .push_text("late");
+        let first = if blocking {
+            ToolCall::new("c1", "helper_once", json!({"message": "go"}))
+        } else {
+            start_helper("c1")
+        };
+        rig.parent_mock
+            .push_tool_calls(vec![first])
+            .push_text("done")
+            .push_text("digested");
+        let caller = counted_caller();
+        let parent = rig
+            .submit(&caller, said("start a helper", None), None)
+            .await
+            .unwrap();
+        reached(&rig.hidden_gate).await;
+        if !blocking {
+            reached(&rig.parent_gate).await;
+        }
+        let helper = child_run_id(RunId(Uuid::parse_str(&parent.id).unwrap()), "c1");
+        rig.runtime.cancel(helper, "stopped").await.unwrap();
+        rig.parent_gate.release.notify_one();
+        let task = rig.until(&caller, &parent.id, TaskState::Completed).await;
+        assert_eq!(input_tokens(&task), 670, "both helpers, each once");
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_rounds_own_helpers_are_in_a_completed_tasks_totals() {
+    totals_after_a_helper_is_stopped(false).await;
+}
+
+#[tokio::test]
+async fn a_stopped_sub_agents_own_helpers_are_in_a_completed_tasks_totals() {
+    totals_after_a_helper_is_stopped(true).await;
 }

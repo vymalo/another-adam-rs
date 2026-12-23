@@ -30,6 +30,9 @@ had not counted; use `GetTask` for the record. A helper that cannot be read is l
 warning; the task is still served. A round a person started is not added. A call still in flight is
 not in the totals yet. A completed task is read as before.
 
+A parent that counts a helper which ended without counting its own helpers adds those too, to its
+own state, so every read of the parent holds them, `ListTasks` included.
+
 Tests: `tests/child_sessions.rs`.
 
 ## Push notifications

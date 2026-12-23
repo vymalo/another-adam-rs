@@ -22,3 +22,6 @@ Consumers: [`adam-llm-agent`](../adam-llm-agent/README.md) (model and tool loops
 [Session messaging](docs/session-messaging.md) · [Usage events and metrics](docs/events.md) ·
 [Files by reference](docs/files.md)
 
+`Runtime::owed_usage` and `ChildStarter::owed_usage` give the totals of the helpers a run has not
+counted, and of their own helpers (`OwedUsage`), for a run that ended without counting them.
+
