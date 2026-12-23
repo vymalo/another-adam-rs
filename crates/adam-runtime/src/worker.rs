@@ -563,6 +563,9 @@ struct Next {
     artifacts: Vec<Artifact>,
     /// Set on a scheduled retry; shown in the status event.
     retry_detail: Option<String>,
+    /// The class of the error the step (or the check after it) failed with, for the log line of
+    /// a run that ends `failed`; `None` when the agent itself said so ([`Transition::Fail`]).
+    class: Option<ErrorClass>,
     /// The agent asked that a `Done` not end the run past a message that arrived while it stepped
     /// ([`Ctx::reopen_on_arrival`]).
     reopen: bool,
@@ -1077,6 +1080,17 @@ async fn transition_inner(
     .await
     {
         Ok(Some(committed)) => {
+            // One line for every run a step ends `failed`. The error's text is not logged: it can
+            // carry an upstream's or a person's words, and the run keeps it.
+            if committed.status == RunStatus::Failed {
+                let class = next.class.map(class_name);
+                tracing::warn!(
+                    run = %run,
+                    agent = %committed.agent,
+                    class = class.as_deref().unwrap_or("verdict"),
+                    "a run ended failed"
+                );
+            }
             announce(inner, &committed, &next).await;
             observe_commit(inner, &committed, &next).await;
             // After the commit, never before: the parent's timer is the fallback for a crash here.
@@ -1166,6 +1180,7 @@ fn plan(
             consumed,
             artifacts: artifacts.clone(),
             retry_detail: None,
+            class: None,
             reopen,
             read: read.clone(),
             split,
@@ -1192,6 +1207,7 @@ fn plan(
         consumed: 0,
         artifacts: artifacts.clone(),
         retry_detail: None,
+        class: None,
         reopen: false,
         read: Vec::new(),
         split: None,
@@ -1260,6 +1276,7 @@ fn plan(
                     error: None,
                     attempt,
                     retry: Some(record.clone()),
+                    class: None,
                     // Abandon this try's journal entries so the retry runs
                     // its steps afresh (see `Ctx::step`).
                     seq,
@@ -1286,7 +1303,8 @@ fn plan(
     };
 
     let stepped = result.is_ok();
-    let next = match result {
+    let class = result.as_ref().err().map(AgentError::class);
+    let mut next = match result {
         Ok(Stepped {
             transition: Transition::Continue(s),
             split,
@@ -1388,9 +1406,12 @@ fn plan(
         };
         if let Err(e) = Sealer::require_signed_turns(run, rows) {
             tracing::error!(run = %run, error = %report(&e), "the agent did not sign its turns under a runtime with turn keys; failing the run");
-            return Plan::Commit(Box::new(failed(e.to_string())));
+            let mut refused = failed(e.to_string());
+            refused.class = Some(e.class());
+            return Plan::Commit(Box::new(refused));
         }
     }
+    next.class = class;
     Plan::Commit(Box::new(next))
 }
 
@@ -2262,6 +2283,7 @@ mod claim_tests {
             consumed: 0,
             artifacts: Vec::new(),
             retry_detail: None,
+            class: None,
             reopen: false,
             read: Vec::new(),
             split: None,
