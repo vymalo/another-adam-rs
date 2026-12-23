@@ -21,12 +21,13 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use adam_workspace::EnvError;
 use async_trait::async_trait;
 use k8s_openapi::api::core::v1::Pod;
 use opentelemetry::KeyValue;
+use tokio::time::Instant;
 
 use crate::cluster::clip;
 use crate::cpu::{CpuBudget, CpuError};
@@ -235,16 +236,17 @@ impl KubeEnvironment {
             .filter(|t| t.uid == uid)
             .unwrap_or_else(|| Tracked {
                 uid,
-                window: PodWindow::new(Instant::now()),
+                window: PodWindow::new(Instant::now().into_std()),
                 high_at: None,
                 flagged: false,
                 unavailable_logged: false,
                 no_limit_logged: false,
             });
         let observation = self.observe(pod, run, name, guard, cpu, &mut tracked).await;
-        let verdict = tracked
-            .window
-            .judge(observation, &guard.thresholds, Instant::now());
+        let verdict =
+            tracked
+                .window
+                .judge(observation, &guard.thresholds, Instant::now().into_std());
         if matches!(verdict, Verdict::Flag(_)) {
             tracked.flagged = true;
         }
@@ -522,7 +524,7 @@ mod tests {
         (capture, tracing::subscriber::set_default(subscriber))
     }
 
-    /// Real time, small: a window of 120 ms is flagged by sweeps 30 ms apart, and two sample
+    /// Small, on tokio's paused clock: a window of 120 ms is flagged by sweeps 30 ms apart, and two sample
     /// periods (100 ms each) are the longest pause that is not a gap.
     fn guard(action: GuardAction) -> GuardSettings {
         GuardSettings {
@@ -605,7 +607,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_saturated_quiet_pod_is_flagged_in_flag_mode_and_the_log_holds_no_secret() {
         let (log, _guard) = capture();
         let rig = rig(Some(guard(GuardAction::Flag)));
@@ -664,7 +666,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_guard_that_is_off_makes_no_request() {
         let rig = rig(None);
         pod_for(&rig, RUN).await;
@@ -674,7 +676,7 @@ mod tests {
         assert_eq!(rig.cpu.reads(), 0);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_foreground_command_is_activity_however_hot_the_pod() {
         let (log, _guard) = capture();
         let rig = rig(Some(guard(GuardAction::Stop)));
@@ -686,7 +688,7 @@ mod tests {
         assert_eq!(rig.fx.pod_names(), [pod_name(RUN)]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_background_command_alone_does_not_hold_the_run_up() {
         let rig = rig(Some(guard(GuardAction::Stop)));
         pod_for(&rig, RUN).await;
@@ -699,7 +701,7 @@ mod tests {
         assert_eq!(sweeps(&rig, 450).await, [RUN.to_owned()]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_that_cannot_be_asked_is_busy_and_never_stopped() {
         let rig = rig(Some(guard(GuardAction::Stop)));
         pod_for(&rig, RUN).await;
@@ -709,7 +711,7 @@ mod tests {
         assert_eq!(rig.fx.pod_names(), [pod_name(RUN)]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_old_image_without_active_fg_is_asked_active() {
         let rig = rig(Some(guard(GuardAction::Stop)));
         pod_for(&rig, RUN).await;
@@ -724,7 +726,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn metrics_that_cannot_be_read_never_stop_a_run() {
         let (log, _guard) = capture();
         let rig = rig(Some(guard(GuardAction::Stop)));
@@ -745,7 +747,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_stop_cancels_the_run_deletes_the_pod_and_refuses_another() {
         let (log, _guard) = capture();
         let rig = rig(Some(guard(GuardAction::Stop)));
@@ -805,7 +807,7 @@ mod tests {
         rig.fx.env.ensure(&ws, &Steps::default()).await.unwrap();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_cancel_that_failed_is_tried_again_at_the_next_sweep() {
         let rig = rig(Some(guard(GuardAction::Stop)));
         pod_for(&rig, RUN).await;
@@ -822,7 +824,7 @@ mod tests {
         assert!(rig.fx.env.inner.is_stopped(RUN));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn without_a_stopper_the_stop_action_only_flags() {
         let (log, _guard) = capture();
         let mut settings = settings();
@@ -863,7 +865,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_the_guard_reads_as_busy_is_spared_by_the_idle_sweep() {
         let rig = rig_idle(guard(GuardAction::Flag));
         pod_for(&rig, RUN).await;
@@ -874,7 +876,7 @@ mod tests {
         assert_eq!(rig.fx.pod_names(), [pod_name(RUN)]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_quiet_pod_is_reaped_as_before() {
         let rig = rig_idle(guard(GuardAction::Flag));
         pod_for(&rig, RUN).await;
@@ -885,7 +887,7 @@ mod tests {
         assert!(rig.fx.pod_names().is_empty());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pod_that_was_busy_and_then_quiet_is_reaped() {
         let rig = rig_idle(guard(GuardAction::Flag));
         pod_for(&rig, RUN).await;
@@ -898,7 +900,7 @@ mod tests {
         assert_eq!(rig.fx.env.reap_idle().await.unwrap(), [RUN.to_owned()]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_busy_reading_that_is_old_or_gone_does_not_spare_the_pod() {
         let rig = rig_idle(guard(GuardAction::Flag));
         pod_for(&rig, RUN).await;
@@ -910,7 +912,7 @@ mod tests {
         assert_eq!(rig.fx.env.reap_idle().await.unwrap(), [RUN.to_owned()]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn metrics_that_cannot_be_read_leave_the_pod_to_the_idle_sweep() {
         for reply in [Reply::Unavailable, Reply::TimesOut, Reply::NoData] {
             let rig = rig_idle(guard(GuardAction::Flag));
@@ -933,7 +935,7 @@ mod tests {
         assert_eq!(fx.env.reap_idle().await.unwrap(), [RUN.to_owned()]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_guard_still_flags_a_spared_pod_and_then_the_sweep_may_reap_it() {
         let (log, _guard) = capture();
         let rig = rig_idle(guard(GuardAction::Flag));

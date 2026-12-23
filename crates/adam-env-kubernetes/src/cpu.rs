@@ -666,7 +666,7 @@ mod tests {
         conformance(&FakeCpuSource::new()).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_metrics_api_adapter_passes_the_suite() {
         let harness = harness();
         conformance(&harness).await;

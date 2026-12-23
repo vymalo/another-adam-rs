@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use adam_cell::Cell;
 use adam_workspace::{
@@ -33,6 +33,7 @@ use kube::Api;
 use kube::Client;
 use kube::api::{DeleteParams, ListParams, PostParams, WatchEvent, WatchParams};
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 
 use crate::cluster::{clip, env_error, is_already_exists, is_not_found};
 use crate::cpu::{CpuSource, MetricsApiSource};
@@ -574,21 +575,17 @@ impl KubeEnvironment {
             .timeout(secs);
         // A watch that never answers must not outlive `ready_timeout`; the plain read before it is
         // still unbounded (a pre-existing gap, not this wait's).
-        let stream = match tokio::time::timeout_at(
-            deadline.into(),
-            self.inner.pods.watch(&params, rv),
-        )
-        .await
-        {
-            Ok(Ok(stream)) => stream,
-            Ok(Err(e)) => {
-                self.inner.note_watch_problem(name, &adam_error::report(&e));
-                return Woke::Closed;
-            }
-            Err(_) => return Woke::Deadline,
-        };
+        let stream =
+            match tokio::time::timeout_at(deadline, self.inner.pods.watch(&params, rv)).await {
+                Ok(Ok(stream)) => stream,
+                Ok(Err(e)) => {
+                    self.inner.note_watch_problem(name, &adam_error::report(&e));
+                    return Woke::Closed;
+                }
+                Err(_) => return Woke::Deadline,
+            };
         tokio::pin!(stream);
-        let until = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline));
+        let until = tokio::time::sleep_until(deadline);
         tokio::pin!(until);
         loop {
             tokio::select! {
