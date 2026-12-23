@@ -443,27 +443,59 @@ pub(crate) fn random_hex() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// A new private directory `<root>/<prefix>-<pid>-<random>`: never one that exists.
+/// A new private directory `<root>/<prefix>-<pid>-<random>`: never one that exists. `root` is the sandbox's temporary
+/// root, a folder of the host's own, and is given `0700`. One with the sticky bit is shared with others (`/tmp` is
+/// one): it is refused and left as it is.
 pub(crate) fn make_private_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    // A folder that is there must be ours and a real directory: the sandbox gives it `0700`, and
-    // that is not done to someone else's folder, or to what a link points to.
-    match std::fs::symlink_metadata(root) {
-        Ok(m) => {
-            if !m.is_dir() || m.uid() != rustix::process::geteuid().as_raw() {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("{} is not a directory of ours", root.display()),
-                ));
-            }
-        }
-        Err(_) => std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(root)?,
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if own_dir(root)?.mode() & STICKY != 0 {
+        return Err(refused(root, "is a folder others share"));
     }
     // Nobody else may list or enter what commands keep in it.
     std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+    new_dir(root, prefix)
+}
+
+/// A new private directory beside what the host made, for the engine probe. `root` only holds it and is **never
+/// changed**, so one where others could rename it away (writable by them, and not sticky) is refused.
+pub(crate) fn make_probe_dir(root: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let mode = own_dir(root)?.mode();
+    if mode & 0o022 != 0 && mode & STICKY == 0 {
+        return Err(refused(root, "can be written by others"));
+    }
+    new_dir(root, "engine-probe")
+}
+
+/// The sticky bit: in a folder that has it, only an entry's owner may rename or remove the entry.
+const STICKY: u32 = 0o1000;
+
+fn refused(root: &Path, why: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("{} {why}", root.display()),
+    )
+}
+
+/// `root` as a real directory of ours (not a link, not another user's), made `0700` if nothing is there.
+fn own_dir(root: &Path) -> io::Result<std::fs::Metadata> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    if std::fs::symlink_metadata(root).is_err() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(root)?;
+    }
+    let m = std::fs::symlink_metadata(root)?;
+    if !m.is_dir() || m.uid() != rustix::process::geteuid().as_raw() {
+        return Err(refused(root, "is not a directory of ours"));
+    }
+    Ok(m)
+}
+
+/// `<root>/<prefix>-<pid>-<random>`, `0700`, with the sandbox's marker in it.
+fn new_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
     for _ in 0..8 {
         let dir = root.join(format!("{prefix}-{}-{}", std::process::id(), random_hex()));
         match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
@@ -1495,12 +1527,98 @@ mod tests {
         );
     }
 
+    /// What a refusal must leave as it was: mode, owner and entries.
+    fn state(dir: &Path) -> (u32, u32, u32, Vec<OsString>) {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(dir).unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        (m.mode(), m.uid(), m.gid(), names)
+    }
+
+    #[test]
+    fn a_temporary_root_that_others_share_is_refused_and_not_changed() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        // Ours, with the sticky bit of a folder that many write in (`/tmp` is one, and root owns it).
+        for mode in [0o1777, 0o1755, 0o1700] {
+            let shared = t.path().join(format!("shared-{mode:o}"));
+            std::fs::create_dir(&shared).unwrap();
+            std::fs::write(shared.join("kept"), "x").unwrap();
+            std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(mode)).unwrap();
+            let before = state(&shared);
+            let err = make_private_dir(&shared, "run").expect_err("a shared folder is refused");
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+            assert!(
+                err.to_string().ends_with("is a folder others share"),
+                "{err}"
+            );
+            assert_eq!(state(&shared), before, "{mode:o}");
+        }
+    }
+
+    #[test]
+    fn the_probe_directory_leaves_the_folder_that_holds_it_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        for (mode, made) in [
+            (0o755, true),
+            (0o1777, true),
+            (0o770, false),
+            (0o702, false),
+        ] {
+            let host = t.path().join(format!("host-{mode:o}"));
+            std::fs::create_dir(&host).unwrap();
+            std::fs::set_permissions(&host, std::fs::Permissions::from_mode(mode)).unwrap();
+            let before = state(&host);
+            match make_probe_dir(&host) {
+                Ok(dir) => {
+                    assert!(made, "{mode:o} was accepted");
+                    let private = std::fs::metadata(&dir).unwrap().permissions().mode();
+                    assert_eq!(private & 0o777, 0o700, "{mode:o}");
+                    std::fs::remove_dir_all(&dir).unwrap();
+                }
+                Err(e) => {
+                    assert!(!made, "{mode:o}: {e}");
+                    assert!(e.to_string().ends_with("can be written by others"), "{e}");
+                }
+            }
+            assert_eq!(state(&host), before, "{mode:o}");
+        }
+        // No folder at all (the parent of a bare name) is not the current folder.
+        assert!(make_probe_dir(Path::new("")).is_err());
+    }
+
     #[test]
     fn a_temporary_root_that_is_not_ours_is_refused_and_not_changed() {
-        use std::os::unix::fs::PermissionsExt;
-        // `/usr` belongs to root: it is not given `0700`, and nothing is made in it.
-        let err = make_private_dir(Path::new("/usr"), "run").unwrap_err();
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // A folder that is someone else's. For an ordinary user `/usr` is one. For root (or whoever owns `/usr`) it is not,
+        // and a broken check would change the machine: a folder of another user in a temporary directory stands in.
+        let stand_in = tempfile::tempdir().unwrap();
+        let me = rustix::process::geteuid();
+        let theirs = if me.is_root() || std::fs::metadata("/usr").unwrap().uid() == me.as_raw() {
+            let dir = stand_in.path().join("theirs");
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("kept"), "x").unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::os::unix::fs::chown(&dir, Some(65534), Some(65534)).unwrap();
+            dir
+        } else {
+            PathBuf::from("/usr")
+        };
+        let before = state(&theirs);
+        // Not given `0700`, and nothing is made in it. The message says it was the check that refused: for an ordinary user
+        // the system would refuse the change of mode too, with the same kind.
+        let err = make_private_dir(&theirs, "run").unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(
+            err.to_string().ends_with("is not a directory of ours"),
+            "{err}"
+        );
+        assert_eq!(state(&theirs), before);
         // A link to a folder of ours is not followed either: the folder keeps its mode and stays empty.
         let t = tempfile::tempdir().unwrap();
         let target = t.path().join("target");

@@ -10,6 +10,9 @@ everyone. Without it: at best `Partial`.
   folder that is not home, a system folder or a hidden folder), `Partial(missing)` or `None(reason)`. Offer a
   mode that never asks only on `Full`. A `None` sandbox refuses the command (`ConfineError::Unavailable`); a
   missing layer is said, never assumed.
+- The temporary root (`SandboxPolicy::new`) is a folder of the host's own, private to the user: it is set to `0700`.
+  A link, another user's folder or a shared one (the sticky bit, as `/tmp` has) is refused and left as it is, so the
+  sandbox is not `Full` and refuses the command.
 - The network is off unless `NetworkSwitch` is on. The environment is cleared; the host's `PATH`, `HOME`,
   `TMPDIR` and `LD_*` never reach the command.
 - **No startup files of the machine run.** With a mount namespace `/etc/profile` and `/etc/profile.d` are empty
