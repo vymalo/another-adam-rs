@@ -29,6 +29,8 @@ tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 
 [dev-dependencies]
+# Turns on `testkit` for this crate's own tests, which would not build alone without it.
+adam-person = { workspace = true, features = ["testkit"] }
 tokio = { workspace = true }
 tracing-subscriber.workspace = true
 

@@ -18,6 +18,10 @@ an upper bound otherwise. Another agent's runs and unreadable records are not li
 A task in a list can show lower totals than `GetTask` when it was cancelled or failed with helpers it
 had not counted; use `GetTask` for the record ([why](docs/usage-and-push.md#task-totals-of-a-cancelled-or-failed-task)).
 
+## Tests
+
+`cargo test -p adam-a2a-runtime` runs alone. Its dev-dependencies ask for `adam-a2a`'s `standard` bindings; `push` asks for `server` only.
+
 ## Pages
 
 | Page | Covers |
