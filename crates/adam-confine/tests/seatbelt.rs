@@ -448,6 +448,10 @@ async fn ordinary_work_still_works() {
         ),
         ("perl -e 'print \"pl\"'", "pl"),
         ("f=$(mktemp) && echo tmp > \"$f\" && cat \"$f\"", "tmp"),
+        (
+            "d=$(getconf DARWIN_USER_CACHE_DIR) && echo cache > \"$d/f\" && cat \"$d/f\"",
+            "cache",
+        ),
         ("echo x | tee >(cat) | sort", "x"),
         ("cd ~ && pwd && echo home > h && cat h", "home"),
         ("id -un && date && sw_vers", "macOS"),
@@ -460,6 +464,34 @@ async fn ordinary_work_still_works() {
             "{script}: {got:?}"
         );
     }
+}
+
+/// `mktemp` asks the system for the person's temporary folder. A command gets a folder of its own inside it, sees
+/// nothing else there, and leaves nothing behind.
+#[tokio::test]
+async fn the_persons_temporary_folder_is_closed_but_for_the_commands_own() {
+    let fx = Fx::new();
+    let out = std::process::Command::new("/usr/bin/getconf")
+        .arg("DARWIN_USER_TEMP_DIR")
+        .output()
+        .unwrap();
+    let shared = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim_end());
+    let theirs = tempfile::Builder::new().tempfile_in(&shared).unwrap();
+    std::fs::write(theirs.path(), "ESCAPED").unwrap();
+    must_be_stopped(&fx, &format!("cat '{}'", theirs.path().display())).await;
+    must_be_stopped(
+        &fx,
+        &format!("ls '{}' >/dev/null && echo ESCAPED", shared.display()),
+    )
+    .await;
+    let sb = fx.sandbox();
+    let mut cmd = bash(&fx.work(), "mktemp");
+    let held = sb.confine(&mut cmd, &ProcessLimits::new()).unwrap();
+    let got = output(cmd).await;
+    let made = PathBuf::from(got.text.trim_end());
+    assert!(made.starts_with(&shared) && made.is_file(), "{got:?}");
+    drop(held);
+    assert!(!made.parent().unwrap().exists(), "{got:?}");
 }
 
 /// The shell the tools use is a login shell, which macOS gives a `PATH` of its own.

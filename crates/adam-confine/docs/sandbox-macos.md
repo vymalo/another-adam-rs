@@ -14,6 +14,13 @@ Everything else is refused, because the profile starts from `(deny default)`. Th
 folder, even its names, and the services that would act for the command: `launchd`, the keychain, the
 pasteboard and Apple events. A set-user-id program (`sudo`, `ps`) does not start.
 
+`(deny default)` alone does not hide the arguments and the environment of the person's other processes (*verified*
+2026-12-24 on macOS 26.7.3). So the profile also denies `process-info*` and `sysctl*` by name, then allows a short
+list.
+
+`mktemp` and the developer tools ignore `TMPDIR` and use the person's folder under `/var/folders`. Each command gets
+a folder of its own inside it, through `DIRHELPER_USER_DIR_SUFFIX`, and it goes with the command.
+
 ## It is never `Full`
 
 `isolation()` is `Partial`, and names why, or `None(reason)`, and then the command is refused. A host offers a mode
@@ -21,7 +28,8 @@ that never asks only on `Full`, so it does not offer one on macOS.
 
 - There is no process namespace. A process that leaves the command's group can outlive it, still in the sandbox.
 - The private temporary folder has no size limit.
-- Apple calls `sandbox-exec` deprecated. A start-up probe runs it on canaries, so a macOS without it gives `None`.
+- Apple calls `sandbox-exec` deprecated (its manual page, *verified* 2026-12-24 on macOS 26.7.3).
+  A start-up probe runs it on canaries, so a macOS without it gives `None`.
 
 ## Limits
 

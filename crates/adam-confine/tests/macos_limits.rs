@@ -12,6 +12,8 @@ const MIB: u64 = 1 << 20;
 
 /// Takes 700 MB, holds it for longer than the watchdog's interval, and says it finished.
 const HOG: &str = r#"$x = "a" x 700_000_000; sleep 6; print "hog-finished\n";"#;
+/// The same with 60 MB: in the background, a slow Mac takes over a minute to fill 700 MB.
+const SMALL: &str = r#"$x = "a" x 60_000_000; sleep 6; print "hog-finished\n";"#;
 
 fn perl(script: &str) -> Command {
     let mut cmd = Command::new("/usr/bin/perl");
@@ -54,8 +56,8 @@ async fn a_child_in_a_session_of_its_own_counts_and_is_stopped_too() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_under_its_memory_is_left_alone() {
-    let limits = ProcessLimits::new().with_memory(2048 * MIB);
-    let (ran, _) = run_command(&DarwinBackground::new(), &limits, perl(HOG)).await;
+    let limits = ProcessLimits::new().with_memory(256 * MIB);
+    let (ran, _) = run_command(&DarwinBackground::new(), &limits, perl(SMALL)).await;
     assert!(ran.stdout.contains("hog-finished"), "{ran:?}");
     assert_eq!(ran.stopped, None);
 }

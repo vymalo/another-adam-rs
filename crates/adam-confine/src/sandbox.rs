@@ -580,16 +580,11 @@ fn own_dir(root: &Path) -> io::Result<std::fs::Metadata> {
 }
 
 /// `<root>/<prefix>-<pid>-<random>`, `0700`, with the sandbox's marker in it.
-fn new_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
+pub(crate) fn new_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
     for _ in 0..8 {
         let dir = root.join(format!("{prefix}-{}-{}", std::process::id(), random_hex()));
-        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => {
-                // What marks a directory as one the sandbox made: the sweep removes nothing else.
-                std::fs::write(dir.join(MARKER), std::process::id().to_string())?;
-                return Ok(dir);
-            }
+        match mark_new_dir(&dir) {
+            Ok(()) => return Ok(dir),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
@@ -599,6 +594,17 @@ fn new_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
         "no free name for a private directory",
     ))
 }
+
+/// Make `dir`, `0700` and with the sandbox's marker in it. Never one that exists.
+pub(crate) fn mark_new_dir(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+    // What marks a directory as one the sandbox made: the sweep removes nothing else.
+    std::fs::write(dir.join(MARKER), std::process::id().to_string())
+}
+
+/// The first part of the name of a command's folders under macOS's `/var/folders`, which other programs share.
+pub(crate) const USER_DIR_PREFIX: &str = "adam_sandbox";
 
 /// The file inside a directory the sandbox made.
 const MARKER: &str = ".adam-sandbox";
@@ -616,7 +622,7 @@ pub(crate) fn sweep(root: &Path) {
         let (Some(prefix), Some(pid)) = (parts.next(), parts.next()) else {
             continue;
         };
-        if !matches!(prefix, "run" | "probe") {
+        if !matches!(prefix, "run" | "probe" | USER_DIR_PREFIX) {
             continue;
         }
         if let Ok(pid) = pid.parse::<u32>()
@@ -1220,6 +1226,8 @@ const OWN: &[&str] = &[
     "ENV",
     "IFS",
     "GIT_OPTIONAL_LOCKS",
+    #[cfg(target_os = "macos")]
+    crate::seatbelt::USER_DIR_SUFFIX,
 ];
 
 /// Whether a variable the host set on the command may reach it: never one that changes how a program
@@ -1412,6 +1420,15 @@ impl Sandbox {
                     })?;
                 }
             }
+            #[cfg(target_os = "macos")]
+            {
+                run.user_dirs = self.user_dirs().map_err(|e| {
+                    ConfineError::Unavailable(format!("cannot make the command's folders: {e}"))
+                })?;
+                if let Some(dirs) = &run.user_dirs {
+                    own.insert(crate::seatbelt::USER_DIR_SUFFIX.into(), dirs.suffix.clone());
+                }
+            }
             own.insert("TMPDIR".into(), tmp.into());
             own.insert("HOME".into(), private.into());
             if let Some(home) = &home {
@@ -1532,6 +1549,8 @@ pub(crate) struct RunDir {
     /// Files and folders this command may read besides the usual ones, as (the file, where the command sees it): the
     /// ignore rules the host's own git needs ([`hostgit`]).
     pub(crate) extra_ro: Vec<(PathBuf, PathBuf)>,
+    #[cfg(target_os = "macos")]
+    pub(crate) user_dirs: Option<crate::seatbelt::UserDirs>,
 }
 
 impl RunDir {
@@ -1541,6 +1560,8 @@ impl RunDir {
             path,
             owned: true,
             extra_ro: Vec::new(),
+            #[cfg(target_os = "macos")]
+            user_dirs: None,
         })
     }
 

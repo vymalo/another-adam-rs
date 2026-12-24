@@ -30,7 +30,8 @@ use adam_workspace::{ConfineError, Isolation};
 use tokio::process::Command;
 
 use crate::sandbox::{
-    Network, RunDir, Sandbox, SandboxPolicy, make_private_dir, root_owned, sweep,
+    Network, RunDir, Sandbox, SandboxPolicy, USER_DIR_PREFIX, make_private_dir, mark_new_dir,
+    new_dir, root_owned, sweep,
 };
 
 /// The system's own, at a path that System Integrity Protection holds.
@@ -43,11 +44,77 @@ pub(crate) struct Found {
     exec: Option<PathBuf>,
     /// Why there is none, in words a person reads.
     notes: Vec<String>,
+    /// The person's temporary and cache folders under `/var/folders`, where [`UserDirs`] go.
+    user_dirs: Vec<PathBuf>,
+}
+
+/// The variable that moves the system's temporary and cache folders of a process into a folder of this name inside
+/// them (*verified* 2026-12-24 on macOS 26.7.3).
+pub(crate) const USER_DIR_SUFFIX: &str = "DIRHELPER_USER_DIR_SUFFIX";
+
+/// One command's own temporary and cache folders under `/var/folders`. `mktemp` and the developer tools ask the
+/// system for these (`confstr`) and do not look at `TMPDIR`. Removed with the command.
+pub(crate) struct UserDirs {
+    /// The value of [`USER_DIR_SUFFIX`].
+    pub(crate) suffix: OsString,
+    paths: Vec<PathBuf>,
+}
+
+impl UserDirs {
+    /// A new folder of one name in each of `roots`, or `None` if there is no root.
+    fn make(roots: &[PathBuf]) -> io::Result<Option<Self>> {
+        let Some((first, others)) = roots.split_first() else {
+            return Ok(None);
+        };
+        let path = new_dir(first, USER_DIR_PREFIX)?;
+        let suffix = path.file_name().unwrap_or_default().to_owned();
+        let mut made = Self {
+            suffix,
+            paths: vec![path],
+        };
+        for root in others {
+            let path = root.join(&made.suffix);
+            mark_new_dir(&path)?;
+            made.paths.push(path);
+        }
+        Ok(Some(made))
+    }
+}
+
+impl Drop for UserDirs {
+    fn drop(&mut self) {
+        for path in &self.paths {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
+/// The person's temporary and cache folders, as the system names them.
+fn user_dir_roots() -> Vec<PathBuf> {
+    ["DARWIN_USER_TEMP_DIR", "DARWIN_USER_CACHE_DIR"]
+        .iter()
+        .filter_map(|name| {
+            let out = std::process::Command::new("/usr/bin/getconf")
+                .arg(name)
+                .env_clear()
+                .output()
+                .ok()?;
+            let path = String::from_utf8(out.stdout).ok()?;
+            let real = std::fs::canonicalize(path.trim_end()).ok()?;
+            real.starts_with("/private/var/folders").then_some(real)
+        })
+        .collect()
 }
 
 /// The rules that hold for every command.
+///
+/// The two denials after the first are not the same as `(deny default)`: with that alone, or with either of them
+/// alone, `sysctl(KERN_PROCARGS2)` still gives a command the arguments and the environment of any process of the
+/// person (*verified* 2026-12-24 on macOS 26.7.3).
 const BASE: &str = r#"(version 1)
 (deny default)
+(deny process-info*)
+(deny sysctl*)
 (allow process-exec)
 (allow process-fork)
 (allow signal (target same-sandbox))
@@ -191,8 +258,12 @@ impl Sandbox {
             found: Found {
                 exec: None,
                 notes: Vec::new(),
+                user_dirs: user_dir_roots(),
             },
         };
+        for root in &sandbox.found.user_dirs {
+            sweep(root);
+        }
         if !root_owned(&exec) {
             sandbox.found.notes.push(format!(
                 "{} is not there, or is not owned by root alone",
@@ -298,6 +369,9 @@ impl Sandbox {
         profile.write(&work);
         profile.write(&private.join("tmp"));
         profile.write(&private.join("home"));
+        for path in run.user_dirs.iter().flat_map(|d| &d.paths) {
+            profile.write(path);
+        }
         // The folder's git is read-only, whole. The folder itself may not be moved either: it would take its
         // git to where no rule names it.
         for (path, _) in self.policy.git.ro_binds() {
@@ -313,6 +387,11 @@ impl Sandbox {
         cmd.args(profile.args()).arg(program).args(args);
         cmd.current_dir(cwd).env_clear().envs(env);
         Ok(cmd)
+    }
+
+    /// The command's own folders under `/var/folders`, or `None` where the system names none.
+    pub(crate) fn user_dirs(&self) -> io::Result<Option<UserDirs>> {
+        UserDirs::make(&self.found.user_dirs)
     }
 
     /// What was trusted at start is looked at again when it is used.
@@ -351,6 +430,23 @@ impl Sandbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folders_under_var_folders_share_a_name_and_go_with_the_command() {
+        let (t, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let roots = [t.path().to_path_buf(), c.path().to_path_buf()];
+        let dirs = UserDirs::make(&roots).unwrap().unwrap();
+        for root in &roots {
+            assert!(root.join(&dirs.suffix).is_dir());
+        }
+        sweep(t.path());
+        assert!(t.path().join(&dirs.suffix).is_dir(), "we are alive");
+        drop(dirs);
+        for root in &roots {
+            assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
+        }
+        assert!(UserDirs::make(&[]).unwrap().is_none());
+    }
 
     #[test]
     fn a_path_is_a_parameter_and_never_text_of_the_profile() {
