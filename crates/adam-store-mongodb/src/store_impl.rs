@@ -830,10 +830,44 @@ impl Store for MongoStore {
 
     async fn activity(&self, agents: &[String], now: Timestamp) -> StoreResult<StoreActivity> {
         let at = date(now);
-        // The open runs by the journal epoch they started on (ANR-1575, ADR 0076): the head's
-        // `epoch`, else the state's, else 0. A value that is not an integer in `0..=u32::MAX`
-        // counts as absent, like the SQL adapters' `replay_epoch` column. `$and` stops at the
-        // first false operand, so a range test never runs on a non-number.
+        // The runs under a lease, and the earliest `sched_at` of those without a live one; `$min`
+        // skips `null`, and a missing `lease_until` is read as free. No run, no group.
+        let pipeline = vec![
+            doc! { "$match": { "agent": { "$in": agents }, "sched_at": { "$ne": Bson::Null } } },
+            doc! { "$group": {
+                "_id": Bson::Null,
+                "busy": { "$sum": { "$cond": [ { "$gt": [ "$lease_until", at.clone() ] }, 1, 0 ] } },
+                "next": { "$min": { "$cond": [
+                    { "$lte": [ { "$ifNull": [ "$lease_until", at.clone() ] }, at ] },
+                    "$sched_at",
+                    Bson::Null,
+                ] } },
+            } },
+        ];
+        let due = self
+            .runs
+            .aggregate(pipeline)
+            .await
+            .map_err(classify)?
+            .try_next()
+            .await
+            .map_err(classify)?;
+        Ok(match due {
+            None => StoreActivity::default(),
+            Some(due) => StoreActivity {
+                busy: get_u64(&due, "busy")?,
+                next_due_at: get_date(&due, "next")?,
+            },
+        })
+    }
+
+    async fn open_runs_by_epoch(
+        &self,
+        agents: &[String],
+    ) -> StoreResult<Option<std::collections::BTreeMap<u32, u64>>> {
+        // The head's `epoch`, else the state's, else 0 (ANR-1575, ADR 0076). A value that is not an
+        // integer in `0..=u32::MAX` counts as absent, like the SQL adapters' `replay_epoch` column.
+        // `$and` stops at the first false operand, so a range test never runs on a non-number.
         let epoch_of = |field: &str| {
             let path = format!("${field}.epoch");
             doc! { "$cond": [
@@ -847,61 +881,29 @@ impl Store for MongoStore {
                 Bson::Null,
             ] }
         };
-        // One aggregation, two facets over the agents' runs (G1: one round trip). `due`: the runs
-        // under a lease, and the earliest `sched_at` of those without a live one; `$min` skips
-        // `null`, and a missing `lease_until` is read as free. `epochs`: the open runs by epoch.
         let pipeline = vec![
-            doc! { "$match": { "agent": { "$in": agents } } },
-            doc! { "$facet": {
-                "due": [
-                    { "$match": { "sched_at": { "$ne": Bson::Null } } },
-                    { "$group": {
-                        "_id": Bson::Null,
-                        "busy": { "$sum": { "$cond": [ { "$gt": [ "$lease_until", at.clone() ] }, 1, 0 ] } },
-                        "next": { "$min": { "$cond": [
-                            { "$lte": [ { "$ifNull": [ "$lease_until", at.clone() ] }, at ] },
-                            "$sched_at",
-                            Bson::Null,
-                        ] } },
-                    } },
-                ],
-                "epochs": [
-                    { "$match": { "status": { "$in": ["runnable", "parked"] } } },
-                    { "$group": {
-                        "_id": { "$ifNull": [
-                            epoch_of("head"),
-                            { "$ifNull": [ epoch_of("state"), 0_i64 ] },
-                        ] },
-                        "runs": { "$sum": 1 },
-                    } },
-                ],
+            doc! { "$match": {
+                "agent": { "$in": agents },
+                "status": { "$in": ["runnable", "parked"] },
+            } },
+            doc! { "$group": {
+                "_id": { "$ifNull": [
+                    epoch_of("head"),
+                    { "$ifNull": [ epoch_of("state"), 0_i64 ] },
+                ] },
+                "runs": { "$sum": 1 },
             } },
         ];
-        let row = self
+        let groups: Vec<Document> = self
             .runs
             .aggregate(pipeline)
             .await
             .map_err(classify)?
-            .try_next()
+            .try_collect()
             .await
-            .map_err(classify)?
-            .ok_or_else(|| StoreError::Corrupt("activity returned no document".into()))?;
-        let facet = |name: &str| -> StoreResult<Vec<Document>> {
-            row.get_array(name)
-                .map_err(|_| StoreError::Corrupt(format!("activity facet {name}")))?
-                .iter()
-                .map(|item| match item {
-                    Bson::Document(d) => Ok(d.clone()),
-                    _ => Err(StoreError::Corrupt(format!("activity facet {name}"))),
-                })
-                .collect()
-        };
-        let (busy, next_due_at) = match facet("due")?.first() {
-            None => (0, None),
-            Some(due) => (get_u64(due, "busy")?, get_date(due, "next")?),
-        };
+            .map_err(classify)?;
         let mut open_runs = std::collections::BTreeMap::new();
-        for group in facet("epochs")? {
+        for group in &groups {
             let epoch = match group.get("_id") {
                 Some(Bson::Int64(n)) => *n,
                 Some(Bson::Int32(n)) => i64::from(*n),
@@ -910,14 +912,10 @@ impl Store for MongoStore {
             open_runs.insert(
                 u32::try_from(epoch)
                     .map_err(|_| StoreError::Corrupt(format!("replay epoch {epoch}")))?,
-                get_u64(&group, "runs")?,
+                get_u64(group, "runs")?,
             );
         }
-        Ok(StoreActivity {
-            busy,
-            next_due_at,
-            open_runs: Some(open_runs),
-        })
+        Ok(Some(open_runs))
     }
 
     async fn count_runs(&self, query: &RunQuery) -> StoreResult<u64> {

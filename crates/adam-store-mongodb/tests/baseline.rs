@@ -438,6 +438,14 @@ async fn store_baseline() {
         store.activity(&[agent.to_owned()], now()).await.unwrap();
     })
     .await;
+    b.measure("open_runs_by_epoch", no_setup, |_| async move {
+        store
+            .open_runs_by_epoch(&[agent.to_owned()])
+            .await
+            .unwrap()
+            .unwrap();
+    })
+    .await;
 
     // --- listing ------------------------------------------------------------------------------
     let list_agent = format!("{agent}-list");
