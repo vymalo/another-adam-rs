@@ -139,6 +139,12 @@
       "params": {}
     },
     {
+      "uri": "https://agents.vymalo.com/a2a/extensions/approvals/v1",
+      "description": "Shows a tool call that waits for the person's approval, and reads the answer by the call's id.",
+      "required": false,
+      "params": {}
+    },
+    {
       "uri": "https://agents.vymalo.com/a2a/extensions/steer/v1",
       "description": "Reads a message sent to its running task at its next step.",
       "required": false,

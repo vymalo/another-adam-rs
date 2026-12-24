@@ -131,12 +131,16 @@ impl RuntimeTaskBackend {
             .map(|tiers| in_force(view, tiers))
     }
 
-    /// `task` with the tier it works under in its metadata, when `caller` activated the extension.
+    /// `task` with what only a caller that activated an extension is told: the tier it works under in
+    /// its metadata (`access-tier/v1`), and the call it holds for the person (`approvals/v1`).
     pub(crate) fn said(&self, caller: &Caller, view: &RunView, mut task: Task) -> Task {
         if let Some(tier) = self.tier_said_to(caller, view) {
             task.metadata
                 .get_or_insert_with(HashMap::new)
                 .extend(echo(tier));
+        }
+        if caller.has_extension(adam_a2a::APPROVALS_EXTENSION) {
+            crate::approval::offer(view, &task.context_id, &mut task.status);
         }
         task
     }

@@ -330,6 +330,10 @@ pub struct Approval {
     /// The person said yes: the call runs at the next turn of the loop.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub approved: bool,
+    /// What a client that answers by the call's id is shown (`approvals/v1`). `None` when the call
+    /// can only be asked about in words, and in state written before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<crate::ApprovalShown>,
 }
 
 /// A tool call that waits for a child run to finish.
@@ -946,6 +950,11 @@ pub struct Conversation {
     /// and not written while `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<Approval>,
+    /// The ids of the calls this run asked an approval for, oldest first. An id asked about twice is
+    /// put to the person in words the second time, so a late answer to the first never decides the
+    /// second. Absent from state written before it existed, and not written while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals_asked: Vec<String>,
     /// The plan of the conversation ([`Plan`]): written by a tool with
     /// [`ToolOutput::with_plan`](crate::ToolOutput::with_plan), applied only from a result that is not
     /// an error, and carried into a run that continues this one. It is never put in the system
@@ -1631,6 +1640,7 @@ impl Conversation {
             announced_final: self.announced_final,
             end_continuations: self.end_continuations,
             approval: self.approval.clone(),
+            approvals_asked: self.approvals_asked.clone(),
             plan: self.plan.clone(),
             thinking_cuts: self.thinking_cuts,
             report_corrections: self.report_corrections,

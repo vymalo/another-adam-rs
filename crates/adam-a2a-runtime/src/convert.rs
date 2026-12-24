@@ -289,7 +289,7 @@ pub(crate) fn status_of(view: &RunView, prompt: &PromptFn) -> TaskStatus {
 }
 
 /// What distinguishes two statuses for "did anything change": the state, the message text and a
-/// digest of the question-set part the message carries, if any.
+/// digest of the question set or the held call the message carries, if any.
 pub(crate) type StatusKey = (TaskState, Option<String>, Option<String>);
 
 /// The [`StatusKey`] of `status`.
@@ -297,7 +297,8 @@ pub(crate) fn status_key(status: &TaskStatus) -> StatusKey {
     let ui = status.message.as_ref().and_then(|m| {
         m.parts.iter().find_map(|part| match &part.content {
             a2a::PartContent::Data(set)
-                if crate::vymalo::claims_media(part, QUESTIONS_MEDIA_TYPE) =>
+                if crate::vymalo::claims_media(part, QUESTIONS_MEDIA_TYPE)
+                    || crate::vymalo::claims_media(part, adam_a2a::APPROVAL_MEDIA_TYPE) =>
             {
                 Some(ui_digest(set))
             }

@@ -31,6 +31,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod approval;
 mod backend;
 mod caller;
 mod child_sessions;
@@ -62,6 +63,9 @@ mod vymalo;
 mod words;
 
 pub use adam_a2a::RESUME_METADATA_KEY;
+pub use approval::{
+    APPROVAL_NOT_WAITING, APPROVAL_PENDING, PAYLOAD_APPROVAL_ANSWER, PAYLOAD_APPROVALS_ACTIVE,
+};
 pub use backend::{DEFAULT_POLL_INTERVAL, MAX_REFERENCES, RuntimeTaskBackend};
 pub use caller::{CONTEXT_CALLER, UNREADABLE_CALLER, asked_by_an_agent};
 pub use child_sessions::{
