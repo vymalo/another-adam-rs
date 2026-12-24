@@ -7,6 +7,7 @@
 //! what the deployment planned for.
 
 use std::fmt;
+use std::str::FromStr;
 
 /// The lifecycle status of a run, as a label (`adam.run` instruments).
 ///
@@ -51,13 +52,21 @@ impl fmt::Display for RunState {
     }
 }
 
+impl FromStr for RunState {
+    type Err = LabelError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value).ok_or(LabelError::OutsideTheSet {
+            value: value.to_owned(),
+        })
+    }
+}
+
 impl TryFrom<&str> for RunState {
     type Error = LabelError;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        Self::parse(value).ok_or(LabelError::OutsideTheSet {
-            value: value.to_owned(),
-        })
+        value.parse()
     }
 }
 
@@ -119,16 +128,24 @@ impl fmt::Display for Direction {
     }
 }
 
-impl TryFrom<&str> for Direction {
-    type Error = LabelError;
+impl FromStr for Direction {
+    type Err = LabelError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::ALL
             .into_iter()
             .find(|direction| direction.as_str() == value)
             .ok_or_else(|| LabelError::OutsideTheSet {
                 value: value.to_owned(),
             })
+    }
+}
+
+impl TryFrom<&str> for Direction {
+    type Error = LabelError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
     }
 }
 
@@ -223,13 +240,21 @@ impl fmt::Display for StorePool {
     }
 }
 
+impl FromStr for StorePool {
+    type Err = LabelError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value).ok_or_else(|| LabelError::OutsideTheSet {
+            value: value.to_owned(),
+        })
+    }
+}
+
 impl TryFrom<&str> for StorePool {
     type Error = LabelError;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        Self::parse(value).ok_or_else(|| LabelError::OutsideTheSet {
-            value: value.to_owned(),
-        })
+        value.parse()
     }
 }
 

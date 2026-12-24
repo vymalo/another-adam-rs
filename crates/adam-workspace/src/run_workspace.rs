@@ -1189,7 +1189,7 @@ impl RunWorkspace {
         let legacy = inner.read_meta(&self.run).await?;
         let same = |m: &Meta| same_repository(m, wanted);
         if mine.iter().any(|m| m.dir() == dir)
-            || legacy.as_ref().is_some_and(&same)
+            || legacy.as_ref().is_some_and(same)
             || mine.iter().any(|m| match m {
                 SlotMeta::Repo(r) | SlotMeta::Reference(r) => same(r),
                 SlotMeta::Scratch(_) => false,
