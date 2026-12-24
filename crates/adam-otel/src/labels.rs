@@ -7,6 +7,7 @@
 //! what the deployment planned for.
 
 use std::fmt;
+use std::str::FromStr;
 
 /// The lifecycle status of a run, as a label (`adam.run` instruments).
 ///
@@ -51,10 +52,10 @@ impl fmt::Display for RunState {
     }
 }
 
-impl TryFrom<&str> for RunState {
-    type Error = LabelError;
+impl FromStr for RunState {
+    type Err = LabelError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::parse(value).ok_or(LabelError::OutsideTheSet {
             value: value.to_owned(),
         })
@@ -119,10 +120,10 @@ impl fmt::Display for Direction {
     }
 }
 
-impl TryFrom<&str> for Direction {
-    type Error = LabelError;
+impl FromStr for Direction {
+    type Err = LabelError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::ALL
             .into_iter()
             .find(|direction| direction.as_str() == value)
@@ -223,10 +224,10 @@ impl fmt::Display for StorePool {
     }
 }
 
-impl TryFrom<&str> for StorePool {
-    type Error = LabelError;
+impl FromStr for StorePool {
+    type Err = LabelError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::parse(value).ok_or_else(|| LabelError::OutsideTheSet {
             value: value.to_owned(),
         })
@@ -253,13 +254,13 @@ mod tests {
     #[test]
     fn a_state_outside_the_set_cannot_be_built() {
         for value in ["running", "Runnable", "done ", "", "42"] {
-            let error = RunState::try_from(value).expect_err(value);
+            let error = RunState::from_str(value).expect_err(value);
             assert_eq!(error.class(), adam_error::ErrorClass::Invalid);
             assert!(matches!(error, LabelError::OutsideTheSet { .. }), "{value}");
         }
         for state in RunState::ALL {
             assert!(
-                matches!(RunState::try_from(state.as_str()), Ok(parsed) if parsed == state),
+                matches!(RunState::from_str(state.as_str()), Ok(parsed) if parsed == state),
                 "{state} did not parse back"
             );
         }
@@ -271,13 +272,13 @@ mod tests {
     #[test]
     fn a_pool_outside_the_set_cannot_be_built() {
         for value in ["mongodb", "sqlite", "memory", "Postgres", "", "postgres "] {
-            let error = StorePool::try_from(value).expect_err(value);
+            let error = StorePool::from_str(value).expect_err(value);
             assert_eq!(error.class(), adam_error::ErrorClass::Invalid);
             assert!(matches!(error, LabelError::OutsideTheSet { .. }), "{value}");
         }
         for pool in StorePool::ALL {
             assert!(
-                matches!(StorePool::try_from(pool.as_str()), Ok(parsed) if parsed == pool),
+                matches!(StorePool::from_str(pool.as_str()), Ok(parsed) if parsed == pool),
                 "{pool} did not parse back"
             );
         }
