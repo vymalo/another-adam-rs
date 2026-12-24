@@ -12,6 +12,7 @@ Code: `crates/adam-a2a` (server), `crates/adam-a2a-runtime` (backend). Extension
 - [Who the user is](a2a-server/user.md)
 - [An agent that calls another agent](a2a-server/agent-to-agent.md)
 - [ListTasks](a2a-server/list-tasks.md)
+- [A run a safety check stopped](a2a-server/safety-stop.md)
 - [The extended card and the document](a2a-server/extended-card.md)
 
 Sections that left this page (push notifications, card signature, follow-ups, steps, extensions, streams) are in

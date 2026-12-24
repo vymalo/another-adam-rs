@@ -226,6 +226,16 @@ fn status_text(view: &RunView, state: &TaskState, prompt: &PromptFn) -> Option<S
     }
 }
 
+/// The code of the safety check that stopped the run, when one did ([`adam_a2a::STOP_METADATA_KEY`]).
+/// The whole reason is compared, never a part of it, so no other cancel reads as one.
+fn stop_code(view: &RunView, state: &TaskState) -> Option<&'static str> {
+    if *state != TaskState::Canceled {
+        return None;
+    }
+    let reason = view.error.as_deref()?.strip_prefix(CANCEL_PREFIX)?;
+    (reason == adam_a2a::STOP_CPU_GUARD).then_some(adam_a2a::STOP_CPU_GUARD)
+}
+
 /// The task status of a run, from its durable record only.
 pub(crate) fn status_of(view: &RunView, prompt: &PromptFn) -> TaskStatus {
     let state = task_state(view);
@@ -256,6 +266,13 @@ pub(crate) fn status_of(view: &RunView, prompt: &PromptFn) -> TaskStatus {
                 ),
                 (adam_a2a::RETRY_AFTER_METADATA_KEY.to_owned(), json!(secs)),
             ]));
+        }
+        // A run a safety check stopped says which one, as a code a host can act on.
+        if let Some(code) = stop_code(view, &state) {
+            message
+                .metadata
+                .get_or_insert_default()
+                .insert(adam_a2a::STOP_METADATA_KEY.to_owned(), json!(code));
         }
         // An answer that was streamed says so: its text is the whole of the chunks that a client
         // which activated `text-stream/v1` has read, and the stream's id is the message's.
@@ -859,6 +876,33 @@ mod tests {
                 .metadata
                 .is_none()
         );
+    }
+
+    /// A run the CPU guard stopped is `canceled` and carries `adam.stop: "cpu_guard"`; no other
+    /// cancel, and no failure that only names the reason, carries a code.
+    #[test]
+    fn a_run_the_cpu_guard_stopped_says_so_as_a_code() {
+        let mut v = view(RunStatus::Failed);
+        v.error = Some("cancelled: cpu_guard".into());
+        let status = status_of(&v, &prompt());
+        assert_eq!(status.state, TaskState::Canceled);
+        let message = status.message.expect("a message");
+        assert_eq!(message.text(), Some("cpu_guard"));
+        assert_eq!(
+            message.metadata.expect("metadata"),
+            HashMap::from([("adam.stop".to_owned(), json!("cpu_guard"))])
+        );
+
+        for error in [
+            "cancelled: canceled by client",
+            "cancelled: the parent run ended",
+            "cancelled: cpu_guard, or so it says",
+            "cpu_guard",
+        ] {
+            v.error = Some(error.into());
+            let message = status_of(&v, &prompt()).message.expect("a message");
+            assert!(message.metadata.is_none(), "{error}");
+        }
     }
 
     /// A run parked on the model (ADR 0067): a 401 or 403 is `auth-required`, a park until woken
