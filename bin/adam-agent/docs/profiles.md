@@ -7,7 +7,7 @@
 | Agent folder | `ADAM_AGENT_DIR`, required | embedded, or `ADAM_AGENT_DIR` |
 | Tools | the folder's `mcp.json`, and `questions`, `show`, `ui_catalog`, `plan_work`, `plan_check`, `plan_add` ([`adam-ui`](../../../crates/adam-ui/README.md)) | nine own tools: worktree, files, commands, checks, git, pull request ([`adam-coder`](../../../crates/adam-coder/README.md)) |
 | Tiers | up to `MAX_ACCESS_TIER` (default `auto`) | the tiers of ADR 0106, from `auto` |
-| Settings | shared, plus `MAX_ACCESS_TIER`, `A2A_ALLOW_INSECURE_REMOTES` | shared, plus [the coder's](../../../docs/reference/environment/06-the-coder.md) |
+| Settings | shared, plus `MAX_ACCESS_TIER`, `APPROVAL_TOOLS`, `A2A_ALLOW_INSECURE_REMOTES` | shared, plus [the coder's](../../../docs/reference/environment/06-the-coder.md) |
 
 A setting that belongs only to the other profile is exit 78 (`GITHUB_TOKEN` under `chat`). The message names the variable, never its value.
 

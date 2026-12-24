@@ -64,6 +64,7 @@ fn options() -> RuntimeOptions {
 fn worker(model: DynModel, mcp: McpPolicy) -> WorkerParts<'static> {
     WorkerParts {
         hooks: adam_llm_agent::HookSet::new(),
+        approval_tools: adam_agent::ApprovalTools::default(),
         model,
         alias: "test-model",
         profiles: adam_model::ModelProfiles::default(),
@@ -898,6 +899,102 @@ async fn the_servers_of_mcp_json_give_the_agent_their_tools() {
         other => panic!("{other:?}"),
     }
     worker.stop().await;
+}
+
+fn asks_for(raw: &str) -> adam_agent::ApprovalTools {
+    let mut problems = Vec::new();
+    let tools = adam_agent::ApprovalTools::parse(&|_: &str| Some(raw.to_owned()), &mut problems);
+    assert!(problems.is_empty(), "{problems:?}");
+    tools
+}
+
+/// `APPROVAL_TOOLS`: a call of a tool it names reaches the server only after the person's yes, and
+/// not after any other answer. Without the entry the call runs at once
+/// (`the_servers_of_mcp_json_give_the_agent_their_tools`).
+#[tokio::test]
+async fn a_call_of_an_approval_tool_waits_for_the_persons_yes() {
+    for (answer, calls) in [("yes", 1), ("no, leave it", 0)] {
+        let server = TestHttpServer::start(Some(MCP_TOKEN)).await;
+        let folder = chat();
+        write_mcp_json(&folder, &server.url());
+        let mock = Arc::new(MockModel::new());
+        mock.push_tool_calls(vec![ToolCall {
+            id: "m1".into(),
+            name: "test__echo".into(),
+            arguments: json!({"text": "ping"}),
+            ..Default::default()
+        }])
+        .push_text("done");
+        let parts = WorkerParts {
+            approval_tools: asks_for("test__*"),
+            ..worker_parts(mock.clone())
+        };
+        let store = store();
+        let agents = build(def_with_env(&folder, None), None, Some(parts))
+            .await
+            .expect("the folder assembles");
+        let service = service_over(agents, &store);
+        let worker = Worker::start(&service);
+
+        let task = service
+            .backend
+            .submit(alice(), user("echo ping"), None, None)
+            .await
+            .unwrap();
+        let waiting = wait_for(&service, &task.id, TaskState::InputRequired).await;
+        let asked = said(&waiting).expect("the question").to_owned();
+        assert!(asked.contains("`test__echo`"), "{asked}");
+        assert_eq!(server.calls(), 0, "nothing ran before the answer");
+
+        service
+            .backend
+            .submit(alice(), user(answer), Some(task.id.clone()), None)
+            .await
+            .expect("the answer is delivered");
+        wait_for(&service, &task.id, TaskState::Completed).await;
+        assert_eq!(server.calls(), calls, "{answer}");
+        worker.stop().await;
+    }
+}
+
+/// An entry that holds nothing back stops the start, so a wrong name never passes for a held tool:
+/// one of the agent's own tools, or one of a server it connects. A server it does not connect may
+/// be attached by a conversation, so its entry is kept.
+#[tokio::test]
+async fn an_approval_tool_the_agent_does_not_have_is_78() {
+    let server = TestHttpServer::start(Some(MCP_TOKEN)).await;
+    let folder = chat();
+    write_mcp_json(&folder, &server.url());
+    for (raw, wrong) in [
+        ("test__echo", None),
+        ("questions", None),
+        (adam_ui::ASK_AGENT, None),
+        ("elsewhere__send", None),
+        ("elsewhere__*", None),
+        ("write_fil", Some("write_fil")),
+        ("test__echo,test__sned", Some("test__sned")),
+        ("test__sned*", Some("test__sned*")),
+    ] {
+        let model: DynModel = Arc::new(MockModel::new());
+        let parts = WorkerParts {
+            approval_tools: asks_for(raw),
+            ..worker_parts(model)
+        };
+        let built = build(def_with_env(&folder, None), None, Some(parts)).await;
+        match (built, wrong) {
+            (Ok(_), None) => {}
+            (Err(e), Some(name)) => {
+                assert!(e.to_string().contains(&format!("`{name}`")), "{e}");
+                assert_eq!(
+                    adam_agent::exit_code(&e),
+                    adam_agent::exit::EX_CONFIG,
+                    "{raw}"
+                );
+            }
+            (Ok(_), Some(_)) => panic!("{raw} was accepted"),
+            (Err(e), None) => panic!("{raw}: {e}"),
+        }
+    }
 }
 
 /// `access-tier/v1` (parity issue #274): a folder agent keeps to the tier a message names. The MCP

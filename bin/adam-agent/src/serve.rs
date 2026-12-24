@@ -110,6 +110,7 @@ pub async fn serve(
             // client is built or any MCP server connects (the memory's folder is opened earlier,
             // by `for_workers`). The assembly gives the set to the root and its subagents.
             hooks: hooks_of(&config, folder.def.name())?,
+            approval_tools: worker.approval_tools.clone(),
             model: worker
                 .model
                 .clone()

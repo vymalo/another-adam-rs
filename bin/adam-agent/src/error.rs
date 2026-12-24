@@ -55,6 +55,12 @@ pub enum AgentError {
     /// the program.
     #[error("starting a hook program ADAM_HOOKS_FILE names")]
     Hooks(#[source] adam_hook_exec::Error),
+    /// An entry of `APPROVAL_TOOLS` holds no tool of this agent back: a wrong name would leave the
+    /// tool it meant running without a question, so the process does not start (exit 78).
+    #[error(
+        "APPROVAL_TOOLS names `{0}`, and this agent has no such tool: correct the name, or remove it"
+    )]
+    ApprovalTools(String),
     /// The self-improvement memory's folder (`SI_MEMORY_DIR`) is held by another process. An agent
     /// is a single main process, so this one stops (exit 78, fail closed); the reason names the
     /// folder.
@@ -78,7 +84,7 @@ impl AgentError {
             Self::Card(e) | Self::Mcp(e) | Self::ExtraMcp(e) | Self::Assembly(e) => Some(e.class()),
             // `HookExec::start` reports only the classes a restart does not fix (spawn, hello,
             // protocol, malformed, config): all `Invalid`, so exit 78.
-            Self::Hooks(_) => Some(ErrorClass::Invalid),
+            Self::Hooks(_) | Self::ApprovalTools(_) => Some(ErrorClass::Invalid),
             Self::Promotion(_) | Self::Memory(_) | Self::Leaf(_) => Some(ErrorClass::Invalid),
             Self::Model(_) | Self::Serve(_) => None,
         }

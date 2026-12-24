@@ -63,6 +63,10 @@ agent:
   # a file of extra MCP servers in the shape of `mcp.json`, **added** to the agent's own (a name clash is exit 78)
   extra_mcp_file: "/etc/adam/extra-mcp.json"
 
+approvals:
+  # `chat` profile, roles that run workers: the tools whose calls wait for the person's yes (`approvals/v1`), comma-separated: a name as the model calls it (`crm__send`), or `crm__*` for every tool of one MCP server.
+  tools: ["crm__send", "mail__*"]
+
 database:
   # **Postgres only**: the database itself, for what a transaction-mode pooler cannot carry: the migration's session advisory lock and the notification listener's `LISTEN` A URL; a password in it must be a reference, `${VAR}` or `${file:/path}`.
   direct_url: "${ADAM_DATABASE_DIRECT_URL}"
