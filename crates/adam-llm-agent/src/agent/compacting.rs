@@ -185,7 +185,7 @@ impl LlmAgent {
                 described(&shortened_for_overflow(&state.messages[..cut.index])).into()
             }
         };
-        Arc::make_mut(&mut request.messages).push(Message::user_text(COMPACTION_TURN));
+        Arc::make_mut(&mut request.messages).push(Message::user_text(&*self.compaction_prompt));
         request.tools = self.specs.clone();
         request.tool_choice = ToolChoice::None;
         request.prompt_cache_key = ctx.conversation_id().map(prompt_cache_key);

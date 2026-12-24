@@ -40,6 +40,23 @@ The `chat` profile of `adam-agent` registers none (no `Plugin`, `HookSet` or `.p
 folder it serves exits 78 on any entry. When a binary registers another name, this page, `docs/reference/agent-files.md`, `docs/how-to/write-an-agent.md`, the
 `adam-agent-folder` skill and the parity table (row 28) all change together.
 
+## `compaction`: what to check
+
+For people: [the `compaction` subagent](../../../docs/reference/agent-files/compaction.md). ADR 0039 decision 5.
+
+* **One place takes it out of the subagents.** `Loader::take_compaction` (`crates/adam-agent-fs/src/source.rs`) moves it to
+  `AgentManifest::compaction`, so the roster, the session tools, `mcp.json` binding and `general` never see it. Its
+  keys are checked in `check_compaction` (`crates/adam-agent-fs/src/load/agent.rs`), from the frontmatter's JSON, so a
+  new key is covered without a change there.
+* **The digest.** The field is left out of the JSON when absent: a folder without one keeps its digest.
+* **The vars.** `render_prompt` (`crates/adam-assembly/src/def.rs`) reads it as one more file of the agent, so a var
+  that only the summary prompt uses is a used var.
+* **The request.** `LlmAgent::compact_if_due` (`crates/adam-llm-agent/src/agent/compacting.rs`) appends it where
+  `COMPACTION_TURN` went. Nothing else of the request may change: `an_agents_own_compaction_prompt_replaces_the_built_in_one`
+  (`crates/adam-llm-agent/tests/compaction.rs`) holds the prefix, the system prompt, the tools and the model.
+* **A test that looks for `COMPACTION_TURN`** to find a summary request does not find one of such an agent: look for
+  `tool_choice: none`.
+
 ## `general`: what to check
 
 * **Lean first request.** For a root whose only helper is `general` (and not `tools_loading: eager`) `Walk::agent` makes the six tools a
