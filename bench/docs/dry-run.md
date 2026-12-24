@@ -2,9 +2,9 @@
 
 Part of [doctor and the dry run](doctor-and-the-dry-run.md).
 
-`sh bench/dry-run.sh` (Docker-gated: `BENCH_TEST_DOCKER=1`; a failure under `BENCH_TEST_REQUIRE_DOCKER=1`) runs both agents through three tasks of `bench/tasks/self/` on the stack. A scripted model (`lib/agent-script.mjs`, `lib/scripted-model.mjs`) tells callers apart by their tools and the task by a `[mock:<name>]` marker.
+`cargo xtask bench dry-run` (Docker-gated: `BENCH_TEST_DOCKER=1`; a failure under `BENCH_TEST_REQUIRE_DOCKER=1`) runs both agents through three tasks of `bench/tasks/self/` on the stack. A scripted model (`lib/agent-script.mjs`, `lib/scripted-model.mjs`) tells callers apart by their tools and the task by a `[mock:<name>]` marker.
 
-The harness runs in its own session and the script's cleanup stops the whole process group, so a stopped dry run leaves no `resume-child`. One that outlived it once rebuilt the self images under the next run, which failed with `No such image` (`bench/test/dryrun-sh.test.mjs`).
+The harness runs in a process group of its own. When the job ends or is killed, a second process stops the whole group, so a stopped dry run leaves no `resume-child`. One that outlived it once rebuilt the self images under the next run, which failed with `No such image` (`tools/xtask/tests/killed_jobs.rs`).
 
 | Task | Statement | The scripted model writes | Grade |
 |---|---|---|---|

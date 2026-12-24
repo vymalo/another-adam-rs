@@ -4,8 +4,8 @@ Part of [try the agents](../try-the-agents.md).
 
 ```sh
 docker compose --profile app up -d --build --wait
-dev/chat.sh                    # the Assistant on :8084; /new, /quit
-dev/chat.sh http://127.0.0.1:8080   # Adam, the coder
+cargo xtask dev chat                    # the Assistant on :8084; /new, /quit
+cargo xtask dev chat http://127.0.0.1:8080   # Adam, the coder
 ```
 
 | Agent | Binary | Where | What it is |

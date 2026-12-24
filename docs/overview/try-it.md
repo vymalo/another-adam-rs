@@ -1,11 +1,11 @@
 # Try it in five minutes
 
-You need Docker with Compose v2, `curl` and `jq`. The stack runs on mocks (a scripted model, a fake GitHub, a local git server), so no credential is needed. The first build takes several minutes.
+You need Docker with Compose v2, `curl`, and Rust for the terminal chat. The stack runs on mocks (a scripted model, a fake GitHub, a local git server), so no credential is needed. The first build takes several minutes.
 
 ```sh
 docker compose --profile app up -d --build --wait
-dev/chat.sh                                  # the Assistant (:8084)
-dev/chat.sh http://127.0.0.1:8080            # Adam, the coder; try:
+cargo xtask dev chat                                  # the Assistant (:8084)
+cargo xtask dev chat http://127.0.0.1:8080            # Adam, the coder; try:
 # In http://git-server:8080/local/sandbox.git (base branch main), add hello.txt containing hello.
 docker compose --profile app down -v         # stop and forget everything
 ```

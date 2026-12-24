@@ -217,7 +217,7 @@ before you rely on a detail here.
   warning as `path:line: warning: ...`: read it to see which files run.
 * **The card** is public at the agent's URL and is the folder's; a call without a bearer token
   gets 401.
-* **End to end in the repository's stack**: `sh dev/agent-e2e.sh` (the card, "hi" answered in
+* **End to end in the repository's stack**: `cargo xtask dev e2e agent` (the card, "hi" answered in
   role, then a restart on an edited copy of the folder). The container smoke test is
   `cargo xtask image agent-smoke <image>` (`AGENT_FOLDER` names an `agent/` folder).
 

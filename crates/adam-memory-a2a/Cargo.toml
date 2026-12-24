@@ -43,7 +43,7 @@ axum.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing-subscriber.workspace = true
 
-# The sample delegate and the runner of `dev/promotion-e2e.sh` (ADR 0096, slice P4) live in `dev/`.
+# The sample delegate and the runner of `cargo xtask dev e2e promotion` (ADR 0096, slice P4) live in `dev/`.
 [[example]]
 name = "promotion-delegate"
 path = "../../dev/promotion-delegate/main.rs"

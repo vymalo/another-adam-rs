@@ -16,7 +16,7 @@
 //! ```
 //!
 //! The token is a bearer token the caller must send (fail closed, as every adam server); the default
-//! is a dummy for the dev stack. This is a sample for `dev/promotion-e2e.sh`, not a judge to deploy.
+//! is a dummy for the dev stack. This is a sample for `cargo xtask dev e2e promotion`, not a judge to deploy.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;

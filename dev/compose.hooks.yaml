@@ -1,6 +1,6 @@
 # The dev stack's hook programs (ADR 0050, slices P1 and P2): the coder reads a deployment's file
 # (`ADAM_HOOKS_FILE`) and may run what it names (`HOOKS_ALLOW_PROGRAMS=true`). Used by
-# `dev/hooks-e2e.sh`:
+# `cargo xtask dev e2e hooks`:
 #
 #   docker compose -f compose.yaml -f dev/compose.hooks.yaml --profile app up -d --build --wait \
 #     postgres mock-openai mock-github mock-github-mcp git-server coder

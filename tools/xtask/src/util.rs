@@ -136,7 +136,8 @@ impl Cmd {
         format!("+ {}", parts.join(" "))
     }
 
-    fn command(&self) -> Command {
+    /// The command as the standard library has it, for a caller that starts it in its own way.
+    pub fn command(&self) -> Command {
         let mut c = Command::new(&self.prog);
         c.args(&self.args);
         c.current_dir(root().join(self.dir.as_deref().unwrap_or(Path::new(""))));
@@ -370,6 +371,40 @@ impl Cmd {
             .status()
             .with_context(|| format!("start {}", self.prog))?;
         Ok(st.code().unwrap_or(-1))
+    }
+}
+
+impl Cmd {
+    /// `capture`, but each line of its standard output goes to `each` as it comes, and `stdout` stays empty.
+    pub fn follow(&self, mut each: impl FnMut(&str)) -> Result<Captured> {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let mut child = self
+            .command()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("start {}", self.prog))?;
+        if let (Some(text), Some(mut pipe)) = (&self.stdin, child.stdin.take()) {
+            let _ = pipe.write_all(text.as_bytes());
+        }
+        if let Some(out) = child.stdout.take() {
+            for line in BufReader::new(out).lines() {
+                each(&line.with_context(|| format!("read what {} prints", self.prog))?);
+            }
+        }
+        let mut stderr = String::new();
+        if let Some(mut err) = child.stderr.take() {
+            err.read_to_string(&mut stderr)?;
+        }
+        let status = child
+            .wait()
+            .with_context(|| format!("wait for {}", self.prog))?;
+        Ok(Captured {
+            code: status.code(),
+            stdout: String::new(),
+            stderr,
+        })
     }
 }
 

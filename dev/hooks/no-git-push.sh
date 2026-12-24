@@ -6,7 +6,7 @@
 #   * `run_command` and `run`, when the command names `git` and `push` (or `send-pack`).
 #
 # `dev/hooks/hooks.json` declares it, `dev/compose.hooks.yaml` gives the coder that file
-# (`ADAM_HOOKS_FILE`) and `HOOKS_ALLOW_PROGRAMS=true`, `dev/hooks-e2e.sh` is the stack test and
+# (`ADAM_HOOKS_FILE`) and `HOOKS_ALLOW_PROGRAMS=true`, `cargo xtask dev e2e hooks` is the stack test and
 # `crates/adam-coder/tests/dev_hooks.rs` decides each shape below through the real adapter.
 #
 # The protocol is one JSON object per line on stdin and stdout: the hello is answered with a hello,
@@ -26,7 +26,7 @@
 
 set -eu
 
-# What the denied call's step records and the model reads. `dev/hooks-e2e.sh` matches this line:
+# What the denied call's step records and the model reads. `cargo xtask dev e2e hooks` matches this line:
 # keep it one line and its words.
 reason="dev stack: the deployment's hook program denies a push (no git push here)"
 

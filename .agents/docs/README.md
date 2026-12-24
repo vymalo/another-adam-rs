@@ -13,6 +13,7 @@ Diátaxis modes of ADR 0100: `how-to/`,
 |---|---|---|
 | [Commands and checks](reference/commands.md) | [Testing](../../docs/how-to/testing.md) | the commands CI runs, the database test rule and the commit rules |
 | [The chart, image and cluster jobs](reference/xtask-chart-image-cluster.md) | [Testing: other checks](../../docs/how-to/testing/other-checks.md) | the `cargo xtask` jobs that check what is deployed |
+| [The dev stack and bench jobs](reference/xtask-dev-stack.md) | [Testing: other checks](../../docs/how-to/testing/other-checks.md) | the `cargo xtask` jobs that drive the dev stack, and what puts it back when one is killed |
 | [Writing docs](how-to/write-these-docs.md) | [Write these docs](../../docs/how-to/write-these-docs.md) | the split, which page a change updates, how to write a page for people, what `docs-check` checks |
 | [Skills](how-to/install-the-adam-skills.md) | [Install the adam skills](../../docs/how-to/install-the-adam-skills.md) | the skills this repository provides, how consumers install them, how to write and keep one |
 | [Concepts: the evidence](explanation/concepts.md) | [Concepts](../../docs/explanation/concepts.md) | where the code defines each term of the [glossary](../../docs/architecture/12-glossary.md) |

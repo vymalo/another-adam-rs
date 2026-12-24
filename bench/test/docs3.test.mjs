@@ -50,7 +50,7 @@ test('the README numbers are the code\'s', () => {
 test('the README says what did not run, and no word of the market or a private value is in the slice\'s texts', () => {
   assert.match(README, /The dry run passed on this machine/);
   assert.match(README, /What the dry run did not cover/);
-  const texts = [README, ADR, read('../compose.yaml'), read('../dry-run.sh')].join('\n');
+  const texts = [README, ADR, read('../compose.yaml'), read('../../tools/xtask/src/bench.rs')].join('\n');
   assert.doesNotMatch(texts, /\b(revenue|pricing strategy|customers?|competitors?|market share)\b/i);
 });
 

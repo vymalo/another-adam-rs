@@ -14,5 +14,5 @@ Part of [testing](../testing.md).
 
 The write cost of a transcript-shaped run is **asserted**: `counting::measure_transcript_write` commits a 10 KB
 message 50 times through `CountingStore`. `transcript_measurement!` emits `measure_the_transcript_write` in each
-adapter, which asserts the S0 bound (under `50 × 20 KB` in all, under `20 KB` per commit). `dev/p2-measure.sh`
+adapter, which asserts the S0 bound (under `50 × 20 KB` in all, under `20 KB` per commit). `cargo xtask dev p2-measure`
 quotes the disk side; the numbers are in ADR 0055.

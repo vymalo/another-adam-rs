@@ -1,6 +1,6 @@
 ---
 name: probe
-description: "The agent dev/live-probe.sh asks: short answers, no persona, so a model's wire can be checked cheaply."
+description: "The agent cargo xtask dev live-probe asks: short answers, no persona, so a model's wire can be checked cheaply."
 limits:
   max_turns: 6
   max_output_tokens: 1024

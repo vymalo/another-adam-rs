@@ -204,7 +204,7 @@ impl Measurement {
     /// number, so a test's `commits` assertion cannot drift from it.
     pub const COMMITS: usize = 50;
 
-    /// The one line `dev/p2-measure.sh` parses and a test prints:
+    /// The one line `cargo xtask dev p2-measure` parses and a test prints:
     /// `p2-measure: commits=50 total_written=13290322 max_commit=521202 first_read=10434 final_read=521202`.
     /// The contract release prints the same fields with the head-and-delta numbers (the pre-contract
     /// line above is S0's baseline).
@@ -239,7 +239,7 @@ const MESSAGE_BYTES: usize = 10 * 1024;
 /// (`total < 50 × 20 KB`, `max < 20 KB`). The pre-contract baseline, on Memory, PostgreSQL and
 /// MongoDB (identical state JSON): `p2-measure: commits=50 total_written=13290322
 /// max_commit=521202 first_read=10434 final_read=521202` — 12× over the bound. The disk side is
-/// `dev/p2-measure.sh`; both numbers are recorded in
+/// `cargo xtask dev p2-measure`; both numbers are recorded in
 /// ADR 0055.
 ///
 /// # Panics

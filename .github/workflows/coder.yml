@@ -10,7 +10,7 @@ name: coder
 # checked to be static and to start in debian:bookworm-slim and alpine
 # (`cargo xtask image static-smoke`, ADR 0053 decision 11), then run through
 # the compose stack (scripted models, a git remote, a mock GitHub) with a task
-# that must end in a branch and one pull request (dev/coder-e2e.sh; also a task that names no
+# that must end in a branch and one pull request (cargo xtask dev e2e coder; also a task that names no
 # repository, which ends in a pull request on a repository named later; and all of them again with
 # the coder as a GitHub App installation, dev/compose.github-app.yaml; also a task that needs another
 # repository, which the coder may add only if the person says yes, and a no leaves it out; and a task
@@ -18,20 +18,20 @@ name: coder
 # one also reads a repository's branches through the GitHub MCP server, here its mock `mock-github-mcp`;
 # the image build itself runs the real server's tool list over stdio), and with
 # "Hi", which must get a greeting that says the agent's name, and with a changed
-# agent folder mounted in place of the default one (dev/greeting-e2e.sh). The same
+# agent folder mounted in place of the default one (cargo xtask dev e2e greeting). The same
 # image's one binary (adam-agent, ADR 0109) runs the coder with ADAM_PROFILE=coder, and serves any agent
 # folder in its default profile, `chat`: that is smoke-tested as a container by running the image with the
 # entrypoint `tini -- adam-agent` (`cargo xtask image agent-smoke`) and in the
 # compose stack as the service `agent`, where "hi" must be answered in role by the
 # folder it serves and a changed folder must change the answer after a restart
-# (dev/agent-e2e.sh), the coder asks three questions as one form and goes on with the
-# answers (dev/coder-choices-e2e.sh), and the same service on the researcher folder answers with
-# source cards and a graph on a screen that draws them (dev/agent-cards-e2e.sh), and on the painter folder
-# it makes a picture with an image MCP server and shares it as a file (dev/painter-e2e.sh). The slim image
+# (cargo xtask dev e2e agent), the coder asks three questions as one form and goes on with the
+# answers (cargo xtask dev e2e choices), and the same service on the researcher folder answers with
+# source cards and a graph on a screen that draws them (cargo xtask dev e2e cards), and on the painter folder
+# it makes a picture with an image MCP server and shares it as a file (cargo xtask dev e2e painter). The slim image
 # of `adam-agent` alone is built by agent.yml (ADR 0102). A pull request runs the seven default coder scenarios, the hook-program scenario
-# (dev/hooks-e2e.sh), and two of the App-mode ones; one that carries the
-# e2e-full label, or changes dev/, docker/coder/ or compose.yaml, runs all 20. main and a manual dispatch run all of
-# them (the other agent folders and the other five App scenarios).
+# (cargo xtask dev e2e hooks), and two of the App-mode ones; one that carries the
+# e2e-full label, or changes dev/, docker/coder/, compose.yaml or the scenarios (tools/xtask/src/dev), runs all 20.
+# main and a manual dispatch run all of them (the other agent folders and the other five App scenarios).
 # On main the image that passed is pushed by a second job that rebuilds it from the GitHub Actions
 # cache (every layer a hit, a minute), so the build starts beside the checks instead of after them
 # (ANR-1696).
@@ -63,9 +63,12 @@ on:
       - tools/xtask/src/image.rs
       - tools/xtask/src/image/**
       - tools/xtask/src/util.rs
-      # The compose e2e below: the scripted models, the git remote, the script.
+      # The compose e2e below: the scripted models, the git remote, the scenarios.
       - compose.yaml
       - dev/**
+      - tools/xtask/src/afterwards.rs
+      - tools/xtask/src/dev.rs
+      - tools/xtask/src/dev/**
       - .github/workflows/coder.yml
   # The full compose e2e on demand, without a commit to main.
   workflow_dispatch:
@@ -134,7 +137,7 @@ jobs:
             rust=true; docker=true
           fi
           echo "$changed" | grep -qE '^(crates/|bin/)' && rust=true
-          echo "$changed" | grep -qE '^(docker/|tools/xtask/src/image)' && docker=true
+          echo "$changed" | grep -qE '^(docker/|tools/xtask/src/(image|dev|afterwards))' && docker=true
           printf 'rust=%s\ndocker=%s\n' "$rust" "$docker" >> "$GITHUB_OUTPUT"
 
   helm:
@@ -310,7 +313,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck
-        run: shellcheck deploy/coder/tests/*.sh docker/coder/test/*.sh dev/*.sh
+        run: shellcheck deploy/coder/tests/*.sh docker/coder/test/*.sh dev/hooks/*.sh
       - name: the stub model compiles
         run: python3 -m py_compile docker/coder/test/fake-model.py
 
@@ -466,7 +469,7 @@ jobs:
             test -p adam-coder --test real_language_servers --features adam-llm-agent/schema --locked
       # The image that just passed, in the compose stack: the coder gets a task
       # over A2A, its scripted model drives prepare -> write the file
-      # -> checks -> commit and push -> pull request, and dev/coder-e2e.sh
+      # -> checks -> commit and push -> pull request, and cargo xtask dev e2e coder
       # checks the artifacts, mock-github's journal and git-server. Run three times (and the second repository
       # twice, with the person's yes and no):
       # the default script, with the coder
@@ -476,12 +479,13 @@ jobs:
       # the same three again with the coder as a GitHub App installation.
       # The job's own Postgres service holds 5432, so the stack's Postgres
       # moves to POSTGRES_PORT.
-      # Last, dev/resume-e2e.sh proves A3 (docs/architecture/05-runtime.md §21a row A3): a fresh
-      # coder must reach `/healthz` 200 and claim a waiting run under the script's ceilings. It
+      # Last, cargo xtask dev e2e resume proves A3 (docs/architecture/05-runtime.md §21a row A3): a fresh
+      # coder must reach `/healthz` 200 and claim a waiting run under the ceilings. It
       # asserts A2's invariant first (the run is `runnable` and the lease is NULL after the
       # SIGTERM), so a violation of A2 is not misread as a violation of A3.
       # A pull request runs the default and the first App scenarios; the full set when it carries the e2e-full label
-      # or changes the compose stack (dev/, docker/coder/ or compose.yaml). main and workflow_dispatch run everything.
+      # or changes the compose stack (dev/, docker/coder/ or compose.yaml) or its scenarios (tools/xtask/src/dev). main
+      # and workflow_dispatch run everything.
       - name: Does this pull request need the full compose e2e?
         id: e2e
         if: github.event_name == 'pull_request' && steps.guard.outputs.ready == 'true'
@@ -498,7 +502,7 @@ jobs:
             full=true
           fi
           if gh api --paginate "repos/${{ github.repository }}/pulls/${{ github.event.number }}/files" \
-              --jq '.[].filename' | grep -Eq '^(dev/|docker/coder/|compose\.yaml$)'; then
+              --jq '.[].filename' | grep -Eq '^(dev/|docker/coder/|compose\.yaml$|tools/xtask/src/(dev|afterwards))'; then
             full=true
           fi
           echo "full=$full" >> "$GITHUB_OUTPUT"
@@ -506,8 +510,8 @@ jobs:
         if: steps.guard.outputs.ready == 'true'
         env:
           POSTGRES_PORT: "15432"
-          # dev/uploads-e2e.sh's scenario: a file over this cap goes to the bucket by reference.
-          # It is set for the whole job, so the script's own `up` sees no change and does not
+          # cargo xtask dev e2e uploads's scenario: a file over this cap goes to the bucket by reference.
+          # It is set for the whole job, so the scenario's own `up` sees no change and does not
           # recreate the coder; no other scenario shares a file.
           UPLOADS_INLINE_MAX_BYTES: "1024"
           E2E_FULL: ${{ github.event_name != 'pull_request' || steps.e2e.outputs.full == 'true' }}
@@ -517,65 +521,65 @@ jobs:
           docker compose --profile app build git-server
           docker compose --profile app up -d --no-build --wait \
             postgres mock-openai mock-github mock-github-mcp mock-uploads git-server coder agent
-          sh dev/coder-e2e.sh
+          cargo xtask dev e2e coder
           # The coder edits the files itself (read_file, write_file).
-          SCENARIO=files sh dev/coder-e2e.sh
+          SCENARIO=files cargo xtask dev e2e coder
           # No repository is named: the project is built in a scratch slot, the task waits for the
           # person to name one, and what was checked is what is pushed to it.
-          SCENARIO=scratch sh dev/coder-e2e.sh
+          SCENARIO=scratch cargo xtask dev e2e coder
           # The task needs a second repository: the coder asks the person (request_repository), and
           # only a yes adds it. With the yes the pull request has the library's greeting; with a no
           # git-server is never asked for the library and no pull request is opened.
-          SCENARIO=second-repo ANSWER=yes sh dev/coder-e2e.sh
-          SCENARIO=second-repo ANSWER=no sh dev/coder-e2e.sh
+          SCENARIO=second-repo ANSWER=yes cargo xtask dev e2e coder
+          SCENARIO=second-repo ANSWER=no cargo xtask dev e2e coder
           # A repository is created for the scratch project, only after the person's yes: with it
           # mock-github sees exactly one creation (private, empty) and the pull request follows; with
           # a no it sees none.
-          SCENARIO=create-repo ANSWER=yes sh dev/coder-e2e.sh
-          SCENARIO=create-repo ANSWER=no sh dev/coder-e2e.sh
+          SCENARIO=create-repo ANSWER=yes cargo xtask dev e2e coder
+          SCENARIO=create-repo ANSWER=no cargo xtask dev e2e coder
           # uploads/v1's outgoing direction: the model writes a file over the inline cap, share_file
           # asks the mock thread tools for a slot, PUTs the bytes to the mock bucket, and the task's
           # artifact names the uploadId with no bytes in it — the bucket's journal is read back and
           # compared byte for byte. (UPLOADS_E2E_TAMPER=1 is the red proof, run by hand.)
-          sh dev/uploads-e2e.sh
+          cargo xtask dev e2e uploads
           # The other agent folders, and the greeting. A pull request skips it: the two App scenarios
           # after it still prove the App path and the file tools.
           if [ "$E2E_FULL" = "true" ]; then
             # The greeting, and the mounted agent folder (it restarts the coder on an edited copy).
-            sh dev/greeting-e2e.sh
+            cargo xtask dev e2e greeting
             # The general agent: "hi" answered in role by its folder, and an edited folder changes the
             # answer after a restart (it restarts `agent` on an edited copy).
-            sh dev/agent-e2e.sh
+            cargo xtask dev e2e agent
             # The coder asks three questions as one form (the screen's catalog in the message's
             # metadata), the answers come back as one A2UI action, and it goes on; on a screen it
             # cannot read, the options are text.
-            sh dev/coder-choices-e2e.sh
+            cargo xtask dev e2e choices
             # The researcher folder on the same service (it restarts `agent` on a copy of it and the model
             # mock-researcher, and puts the default back): sources as cards and a graph on a screen with
             # catalog version 3, words only on one without Cards or without a catalog.
-            sh dev/agent-cards-e2e.sh
+            cargo xtask dev e2e cards
             # The painter folder (it restarts `agent` on a copy of it, the model mock-painter and plain
             # http to the image server, and puts the default back): the instructions of the image server
             # reach the model, the picture is a shared file, and the server's prompt is a command.
-            sh dev/painter-e2e.sh
+            cargo xtask dev e2e painter
           fi
           # The same coder scenarios again, the coder now a GitHub App installation instead of a token
           # (dev/compose.github-app.yaml: an init service makes a throwaway key, GITHUB_TOKEN is off).
-          # Last, because the scripts above restart the coder without the override. Each asserts that
+          # Last, because the scenarios above restart the coder without the override. Each asserts that
           # the coder traded a JWT for an installation token at mock-github and that every call to the
           # repositories' API carried that token.
           export GITHUB_AUTH=app
           docker compose -f compose.yaml -f dev/compose.github-app.yaml --profile app up -d --no-build --wait coder
           # The App has no pinned installation (GITHUB_APP_OWNERS): the first run after the coder started
           # also asserts the installation lookup, which the coder then keeps.
-          EXPECT_INSTALLATION_LOOKUP=1 sh dev/coder-e2e.sh
-          SCENARIO=files sh dev/coder-e2e.sh
+          EXPECT_INSTALLATION_LOOKUP=1 cargo xtask dev e2e coder
+          SCENARIO=files cargo xtask dev e2e coder
           if [ "$E2E_FULL" = "true" ]; then
-            SCENARIO=scratch sh dev/coder-e2e.sh
-            SCENARIO=second-repo ANSWER=yes sh dev/coder-e2e.sh
-            SCENARIO=second-repo ANSWER=no sh dev/coder-e2e.sh
-            SCENARIO=create-repo ANSWER=yes sh dev/coder-e2e.sh
-            SCENARIO=create-repo ANSWER=no sh dev/coder-e2e.sh
+            SCENARIO=scratch cargo xtask dev e2e coder
+            SCENARIO=second-repo ANSWER=yes cargo xtask dev e2e coder
+            SCENARIO=second-repo ANSWER=no cargo xtask dev e2e coder
+            SCENARIO=create-repo ANSWER=yes cargo xtask dev e2e coder
+            SCENARIO=create-repo ANSWER=no cargo xtask dev e2e coder
           fi
           # The deployment's hook programs (ADR 0050, slice P2). dev/compose.hooks.yaml mounts
           # dev/hooks/ (a program that speaks adam-hooks/1 and answers `tool.before` with a deny for
@@ -590,16 +594,16 @@ jobs:
           hooks_agent=$(sh dev/hooks/make-agent.sh)
           CODER_AGENT_DIR=$hooks_agent docker compose -f compose.yaml -f dev/compose.hooks.yaml --profile app up -d --no-build --wait \
             postgres mock-openai mock-github mock-github-mcp git-server coder agent
-          CODER_AGENT_DIR=$hooks_agent sh dev/hooks-e2e.sh
+          CODER_AGENT_DIR=$hooks_agent cargo xtask dev e2e hooks
           docker compose --profile app up -d --no-build --wait coder
           rm -rf "$hooks_agent"
           # Resume budget (spec row A3 of docs/architecture/05-runtime.md): a fresh coder must reach
-          # `/healthz` 200 and claim a waiting run under the script's ceilings. The script recreates
+          # `/healthz` 200 and claim a waiting run under the ceilings. The scenario recreates
           # the coder (down + remove the coder-work volume + up), so it is last in this step: the
           # teardown that follows does not depend on the coder's state, and a pull request that
           # touches `dev/` runs it as part of the always-on check.
           unset GITHUB_AUTH
-          sh dev/resume-e2e.sh
+          cargo xtask dev e2e resume
       - name: Compose e2e logs
         if: failure() && steps.guard.outputs.ready == 'true'
         run: docker compose -f compose.yaml -f dev/compose.github-app.yaml --profile app logs --no-color

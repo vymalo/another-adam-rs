@@ -41,7 +41,7 @@ A change that alters behaviour updates its page in the same pull request:
 | a process, lifecycle, port, role or the store schema | [`docs/architecture.md`](../../../docs/architecture/README.md) (diagram and tables) |
 | the agent file format, validation, `#[tool]` | `docs/reference/agent-files.md`, `docs/how-to/write-an-agent.md` |
 | the chart or the image | `deploy/coder/README.md`, `docs/how-to/deploy-the-coder.md` |
-| compose, a mock, a scripted model, an e2e script | `docs/reference/dev-stack.md`, `docs/how-to/run-locally.md`, `docs/how-to/testing.md` |
+| compose, a mock, a scripted model, an e2e scenario | `docs/reference/dev-stack.md`, `docs/how-to/run-locally.md`, `docs/how-to/testing.md` |
 | a path a first-party skill cites | the skill (docs-check fails on a missing path) |
 | a setting or a feature of any surface (coder, folder agent, engine, the card) | the parity table (kept by the maintainers since 2026-12-03): fill every column, or list the gap |
 | a failure interleaving of child runs, sessions or remote tasks | both pages of `reference/child-runs.md`, same row number |

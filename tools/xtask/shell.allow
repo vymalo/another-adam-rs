@@ -39,20 +39,3 @@ dev/hooks/no-git-push.sh
 # Kept: the git hook that checks a commit message runs before any cargo build, and the commit-lint workflow
 # runs the same file, so the rule is written once.
 tools/commit-lint.sh
-
-# To port: the scripts CI and people run on a machine that has cargo.
-bench/dry-run.sh
-dev/agent-cards-e2e.sh
-dev/agent-e2e.sh
-dev/chat.sh
-dev/coder-choices-e2e.sh
-dev/coder-e2e.sh
-dev/gateway-usage-check.sh
-dev/greeting-e2e.sh
-dev/hooks-e2e.sh
-dev/live-probe.sh
-dev/p2-measure.sh
-dev/painter-e2e.sh
-dev/promotion-e2e.sh
-dev/resume-e2e.sh
-dev/uploads-e2e.sh

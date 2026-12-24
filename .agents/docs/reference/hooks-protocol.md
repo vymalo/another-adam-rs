@@ -67,7 +67,7 @@ The deployment's file and switch (`ADAM_HOOKS_FILE`, `HOOKS_ALLOW_PROGRAMS`) and
 and `adam-coder` are slice **P2**, built 2026-11-28 (ANR-1301): `crates/adam-service/src/hooks.rs` parses the file
 and `HooksSettings::hook_set_for` starts the programs that apply to the agent, both binaries give the set to the
 assembly (`BoundDef::hooks`), so the root and every subagent run it first, and a program that cannot start is exit
-78 (`dev/hooks-e2e.sh` is the stack-level proof). The chart's `config.hooks.*` values (a ConfigMap mounted read-only at `/etc/adam/hooks`, and the switch) are **P3**, built 2026-12-10 (`cargo xtask chart render-check` holds the checks). Actions are **H1d**: a reply
+78 (`cargo xtask dev e2e hooks` is the stack-level proof). The chart's `config.hooks.*` values (a ConfigMap mounted read-only at `/etc/adam/hooks`, and the switch) are **P3**, built 2026-12-10 (`cargo xtask chart render-check` holds the checks). Actions are **H1d**: a reply
 that asks for one is refused with `Unsupported`, never dropped.
 
 ## The proof of ADR 0050 (2026-12-13)
@@ -78,7 +78,7 @@ that asks for one is refused with `Unsupported`, never dropped.
   `adam_audit`. With `OTEL_EXPORTER_OTLP_ENDPOINT` set it is also an OTLP log record. A folder that does not list it runs none.
 * **A program vetoes every push on the dev stack.** `dev/hooks/no-git-push.sh` refuses `commit_and_push`, `publish_scratch`
   and a `run_command` or `run` that names `git` and `push`. `crates/adam-coder/tests/dev_hooks.rs` decides each shape through
-  the real adapter. `dev/hooks-e2e.sh` runs the stack. The step of the push fails with the program's reason. Nothing reaches
+  the real adapter. `cargo xtask dev e2e hooks` runs the stack. The step of the push fails with the program's reason. Nothing reaches
   git-server. The `audit` line of the same call is a `tool.denied` with that reason.
 * **Fail closed.** A program that cannot start is exit 78. One that dies or is late makes its deciding points `Transient`
   (`crates/adam-hook-exec/tests/exec.rs`). The plugin is an observer, so losing it never allows a call and never stops one.

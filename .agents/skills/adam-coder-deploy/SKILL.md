@@ -272,8 +272,8 @@ Try it out calls the address the page was opened from, so it works through the p
 deploy/coder/README.md).
 
 Then the compose scenarios of the `image` job in `.github/workflows/coder.yml`
-(`dev/coder-e2e.sh`, `dev/greeting-e2e.sh`, `dev/agent-e2e.sh`, `dev/coder-choices-e2e.sh`,
-`dev/agent-cards-e2e.sh`): read the job for the exact order and variables.
+(`cargo xtask dev e2e coder`, `cargo xtask dev e2e greeting`, `cargo xtask dev e2e agent`, `cargo xtask dev e2e choices`,
+`cargo xtask dev e2e cards`): read the job for the exact order and variables.
 
 ## Pitfalls
 

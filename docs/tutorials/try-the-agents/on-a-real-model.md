@@ -9,7 +9,7 @@ environment, never from a file of this repository.
 export MODEL_BASE_URL=https://your-gateway.example/v1 MODEL=your-model
 export MODEL_API_KEY=...                   # from your shell or password manager
 docker compose -f compose.yaml -f dev/compose.real-model.yaml --profile app up -d --wait
-dev/chat.sh
+cargo xtask dev chat
 ```
 
 **Sign-in instead of a key** (an OAuth 2.0 issuer with the device grant): set `MODEL_AUTH=device` and the issuer, no

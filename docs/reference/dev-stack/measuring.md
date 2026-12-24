@@ -1,6 +1,6 @@
 # Measuring a run's writes
 
-`dev/p2-measure.sh` runs the transcript measurement `counting::measure_transcript_write` (one run, 50 commits, each
+`cargo xtask dev p2-measure` runs the transcript measurement `counting::measure_transcript_write` (one run, 50 commits, each
 appending a 10 KB message) against the stack. Per store it prints:
 
 - PostgreSQL: `pg_relation_size` and `pg_total_relation_size` of the run and journal tables, the `pg_stat_wal` delta

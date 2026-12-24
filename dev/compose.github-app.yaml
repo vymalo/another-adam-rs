@@ -11,7 +11,7 @@
 # that git, the REST API and the GitHub MCP server's calls (the mock) are then given. The owners are the
 # accounts the coder may act for and none other: `local` (the repositories of git-server), `scratch` (what
 # the scratch and create-repo scenarios publish to) and `other-org`. Pinned mode (`GITHUB_APP_INSTALLATION_ID`)
-# is covered by the tests of the crates and of the binary. `dev/coder-e2e.sh` with GITHUB_AUTH=app asserts
+# is covered by the tests of the crates and of the binary. `cargo xtask dev e2e coder` with GITHUB_AUTH=app asserts
 # the lookup and the trade.
 #
 # The key is made here, once, into a volume: an init service runs `openssl genrsa` and gives the
