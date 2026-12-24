@@ -27,6 +27,7 @@
 //!
 //! * [`Transition::Continue`]: commit, stay runnable.
 //! * [`Transition::Park`]: wait for a timer and/or an inbound message
+//! * [`Transition::Wait`]: wait for an inbound message, up to a limit
 //!   ([`Runtime::deliver`]).
 //! * [`Transition::Done`] / [`Transition::Fail`]: terminal.
 //! * [`AgentError::Transient`]: retried with exponential backoff

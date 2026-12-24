@@ -17,6 +17,9 @@ tool asks. The `coder` profile does not have it.
 The person answers through [`approvals/v1`](../../../docs/reference/extensions/approvals.md), or in words. A subagent and
 a schedule have no person to ask, so the call is refused there. Every access tier asks.
 
+After 24 hours without an answer the call is refused and the run goes on. A restart does not reset the time. The limit
+holds for a hook program's `ask` too.
+
 The question comes after the deployment's hook programs. A host that builds `WorkerParts` by hand adds `approval_tools`
 (`ApprovalTools::default()` asks about nothing).
 

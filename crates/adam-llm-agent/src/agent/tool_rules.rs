@@ -82,6 +82,10 @@ pub(super) fn approval_question(tool: &str, question: &str) -> String {
     )
 }
 
+/// What the model reads for a call nobody answered in time.
+pub(super) const NOT_ANSWERED: &str = "not run: nobody approved the call in time. Do not call it \
+                                       again unless the person asks; go on without it";
+
 /// What the model reads for a call the person did not approve: the refusal, with their words.
 pub(super) fn not_approved(answer: &str) -> String {
     let answer = answer.trim();

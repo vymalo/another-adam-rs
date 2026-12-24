@@ -18,7 +18,8 @@ Consumers: [`adam-llm-agent`](../adam-llm-agent/README.md) (model and tool loops
 ## Pages
 
 [Starting without stepping](docs/starting.md) · [Continuing a run](docs/continuing.md) ·
-[A message while a run finishes](docs/reopen.md) · [Session configuration](docs/session-config.md) ·
+[A message while a run finishes](docs/reopen.md) · [Waiting up to a limit](docs/wait.md) ·
+[Session configuration](docs/session-config.md) ·
 [Session messaging](docs/session-messaging.md) · [Usage events and metrics](docs/events.md) ·
 [Files by reference](docs/files.md)
 

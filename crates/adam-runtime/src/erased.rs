@@ -213,6 +213,13 @@ impl<A: Agent> ErasedAgent for Erased<A> {
                     wake_at,
                 },
             },
+            Transition::Wait { state, until } => Stepped {
+                split: self.split(&state)?,
+                transition: Transition::Wait {
+                    state: encode(&state)?,
+                    until,
+                },
+            },
             Transition::Done { state, output } => Stepped {
                 split: self.split(&state)?,
                 transition: Transition::Done {

@@ -62,6 +62,16 @@ pub enum Transition<S> {
         /// Optional timer.
         wake_at: Option<Timestamp>,
     },
+    /// Commit `state` and wait for an inbound message, as `Park` with no timer does, but no later
+    /// than `until`: past it the agent is stepped with an empty inbox. The run reads as
+    /// [`waiting`](crate::RunView::waiting) all the while, so a front shows it as waiting for the
+    /// person and not as working on a timer.
+    Wait {
+        /// State to commit.
+        state: S,
+        /// When the wait ends without a message.
+        until: Timestamp,
+    },
     /// Finish successfully.
     Done {
         /// Final state.

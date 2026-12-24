@@ -222,6 +222,9 @@ fn offered(view: &RunView, context_id: &str) -> Option<Value> {
     if let Some(arguments) = shown.get("arguments") {
         ask["arguments"] = arguments.clone();
     }
+    if let Some(expires) = approval.get("expires_at").filter(|at| at.is_string()) {
+        ask["expiresAt"] = expires.clone();
+    }
     Some(ask)
 }
 

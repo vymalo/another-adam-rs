@@ -11,7 +11,8 @@
 
 - `deny` refuses the action and the run goes on with your reason. At `run.ending` it keeps the run going, and your reason is
   what the model reads next.
-- `ask` parks the run for a person's approval (`tool.before` only).
+- `ask` parks the run for a person's approval (`tool.before` only). `adam-agent` refuses the call after 24 hours without
+  an answer.
 - `stop` fails the run with your reason.
 
 An **observer** point is a catalogue event (`run.started`, `tool.completed`, `model.failed`, ...), an exact name, `ns.*` or

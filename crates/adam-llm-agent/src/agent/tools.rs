@@ -263,6 +263,13 @@ impl LlmAgent {
                         &question,
                         &arguments,
                     );
+                    let expires_at = match self.approval_limit {
+                        Some(limit) => {
+                            let ms = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
+                            Some(self.deadline_after(ctx, ms).await?)
+                        }
+                        None => None,
+                    };
                     state.approvals_asked.push(call.id.clone());
                     state.approval = Some(crate::conversation::Approval {
                         call_id: call.id.clone(),
@@ -271,6 +278,7 @@ impl LlmAgent {
                         arguments,
                         approved: false,
                         shown,
+                        expires_at,
                     });
                     return Ok(Flow::Park);
                 }

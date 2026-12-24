@@ -13,10 +13,14 @@ of `application/vnd.vymalo.approval+json`:
 | `callId`, `tool` | the call, 1 to 128 characters each, on one line |
 | `question` | the hook's words, at most 4 KiB |
 | `arguments` | what the call runs with, whole, at most 16 KiB; absent when it is not shown |
+| `expiresAt` | when the call is refused if nobody has answered, RFC 3339; absent when the agent sets no limit |
 | `argumentsCut` | `true` when anything is left out, masked or shortened, or holds a control character: offer no plain Allow |
 
 **The answer.** A message that names the task, with one part of `application/vnd.vymalo.approval-answer+json`:
 `{"callId", "decision": {"type": "allow"}}` or `{"type": "refuse", "reason"?}` (at most 500 characters).
+
+**No answer.** `adam-agent` refuses a call after 24 hours: the model reads that nobody answered, and the task goes on by
+itself, so a client reads it again after `expiresAt`. An answer delivered in time counts whenever the agent reads it.
 
 **What is refused** (`InvalidParams`, nothing delivered):
 

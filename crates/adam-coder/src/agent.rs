@@ -1380,7 +1380,7 @@ fn child_model_wait(wait: &adam_llm_agent::PendingWait) -> Option<&adam_llm_agen
 fn commands_end_with(transition: &Transition<Conversation>, child: bool) -> Option<&'static str> {
     match transition {
         Transition::Done { .. } | Transition::Fail { .. } if !child => Some("the run ended"),
-        Transition::Park { state, .. }
+        Transition::Park { state, .. } | Transition::Wait { state, .. }
             if matches!(
                 state.pending_wait,
                 Some(adam_llm_agent::PendingWait::Question(_))

@@ -590,3 +590,38 @@ async fn a_subscriber_is_sent_the_ask() {
     assert_eq!(seen[0][0].as_ref().unwrap()["callId"], "c1");
     assert_eq!(seen[1], vec![None]);
 }
+
+/// An agent that limits the wait says when it ends, and past it the task goes on by itself: a
+/// late answer runs nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_ask_says_when_it_expires_and_the_task_goes_on_after_it() {
+    for (backend_name, store) in stores().await {
+        let mut rig = Rig::new(&store, StepIo::default());
+        rig.agent = LlmAgent::builder(&rig.name, rig.mock.clone(), "m")
+            .tool(Effect(rig.runs.clone()))
+            .plugin(Asks)
+            .approval_limit(Duration::from_secs(2))
+            .build();
+        rig.mock
+            .push_tool_calls(vec![call("c1", "effect", json!({"path": "a.txt"}))])
+            .push_text("done");
+        let who = uniq("alice");
+        let (backend, worker) = rig.process();
+        let task = asked(&backend, &active(&who)).await;
+        let ask = ask_of(&task.status).expect("the ask");
+        let expires: adam_core::time::Timestamp = ask["expiresAt"]
+            .as_str()
+            .expect("when it expires")
+            .parse()
+            .expect("a timestamp");
+        assert!(expires > adam_core::store::now(), "{ask}");
+        wait_state(&backend, &active(&who), &task.id, TaskState::Completed).await;
+        assert!(adam_core::store::now() >= expires);
+        assert!(refused_with(
+            send(&backend, &active(&who), allows("c1"), &task).await,
+            APPROVAL_NOT_WAITING
+        ));
+        worker.stop().await;
+        assert_eq!(rig.ran(), 0, "{backend_name}");
+    }
+}

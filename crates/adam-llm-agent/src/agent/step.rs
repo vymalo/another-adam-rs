@@ -15,6 +15,7 @@ impl LlmAgent {
         };
         let (Transition::Continue(state)
         | Transition::Park { state, .. }
+        | Transition::Wait { state, .. }
         | Transition::Done { state, .. }
         | Transition::Fail { state, .. }) = &mut transition;
         crate::signing::sign_messages(
@@ -198,10 +199,7 @@ impl LlmAgent {
                         self.forget_chars(ctx.run_id());
                         Transition::Fail { state, error }
                     }
-                    _ => Transition::Park {
-                        state,
-                        wake_at: None,
-                    },
+                    _ => Self::wait_for_person(state),
                 });
             }
             Compacted::No => {}
@@ -314,6 +312,9 @@ impl LlmAgent {
             }
             _ => None,
         };
+        // Nobody answered the call the run holds within its limit: it is refused before what arrived
+        // is read, so late words reach the model as a message and never as the answer.
+        let expired = Self::expire_approval(&mut state, &inbox, ctx.now());
         // A message that arrived is decided before its images are admitted (ADR 0050, slice H1b):
         // a refused one is left out, its files are not kept, and the task goes on. Each decision is
         // a journaled step of its own; a replay reads it and asks no hook again.
@@ -321,7 +322,8 @@ impl LlmAgent {
         // The images that came with a message are admitted and kept in journaled steps of their
         // own, before the message is read: it is read from the references those steps recorded.
         let admitted = self.admit_images(ctx, &mut state, &inbox).await?;
-        let absorbed = self.absorb_inbox(&mut state, inbox, &admitted);
+        let mut absorbed = self.absorb_inbox(&mut state, inbox, &admitted);
+        absorbed.approvals.extend(expired);
         for (call_id, refusal) in &absorbed.refusals {
             ctx.emit(RunEvent::Custom {
                 kind: "answer_refused".into(),
@@ -336,10 +338,7 @@ impl LlmAgent {
         if absorbed.waiting {
             // Woken without an answer (nothing usable arrived), or the answer was refused and the
             // tool asked again: keep waiting.
-            return Ok(Transition::Park {
-                state,
-                wake_at: None,
-            });
+            return Ok(Self::wait_for_person(state));
         }
         // A copy of a message the run has read, delivered again while this step runs, is not a
         // reason for another turn.
@@ -677,10 +676,7 @@ impl LlmAgent {
                 }
                 Transition::Continue(state)
             }
-            Flow::Park => Transition::Park {
-                state,
-                wake_at: None,
-            },
+            Flow::Park => Self::wait_for_person(state),
             Flow::Wait => Transition::Park {
                 wake_at: Some(self.next_poll(ctx)),
                 state,

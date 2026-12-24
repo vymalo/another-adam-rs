@@ -17,6 +17,66 @@ fn user_message_of(text: &str, payload: &Value, items: &[Item]) -> Message {
 }
 
 impl LlmAgent {
+    /// Refuse the call the run holds for the person when its time is up and `inbox` brings no answer
+    /// that was sent in time: the model reads that nobody answered. An answer delivered before the
+    /// limit counts whenever it is read, so a worker that was down loses none.
+    pub(super) fn expire_approval(
+        state: &mut Conversation,
+        inbox: &[Inbound],
+        now: Timestamp,
+    ) -> Option<ApprovalAnswer> {
+        let held = state.approval.as_ref().filter(|held| !held.approved)?;
+        let until = held.expires_at.filter(|until| *until <= now)?;
+        let in_time = inbox.iter().any(|inbound| {
+            inbound.received_at <= until
+                && !state.has_read(&inbound.id)
+                && if crate::approval::is_typed(&inbound.payload) {
+                    crate::approval::answer_for_held(state, &inbound.payload).is_some()
+                } else {
+                    // Words of a client that answers by the call's id decide nothing.
+                    !(held.shown.is_some() && crate::approval::answers_by_id(&inbound.payload))
+                        && parse_user_text(&inbound.payload).is_ok()
+                }
+        });
+        if in_time {
+            return None;
+        }
+        let held = state.approval.take()?;
+        state.pending_wait = None;
+        if state
+            .pending_calls
+            .first()
+            .is_some_and(|c| c.id == held.call_id)
+        {
+            state.pending_calls.remove(0);
+        }
+        Arc::make_mut(&mut state.messages)
+            .push(Message::tool_error(held.call_id.clone(), NOT_ANSWERED));
+        Some(ApprovalAnswer {
+            inbound: format!("expired:{}", held.call_id),
+            call_id: held.call_id,
+            tool: held.tool,
+            approved: false,
+        })
+    }
+
+    /// The park of a run that waits for the person: up to the limit of the approval it holds, else
+    /// for as long as it takes.
+    pub(super) fn wait_for_person(state: Conversation) -> Transition<Conversation> {
+        let until = state
+            .approval
+            .as_ref()
+            .filter(|held| !held.approved)
+            .and_then(|held| held.expires_at);
+        match until {
+            Some(until) => Transition::Wait { state, until },
+            None => Transition::Park {
+                state,
+                wake_at: None,
+            },
+        }
+    }
+
     /// Move inbound messages into the state; the first one answers a pending question.
     /// [`Absorbed::waiting`] is `true` when the run must keep waiting for that answer.
     ///

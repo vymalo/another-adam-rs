@@ -9,6 +9,9 @@ use adam_llm_agent::{Decision, HookResult, HookedCall, Plugin};
 /// The variable that names the tools whose calls wait for the person's yes.
 pub const APPROVAL_TOOLS_ENV: &str = "APPROVAL_TOOLS";
 
+/// How long a call waits for the person's yes. Past it the call is refused and the run goes on.
+pub const APPROVAL_LIMIT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 /// The plugin's registered name.
 const NAME: &str = "approval-tools";
 

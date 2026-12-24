@@ -353,6 +353,8 @@ pub struct LlmAgent {
     reasoning_effort: Option<ReasoningEffort>,
     /// How a run waits on a model that refused it ([`LlmAgentBuilder::model_parking`]).
     model_parking: ModelParking,
+    /// How long an approval waits for its answer ([`LlmAgentBuilder::approval_limit`]).
+    approval_limit: Option<Duration>,
     /// The urgency the code that built the agent asks for, for every run ([`LlmAgentBuilder::urgency`]).
     urgency: Option<Urgency>,
     /// The urgency the agent's folder asks for, for a run nobody waits on
@@ -533,6 +535,7 @@ impl LlmAgent {
             tool_retry: BTreeMap::new(),
             reasoning_effort: None,
             model_parking: ModelParking::default(),
+            approval_limit: None,
             urgency: None,
             folder_urgency: None,
             urgency_policy: UrgencyPolicy::default(),
