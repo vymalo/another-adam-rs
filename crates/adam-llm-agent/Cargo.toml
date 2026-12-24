@@ -65,5 +65,15 @@ secrecy.workspace = true
 wiremock.workspace = true
 tempfile.workspace = true
 
+# The load test of the PostgreSQL store (`examples/store_load.rs`): the notifications and the pool a deployed
+# process has.
+adam-notify-postgres.workspace = true
+adam-postgres.workspace = true
+
+# A measurement, run by hand; its own arithmetic is tested.
+[[example]]
+name = "store_load"
+test = true
+
 [lints]
 workspace = true

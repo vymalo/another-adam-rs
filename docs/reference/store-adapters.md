@@ -7,6 +7,7 @@ Schema: Data: the run store.
 - [Using a store](store-adapters/using.md)
 - [What a read returns: head, state and `run_header`](store-adapters/reads.md)
 - [Connecting PostgreSQL](store-adapters/connect.md)
+- [What limits the PostgreSQL store](store-adapters/postgres-limits.md), measured
 - [Blobs](store-adapters/blobs.md)
 - [Bodies and heads](store-adapters/bodies.md), [the head read](store-adapters/head-read.md)
 - [The write key and deterministic ids](store-adapters/write-key.md)

@@ -8,7 +8,7 @@ Part of the [roadmap](../../ROADMAP.md).
 |---|---|
 | The first live run of the coder | a real model, GitHub and cluster at once, each with unknowns (wire shapes, a GitHub App on every account, a CNI that enforces the network policy), plus the platform's operator and the orchestrator |
 | A coder safe for many people (#119, #121, #122, #123) | four linked pieces; identity depends on the orchestrator (ADR 0072) |
-| The coder at scale (#127, the store service, replication) | a sized, backed-up, pruned database, and a load test that names the real limit first |
+| The coder at scale (#127, the store service, replication) | a sized, backed-up, pruned database. The [load test](../reference/store-adapters/postgres-limits.md) names the limits on a small machine; a production-sized run is open |
 | The memory (ADR 0081) | the paired study needs a real model |
 | The run's observability (ADR 0075) | a pipeline that must say nothing about a person: the redaction rules are the work |
 

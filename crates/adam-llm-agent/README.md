@@ -14,6 +14,7 @@ An `adam_runtime::Agent` over [`adam-model`](../adam-model/README.md) (`DynModel
 - [Urgency](docs/urgency.md) and [off-peak hours](docs/off-peak.md): how long a call may wait.
 - [Built-ins](docs/built-ins.md): `current_time`, files, session messaging, tool sources.
 - [The reviewer](docs/reviewer.md): the promotion judge.
+- [The store load test](../../docs/how-to/testing/store-load.md): `examples/store_load.rs`, many runs over a scripted model.
 
 ## The summary prompt
 
