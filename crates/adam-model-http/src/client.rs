@@ -445,7 +445,8 @@ impl HttpEndpoint {
             // A call to a person's own model that its key's state or cap refuses is final: it is not parked, not retried, and
             // never answered by another model. This is read before the credentials may park it.
             if let Some(slug) = refusal.slug()
-                && let Some(error) = errors::own_key_refusal(status.as_u16(), slug, &text)
+                && let Some(error) =
+                    errors::own_key_refusal(status.as_u16(), slug, content_type.as_deref(), &raw)
             {
                 return Err(error);
             }
