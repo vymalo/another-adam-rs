@@ -33,6 +33,12 @@ fn what_this_macos_does() {
         "(allow default)(deny sysctl-read (sysctl-name \"kern.procargs2\"))",
         "(allow default)(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))",
         "(allow default)(deny process-info*)",
+        "(deny default)(allow process-exec)(allow process-fork)(allow file-read*)(allow file-map-executable)",
+        "(deny default)(allow process-exec)(allow process-fork)(allow file-read*)(allow file-map-executable)(allow process-info* (target same-sandbox))",
+        "(deny default)(allow process-exec)(allow process-fork)(allow file-read*)(allow file-map-executable)(allow process-info* (target self))",
+        "(deny default)(allow process-exec)(allow process-fork)(allow file-read*)(allow file-map-executable)(allow sysctl-read (sysctl-name-prefix \"sysctl.\"))",
+        "(deny default)(allow process-exec)(allow process-fork)(allow file-read*)(allow file-map-executable)(allow sysctl-read (sysctl-name-prefix \"kern.os\"))",
+        "(deny default)(allow process-exec)(allow process-fork)(allow file-read*)(allow file-map-executable)(allow sysctl-read)(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))",
         "(allow default)(deny process-info*)(allow process-info* (target self))",
         "(allow default)(deny process-info*)(deny sysctl*)(allow sysctl-read (sysctl-name-prefix \"hw.\"))",
     ] {
