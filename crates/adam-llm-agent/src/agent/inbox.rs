@@ -1,6 +1,20 @@
 //! Methods of [`LlmAgent`]: inbox.
 
 use super::*;
+use crate::approval::TypedDecision;
+
+/// The person's message the model reads: the words, the admitted images and the files.
+fn user_message_of(text: &str, payload: &Value, items: &[Item]) -> Message {
+    let mut message = if items.is_empty() {
+        Message::user_text(text)
+    } else {
+        Message::User {
+            content: parts_of(text, items),
+        }
+    };
+    crate::files::attach_files(&mut message, crate::files::parse_inbound_files(payload));
+    message
+}
 
 impl LlmAgent {
     /// Move inbound messages into the state; the first one answers a pending question.
@@ -39,6 +53,15 @@ impl LlmAgent {
             // one a second time after a lost lease (`steer/v1`: the `messageId` is the key).
             if state.has_read(&inbound.id) {
                 tracing::debug!(inbound = %inbound.id, "ignoring a message the run has already read");
+                continue;
+            }
+            // A typed answer decides the call it names, and nothing else: one for a call the run does
+            // not hold is dropped whole, and is never read as words.
+            if crate::approval::is_typed(&inbound.payload)
+                && crate::approval::answer_for_held(state, &inbound.payload).is_none()
+            {
+                state.note_read(&inbound.id);
+                tracing::warn!(inbound = %inbound.id, "ignoring an answer to an approval the run does not wait for");
                 continue;
             }
             match parse_user_text(&inbound.payload) {
@@ -88,6 +111,12 @@ impl LlmAgent {
                 };
             };
             let (call_id, tool, ui) = (q.call_id.clone(), q.tool.clone(), q.ui.clone());
+            let typed = crate::approval::is_typed(&payload);
+            let answered = crate::approval::answer_for_held(state, &payload)
+                .filter(|answer| answer.call_id == call_id);
+            if typed && answered.is_none() {
+                continue;
+            }
             // The question is a switch of model, gateway or wire (ADR 0097): a clear yes lets the
             // call go to the new binding; any other answer keeps the old one when the deployment
             // still serves it. No tool is asked, and no call is owed.
@@ -124,7 +153,26 @@ impl LlmAgent {
                 .as_mut()
                 .filter(|approval| approval.call_id == call_id && !approval.approved)
             {
-                let approved = approves(&answer);
+                // A client that answers by the call's id sent these words before it saw the ask: they
+                // decide nothing, and the model reads them after the call.
+                if answered.is_none()
+                    && approval.shown.is_some()
+                    && crate::approval::answers_by_id(&payload)
+                {
+                    state
+                        .deferred
+                        .push(user_message_of(&answer, &payload, &items));
+                    continue;
+                }
+                let (approved, answer) = match answered.map(|answer| answer.decision) {
+                    Some(TypedDecision::Allow) => (true, String::new()),
+                    Some(TypedDecision::Refuse { reason }) => (false, reason.unwrap_or_default()),
+                    // An agent that asked this one is not the person: its words never allow.
+                    None => (
+                        approves(&answer) && !crate::approval::asked_by_an_agent(&state.context),
+                        answer,
+                    ),
+                };
                 if approved {
                     approval.approved = true;
                     state.pending_wait = None;
@@ -180,14 +228,11 @@ impl LlmAgent {
             }
         }
         for (text, payload, items, _) in texts {
-            let mut message = if items.is_empty() {
-                Message::user_text(text)
-            } else {
-                Message::User {
-                    content: parts_of(&text, &items),
-                }
-            };
-            crate::files::attach_files(&mut message, crate::files::parse_inbound_files(&payload));
+            // A second answer to a call already decided.
+            if crate::approval::is_typed(&payload) {
+                continue;
+            }
+            let message = user_message_of(&text, &payload, &items);
             if state.pending_calls.is_empty() && !defer {
                 Arc::make_mut(&mut state.messages).push(message);
             } else {

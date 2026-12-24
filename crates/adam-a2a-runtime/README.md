@@ -28,6 +28,7 @@ had not counted; use `GetTask` for the record ([why](docs/usage-and-push.md#task
 |---|---|
 | [Inbound messages](docs/inbound.md) | file and data parts |
 | [Question sets](docs/questions.md) | `questions/v1`, `sessionSend` |
+| [Approvals](docs/approvals.md) | `approvals/v1` |
 | [Identity](docs/identity.md) | `identity/v1` person gate |
 | [Parked runs](docs/parked-runs.md) | a run waiting on the model, resume |
 | [Extensions](docs/extensions.md) | schedules, resources, model and effort picks, prompt statement |

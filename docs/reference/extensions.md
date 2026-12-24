@@ -14,7 +14,7 @@ Twenty-four URIs, one row each, in five tables. **Listed** says when the card ca
 [modes and sessions](extensions/modes-and-sessions.md), [person and model](extensions/person-and-model.md),
 [files and revisions](extensions/files-and-revisions.md).
 
-**Entries:** [questions](extensions/questions.md), [identity](extensions/identity.md),
+**Entries:** [questions](extensions/questions.md), [approvals](extensions/approvals.md), [identity](extensions/identity.md),
 [prompt statement](extensions/prompt-statement.md), [schedules](extensions/schedules.md) (with
 [pause and resume](schedules-v1.md)), [what to read from it](extensions/notes.md), [and more](extensions/notes-2.md).
 

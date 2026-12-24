@@ -121,6 +121,32 @@ impl StepIo {
         .input
     }
 
+    /// `arguments` whole, scrubbed, within `max` bytes, for a person who decides on them; and whether
+    /// they are **not** what the call runs with. `None` when they are left out: over `max`, not an
+    /// object, or the switch is off. Unlike a step's input no string is cut to a few characters. A
+    /// control character is shown as it is and said, because a screen may hide it.
+    pub(crate) fn shown_whole(
+        &self,
+        arguments: &Value,
+        max: usize,
+    ) -> (Option<Map<String, Value>>, bool) {
+        let map = match arguments {
+            Value::Null => return (Some(Map::new()), false),
+            Value::Object(map) if map.is_empty() => return (Some(Map::new()), false),
+            Value::Object(map) if self.on => map,
+            _ => return (None, true),
+        };
+        let shown = match &self.redact {
+            Some(redact) => scrub_map(map, redact.as_ref()),
+            None => map.clone(),
+        };
+        if serde_json::to_vec(&shown).map_or(usize::MAX, |bytes| bytes.len()) > max {
+            return (None, true);
+        }
+        let changed = shown != *map || hides(arguments);
+        (Some(shown), changed)
+    }
+
     /// `text` scrubbed by the redactor, as a step's output is before it is cut; unchanged without one.
     #[must_use]
     pub fn redacted(&self, text: &str) -> String {
@@ -166,6 +192,20 @@ impl StepIo {
             Some(redact) => StepOutput::within(redact(text), error, self.output_max),
             None => StepOutput::within(text, error, self.output_max),
         })
+    }
+}
+
+/// Whether a string or a key inside `value` holds a control character a screen may hide.
+fn hides(value: &Value) -> bool {
+    let hidden = |text: &str| {
+        text.chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    };
+    match value {
+        Value::String(text) => hidden(text),
+        Value::Array(items) => items.iter().any(hides),
+        Value::Object(map) => map.iter().any(|(key, value)| hidden(key) || hides(value)),
+        _ => false,
     }
 }
 

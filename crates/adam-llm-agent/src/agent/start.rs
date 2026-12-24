@@ -370,6 +370,11 @@ pub(super) async fn decide_inbox(
             kept.push(inbound);
             continue;
         }
+        // A typed answer to an approval has no words to decide on.
+        if crate::approval::is_typed(&inbound.payload) {
+            kept.push(inbound);
+            continue;
+        }
         let Ok(text) = parse_user_text(&inbound.payload) else {
             // Not a person's message (an unreadable payload): the loop says so when it reads it.
             kept.push(inbound);

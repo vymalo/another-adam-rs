@@ -37,7 +37,8 @@ client shows child sessions may ask the person. Do what you can without asking, 
 final answer what is still needed. If you are a helper, the main agent does this step: say so";
 
 /// The result of a call a `before_tool` hook asked a person to approve, in a run nobody can approve
-/// it in: a child run that may not ask the person (ADR 0045 decision 9) or a firing of a schedule.
+/// it in: a child run that may not ask the person (ADR 0045 decision 9), a firing of a schedule, or a
+/// run another agent asked for.
 /// Such a run reads `Ask` as `Deny` (ADR 0050, decision 12, slice H8), and the step records a `deny`.
 pub const NOT_APPROVABLE: &str = "a hook asks a person to approve this call, and nobody can approve \
 it in this run: the call is not run. Do what you can without it, and say in your final answer what \
@@ -96,6 +97,12 @@ pub(super) fn not_approved(answer: &str) -> String {
 pub(super) fn approvable(ctx: &Ctx, state: &Conversation) -> bool {
     state.may_ask_person(ctx.conversation_id())
         && !is_unattended(ctx.conversation_id(), Some(&state.context))
+}
+
+/// Whether a person can approve a **tool call** of the run in `state`: [`approvable`], and no other
+/// agent is behind its newest message. An agent that asked this one is not the person.
+pub(super) fn tool_approvable(ctx: &Ctx, state: &Conversation) -> bool {
+    approvable(ctx, state) && !crate::approval::asked_by_an_agent(&state.context)
 }
 
 /// Whether nobody answers a run: a firing of a schedule (its conversation is under

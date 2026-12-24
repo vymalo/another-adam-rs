@@ -629,6 +629,7 @@ fn the_tool_set_and_the_card_entries_are_the_documented_ones() {
             "https://agents.vymalo.com/a2a/extensions/thread-tools/v1",
             "https://agents.vymalo.com/a2a/extensions/mentions/v1",
             "https://agents.vymalo.com/a2a/extensions/questions/v1",
+            "https://agents.vymalo.com/a2a/extensions/approvals/v1",
             "https://agents.vymalo.com/a2a/extensions/steer/v1",
         ]
     );
@@ -638,6 +639,6 @@ fn the_tool_set_and_the_card_entries_are_the_documented_ones() {
         "http://localhost/".parse().unwrap(),
         "1",
     ));
-    assert_eq!(card.extensions.len(), 6);
+    assert_eq!(card.extensions.len(), 7);
     assert!(format!("{ui:?}").contains("cached_catalogs"));
 }

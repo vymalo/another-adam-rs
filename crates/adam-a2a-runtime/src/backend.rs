@@ -835,6 +835,14 @@ impl RuntimeTaskBackend {
                         .await
                         .map_err(|e| map_err(e.into()))?;
                     if let Some(open) = open {
+                        if caller.has_extension(adam_a2a::APPROVALS_EXTENSION)
+                            && let Some(view) = self.runtime.view(open.id).await.map_err(map_err)?
+                            && crate::approval::is_offered(caller, &view, &context)
+                        {
+                            return Err(BackendError::InvalidParams(
+                                crate::approval::APPROVAL_PENDING.to_owned(),
+                            ));
+                        }
                         match self.runtime.deliver(open.id, inbound.clone()).await {
                             // The delivery wrote: the view is read below, not here.
                             Ok(()) => {
@@ -959,7 +967,14 @@ impl RuntimeTaskBackend {
                 .resume(caller, located, &message, context_id.as_deref())
                 .await;
         }
-        let mut inbound = (self.inbound)(&message).map_err(BackendError::InvalidParams)?;
+        // A typed answer to a held call has no words. It is checked before anything is read, and the
+        // rest of its message (who it is for, its grant) is read as any message's.
+        let answer = crate::approval::answer_of(caller, &message)?;
+        let mut inbound = match &answer {
+            Some(_) => (self.inbound)(&crate::approval::worded(&message)),
+            None => (self.inbound)(&message),
+        }
+        .map_err(BackendError::InvalidParams)?;
         // A command is expanded here, once, and the expansion is what is stored: a replay never
         // reads the folder again. A name the agent does not serve in the metadata is refused
         // before anything is written.
@@ -1042,8 +1057,14 @@ impl RuntimeTaskBackend {
             .map_err(BackendError::InvalidParams)?;
             reasoning::put(&mut inbound, level).map_err(BackendError::InvalidParams)?;
         }
+        crate::approval::put(caller, answer.as_ref(), &mut inbound);
 
         let Some(task_id) = task_id else {
+            if answer.is_some() {
+                return Err(BackendError::InvalidParams(
+                    "approvals/v1: an answer names its task (taskId)".to_owned(),
+                ));
+            }
             let Joined { run, context, view } = self
                 .start_or_join(caller, &message, inbound, context_id, &said)
                 .await?;
@@ -1070,8 +1091,53 @@ impl RuntimeTaskBackend {
         if crate::verified_person::is_another_person(&located.1, &said) {
             return Err(crate::verified_person::other_person());
         }
+        if let Some(answer) = answer {
+            return self
+                .answer_approval(caller, located, &answer, inbound, context_id.as_deref())
+                .await;
+        }
+        // Words never allow a call the client is shown, so they are not delivered while it waits.
+        if crate::approval::is_offered(caller, &located.1, &located.2) {
+            return Err(BackendError::InvalidParams(
+                crate::approval::APPROVAL_PENDING.to_owned(),
+            ));
+        }
         self.follow_up(caller, located, inbound, &task_id, context_id)
             .await
+    }
+
+    /// The person's typed answer to the call the task holds (`approvals/v1`). It is delivered only
+    /// when the task holds that very call; the loop checks the id again when it reads it, so an
+    /// answer that loses a race decides nothing. The same message sent twice is one answer.
+    async fn answer_approval(
+        &self,
+        caller: &Caller,
+        (run, view, context): (RunId, RunView, String),
+        answer: &crate::approval::Answer,
+        inbound: adam_runtime::Inbound,
+        context_id: Option<&str>,
+    ) -> Result<Task, BackendError> {
+        let refused = || BackendError::InvalidParams(crate::APPROVAL_NOT_WAITING.to_owned());
+        if context_id.is_some_and(|c| c != context) {
+            return Err(BackendError::InvalidParams(
+                "contextId does not match the task".to_owned(),
+            ));
+        }
+        if crate::approval::has_read(&view, &inbound.id) {
+            let task = self.task_of(&view, &context).await;
+            return Ok(self.said(caller, &view, task));
+        }
+        if crate::approval::sent_for_an_agent(&inbound)
+            || !crate::approval::holds(&view, &context, &answer.call_id)
+        {
+            return Err(refused());
+        }
+        match self.runtime.deliver(run, inbound).await {
+            Ok(()) => {}
+            Err(RuntimeError::Finished { .. }) => return Err(refused()),
+            Err(e) => return Err(map_err(e)),
+        }
+        self.woken(caller, run, &context).await
     }
 
     /// A message that names `task_id`, a task of the caller already located: a steer, the answer
@@ -1476,7 +1542,10 @@ impl TaskBackend for RuntimeTaskBackend {
             }
             None => None,
         };
+        // An answer to an approval is only ever for a task of the agent itself: a helper's call is
+        // asked about in words.
         if self.child_sessions.is_some()
+            && !crate::approval::carries_answer(&message)
             && let Some(task) = self
                 .submit_child(&caller, &message, task_id.as_deref(), context_id.as_deref())
                 .await?
