@@ -18,6 +18,9 @@
 //! offers a mode that does not ask on anything but `Full`. A sandbox that cannot be made at all
 //! **refuses** the command ([`ConfineError::Unavailable`]): it never runs it bare.
 //!
+//! On macOS the walls are Seatbelt's, and the sandbox is at most `Partial`: see `seatbelt`. The policy, the
+//! network switch, the environment and the rules about git are the same on both systems.
+//!
 //! The sandbox never writes to, restores or deletes anything of the person's: the folder's git is
 //! mounted read-only, whole (see `gitguard`), and a command that needs to write to git is one the app
 //! asks about. [`git_refusal_note`] explains git's refusal.
@@ -99,15 +102,17 @@ pub enum Guard {
 /// widen it.
 #[derive(Debug, Clone)]
 pub struct SandboxPolicy {
-    work: PathBuf,
-    temp_root: PathBuf,
-    read: Vec<PathBuf>,
+    pub(crate) work: PathBuf,
+    pub(crate) temp_root: PathBuf,
+    pub(crate) read: Vec<PathBuf>,
     network: NetworkSwitch,
     env_allow: Vec<String>,
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     helper: Option<PathBuf>,
     home: Option<PathBuf>,
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     tmp_size: u64,
-    git: GitPlan,
+    pub(crate) git: GitPlan,
     #[cfg(feature = "test-util")]
     without: Vec<Guard>,
     #[cfg(feature = "test-util")]
@@ -133,12 +138,42 @@ pub const ENV_ALLOW: &[&str] = &[
     "SHELL",
 ];
 
+/// The read-only system directories. Seatbelt's profile names its own; this list is what a folder may not
+/// hold and what the cargo rules count as readable.
+#[cfg(target_os = "macos")]
+const SYSTEM: &[&str] = &[
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/System",
+    "/Library",
+    "/private/etc",
+];
 /// The read-only system directories.
+#[cfg(target_os = "linux")]
 const SYSTEM: &[&str] = &[
     "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc",
 ];
 
+/// Where a folder may not be: a system directory, or a place the system or an application keeps its state.
+#[cfg(target_os = "macos")]
+const NOT_A_WORK_FOLDER: &[&str] = &[
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/System",
+    "/Library",
+    "/Applications",
+    "/opt",
+    "/dev",
+    "/cores",
+    "/private/etc",
+    "/private/var/db",
+    "/private/var/root",
+    "/private/var/run",
+];
 /// Where a folder may not be: a system directory, or a place the desktop keeps live sockets.
+#[cfg(target_os = "linux")]
 const NOT_A_WORK_FOLDER: &[&str] = &[
     "/usr",
     "/bin",
@@ -184,7 +219,29 @@ const TOOLCHAINS: &[&str] = &[
     ".config/git/config",
 ];
 
+/// Homebrew's programs, read-only. Not its `var` (databases) and not its `etc`, except the certificates and git's
+/// configuration. `/usr/local` is in the profile of the system.
+#[cfg(target_os = "macos")]
+const HOMEBREW: &[&str] = &[
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/opt/homebrew/lib",
+    "/opt/homebrew/libexec",
+    "/opt/homebrew/include",
+    "/opt/homebrew/share",
+    "/opt/homebrew/opt",
+    "/opt/homebrew/Cellar",
+    "/opt/homebrew/Frameworks",
+    "/opt/homebrew/etc/ca-certificates",
+    "/opt/homebrew/etc/openssl@3",
+    "/opt/homebrew/etc/gitconfig",
+    "/usr/local/etc/ca-certificates",
+    "/usr/local/etc/openssl@3",
+    "/usr/local/etc/gitconfig",
+];
+
 /// The files of `/proc` that name no process, and `/sys` for the processor count: all a build asks.
+#[cfg(target_os = "linux")]
 const PROC_FILES: &[&str] = &[
     "/proc/meminfo",
     "/proc/cpuinfo",
@@ -197,6 +254,7 @@ const PROC_FILES: &[&str] = &[
     "/sys/devices/system/cpu",
 ];
 
+#[cfg(target_os = "linux")]
 const DEVICES: &[&str] = &[
     "/dev/null",
     "/dev/zero",
@@ -208,8 +266,10 @@ const DEVICES: &[&str] = &[
 /// The default size of a command's private `/tmp`.
 pub const TMP_SIZE: u64 = 1 << 30;
 /// The size of its private home folder.
+#[cfg(target_os = "linux")]
 const HOME_SIZE: u64 = 256 << 20;
 /// The size of its private `/dev/shm`.
+#[cfg(target_os = "linux")]
 const SHM_SIZE: u64 = 64 << 20;
 
 impl SandboxPolicy {
@@ -221,7 +281,10 @@ impl SandboxPolicy {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|h| h.is_absolute());
+        #[cfg(target_os = "linux")]
         let mut read: Vec<PathBuf> = SYSTEM.iter().map(PathBuf::from).collect();
+        #[cfg(target_os = "macos")]
+        let mut read: Vec<PathBuf> = HOMEBREW.iter().map(PathBuf::from).collect();
         if let Some(home) = &home {
             read.extend(TOOLCHAINS.iter().map(|t| home.join(t)));
         }
@@ -282,14 +345,14 @@ impl SandboxPolicy {
         self
     }
 
-    /// The same, with the helper at `path`.
+    /// The same, with the helper at `path`. Linux only: macOS needs no helper.
     #[must_use]
     pub fn with_helper(mut self, path: impl Into<PathBuf>) -> Self {
         self.helper = Some(path.into());
         self
     }
 
-    /// The same, with a private `/tmp` of at most `bytes`.
+    /// The same, with a private `/tmp` of at most `bytes`. Not enforced on macOS, where the sandbox says so.
     #[must_use]
     pub fn with_tmp_size(mut self, bytes: u64) -> Self {
         self.tmp_size = bytes;
@@ -305,7 +368,7 @@ impl SandboxPolicy {
         self
     }
 
-    /// The same, with `path` as the only `bwrap` to try.
+    /// The same, with `path` as the only `bwrap` (on macOS, `sandbox-exec`) to try.
     #[cfg(feature = "test-util")]
     #[doc(hidden)]
     #[must_use]
@@ -314,6 +377,20 @@ impl SandboxPolicy {
         self
     }
 
+    /// The `sandbox-exec` a test gave.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn wrapper(&self) -> Option<PathBuf> {
+        #[cfg(feature = "test-util")]
+        {
+            self.bwrap.clone()
+        }
+        #[cfg(not(feature = "test-util"))]
+        {
+            None
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     fn without_guard(&self, _guard: Guard) -> bool {
         #[cfg(feature = "test-util")]
         {
@@ -361,7 +438,9 @@ impl SandboxPolicy {
                     .components()
                     .next()
                     .and_then(|c| c.as_os_str().to_str())
-                    .is_some_and(|c| c.starts_with('.'))
+                    .is_some_and(|c| {
+                        c.starts_with('.') || (cfg!(target_os = "macos") && c == "Library")
+                    })
             {
                 return Some("the folder is inside a hidden folder of the home folder".to_owned());
             }
@@ -375,9 +454,13 @@ impl SandboxPolicy {
     }
 }
 
+#[cfg(target_os = "macos")]
+use crate::seatbelt::Found;
+
 /// What the machine offers, found once.
+#[cfg(target_os = "linux")]
 #[derive(Debug, Clone)]
-struct Found {
+pub(crate) struct Found {
     bwrap: Option<PathBuf>,
     helper: Option<PathBuf>,
     landlock: u32,
@@ -392,11 +475,12 @@ struct Found {
 /// machine supports.
 #[derive(Debug)]
 pub struct Sandbox {
-    policy: SandboxPolicy,
-    found: Found,
+    pub(crate) policy: SandboxPolicy,
+    pub(crate) found: Found,
 }
 
 /// Where a trusted `bwrap` may be: fixed paths, never `PATH`.
+#[cfg(target_os = "linux")]
 const BWRAP: &[&str] = &["/usr/bin/bwrap"];
 
 /// Whether `path` is a file only root may change: owned by root, not writable by group or others,
@@ -412,6 +496,7 @@ pub(crate) fn root_owned(path: &Path) -> bool {
 
 /// Whether the helper may be trusted: ours or root's, and not writable by everyone (a group-writable
 /// build output is the user's own group on a desktop; an installed one is root's, `0755`).
+#[cfg(target_os = "linux")]
 pub(crate) fn helper_trusted(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let me = rustix::process::geteuid().as_raw();
@@ -458,6 +543,7 @@ pub(crate) fn make_private_dir(root: &Path, prefix: &str) -> io::Result<PathBuf>
 
 /// A new private directory beside what the host made, for the engine probe. `root` only holds it and is **never
 /// changed**, so one where others could rename it away (writable by them, and not sticky) is refused.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn make_probe_dir(root: &Path) -> io::Result<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     let mode = own_dir(root)?.mode();
@@ -494,16 +580,11 @@ fn own_dir(root: &Path) -> io::Result<std::fs::Metadata> {
 }
 
 /// `<root>/<prefix>-<pid>-<random>`, `0700`, with the sandbox's marker in it.
-fn new_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
+pub(crate) fn new_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
     for _ in 0..8 {
         let dir = root.join(format!("{prefix}-{}-{}", std::process::id(), random_hex()));
-        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => {
-                // What marks a directory as one the sandbox made: the sweep removes nothing else.
-                std::fs::write(dir.join(MARKER), std::process::id().to_string())?;
-                return Ok(dir);
-            }
+        match mark_new_dir(&dir) {
+            Ok(()) => return Ok(dir),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
@@ -514,12 +595,23 @@ fn new_dir(root: &Path, prefix: &str) -> io::Result<PathBuf> {
     ))
 }
 
+/// Make `dir`, `0700` and with the sandbox's marker in it. Never one that exists.
+pub(crate) fn mark_new_dir(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+    // What marks a directory as one the sandbox made: the sweep removes nothing else.
+    std::fs::write(dir.join(MARKER), std::process::id().to_string())
+}
+
+/// The first part of the name of a command's folders under macOS's `/var/folders`, which other programs share.
+pub(crate) const USER_DIR_PREFIX: &str = "adam_sandbox";
+
 /// The file inside a directory the sandbox made.
 const MARKER: &str = ".adam-sandbox";
 
 /// Remove what a process that is gone left in `root`: only directories **we made** (they hold the
 /// marker), never one found by its name alone.
-fn sweep(root: &Path) {
+pub(crate) fn sweep(root: &Path) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
@@ -530,19 +622,35 @@ fn sweep(root: &Path) {
         let (Some(prefix), Some(pid)) = (parts.next(), parts.next()) else {
             continue;
         };
-        if !matches!(prefix, "run" | "probe") {
+        if !matches!(prefix, "run" | "probe" | USER_DIR_PREFIX) {
             continue;
         }
         if let Ok(pid) = pid.parse::<u32>()
             && e.path().join(MARKER).is_file()
-            && !Path::new(&format!("/proc/{pid}")).exists()
+            && !alive(pid)
         {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
 }
 
+/// Whether a process has this id.
+#[cfg(target_os = "linux")]
+fn alive(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// Whether a process has this id: only "no such process" says there is none.
+#[cfg(target_os = "macos")]
+fn alive(pid: u32) -> bool {
+    i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH))
+}
+
 /// What a wrapped command runs.
+#[cfg(target_os = "linux")]
 enum Target<'a> {
     /// The command.
     Program(&'a OsStr, &'a [OsString]),
@@ -550,6 +658,7 @@ enum Target<'a> {
     Check(&'a Path),
 }
 
+#[cfg(target_os = "linux")]
 impl Sandbox {
     /// [`sandbox_best_effort`], not shared.
     #[must_use]
@@ -728,10 +837,6 @@ impl Sandbox {
             }
         }
         seen
-    }
-
-    fn canonical_work(&self) -> PathBuf {
-        std::fs::canonicalize(&self.policy.work).unwrap_or_else(|_| self.policy.work.clone())
     }
 
     /// The command that runs `target` in the layers this machine has.
@@ -958,8 +1063,84 @@ impl Sandbox {
         a.push("--".into());
         a
     }
+
+    /// What was trusted at start is looked at again when it is used: a helper or a `bwrap` that was replaced, or
+    /// deleted, since then stops the command (it is never run bare).
+    fn recheck(&self) -> Result<(), ConfineError> {
+        if let Some(helper) = &self.found.helper
+            && !helper_trusted(helper)
+        {
+            return Err(ConfineError::Unavailable(format!(
+                "the command was not run: {} is gone, or is no longer ours",
+                helper.display()
+            )));
+        }
+        if let Some(bwrap) = &self.found.bwrap
+            && !root_owned(bwrap)
+        {
+            return Err(ConfineError::Unavailable(format!(
+                "the command was not run: {} is gone, or is no longer root's alone",
+                bwrap.display()
+            )));
+        }
+        Ok(())
+    }
+
+    fn namespaced(&self) -> bool {
+        self.found.bwrap.is_some()
+    }
+
+    /// What this system holds, before what the policy adds: what is missing, or the `None` that says why nothing holds.
+    fn system_isolation(&self) -> Result<Vec<String>, Isolation> {
+        let f = &self.found;
+        let landlock_ok = f.helper.is_some() && f.landlock >= 1 && f.seccomp;
+        if f.bwrap.is_none() && !landlock_ok {
+            let mut why = String::from("no namespaces and no Landlock with seccomp");
+            for n in &f.notes {
+                why.push_str(&format!("; {n}"));
+            }
+            if f.helper.is_none() {
+                why.push_str("; adam-sandbox-exec not found");
+            } else if f.landlock == 0 {
+                why.push_str("; Landlock is not enabled in this kernel");
+            } else if !f.seccomp {
+                why.push_str("; seccomp is not available");
+            }
+            return Err(Isolation::None(why));
+        }
+        let mut missing: Vec<String> = Vec::new();
+        if f.bwrap.is_none() {
+            missing.push(
+                "mount namespace: the home folder's other files exist and their metadata (mode, owner, \
+                 times) can be read and changed; no private /tmp, /dev/shm, /proc; .git is not protected: a command can change its hooks and configuration, which a later git outside the sandbox would run"
+                    .to_owned(),
+            );
+            missing
+                .push("pid and ipc namespaces: setsid and SysV IPC are refused instead".to_owned());
+        }
+        for n in &f.notes {
+            missing.push(format!("({n})"));
+        }
+        if f.helper.is_none() {
+            missing.push("Landlock and seccomp (adam-sandbox-exec not found)".to_owned());
+        } else {
+            if f.landlock == 0 {
+                missing.push("Landlock (not enabled in this kernel)".to_owned());
+            } else if f.landlock < 6 {
+                missing.push(format!(
+                    "Landlock scoping of signals and abstract sockets (ABI {} of 6, Linux 6.12)",
+                    f.landlock
+                ));
+            }
+            if !f.seccomp {
+                missing.push("seccomp filter".to_owned());
+            }
+        }
+        Ok(missing)
+    }
 }
 
+#[cfg(target_os = "linux")]
 fn bind(a: &mut Vec<OsString>, flag: &str, from: &Path, to: &Path) {
     a.push(flag.into());
     a.push(from.into());
@@ -967,6 +1148,7 @@ fn bind(a: &mut Vec<OsString>, flag: &str, from: &Path, to: &Path) {
 }
 
 /// The directories name resolution needs besides `/etc`: where `/etc/resolv.conf` leads.
+#[cfg(target_os = "linux")]
 fn resolver_dirs() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Ok(real) = std::fs::canonicalize("/etc/resolv.conf")
@@ -979,6 +1161,7 @@ fn resolver_dirs() -> Vec<PathBuf> {
     out
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn probe_helper(helper: &Path) -> (u32, bool) {
     let Ok(out) = std::process::Command::new(helper).arg("--probe").output() else {
         return (0, false);
@@ -1028,6 +1211,10 @@ fn version_key(p: &Path) -> Vec<u64> {
         .collect()
 }
 
+#[cfg(target_os = "macos")]
+const SYSTEM_PATH: &str =
+    "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+#[cfg(target_os = "linux")]
 const SYSTEM_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 /// The variables the sandbox sets itself, which the host's own setting never replaces.
@@ -1039,12 +1226,14 @@ const OWN: &[&str] = &[
     "ENV",
     "IFS",
     "GIT_OPTIONAL_LOCKS",
+    #[cfg(target_os = "macos")]
+    crate::seatbelt::USER_DIR_SUFFIX,
 ];
 
 /// Whether a variable the host set on the command may reach it: never one that changes how a program
-/// starts (`LD_*`), and never one the sandbox sets itself.
+/// starts (`LD_*`, `DYLD_*`), and never one the sandbox sets itself.
 fn host_may_set(name: &str) -> bool {
-    !(name.starts_with("LD_") || OWN.contains(&name))
+    !(name.starts_with("LD_") || name.starts_with("DYLD_") || OWN.contains(&name))
 }
 
 /// The environment of a command: the sandbox's own variables, the inherited ones on the allow-list,
@@ -1082,6 +1271,10 @@ fn command_env(
 }
 
 impl Sandbox {
+    pub(crate) fn canonical_work(&self) -> PathBuf {
+        std::fs::canonicalize(&self.policy.work).unwrap_or_else(|_| self.policy.work.clone())
+    }
+
     /// [`Confine::confine`] with the network given instead of read from the policy's switch.
     fn confine_with(
         &self,
@@ -1099,24 +1292,7 @@ impl Sandbox {
             Isolation::Full | Isolation::Partial(_) => {}
             _ => return Err(ConfineError::Unavailable("unknown isolation".into())),
         }
-        // What was trusted at start is looked at again when it is used: a helper or a `bwrap` that was
-        // replaced, or deleted, since then stops the command (it is never run bare).
-        if let Some(helper) = &self.found.helper
-            && !helper_trusted(helper)
-        {
-            return Err(ConfineError::Unavailable(format!(
-                "the command was not run: {} is gone, or is no longer ours",
-                helper.display()
-            )));
-        }
-        if let Some(bwrap) = &self.found.bwrap
-            && !root_owned(bwrap)
-        {
-            return Err(ConfineError::Unavailable(format!(
-                "the command was not run: {} is gone, or is no longer root's alone",
-                bwrap.display()
-            )));
-        }
+        self.recheck()?;
         let work = self.canonical_work();
         let std_cmd = cmd.as_std();
         let program = std_cmd.get_program().to_owned();
@@ -1136,7 +1312,7 @@ impl Sandbox {
             .map(|(k, v)| (k.to_owned(), v.map(OsStr::to_owned)))
             .collect();
         let via_shell = rlimits::is_shell(&program);
-        let namespaced = self.found.bwrap.is_some();
+        let namespaced = self.namespaced();
 
         let mut run = RunDir::make(&self.policy.temp_root).map_err(|e| {
             ConfineError::Unavailable(format!("cannot make the command's private directory: {e}"))
@@ -1232,6 +1408,27 @@ impl Sandbox {
                     ConfineError::Unavailable(format!("cannot make the command's folders: {e}"))
                 })?;
             }
+            // macOS has no mount to put the profile at the person's home: it goes in the private one, for the
+            // login shells of both kinds.
+            #[cfg(target_os = "macos")]
+            if run.path.join("profile").is_file() {
+                for name in [".profile", ".zprofile"] {
+                    std::fs::copy(run.path.join("profile"), private.join(name)).map_err(|e| {
+                        ConfineError::Unavailable(format!(
+                            "cannot write the command's profile: {e}"
+                        ))
+                    })?;
+                }
+            }
+            #[cfg(target_os = "macos")]
+            {
+                run.user_dirs = self.user_dirs().map_err(|e| {
+                    ConfineError::Unavailable(format!("cannot make the command's folders: {e}"))
+                })?;
+                if let Some(dirs) = &run.user_dirs {
+                    own.insert(crate::seatbelt::USER_DIR_SUFFIX.into(), dirs.suffix.clone());
+                }
+            }
             own.insert("TMPDIR".into(), tmp.into());
             own.insert("HOME".into(), private.into());
             if let Some(home) = &home {
@@ -1249,7 +1446,10 @@ impl Sandbox {
         if !host {
             let files = cargo_env::config_files(&work, &cwd, home.as_deref());
             let mut readable: Vec<PathBuf> = SYSTEM.iter().map(PathBuf::from).collect();
+            #[cfg(target_os = "linux")]
             readable.extend(self.read_paths(network));
+            #[cfg(target_os = "macos")]
+            readable.extend(self.policy.read.iter().cloned());
             let setting = cargo_env::Setting {
                 work: &work,
                 home: home.as_deref(),
@@ -1265,9 +1465,26 @@ impl Sandbox {
             own,
             &explicit,
         );
-        let mut wrapped = self.wrap(Target::Program(&program, &args), &cwd, network, &run, &env)?;
-        child::install(&mut wrapped, rlimits::plan(limits, true));
-        let held = Held { run, via_shell };
+        #[cfg(target_os = "linux")]
+        let (mut wrapped, plan) = (
+            self.wrap(Target::Program(&program, &args), &cwd, network, &run, &env)?,
+            rlimits::plan(limits, true),
+        );
+        #[cfg(target_os = "macos")]
+        let (mut wrapped, plan) = (
+            self.wrap(&program, &args, &cwd, network, &run, &env)?,
+            child::Plan {
+                close_inherited: true,
+                ..crate::darwin::plan(limits)
+            },
+        );
+        child::install(&mut wrapped, plan);
+        let held = Held {
+            run,
+            via_shell,
+            #[cfg(target_os = "macos")]
+            watch: crate::darwin::Watch::new(limits.memory),
+        };
         *cmd = wrapped;
         Ok(Confined::held(*limits, Arc::new(held)))
     }
@@ -1289,54 +1506,17 @@ impl Confine for Sandbox {
     }
 
     fn describe(&self) -> Enforcement {
-        crate::rlimits::Rlimits::new().describe()
+        #[cfg(target_os = "linux")]
+        return crate::rlimits::Rlimits::new().describe();
+        #[cfg(target_os = "macos")]
+        crate::darwin::DarwinBackground::new().describe()
     }
 
     fn isolation(&self) -> Isolation {
-        let f = &self.found;
-        let landlock_ok = f.helper.is_some() && f.landlock >= 1 && f.seccomp;
-        if f.bwrap.is_none() && !landlock_ok {
-            let mut why = String::from("no namespaces and no Landlock with seccomp");
-            for n in &f.notes {
-                why.push_str(&format!("; {n}"));
-            }
-            if f.helper.is_none() {
-                why.push_str("; adam-sandbox-exec not found");
-            } else if f.landlock == 0 {
-                why.push_str("; Landlock is not enabled in this kernel");
-            } else if !f.seccomp {
-                why.push_str("; seccomp is not available");
-            }
-            return Isolation::None(why);
-        }
-        let mut missing: Vec<String> = Vec::new();
-        if f.bwrap.is_none() {
-            missing.push(
-                "mount namespace: the home folder's other files exist and their metadata (mode, owner, \
-                 times) can be read and changed; no private /tmp, /dev/shm, /proc; .git is not protected: a command can change its hooks and configuration, which a later git outside the sandbox would run"
-                    .to_owned(),
-            );
-            missing
-                .push("pid and ipc namespaces: setsid and SysV IPC are refused instead".to_owned());
-        }
-        for n in &f.notes {
-            missing.push(format!("({n})"));
-        }
-        if f.helper.is_none() {
-            missing.push("Landlock and seccomp (adam-sandbox-exec not found)".to_owned());
-        } else {
-            if f.landlock == 0 {
-                missing.push("Landlock (not enabled in this kernel)".to_owned());
-            } else if f.landlock < 6 {
-                missing.push(format!(
-                    "Landlock scoping of signals and abstract sockets (ABI {} of 6, Linux 6.12)",
-                    f.landlock
-                ));
-            }
-            if !f.seccomp {
-                missing.push("seccomp filter".to_owned());
-            }
-        }
+        let mut missing = match self.system_isolation() {
+            Ok(missing) => missing,
+            Err(none) => return none,
+        };
         if let Some(problem) = self.policy.folder_problem() {
             missing.push(problem);
         }
@@ -1363,25 +1543,30 @@ fn shell_quote(s: &str) -> String {
 }
 
 /// A command's private directory: made new, never one that exists, removed with the command.
-struct RunDir {
-    path: PathBuf,
+pub(crate) struct RunDir {
+    pub(crate) path: PathBuf,
     owned: bool,
     /// Files and folders this command may read besides the usual ones, as (the file, where the command sees it): the
     /// ignore rules the host's own git needs ([`hostgit`]).
-    extra_ro: Vec<(PathBuf, PathBuf)>,
+    pub(crate) extra_ro: Vec<(PathBuf, PathBuf)>,
+    #[cfg(target_os = "macos")]
+    pub(crate) user_dirs: Option<crate::seatbelt::UserDirs>,
 }
 
 impl RunDir {
-    fn make(root: &Path) -> io::Result<Self> {
+    pub(crate) fn make(root: &Path) -> io::Result<Self> {
         let path = make_private_dir(root, "run")?;
         Ok(Self {
             path,
             owned: true,
             extra_ro: Vec::new(),
+            #[cfg(target_os = "macos")]
+            user_dirs: None,
         })
     }
 
     /// A directory that someone else removes (the probe's).
+    #[cfg(target_os = "linux")]
     fn at(path: PathBuf) -> Self {
         Self {
             path,
@@ -1404,6 +1589,8 @@ impl Drop for RunDir {
 struct Held {
     run: RunDir,
     via_shell: bool,
+    #[cfg(target_os = "macos")]
+    watch: crate::darwin::Watch,
 }
 
 impl Drop for Held {
@@ -1414,18 +1601,36 @@ impl Drop for Held {
 
 #[async_trait]
 impl Confinement for Held {
-    async fn stop(&self) {}
+    async fn stop(&self) {
+        #[cfg(target_os = "macos")]
+        self.watch.stop();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn spawn(&self, cmd: &mut Command) -> Option<io::Result<tokio::process::Child>> {
+        Some(self.watch.spawn(cmd))
+    }
 
     async fn finish(&self, limits: &ProcessLimits, ended: Ended) -> Option<Stopped> {
+        #[cfg(target_os = "macos")]
+        if let Some(stopped) = self.watch.finish() {
+            return Some(stopped);
+        }
         rlimits::stopped_by_rlimit(limits, ended, self.via_shell)
     }
 }
+
+/// How the system words a write the sandbox refused: a read-only mount says so, Seatbelt does not.
+#[cfg(target_os = "linux")]
+const WRITE_REFUSED: &str = "Read-only file system";
+#[cfg(target_os = "macos")]
+const WRITE_REFUSED: &str = "Operation not permitted";
 
 /// What to tell the model when a command's output shows git refused to write: the folder's git is
 /// read-only here on purpose. `None` when the output says nothing of the kind.
 #[must_use]
 pub fn git_refusal_note(output: &str) -> Option<&'static str> {
-    let refused = output.contains("Read-only file system")
+    let refused = output.contains(WRITE_REFUSED)
         && (output.contains(".git") || output.contains("index.lock"));
     refused.then_some(GIT_REFUSAL_NOTE)
 }
@@ -1441,6 +1646,7 @@ pub fn network_off_note(output: &str) -> Option<&'static str> {
         "Couldn't resolve host",
         "Temporary failure in name resolution",
         "Name or service not known",
+        "nodename nor servname provided",
         "Network is unreachable",
         "failed to lookup address information",
         "ENOTFOUND",
@@ -1510,21 +1716,17 @@ mod tests {
 
     #[test]
     fn git_refusing_to_write_is_explained_and_nothing_else_is() {
-        assert!(
-            git_refusal_note("fatal: Unable to create '/w/.git/index.lock': Read-only file system")
-                .is_some()
-        );
-        assert!(
-            git_refusal_note(
-                "error: could not lock config file .git/config: Read-only file system"
-            )
-            .is_some()
-        );
-        assert!(git_refusal_note("fatal: not a git repository").is_none());
-        assert!(
-            git_refusal_note("cp: cannot create regular file '/usr/x': Read-only file system")
-                .is_none()
-        );
+        let noted = |output: String| git_refusal_note(&output).is_some();
+        assert!(noted(format!(
+            "fatal: Unable to create '/w/.git/index.lock': {WRITE_REFUSED}"
+        )));
+        assert!(noted(format!(
+            "error: could not lock config file .git/config: {WRITE_REFUSED}"
+        )));
+        assert!(!noted("fatal: not a git repository".to_owned()));
+        assert!(!noted(format!(
+            "cp: cannot create regular file '/usr/x': {WRITE_REFUSED}"
+        )));
     }
 
     /// What a refusal must leave as it was: mode, owner and entries.
