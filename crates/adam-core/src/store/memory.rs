@@ -517,19 +517,11 @@ impl Store for MemoryStore {
         let now = truncate_ms(now);
         self.inner.with(|inner| {
             let mut activity = StoreActivity::default();
-            let mut by_epoch: std::collections::BTreeMap<u32, u64> =
-                std::collections::BTreeMap::new();
             for slot in inner
                 .runs
                 .values()
                 .filter(|s| agents.contains(&s.run.agent))
             {
-                // The epoch count is every **open** run, a parked one waiting on an approval or a
-                // message included: `sched_at` is `None` for those, and they are exactly the runs a
-                // rolling deploy must not retire an old workload under.
-                if slot.run.status.is_open() {
-                    *by_epoch.entry(epoch_of(slot)).or_insert(0) += 1;
-                }
                 let Some(due) = slot.run.sched_at() else {
                     continue;
                 };
@@ -539,8 +531,27 @@ impl Store for MemoryStore {
                     activity.next_due_at = Some(due);
                 }
             }
-            activity.open_runs = Some(by_epoch);
             Ok(activity)
+        })
+    }
+
+    async fn open_runs_by_epoch(
+        &self,
+        agents: &[String],
+    ) -> StoreResult<Option<std::collections::BTreeMap<u32, u64>>> {
+        self.inner.with(|inner| {
+            let mut by_epoch = std::collections::BTreeMap::new();
+            // Every **open** run, a parked one waiting on an approval or a message included:
+            // `sched_at` is `None` for those, and they are exactly the runs a rolling deploy must
+            // not retire an old workload under.
+            for slot in inner
+                .runs
+                .values()
+                .filter(|s| agents.contains(&s.run.agent) && s.run.status.is_open())
+            {
+                *by_epoch.entry(epoch_of(slot)).or_insert(0) += 1;
+            }
+            Ok(Some(by_epoch))
         })
     }
 

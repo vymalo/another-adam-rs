@@ -531,23 +531,33 @@ impl Store for PgStore {
             .prepare_cached(&self.sql.activity)
             .await
             .map_err(classify)?;
-        let rows = client
-            .query(&stmt, &[&at, &agents])
+        let row = client
+            .query_one(&stmt, &[&at, &agents])
             .await
             .map_err(classify)?;
+        let busy: i64 = decode(&row, "busy")?;
+        Ok(StoreActivity {
+            busy: u64::try_from(busy)
+                .map_err(|_| StoreError::Corrupt(format!("negative count {busy}")))?,
+            next_due_at: opt_time(&row, "next_due_at")?,
+        })
+    }
+
+    async fn open_runs_by_epoch(
+        &self,
+        agents: &[String],
+    ) -> StoreResult<Option<std::collections::BTreeMap<u32, u64>>> {
+        let mut client = self.conn().await?;
+        let stmt = client
+            .prepare_cached(&self.sql.activity_epochs)
+            .await
+            .map_err(classify)?;
+        let rows = client.query(&stmt, &[&agents]).await.map_err(classify)?;
         // One row for each epoch with open runs, none when no run is open.
-        let mut busy = 0_u64;
-        let mut next_due_at: Option<Timestamp> = None;
         let mut open_runs = std::collections::BTreeMap::new();
         for row in &rows {
             let epoch: i64 = decode(row, "replay_epoch")?;
-            let held: i64 = decode(row, "busy")?;
             let open: i64 = decode(row, "open_runs")?;
-            busy += u64::try_from(held)
-                .map_err(|_| StoreError::Corrupt(format!("negative count {held}")))?;
-            if let Some(due) = opt_time(row, "next_due_at")? {
-                next_due_at = Some(next_due_at.map_or(due, |soonest| soonest.min(due)));
-            }
             open_runs.insert(
                 u32::try_from(epoch)
                     .map_err(|_| StoreError::Corrupt(format!("replay epoch {epoch}")))?,
@@ -555,11 +565,7 @@ impl Store for PgStore {
                     .map_err(|_| StoreError::Corrupt(format!("negative count {open}")))?,
             );
         }
-        Ok(StoreActivity {
-            busy,
-            next_due_at,
-            open_runs: Some(open_runs),
-        })
+        Ok(Some(open_runs))
     }
 
     async fn list_runs(&self, query: &RunQuery) -> StoreResult<Vec<RunRecord>> {

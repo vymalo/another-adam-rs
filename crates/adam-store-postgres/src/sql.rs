@@ -105,6 +105,7 @@ pub(super) struct Sql {
     pub(super) release_lease: Arc<str>,
     pub(super) lease_until: Arc<str>,
     pub(super) activity: Arc<str>,
+    pub(super) activity_epochs: Arc<str>,
     pub(super) purge: Arc<str>,
     pub(super) list_prefix: Arc<str>,
     pub(super) list_exact: Arc<str>,
@@ -442,11 +443,13 @@ impl Sql {
             renew_lease: Arc::from(format!("SELECT {p}renew_lease($1, $2, $3, $4) AS renewed")),
             release_lease: Arc::from(format!("SELECT {p}release_lease($1, $2)")),
             lease_until: Arc::from(format!("SELECT {p}lease_until($1) AS lease_until")),
-            // One statement (the budget of `activity` is 1, ADR 0095 T4, and one statement reads one
-            // snapshot) and one pass over the open runs: a row for each journal epoch.
+            // `activity` never reads `replay_epoch`: the column is computed from the run's document
+            // for every row, several times the cost of the rest (#1076). Only `activity_epochs` pays.
             activity: Arc::from(format!(
-                "SELECT replay_epoch, busy, next_due_at, open_runs
-                   FROM {p}activity_by_epoch($2, $1)"
+                "SELECT busy, next_due_at FROM {p}activity($2, $1)"
+            )),
+            activity_epochs: Arc::from(format!(
+                "SELECT replay_epoch, open_runs FROM {p}activity_epochs($1)"
             )),
             purge: Arc::from(format!(
                 "SELECT purged_runs, purged_blobs FROM {p}purge_finished($1, $2, $3)"

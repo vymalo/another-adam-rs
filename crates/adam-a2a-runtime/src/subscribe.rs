@@ -316,6 +316,8 @@ struct Tracker {
     /// The request activated `access-tier/v1`: the tier the subscriber was last told, which a status
     /// update says again when the run's tier changes. `None` when it did not activate it.
     tier: Option<AccessTier>,
+    /// The request activated `approvals/v1`: a call that waits for the person is shown as data.
+    approvals: bool,
     /// The latest status that did not end the stream: what an event of a session says the task's
     /// state is.
     open_status: TaskStatus,
@@ -376,6 +378,7 @@ impl Tracker {
                 caller.has_extension(RESOURCES_EXTENSION) && r.sends_to(&caller.subject)
             }),
             tier,
+            approvals: caller.has_extension(adam_a2a::APPROVALS_EXTENSION),
             open_status: quiet(&task.status),
         }
     }
@@ -391,7 +394,10 @@ impl Tracker {
         }
         self.seen = Some(stamp);
         let mut events = self.artifacts(&view.artifacts, backend).await;
-        let status = status_of(view, &backend.prompt);
+        let mut status = status_of(view, &backend.prompt);
+        if self.approvals {
+            crate::approval::offer(view, &self.context_id, &mut status);
+        }
         let key = status_key(&status);
         if !waits(&status.state) {
             self.open_status = quiet(&status);

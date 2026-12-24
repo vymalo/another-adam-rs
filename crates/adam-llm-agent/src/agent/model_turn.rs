@@ -293,7 +293,7 @@ impl LlmAgent {
                 &self.own_names(),
             )),
             event_budget: Arc::clone(&state.event_budget.0),
-            approvable: approvable(ctx, state),
+            approvable: tool_approvable(ctx, state),
             turn: crate::early::Turn {
                 limit: self.parallel_of(state),
                 closing,

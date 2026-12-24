@@ -87,6 +87,8 @@ pub enum Method {
     CountRuns,
     /// [`Store::activity`].
     Activity,
+    /// [`Store::open_runs_by_epoch`].
+    OpenRunsByEpoch,
     /// [`Store::push_put`].
     PushPut,
     /// [`Store::push_list`].
@@ -658,6 +660,18 @@ impl Store for FaultyStore {
     async fn activity(&self, agents: &[String], now: Timestamp) -> StoreResult<StoreActivity> {
         self.run(Method::Activity, None, self.inner.activity(agents, now))
             .await
+    }
+
+    async fn open_runs_by_epoch(
+        &self,
+        agents: &[String],
+    ) -> StoreResult<Option<std::collections::BTreeMap<u32, u64>>> {
+        self.run(
+            Method::OpenRunsByEpoch,
+            None,
+            self.inner.open_runs_by_epoch(agents),
+        )
+        .await
     }
 
     async fn count_runs(&self, query: &RunQuery) -> StoreResult<u64> {

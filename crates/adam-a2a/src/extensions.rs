@@ -1,6 +1,6 @@
 //! The A2A extensions an agent that draws on a screen declares: the URIs, and the card entries.
 //!
-//! Twenty-two extensions, each optional (a client that does not know one ignores it), detected by the
+//! Twenty-three extensions, each optional (a client that does not know one ignores it), detected by the
 //! client from the card it reads, and removable without breaking plain A2A:
 //!
 //! | Extension | URI | What it is |
@@ -12,6 +12,7 @@
 //! | `text-stream/v1` | [`TEXT_STREAM_EXTENSION`] | the agent sends its reply as the model writes it (chunks, transient) and says the whole text once, to a client whose request activated it |
 //! | `mentions/v1` | [`MENTIONS_EXTENSION`] | the agent reads the agents a person mentioned in a message, and asks them (with the tool `ask_agent` of `thread-tools/v1`) |
 //! | `questions/v1` | [`QUESTIONS_EXTENSION`] | the agent asks the person a set of questions (a data part of [`QUESTIONS_MEDIA_TYPE`]) and reads the answer (a data part of [`QUESTIONS_ANSWER_MEDIA_TYPE`]); the card has no `params` |
+//! | `approvals/v1` | [`APPROVALS_EXTENSION`] | a tool call that waits for the person's yes is shown as data (a part of [`APPROVAL_MEDIA_TYPE`]) and answered by its id (a part of [`APPROVAL_ANSWER_MEDIA_TYPE`]), to a client whose request activated it; the card has no `params` |
 //! | `steer/v1` | [`STEER_EXTENSION`] | a message that names a running task and activates the extension is added to that task's input, and the agent reads it at its next step |
 //! | `build/v1` | [`BUILD_EXTENSION`] | the card says which build of the agent answers (`revision`) and which agent files it runs (`folderDigest`); nothing to activate |
 //! | `usage/v1` | [`USAGE_EXTENSION`] | the agent reports the tokens of each model call, to a client whose request activated it, and writes a task's totals on the task when it ends or waits |
@@ -91,6 +92,19 @@ pub const QUESTIONS_MEDIA_TYPE: &str = "application/vnd.vymalo.questions+json";
 
 /// The media type of the data part that holds the answer to a question set (`questions/v1`).
 pub const QUESTIONS_ANSWER_MEDIA_TYPE: &str = "application/vnd.vymalo.questions-answer+json";
+
+/// The URI of the `approvals/v1` extension: a tool call that waits for the person's yes is a data part
+/// of [`APPROVAL_MEDIA_TYPE`] on an `input-required` status, and the person answers it by its id with
+/// a data part of [`APPROVAL_ANSWER_MEDIA_TYPE`]. Only a request that activated it is sent the part;
+/// any other client reads the question in words. The card has no `params`. The contract is the
+/// orchestration layer's (`docs/api/approvals-v1.md` of `vymalo/another-agentic-system`).
+pub const APPROVALS_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/approvals/v1";
+
+/// The media type of the data part that shows a call waiting for approval (`approvals/v1`).
+pub const APPROVAL_MEDIA_TYPE: &str = "application/vnd.vymalo.approval+json";
+
+/// The media type of the data part that answers a call waiting for approval (`approvals/v1`).
+pub const APPROVAL_ANSWER_MEDIA_TYPE: &str = "application/vnd.vymalo.approval-answer+json";
 
 /// The URI of the `steer/v1` extension: a message that names a `submitted` or `working` task and
 /// activates this extension is added to that task's input, and the agent reads it at its next step.
@@ -875,6 +889,18 @@ impl ExtensionConfig {
         extension
     }
 
+    /// The `approvals/v1` extension: a tool call that waits for the person's yes is shown as data and
+    /// answered by its id. Optional, no parameters. It says how an approval is asked, not that any
+    /// tool asks for one.
+    pub fn approvals() -> Self {
+        let mut extension = Self::new(APPROVALS_EXTENSION);
+        extension.description = Some(
+            "Shows a tool call that waits for the person's approval, and reads the answer by the call's id."
+                .into(),
+        );
+        extension
+    }
+
     /// The `promotion/v1` extension, for the card of a delegate that judges a promotion pass (ADR
     /// 0096). No `params`; optional, and not declared by the shipped agents.
     pub fn promotion() -> Self {
@@ -1075,6 +1101,16 @@ mod tests {
             "application/vnd.vymalo.questions-answer+json"
         );
         assert_eq!(ExtensionConfig::questions().uri, QUESTIONS_EXTENSION);
+        assert_eq!(
+            APPROVALS_EXTENSION,
+            "https://agents.vymalo.com/a2a/extensions/approvals/v1"
+        );
+        assert_eq!(APPROVAL_MEDIA_TYPE, "application/vnd.vymalo.approval+json");
+        assert_eq!(
+            APPROVAL_ANSWER_MEDIA_TYPE,
+            "application/vnd.vymalo.approval-answer+json"
+        );
+        assert_eq!(ExtensionConfig::approvals().uri, APPROVALS_EXTENSION);
         assert_eq!(
             BUILD_EXTENSION,
             "https://agents.vymalo.com/a2a/extensions/build/v1"

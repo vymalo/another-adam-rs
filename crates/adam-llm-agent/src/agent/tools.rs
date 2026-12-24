@@ -154,7 +154,7 @@ impl LlmAgent {
                             &self.own_names(),
                         )),
                         event_budget: Arc::clone(&state.event_budget.0),
-                        approvable: approvable(ctx, state),
+                        approvable: tool_approvable(ctx, state),
                     },
                     started,
                     may_ask,
@@ -256,12 +256,21 @@ impl LlmAgent {
                         ui: None,
                         stream: None,
                     }));
+                    let shown = crate::ApprovalShown::of(
+                        state,
+                        &self.step_io,
+                        (&call.id, &call.name),
+                        &question,
+                        &arguments,
+                    );
+                    state.approvals_asked.push(call.id.clone());
                     state.approval = Some(crate::conversation::Approval {
                         call_id: call.id.clone(),
                         tool: call.name.clone(),
                         question,
                         arguments,
                         approved: false,
+                        shown,
                     });
                     return Ok(Flow::Park);
                 }
@@ -641,7 +650,7 @@ impl LlmAgent {
                     &self.own_names(),
                 )),
                 event_budget: Arc::clone(&state.event_budget.0),
-                approvable: approvable(ctx, state),
+                approvable: tool_approvable(ctx, state),
             };
             let mut one = self.prepare(&facts_of_ctx, context, root, &notes, call, facts);
             match &first {

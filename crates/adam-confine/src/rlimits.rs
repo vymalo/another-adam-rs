@@ -46,6 +46,10 @@ pub(crate) fn plan(limits: &ProcessLimits, address_space: bool) -> Plan {
         nofile: Some(NOFILE),
         nice: Some(NICE),
         idle_io: true,
+        #[cfg(target_os = "macos")]
+        background: false,
+        #[cfg(target_os = "macos")]
+        close_inherited: false,
     }
 }
 
@@ -103,7 +107,10 @@ impl Confine for Rlimits {
         Enforcement::Partial(vec![
             "cpu share",
             "process count",
+            #[cfg(target_os = "linux")]
             "resident memory (the address space is capped instead)",
+            #[cfg(not(target_os = "linux"))]
+            "memory (this system does not enforce a memory rlimit)",
         ])
     }
 }

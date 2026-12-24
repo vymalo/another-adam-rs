@@ -1,4 +1,4 @@
-//! What the child does between `fork` and `exec`. The only `unsafe` of the crate is here.
+//! What the child does between `fork` and `exec`.
 
 #![allow(unsafe_code)]
 
@@ -20,11 +20,23 @@ pub(crate) const NOFILE: u64 = 8192;
 pub(crate) struct Plan {
     pub(crate) file_size: Option<u64>,
     pub(crate) cpu_seconds: Option<u64>,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) address_space: Option<u64>,
     pub(crate) nofile: Option<u64>,
     pub(crate) nice: Option<i32>,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) idle_io: bool,
+    /// Background priority of macOS: less CPU, disk and network than what the person is using.
+    #[cfg(target_os = "macos")]
+    pub(crate) background: bool,
+    /// Close what the host left open above standard error when the program starts.
+    #[cfg(target_os = "macos")]
+    pub(crate) close_inherited: bool,
 }
+
+/// The most descriptors looked at to close: more than a process may open on macOS by default.
+#[cfg(target_os = "macos")]
+const MAX_DESCRIPTORS: u64 = 1 << 18;
 
 /// Lower `resource` to at most `wanted`, never raising a ceiling the child already has.
 fn lower(resource: Resource, wanted: u64) -> io::Result<()> {
@@ -51,6 +63,27 @@ fn set(resource: Resource, soft: u64, hard: u64) -> io::Result<()> {
 const CPU_GRACE: u64 = 5;
 
 fn apply(plan: &Plan) -> io::Result<()> {
+    // Before the ceiling on open files is lowered: a descriptor above the new one stays open.
+    #[cfg(target_os = "macos")]
+    if plan.close_inherited {
+        let open = getrlimit(Resource::Nofile).current;
+        let end = open.unwrap_or(MAX_DESCRIPTORS).min(MAX_DESCRIPTORS);
+        for fd in 3..i32::try_from(end).unwrap_or(i32::MAX) {
+            // SAFETY: a system call with integer arguments; a number that is no descriptor is an error that
+            // changes nothing. Marked and not closed: the standard library's own pipe is still in use.
+            unsafe {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if plan.background {
+        // SAFETY: a system call with integer arguments, for this process (0). Best effort: the niceness
+        // below holds without it.
+        unsafe {
+            libc::setpriority(libc::PRIO_DARWIN_PROCESS, 0, libc::PRIO_DARWIN_BG);
+        }
+    }
     if let Some(n) = plan.file_size {
         lower(Resource::Fsize, n)?;
     }
@@ -93,7 +126,7 @@ fn apply(plan: &Plan) -> io::Result<()> {
 pub(crate) fn install(cmd: &mut Command, plan: Plan) {
     cmd.process_group(0);
     // SAFETY: `apply` makes only system calls (`getrlimit`, `setrlimit`, `setpriority`,
-    // `ioprio_set`) on values it owns: no allocation, no lock and no panic, which is what `pre_exec`
+    // `ioprio_set`, `fcntl`) on values it owns: no allocation, no lock and no panic, which is what `pre_exec`
     // requires of code that runs after `fork` in a process that has other threads.
     unsafe {
         cmd.pre_exec(move || apply(&plan));

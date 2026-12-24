@@ -48,6 +48,7 @@ jobs:
       docs: ${{ steps.areas.outputs.docs }}
       compose: ${{ steps.areas.outputs.compose }}
       run_pods: ${{ steps.areas.outputs.run_pods }}
+      macos: ${{ steps.areas.outputs.macos }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,15 +69,15 @@ jobs:
           if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
              || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             echo "base $base is unusable: every area on"
-            printf 'rust=true\ndocs=true\ncompose=true\nrun_pods=true\n' >> "$GITHUB_OUTPUT"
+            printf 'rust=true\ndocs=true\ncompose=true\nrun_pods=true\nmacos=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed=$(git diff --name-only "$base..$head")
           echo "$changed"
-          rust=false; docs=false; compose=false; run_pods=false
+          rust=false; docs=false; compose=false; run_pods=false; macos=false
           # Shared build configuration: a change here can affect every job.
           if echo "$changed" | grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.github/workflows/)'; then
-            rust=true; docs=true; compose=true; run_pods=true
+            rust=true; docs=true; compose=true; run_pods=true; macos=true
           fi
           echo "$changed" | grep -qE '^(crates/|bin/|tools/.*\.rs$|build\.rs$)' && rust=true
           # The fmt job runs `cargo xtask`, whose checks read mise.toml and tools/workflow-pins.txt.
@@ -84,7 +85,9 @@ jobs:
           echo "$changed" | grep -qE '^(docs/|\.agents/|README|CONTRIBUTING|SECURITY|.*\.md$|tools/docs-check/)' && docs=true
           echo "$changed" | grep -qE '^(compose\.yaml|dev/|docker/)' && compose=true
           echo "$changed" | grep -qE '^(deploy/|dev/|docker/|tools/xtask/src/(util\.rs|cluster|chart/values\.rs|check/workspace_signature\.rs))' && run_pods=true
-          printf 'rust=%s\ndocs=%s\ncompose=%s\nrun_pods=%s\n' "$rust" "$docs" "$compose" "$run_pods" >> "$GITHUB_OUTPUT"
+          # A Mac is scarce, and `lint` waits for it: only what the macOS code is made of asks for one.
+          echo "$changed" | grep -qE '^(crates/adam-(confine|confine-testkit|workspace)/|tools/xtask/src/ci/macos_test\.rs$)' && macos=true
+          printf 'rust=%s\ndocs=%s\ncompose=%s\nrun_pods=%s\nmacos=%s\n' "$rust" "$docs" "$compose" "$run_pods" "$macos" >> "$GITHUB_OUTPUT"
 
   # Formatting and the repository rules that do not need a compiler. The six compiles are their own jobs below, and
   # `lint` is the required check that aggregates them.
@@ -300,6 +303,23 @@ jobs:
       # The crates and their flags are in the job, so that they are run the same way by hand.
       - run: cargo xtask ci windows-test
 
+  # The macOS limits and sandbox of a command, on a GitHub-hosted Mac (`cargo xtask ci macos-test`): the memory
+  # watchdog, the background priority, and each escape from Seatbelt, run first without it. The Intel runner:
+  # the arm64 ones were out of capacity for hours on 2026-12-24.
+  macos-test:
+    runs-on: macos-26-intel
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # The crates and their flags are in the job, so that they are run the same way by hand.
+      - run: cargo xtask ci macos-test
+
   # The Gherkin scenarios of `adam-scenarios`, one nextest test each (`cargo xtask ci scenarios`). The workspace
   # run picks them up too; this job fails on a run that lists none. The scenarios tagged `@macos` and `@windows`
   # get their own legs when the first one exists.
@@ -370,7 +390,7 @@ jobs:
     name: lint
     # `changes` is in the list so a failure in the decider cannot pass as "everything was skipped":
     # if it fails, this job fails with it.
-    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, sqlite-rusqlite-minimum, phone-targets, wasm-questions, windows-check, windows-test, sandbox]
+    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, sqlite-rusqlite-minimum, phone-targets, wasm-questions, windows-check, windows-test, macos-test, sandbox]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -393,6 +413,7 @@ jobs:
             "wasm-questions=${{ needs['wasm-questions'].result }}" \
             "windows-check=${{ needs['windows-check'].result }}" \
             "windows-test=${{ needs['windows-test'].result }}" \
+            "macos-test=${{ needs['macos-test'].result }}" \
             "sandbox=${{ needs.sandbox.result }}"
           do
             name=${pair%%=*}

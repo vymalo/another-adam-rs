@@ -1,6 +1,8 @@
 # The command sandbox (ADR 0116)
 
-`Sandbox` (Linux) is a `Confine` that also restricts what a command can read, write, reach and signal. It
+This page is the Linux sandbox; [macOS](sandbox-macos.md) has the same API over Seatbelt.
+
+`Sandbox` is a `Confine` that also restricts what a command can read, write, reach and signal. It
 wraps the command in the host's root-owned `/usr/bin/bwrap` (mount, pid, ipc and network namespaces; probed at
 start on a canary) and in the `adam-sandbox-exec` helper (Landlock and seccomp). **The host builds and ships the
 helper** (`cargo build --release -p adam-confine --bin adam-sandbox-exec`) beside the app, not writable by

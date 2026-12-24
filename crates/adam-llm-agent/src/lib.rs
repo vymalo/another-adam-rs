@@ -139,6 +139,7 @@
 pub mod __private;
 mod access;
 mod agent;
+mod approval;
 mod catalog;
 mod clock;
 mod compaction;
@@ -202,6 +203,10 @@ pub use agent::{
     MAX_PARALLEL_LIMIT, MAX_THINKING_CUTS, ModelBinding, NOT_APPROVABLE, NOT_ASKABLE,
     THINKING_CUT_TURN, UNATTENDED, UNATTENDED_URGENCY, approval_step, approves, interface_language,
     interface_language_turn, is_unattended, tool_retry_key,
+};
+pub use approval::{
+    APPROVAL_ANSWER_KEY, APPROVALS_ACTIVE_KEY, ApprovalShown, MAX_SHOWN_ARGUMENTS_BYTES,
+    MAX_SHOWN_QUESTION_BYTES,
 };
 /// The skills section of an agent's system prompt (ADR 0054, slice 7): what a
 /// [`SkillCatalog`] answers and the one function that composes the prompt.

@@ -114,6 +114,13 @@ max_ratio = 2.0
 statements = 1
 max_ratio = 12.5
 
+# Apart from `activity` since #1076: it computes the epoch from the document of every open run (3,600 here). Twice the
+# higher of two clean runs of the `budgets` job (51564884101: 40.36, on a fast runner; 51567083159: 25.82; 2026-12-24),
+# rounded up to 0.5. The ten runs above did not measure it.
+[operations."open_runs_by_epoch"]
+statements = 1
+max_ratio = 81.0
+
 [operations."list_runs (prefix, page of 20)"]
 statements = 1
 max_ratio = 5.0

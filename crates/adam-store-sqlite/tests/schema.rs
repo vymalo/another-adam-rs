@@ -245,15 +245,12 @@ fn a_version_4_file_gains_the_replay_epoch_column() {
             .migrate()
             .await
             .expect("and migrating again is a no-op");
-        let activity = store
-            .activity(
-                &["a".to_owned()],
-                adam_core::Timestamp(jiff::Timestamp::UNIX_EPOCH),
-            )
+        let open_runs = store
+            .open_runs_by_epoch(&["a".to_owned()])
             .await
-            .expect("activity");
+            .expect("the epoch counts");
         assert_eq!(
-            activity.open_runs,
+            open_runs,
             Some(std::collections::BTreeMap::from([(0, 1), (4, 1)]))
         );
     });

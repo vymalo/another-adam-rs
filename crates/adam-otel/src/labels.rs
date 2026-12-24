@@ -62,14 +62,6 @@ impl FromStr for RunState {
     }
 }
 
-impl TryFrom<&str> for RunState {
-    type Error = LabelError;
-
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        value.parse()
-    }
-}
-
 /// Why a label was refused. The class is [`adam_error::ErrorClass::Invalid`]: the same value never
 /// becomes a label.
 #[derive(Debug, thiserror::Error)]
@@ -138,14 +130,6 @@ impl FromStr for Direction {
             .ok_or_else(|| LabelError::OutsideTheSet {
                 value: value.to_owned(),
             })
-    }
-}
-
-impl TryFrom<&str> for Direction {
-    type Error = LabelError;
-
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        value.parse()
     }
 }
 
@@ -250,14 +234,6 @@ impl FromStr for StorePool {
     }
 }
 
-impl TryFrom<&str> for StorePool {
-    type Error = LabelError;
-
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        value.parse()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,13 +254,13 @@ mod tests {
     #[test]
     fn a_state_outside_the_set_cannot_be_built() {
         for value in ["running", "Runnable", "done ", "", "42"] {
-            let error = RunState::try_from(value).expect_err(value);
+            let error = RunState::from_str(value).expect_err(value);
             assert_eq!(error.class(), adam_error::ErrorClass::Invalid);
             assert!(matches!(error, LabelError::OutsideTheSet { .. }), "{value}");
         }
         for state in RunState::ALL {
             assert!(
-                matches!(RunState::try_from(state.as_str()), Ok(parsed) if parsed == state),
+                matches!(RunState::from_str(state.as_str()), Ok(parsed) if parsed == state),
                 "{state} did not parse back"
             );
         }
@@ -296,13 +272,13 @@ mod tests {
     #[test]
     fn a_pool_outside_the_set_cannot_be_built() {
         for value in ["mongodb", "sqlite", "memory", "Postgres", "", "postgres "] {
-            let error = StorePool::try_from(value).expect_err(value);
+            let error = StorePool::from_str(value).expect_err(value);
             assert_eq!(error.class(), adam_error::ErrorClass::Invalid);
             assert!(matches!(error, LabelError::OutsideTheSet { .. }), "{value}");
         }
         for pool in StorePool::ALL {
             assert!(
-                matches!(StorePool::try_from(pool.as_str()), Ok(parsed) if parsed == pool),
+                matches!(StorePool::from_str(pool.as_str()), Ok(parsed) if parsed == pool),
                 "{pool} did not parse back"
             );
         }
