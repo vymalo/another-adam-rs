@@ -4,11 +4,11 @@ What is built, missing, half done and big. For agents: [the evidence](.agents/do
 [platform](https://github.com/vymalo/another-agentic-platform/blob/main/ROADMAP.md),
 [images](https://github.com/vymalo/another-agentic-images/blob/main/ROADMAP.md).
 
-## Where it stands (2026-12-18)
+## Where it stands (2026-12-24)
 
 * Wide and green on mocks (durable loop, three stores, A2A 1.0, coder, folder agent); almost nothing has run against a
   real model, GitHub or cluster.
-* Releases are published. `v0.7.0` was the first to pass; `v0.32.0` to `v0.38.0` passed; `v0.26.0`, `v0.27.0`, `v0.29.0`, `v0.31.0` and `v0.38.1` failed.
+* Releases are published. Every release run from `v0.40.0` to `v0.43.2` passed. The last failed run was `v0.39.4` (2026-12-18).
 
 * [Built and proven](docs/roadmap/built-and-proven.md)
 * Missing: [runtime and stores](docs/roadmap/missing-runtime.md), [agent and A2A features](docs/roadmap/missing-features.md)
