@@ -148,16 +148,20 @@ struct Checker<'a> {
 }
 
 impl Checker<'_> {
-    fn new_file(&mut self, content: &[u8]) -> Result<PathBuf> {
+    fn new_file(&mut self, extension: &str, content: &[u8]) -> Result<PathBuf> {
         self.files += 1;
-        let file = self.work.path().join(format!("file{}", self.files));
+        let file = self
+            .work
+            .path()
+            .join(format!("file{}{extension}", self.files));
         write_read_only(&file, content)?;
         Ok(file)
     }
 
     /// The command that checks the file as the pod of that role reads it.
     fn command(&mut self, yaml: &str, role: &str) -> Result<Cmd> {
-        let file = self.new_file(yaml.as_bytes())?;
+        // A local binary reads the file under this name, and takes no other extension.
+        let file = self.new_file(".yaml", yaml.as_bytes())?;
         let mut env: Vec<(String, String)> = POD_ENV
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -191,7 +195,7 @@ impl Checker<'_> {
             } else {
                 b"fake\n".to_vec()
             };
-            let made = self.new_file(&content)?;
+            let made = self.new_file("", &content)?;
             cmd = cmd.arg("-v").arg(format!("{}:{path}:ro", made.display()));
         }
         Ok(cmd
