@@ -8,7 +8,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::manifest::{AgentManifest, Layout, Package, Skill, SkillLayout, Subagent};
+use crate::manifest::{AgentManifest, Instructions, Layout, Package, Skill, SkillLayout, Subagent};
 use crate::schema::McpConfig;
 use crate::{Dir, Error};
 
@@ -116,22 +116,7 @@ impl Gen<'_> {
         self.line(format!("digest: {},", lit(digest.as_str())));
         self.line(format!("path: {},", self.rel(&a.path)?));
         self.line(format!("frontmatter_json: {},", text(&frontmatter)));
-        self.open(format!("instructions: {p}::EmbeddedInstructions {{"));
-        self.line(format!("body: {},", text(&a.instructions.body)));
-        if a.instructions.parts.is_empty() {
-            self.line("parts: &[],");
-        } else {
-            self.open("parts: &[");
-            for part in &a.instructions.parts {
-                self.line(format!(
-                    "{p}::EmbeddedPart {{ file: {}, body: {} }},",
-                    lit(&part.file),
-                    text(&part.body)
-                ));
-            }
-            self.close("],");
-        }
-        self.close("},");
+        self.instructions(&a.instructions);
         if a.skills.is_empty() {
             self.line("skills: &[],");
         } else {
@@ -176,6 +161,15 @@ impl Gen<'_> {
                 }
             }
             self.close("],");
+        }
+        match &a.compaction {
+            None => self.line("compaction: None,"),
+            Some(c) => {
+                self.open(format!("compaction: Some({p}::EmbeddedCompaction {{"));
+                self.line(format!("path: {},", self.rel(&c.path)?));
+                self.instructions(&c.instructions);
+                self.close("}),");
+            }
         }
         match &a.mcp {
             None => self.line("mcp: None,"),
@@ -234,6 +228,27 @@ impl Gen<'_> {
         }
         self.close(format!("}}{close_suffix}"));
         Ok(())
+    }
+
+    /// The field `instructions` of an agent or of its summary prompt.
+    fn instructions(&mut self, from: &Instructions) {
+        let p = self.p;
+        self.open(format!("instructions: {p}::EmbeddedInstructions {{"));
+        self.line(format!("body: {},", text(&from.body)));
+        if from.parts.is_empty() {
+            self.line("parts: &[],");
+        } else {
+            self.open("parts: &[");
+            for part in &from.parts {
+                self.line(format!(
+                    "{p}::EmbeddedPart {{ file: {}, body: {} }},",
+                    lit(&part.file),
+                    text(&part.body)
+                ));
+            }
+            self.close("],");
+        }
+        self.close("},");
     }
 
     fn mcp(&mut self, a: &AgentManifest, _config: &McpConfig) -> Result<(), BuildError> {

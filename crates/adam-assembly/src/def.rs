@@ -1068,6 +1068,8 @@ pub(crate) struct Node {
     /// What follows the catalog in every request: the session tools' guide when the agent has
     /// them.
     pub(crate) tail: Option<String>,
+    /// What asks for the summary of its history, when its folder says (`subagents/compaction.md`).
+    pub(crate) compaction: Option<String>,
     pub(crate) tools: Vec<(String, DynTool)>,
     pub(crate) limits: Limits,
     /// `limits.max_output_tokens` of the agent's file, as written (ADR 0064): the cap the agent
@@ -1267,7 +1269,7 @@ impl Walk<'_> {
             parent.is_none(),
             &catalog,
         )?;
-        let mut prompt = render_prompt(&origin, manifest, self.values.get(&name))?;
+        let (mut prompt, compaction) = render_prompt(&origin, manifest, self.values.get(&name))?;
         // The servers whose `when` makes them groups: their tools are withheld by the source below
         // until the task holds a keyword or the run loads the group, and their instructions are the
         // group's note.
@@ -1611,6 +1613,7 @@ impl Walk<'_> {
             prompt: base,
             catalog,
             tail,
+            compaction,
             tools,
             limits: limits(manifest.frontmatter.limits.as_ref()),
             max_output_tokens: manifest
@@ -2410,28 +2413,21 @@ fn retry_policies(
 }
 
 /// Render the prompt of one agent: `instructions.md` and each `instructions/*.md`, then joined
-/// the way [`Instructions::prompt`] joins them.
+/// the way [`Instructions::prompt`] joins them. With it, the agent's own summary prompt when its
+/// folder has one: it is one more of the agent's files, and takes the same vars.
 fn render_prompt(
     origin: &Origin,
     manifest: &AgentManifest,
     supplied: Option<&BTreeMap<String, String>>,
-) -> Result<String, Error> {
+) -> Result<(String, Option<String>), Error> {
     let declared = &manifest.frontmatter.vars;
     let no_values = BTreeMap::new();
     let supplied = supplied.unwrap_or(&no_values);
 
-    // The files of the prompt. A part sits in `instructions/` next to the instructions file.
-    let parts_dir = manifest.path.with_file_name("instructions");
-    let files: Vec<(PathBuf, &str)> =
-        std::iter::once((manifest.path.clone(), manifest.instructions.body.as_str()))
-            .chain(
-                manifest
-                    .instructions
-                    .parts
-                    .iter()
-                    .map(|p| (parts_dir.join(&p.file), p.body.as_str())),
-            )
-            .collect();
+    let mut files = files_of(&manifest.path, &manifest.instructions);
+    if let Some(compaction) = &manifest.compaction {
+        files.extend(files_of(&compaction.path, &compaction.instructions));
+    }
 
     let mut parsed: Vec<(PathBuf, Vec<Piece>)> = Vec::with_capacity(files.len());
     for (file, text) in files {
@@ -2492,9 +2488,31 @@ fn render_prompt(
     let mut rendered = parsed
         .iter()
         .map(|(_, pieces)| template::render(pieces, &values));
+    let prompt = join_rendered(&manifest.instructions, &mut rendered);
+    let compaction = manifest
+        .compaction
+        .as_ref()
+        .map(|own| join_rendered(&own.instructions, &mut rendered));
+    Ok((prompt, compaction))
+}
+
+/// The files a prompt is written in, with their text. A part sits in `instructions/` next to the
+/// instructions file.
+fn files_of<'a>(file: &std::path::Path, from: &'a Instructions) -> Vec<(PathBuf, &'a str)> {
+    let parts_dir = file.with_file_name("instructions");
+    std::iter::once((file.to_owned(), from.body.as_str()))
+        .chain(
+            from.parts
+                .iter()
+                .map(|p| (parts_dir.join(&p.file), p.body.as_str())),
+        )
+        .collect()
+}
+
+/// Join the next rendered files, one for each of [`files_of`], into the prompt `from` makes.
+fn join_rendered(from: &Instructions, rendered: &mut impl Iterator<Item = String>) -> String {
     let body = rendered.next().unwrap_or_default();
-    let parts = manifest
-        .instructions
+    let parts = from
         .parts
         .iter()
         .zip(rendered)
@@ -2503,7 +2521,7 @@ fn render_prompt(
             body,
         })
         .collect();
-    Ok(Instructions { body, parts }.prompt())
+    Instructions { body, parts }.prompt()
 }
 
 #[cfg(test)]

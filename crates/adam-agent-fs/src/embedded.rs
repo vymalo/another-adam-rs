@@ -17,8 +17,8 @@ use std::path::PathBuf;
 use crate::digest::{Digest, digest_with};
 use crate::load::parse_mcp;
 use crate::manifest::{
-    AgentManifest, Command, InstructionPart, Instructions, Layout, Mode, Package, RemoteAgent,
-    RemoteAuth, Report, Schedule, Skill, SkillLayout, Subagent,
+    AgentManifest, Command, CompactionPrompt, InstructionPart, Instructions, Layout, Mode, Package,
+    RemoteAgent, RemoteAuth, Report, Schedule, Skill, SkillLayout, Subagent,
 };
 use crate::schema::{AgentFrontmatter, McpConfig, SessionDef};
 use crate::source::ManifestSource;
@@ -97,6 +97,8 @@ pub struct EmbeddedAgent {
     pub skills: &'static [EmbeddedSkill],
     /// The agent's subagents, sorted by name.
     pub subagents: &'static [EmbeddedSubagent],
+    /// The agent's own summary prompt, if its folder has one.
+    pub compaction: Option<EmbeddedCompaction>,
     /// The agent's `mcp.json`, if it has one.
     pub mcp: Option<EmbeddedMcp>,
     /// The agent's schedules, sorted by name.
@@ -132,18 +134,7 @@ impl EmbeddedAgent {
             name: self.name.to_owned(),
             path: PathBuf::from(self.path),
             frontmatter: self.frontmatter()?,
-            instructions: Instructions {
-                body: self.instructions.body.to_owned(),
-                parts: self
-                    .instructions
-                    .parts
-                    .iter()
-                    .map(|p| InstructionPart {
-                        file: p.file.to_owned(),
-                        body: p.body.to_owned(),
-                    })
-                    .collect(),
-            },
+            instructions: self.instructions.to_instructions(),
             skills: self
                 .skills
                 .iter()
@@ -156,6 +147,10 @@ impl EmbeddedAgent {
                 .copied()
                 .map(EmbeddedSubagent::to_subagent)
                 .collect::<Result<_, _>>()?,
+            compaction: self.compaction.map(|c| CompactionPrompt {
+                path: PathBuf::from(c.path),
+                instructions: c.instructions.to_instructions(),
+            }),
             mcp,
             schedules: self
                 .schedules
@@ -238,6 +233,31 @@ pub struct EmbeddedInstructions {
     pub body: &'static str,
     /// `instructions/*.md` in filename order.
     pub parts: &'static [EmbeddedPart],
+}
+
+impl EmbeddedInstructions {
+    fn to_instructions(self) -> Instructions {
+        Instructions {
+            body: self.body.to_owned(),
+            parts: self
+                .parts
+                .iter()
+                .map(|p| InstructionPart {
+                    file: p.file.to_owned(),
+                    body: p.body.to_owned(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// An agent's own summary prompt ([`CompactionPrompt`]).
+#[derive(Debug, Clone, Copy)]
+pub struct EmbeddedCompaction {
+    /// The file, relative to the source root.
+    pub path: &'static str,
+    /// The prompt.
+    pub instructions: EmbeddedInstructions,
 }
 
 /// One extra file of `instructions/`.
@@ -517,6 +537,7 @@ mod tests {
         },
         skills: &[],
         subagents: &[],
+        compaction: None,
         mcp: None,
         schedules: &[],
         commands: &[],
