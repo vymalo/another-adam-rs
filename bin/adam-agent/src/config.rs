@@ -39,6 +39,8 @@ use adam_config::{Key, Kind, Settings};
 pub use adam_service::{ConfigError, McpSettings};
 use adam_service::{ModelConfig, ServiceConfig};
 
+use crate::approvals::{APPROVAL_TOOLS_ENV, ApprovalTools};
+
 /// The binary's configuration.
 #[derive(Clone)]
 pub struct Config {
@@ -69,6 +71,9 @@ pub struct WorkerConfig {
     /// `A2A_ALLOW_INSECURE_REMOTES`: a remote subagent (`a2a:`) may be at a plain `http` URL that is
     /// not this machine (`AgentDef::allow_insecure_remotes`). Off: such a URL stops the process.
     pub allow_insecure_remotes: bool,
+    /// `APPROVAL_TOOLS`: the tools whose calls wait for the person's yes (`approvals/v1`). Empty,
+    /// the default, asks about nothing.
+    pub approval_tools: ApprovalTools,
     /// `SI_MEMORY`: the deployment's ceiling on the self-improvement memory, `on` by default
     /// (`AgentDef::si_memory_ceiling`, ADR 0081 decision 11). It only narrows the folder's
     /// `si_memory:` key, never widens it.
@@ -105,8 +110,8 @@ pub const SI_MEMORY_DIR_ENV: &str = "SI_MEMORY_DIR";
 /// The variable that lets a remote subagent be at a plain `http` URL on another machine.
 pub const ALLOW_INSECURE_REMOTES_ENV: &str = "A2A_ALLOW_INSECURE_REMOTES";
 
-/// The rows `adam-agent` adds to [`adam_service::KEYS`] (ADR 0099): the one variable only this binary
-/// reads.
+/// The rows `adam-agent` adds to [`adam_service::KEYS`] (ADR 0099): the variables only this
+/// binary reads.
 const AGENT_KEYS: &[Key] = &[
     Key::new(
         "a2a.allow_insecure_remotes",
@@ -115,6 +120,7 @@ const AGENT_KEYS: &[Key] = &[
     )
     .default_value("false"),
     Key::new("a2a.max_access_tier", MAX_ACCESS_TIER_ENV, Kind::String).default_value("auto"),
+    Key::new("approvals.tools", APPROVAL_TOOLS_ENV, Kind::List),
 ];
 
 /// The variable that is the highest access tier a message may name.
@@ -153,6 +159,7 @@ impl std::fmt::Debug for WorkerConfig {
             .field("mcp", &self.mcp)
             .field("extra_mcp_file", &self.extra_mcp_file)
             .field("allow_insecure_remotes", &self.allow_insecure_remotes)
+            .field("approval_tools", &self.approval_tools)
             .field("si_memory", &self.si_memory)
             .field("si_memory_dir", &self.si_memory_dir)
             .field("memory", &self.memory)
@@ -230,6 +237,7 @@ impl Config {
                     ALLOW_INSECURE_REMOTES_ENV,
                     &mut problems,
                 ),
+                approval_tools: ApprovalTools::parse(&get, &mut problems),
                 si_memory,
                 memory,
                 si_memory_dir,

@@ -2,7 +2,8 @@
 
 `approvals/v1` shows a tool call that waits for the person's yes as data, and reads the answer by the call's id. The card
 entry has no `params`. It says how an approval is asked, not that a tool asks: only a hook's `ask` does
-([hook points](../hooks-protocol/points.md)).
+([hook points](../hooks-protocol/points.md)), or a name in
+[`APPROVAL_TOOLS`](../environment/05-the-agent-folder-and-export-02.md).
 
 **The ask.** The `input-required` status keeps its words. A request that activated the extension also gets one data part
 of `application/vnd.vymalo.approval+json`:

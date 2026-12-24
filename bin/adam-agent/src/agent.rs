@@ -12,6 +12,7 @@ use adam_service::{Agents, RuntimeOptions};
 use adam_ui::Ui;
 use url::Url;
 
+use crate::approvals::ApprovalTools;
 use crate::error::AgentError;
 
 /// This crate's version, the base of the version a card advertises ([`build_version`]).
@@ -92,6 +93,10 @@ pub struct WorkerParts<'a> {
     /// the assembly runs first, the root and each subagent (ADR 0050, slice P2b). Empty when
     /// `ADAM_HOOKS_FILE` is unset.
     pub hooks: HookSet,
+    /// The tools whose calls wait for the person's yes (`APPROVAL_TOOLS`), asked about after the hook
+    /// programs ran, for the root and each subagent. A subagent has no person to ask, so its call
+    /// is refused. Empty by default.
+    pub approval_tools: ApprovalTools,
     /// The model client.
     pub model: DynModel,
     /// The model alias the agent asks for (`MODEL`).
@@ -234,6 +239,7 @@ pub async fn assemble_limited_with_profiles(
         adam_model::UrgencyPolicy::default(),
         // A host that passes no hooks: the binaries pass the deployment's (`WorkerParts::hooks`).
         HookSet::new(),
+        ApprovalTools::default(),
         adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES,
         // No cap set: the binaries' default, `auto`.
         adam_a2a::AccessTier::Auto,
@@ -259,6 +265,7 @@ async fn assemble_parked(
     switch_confirm: adam_model::SwitchConfirm,
     urgency: adam_model::UrgencyPolicy,
     hooks: HookSet,
+    approval_tools: ApprovalTools,
     inline_upload_threshold: u64,
     max_access_tier: adam_a2a::AccessTier,
     admission: Option<adam_budget::DynAdmission>,
@@ -307,6 +314,12 @@ async fn assemble_parked(
     // The deployment's hook programs run first, before the plugins a file names, for the root and
     // every subagent (ADR 0050, slice P2b). An empty set adds nothing: a deployment without
     // `ADAM_HOOKS_FILE` runs exactly as before.
+    let asks = approval_tools.clone();
+    let hooks = if asks.is_empty() {
+        hooks
+    } else {
+        hooks.with(asks.plugin())
+    };
     let bound = if hooks.is_empty() {
         bound
     } else {
@@ -316,13 +329,18 @@ async fn assemble_parked(
         Some(admission) => bound.admission(admission),
         None => bound,
     };
-    bound
+    let assembly = bound
         .model_profiles(profiles)
         // A served agent takes the model a message picks (`model-pick/v1`): the card lists the
         // choices and the backend refuses anything outside them (ADR 0064, amended 2026-11-23).
         .allow_model_choice()
         .model(model, alias)
-        .map_err(|e| AgentError::Assembly(Box::new(e)))
+        .map_err(|e| AgentError::Assembly(Box::new(e)))?;
+    let declared = adam_llm_agent::ToolSource::declared(&ui.source());
+    approval_tools
+        .check(&assembly, declared.names().unwrap_or_default())
+        .map_err(AgentError::ApprovalTools)?;
+    Ok(assembly)
 }
 
 /// The agent of `def` as [`Agents`], for [`adam_service::serve`] or a composition of your own:
@@ -379,6 +397,7 @@ pub async fn agents(
                 parts.switch_confirm,
                 parts.urgency,
                 parts.hooks,
+                parts.approval_tools,
                 parts.inline_upload_threshold,
                 parts.max_access_tier,
                 parts.admission.clone(),

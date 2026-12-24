@@ -277,6 +277,24 @@
       },
       "type": "object"
     },
+    "approvals": {
+      "additionalProperties": false,
+      "properties": {
+        "tools": {
+          "description": "`chat` profile, roles that run workers: the tools whose calls wait for the person's yes (`approvals/v1`), comma-separated: a name as the model calls it (`crm__send`), or `crm__*` for every tool of one MCP server.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array",
+          "x-adam-env": "APPROVAL_TOOLS"
+        }
+      },
+      "type": "object"
+    },
     "database": {
       "additionalProperties": false,
       "properties": {
