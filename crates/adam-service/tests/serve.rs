@@ -483,10 +483,8 @@ async fn the_activity_route_needs_the_bearer_and_reports_an_idle_store() {
     let answer: serde_json::Value = serde_json::from_str(body.trim()).expect("a JSON body");
     assert_eq!(
         answer,
-        serde_json::json!({
-            "busy": 0, "replayEpoch": 0, "minReplayEpoch": 0, "openRuns": {}
-        }),
-        "the range is the agent's (0..=0 here), and the idle store has an empty per-epoch view"
+        serde_json::json!({ "busy": 0, "replayEpoch": 0, "minReplayEpoch": 0 }),
+        "the range is the agent's (0..=0 here), and the poll holds no count by epoch"
     );
     // The revision answer (`revision-activity/v1`) sits behind the same bearer, and this store
     // projects epochs, so it has the range and `openRuns` of 0.
@@ -553,9 +551,7 @@ async fn the_activity_listener_answers_its_own_token_and_that_route_only() {
     let answer: serde_json::Value = serde_json::from_str(body.trim()).expect("a JSON body");
     assert_eq!(
         answer,
-        serde_json::json!({
-            "busy": 0, "replayEpoch": 0, "minReplayEpoch": 0, "openRuns": {}
-        }),
+        serde_json::json!({ "busy": 0, "replayEpoch": 0, "minReplayEpoch": 0 }),
         "the same answer on the activity listener"
     );
     for token in [None, Some("wrong"), Some("serve-test-token")] {

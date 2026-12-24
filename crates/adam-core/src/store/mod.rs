@@ -441,15 +441,6 @@ pub struct StoreActivity {
     pub busy: u64,
     /// The earliest due time of an open run no worker holds, if there is one.
     pub next_due_at: Option<Timestamp>,
-    /// Open runs by the journal epoch they started on (ADR 0076), ascending: the counts a
-    /// rolling deploy's drain reads to keep an old workload until its own runs end.
-    ///
-    /// `None` for a store that cannot project a run's epoch — none of the built-in ones — so the
-    /// answer says **unknown** rather than "no open runs", which a drain reads as permission to
-    /// retire the old workload. A store that can answer gives `Some`, an empty map included when
-    /// nothing is open. The built-in stores read the epoch from the run's head, else its state
-    /// (SQLite and PostgreSQL as the generated column `replay_epoch`, ANR-1575).
-    pub open_runs: Option<BTreeMap<u32, u64>>,
 }
 
 /// What a store's connection pool says about itself (ADR 0075, ANR-1505): the numbers an operator
@@ -977,6 +968,26 @@ pub trait Store: Send + Sync + 'static {
         Err(StoreError::InvalidInput(
             "this store does not report its activity".into(),
         ))
+    }
+
+    /// The open runs of `agents` by the journal epoch they started on (ADR 0076), ascending: the
+    /// counts a rolling deploy's drain reads to keep an old workload until its own runs end. A
+    /// parked run with no wake time is open and counts.
+    ///
+    /// It is apart from [`activity`](Self::activity) because it reads the epoch out of every open
+    /// run's document, which costs several times the rest: a poll that asks only whether the
+    /// agents are idle must not pay for it.
+    ///
+    /// **The default answers `None`, which says unknown**, never "no open runs", which a drain reads
+    /// as permission to retire the old workload. A store that can answer gives `Some`, an empty map
+    /// included when nothing is open, and passes `activity_epoch_conformance!` in
+    /// `adam-store-testkit`. A wrapper forwards this method, or its inner store's counts are lost.
+    async fn open_runs_by_epoch(
+        &self,
+        agents: &[String],
+    ) -> StoreResult<Option<BTreeMap<u32, u64>>> {
+        let _ = agents;
+        Ok(None)
     }
 
     /// Create or replace the push configuration `(new.run, new.id)` and return it.

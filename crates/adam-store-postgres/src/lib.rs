@@ -155,8 +155,9 @@ use uuid::Uuid;
 ///   state, and the function `<prefix>activity_epochs` that counts the open runs by it.
 /// * 16: the claim function only (no table changes): a pinned claim also takes a run whose owner's
 ///   lease ran out, and makes the claimant the owner. A released run keeps its owner.
-/// * 17: the function `<prefix>activity_by_epoch` only (no table changes): what `Store::activity`
-///   answers, read in one pass over the open runs instead of two.
+/// * 17: the function `<prefix>activity_by_epoch` only (no table changes): the busy
+///   runs, the next due time and the epoch counts in one pass. Called by the release that added it
+///   only: `Store::activity` and `Store::open_runs_by_epoch` read a function each.
 pub const SCHEMA_VERSION: i32 = 17;
 
 /// The oldest server [`Store::migrate`] accepts, as PostgreSQL's `server_version_num`: 18.0, the

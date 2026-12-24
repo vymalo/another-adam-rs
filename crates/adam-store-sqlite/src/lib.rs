@@ -1551,21 +1551,30 @@ impl Store for SqliteStore {
         let at = to_ms(now);
         let (one, agents) = agent_match(agents)?;
         self.blocking(move |conn, sql| {
-            let mut activity = query_optional(
+            query_optional(
                 conn,
                 &sql.activity[one],
-                &[Value::Integer(at), Value::Text(agents.clone())],
+                &[Value::Integer(at), Value::Text(agents)],
                 |row| {
                     let busy: i64 = row.get("busy").map_err(classify)?;
                     Ok(StoreActivity {
                         busy: u64::try_from(busy)
                             .map_err(|_| StoreError::Corrupt(format!("negative count {busy}")))?,
                         next_due_at: opt_time_col(row, "next_due_at")?,
-                        open_runs: None,
                     })
                 },
             )?
-            .ok_or_else(|| StoreError::Corrupt("activity returned no row".into()))?;
+            .ok_or_else(|| StoreError::Corrupt("activity returned no row".into()))
+        })
+        .await
+    }
+
+    async fn open_runs_by_epoch(
+        &self,
+        agents: &[String],
+    ) -> StoreResult<Option<std::collections::BTreeMap<u32, u64>>> {
+        let (one, agents) = agent_match(agents)?;
+        self.blocking(move |conn, sql| {
             let by_epoch = query_all(
                 conn,
                 &sql.activity_epochs[one],
@@ -1581,8 +1590,7 @@ impl Store for SqliteStore {
                     ))
                 },
             )?;
-            activity.open_runs = Some(by_epoch.into_iter().collect());
-            Ok(activity)
+            Ok(Some(by_epoch.into_iter().collect()))
         })
         .await
     }

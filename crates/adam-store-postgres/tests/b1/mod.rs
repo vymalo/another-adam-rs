@@ -20,6 +20,10 @@ use uuid::Uuid;
 /// Calls run before the counted one, so every statement is prepared on its connection.
 pub const WARMUP: usize = 10;
 
+/// The journal epoch every run of the workload carries, as the runtime's runs do: reading it is most of
+/// what `open_runs_by_epoch` costs, and a run without one hides that.
+const EPOCH: u32 = 1;
+
 /// One measured operation.
 pub struct Row {
     pub name: String,
@@ -125,7 +129,10 @@ fn digest() -> BlobId {
 
 /// A new run of `agent`, optionally in a conversation.
 async fn make_run(store: &PgStore, agent: &str, conversation: Option<String>) -> RunRecord {
-    let mut new = NewRun::new(agent, json!({"turn": 0, "text": "x".repeat(200)}));
+    let mut new = NewRun::new(
+        agent,
+        json!({"epoch": EPOCH, "turn": 0, "text": "x".repeat(200)}),
+    );
     new.conversation_id = conversation;
     store.create_run(new).await.unwrap()
 }
@@ -140,7 +147,7 @@ fn rows(count: usize) -> Vec<BodyRow> {
 }
 
 fn head() -> Value {
-    json!({"v": 5, "turns": 1, "body": {}})
+    json!({"v": 5, "epoch": EPOCH, "turns": 1, "body": {}})
 }
 
 /// Whether the server counts statements: `pg_stat_statements` is in `shared_preload_libraries` and the extension is
@@ -233,7 +240,7 @@ pub async fn run(url: &str, n: usize) -> Report {
     }
     let fresh = &fresh;
     b.measure("commit_run: headless", no_setup, |i| async move {
-        let update = RunUpdate::new(RunStatus::Runnable, json!({"turn": 1}));
+        let update = RunUpdate::new(RunStatus::Runnable, json!({"epoch": EPOCH, "turn": 1}));
         store.commit_run(fresh[i], 1, update).await.unwrap();
     })
     .await;
@@ -247,7 +254,7 @@ pub async fn run(url: &str, n: usize) -> Report {
         "commit_run: parked with a wake time",
         no_setup,
         |i| async move {
-            let mut update = RunUpdate::new(RunStatus::Parked, json!({"turn": 1}));
+            let mut update = RunUpdate::new(RunStatus::Parked, json!({"epoch": EPOCH, "turn": 1}));
             update = update.wake_at(add_ttl(now(), Duration::from_secs(60)));
             store.commit_run(fresh[i], 1, update).await.unwrap();
         },
@@ -258,7 +265,7 @@ pub async fn run(url: &str, n: usize) -> Report {
     let mut fresh = Vec::new();
     for _ in 0..total {
         let run = make_run(store, agent, None).await;
-        let update = RunUpdate::new(RunStatus::Runnable, json!({"turn": 1}));
+        let update = RunUpdate::new(RunStatus::Runnable, json!({"epoch": EPOCH, "turn": 1}));
         store.commit_run(run.id, 1, update).await.unwrap();
         fresh.push(run.id);
     }
@@ -267,14 +274,14 @@ pub async fn run(url: &str, n: usize) -> Report {
         "commit_run: conflict (stale version)",
         no_setup,
         |i| async move {
-            let update = RunUpdate::new(RunStatus::Runnable, json!({"turn": 2}));
+            let update = RunUpdate::new(RunStatus::Runnable, json!({"epoch": EPOCH, "turn": 2}));
             store.commit_run(fresh[i], 1, update).await.unwrap_err();
         },
     )
     .await;
 
     b.measure("commit_run: missing run", no_setup, |_| async move {
-        let update = RunUpdate::new(RunStatus::Runnable, json!({"turn": 1}));
+        let update = RunUpdate::new(RunStatus::Runnable, json!({"epoch": EPOCH, "turn": 1}));
         store.commit_run(RunId::new(), 1, update).await.unwrap_err();
     })
     .await;
@@ -285,7 +292,8 @@ pub async fn run(url: &str, n: usize) -> Report {
     }
     let fresh = &fresh;
     b.measure("commit_run: with a head", no_setup, |i| async move {
-        let update = RunUpdate::new(RunStatus::Runnable, Value::Null).head(json!({"v": 5}));
+        let update =
+            RunUpdate::new(RunStatus::Runnable, Value::Null).head(json!({"v": 5, "epoch": EPOCH}));
         store.commit_run(fresh[i], 1, update).await.unwrap();
     })
     .await;
@@ -355,7 +363,7 @@ pub async fn run(url: &str, n: usize) -> Report {
         "commit_run: two blob references",
         no_setup,
         |i| async move {
-            let update = RunUpdate::new(RunStatus::Runnable, json!({"turn": 1}))
+            let update = RunUpdate::new(RunStatus::Runnable, json!({"epoch": EPOCH, "turn": 1}))
                 .blobs(vec![digest(), digest()]);
             store.commit_run(fresh[i], 1, update).await.unwrap();
         },
@@ -484,6 +492,14 @@ pub async fn run(url: &str, n: usize) -> Report {
     .await;
     b.measure("activity", no_setup, |_| async move {
         store.activity(&[agent.to_owned()], now()).await.unwrap();
+    })
+    .await;
+    b.measure("open_runs_by_epoch", no_setup, |_| async move {
+        store
+            .open_runs_by_epoch(&[agent.to_owned()])
+            .await
+            .unwrap()
+            .unwrap();
     })
     .await;
 

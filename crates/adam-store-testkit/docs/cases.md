@@ -5,7 +5,7 @@ MongoDB run the suite from their own `tests/conformance.rs`.
 
 - `claim_skips_busy_runs`: runs named `busy` are not claimed (live or expired lease), take no slot of the limit, and
   are not leased by the call that skipped them.
-- `activity_epoch_conformance!(make)` (ANR-1575): `Store::activity` answers `open_runs` as `Some` in every store (an
+- `activity_epoch_conformance!(make)` (ANR-1575): `Store::open_runs_by_epoch` answers `Some` in every store (an
   empty map with no run, never unknown). It counts open runs by epoch: no `epoch` is 0, a parked run with no wake time
   counts, a finished run and another agent's run do not, a commit that keeps the epoch keeps the count.
 - `push_*`: a put creates then replaces (version, state and cursor reset, `created_at` kept), needs its run, lists per

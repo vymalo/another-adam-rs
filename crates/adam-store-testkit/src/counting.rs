@@ -703,6 +703,14 @@ impl Store for CountingStore {
         self.inner.activity(agents, now).await
     }
 
+    async fn open_runs_by_epoch(
+        &self,
+        agents: &[String],
+    ) -> StoreResult<Option<std::collections::BTreeMap<u32, u64>>> {
+        self.call(Method::OpenRunsByEpoch);
+        self.inner.open_runs_by_epoch(agents).await
+    }
+
     async fn count_runs(&self, query: &RunQuery) -> StoreResult<u64> {
         self.call(Method::CountRuns);
         self.inner.count_runs(query).await

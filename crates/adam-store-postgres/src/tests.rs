@@ -474,17 +474,17 @@ async fn the_listing_index_upgrade_does_not_wait_for_live_traffic() {
     }
 }
 
-/// `activity` is gated at one statement (ADR 0095, T4, `tests/budgets.toml`). It reads the busy
-/// runs, the next due time and the epoch counts of ANR-1575 from one function, which passes over
-/// the open runs once: a second pass turned the latency budget red on the deep run (#1056).
+/// `Store::activity` answers the sleep poll without the epochs (#1076): the function that computes
+/// `replay_epoch` for every open run is `Store::open_runs_by_epoch`'s alone. One statement each.
 #[test]
-fn activity_is_one_statement_that_reads_the_runs_once() {
+fn activity_reads_no_epoch() {
     let sql = Sql::new("adam_");
-    let statement: &str = &sql.activity;
-    assert_eq!(statement.matches("adam_activity").count(), 1, "{statement}");
-    assert!(statement.contains("adam_activity_by_epoch("), "{statement}");
-    assert!(
-        !statement.contains(';'),
-        "one statement, not a batch: {statement}"
-    );
+    let activity: &str = &sql.activity;
+    assert!(activity.contains("adam_activity("), "{activity}");
+    assert!(!activity.contains("epoch"), "{activity}");
+    let epochs: &str = &sql.activity_epochs;
+    assert!(epochs.contains("adam_activity_epochs("), "{epochs}");
+    for statement in [activity, epochs] {
+        assert!(!statement.contains(';'), "not a batch: {statement}");
+    }
 }

@@ -2,19 +2,17 @@
 //!
 //! The body is `{"busy": <runs a worker holds a live lease on>, "nextDueAt": <RFC 3339, omitted
 //! when no open run is waiting>, "replayEpoch": <newest journal epoch the agents replay>,
-//! "minReplayEpoch": <oldest they still replay>, "openRuns": {"<epoch>": <count>}}`. It carries no
-//! run content and no secret. The route sits behind the same bearer authentication as every route
-//! but `/healthz`.
+//! "minReplayEpoch": <oldest they still replay>}`. It carries no run content and no secret. The route
+//! sits behind the same bearer authentication as every route but `/healthz`.
 //!
 //! `replayEpoch` and `minReplayEpoch` are **declarations** of the registered agents
 //! ([`Runtime::epoch_range`](adam_runtime::Runtime::epoch_range)), read per request; they are
-//! omitted when nothing is registered or the registrations do not intersect. `openRuns` is a
-//! **fact** of the store, counted by the epoch each open run started on (ADR 0076), and it is
-//! **omitted** — not empty — when the store cannot project a run's epoch yet: a drain reads a
-//! missing count as "keep the old workload", and an empty map as "nothing left to finish".
+//! omitted when nothing is registered or the registrations do not intersect. The answer holds no count
+//! of open runs by epoch: this is the poll that asks whether the agents may sleep, and those counts
+//! cost several times the rest of it.
 //!
-//! `GET /internal/activity/revision` is the same listener, the same bearer and the same store read,
-//! answered for **this workload's revision** (`revision-activity/v1`, [`REVISION_ACTIVITY_EXTENSION`]):
+//! `GET /internal/activity/revision` is the same listener and the same bearer, answered for
+//! **this workload's revision** (`revision-activity/v1`, [`REVISION_ACTIVITY_EXTENSION`]):
 //! `{"extension": <the URI>, "replayEpoch", "minReplayEpoch", "openRuns": <number>}`. `openRuns` is
 //! the open runs that started on an epoch in `minReplayEpoch..=replayEpoch`, the only runs this
 //! revision's code can step; a run of an epoch outside the range belongs to another revision and is
@@ -89,15 +87,9 @@ async fn activity(
                 );
                 body["nextDueAt"] = Value::String(at.to_string());
             }
-            // The range and the per-epoch counts are what a rolling deploy's drain reads
-            // (ADR 0076): an absent `openRuns` means the store cannot project epochs, never "no
-            // open runs".
             if let Some((replay, min)) = epochs() {
                 body["replayEpoch"] = json!(replay);
                 body["minReplayEpoch"] = json!(min);
-            }
-            if let Some(open) = &activity.open_runs {
-                body["openRuns"] = json!(open);
             }
             Ok(Json(body))
         }
@@ -125,15 +117,15 @@ fn open_runs_in(open: &std::collections::BTreeMap<u32, u64>, min: u32, replay: u
 async fn revision_activity(
     State((store, agents, epochs, _pool)): State<ActivityState>,
 ) -> Result<Json<Value>, StatusCode> {
-    let activity = store.activity(&agents, now()).await.map_err(|error| {
-        tracing::warn!(error = %adam_error::report(&error), "reading the store's activity failed");
-        StatusCode::SERVICE_UNAVAILABLE
-    })?;
     let mut body = json!({ "extension": REVISION_ACTIVITY_EXTENSION });
     if let Some((replay, min)) = epochs() {
         body["replayEpoch"] = json!(replay);
         body["minReplayEpoch"] = json!(min);
-        if let Some(open) = &activity.open_runs {
+        let open = store.open_runs_by_epoch(&agents).await.map_err(|error| {
+            tracing::warn!(error = %adam_error::report(&error), "reading the store's open runs by epoch failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
+        if let Some(open) = &open {
             body["openRuns"] = json!(open_runs_in(open, min, replay));
         }
     }
@@ -222,7 +214,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_answer_has_no_run_content_and_the_old_route_is_unchanged() {
+    async fn the_answer_has_no_run_content_and_the_idle_poll_has_no_counts() {
         let store = memory();
         open_run(&store, AGENT, 0, RunStatus::Runnable).await;
         let (_, body) = ask(&store, Some((0, 0)), PATH).await;
@@ -235,16 +227,7 @@ mod tests {
         let (_, old) = ask(&store, Some((0, 0)), "/internal/activity").await;
         let mut keys: Vec<_> = old.as_object().unwrap().keys().cloned().collect();
         keys.sort();
-        assert_eq!(
-            keys,
-            [
-                "busy",
-                "minReplayEpoch",
-                "nextDueAt",
-                "openRuns",
-                "replayEpoch"
-            ]
-        );
+        assert_eq!(keys, ["busy", "minReplayEpoch", "nextDueAt", "replayEpoch"]);
     }
 
     #[test]

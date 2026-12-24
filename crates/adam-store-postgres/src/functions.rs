@@ -235,12 +235,12 @@ fn activity_epochs(p: &str, runs: &str) -> String {
 }
 
 /// `<prefix>activity_by_epoch(agents, now)` (schema version 17): [`activity`] and
-/// [`activity_epochs`] in **one pass** over the open runs of `agents`, which is what
-/// `Store::activity` calls. One row for each journal epoch with open runs, none when no run is
+/// [`activity_epochs`] in **one pass** over the open runs of `agents`. This release does not call it:
+/// it stays for the binaries of the release before, which do during a rolling deploy, and is dropped
+/// a release later. One row for each journal epoch with open runs, none when no run is
 /// open: its busy runs, the earliest time one of the others is due, and its open runs. A run with a
 /// `sched_at` is open (`sched_at` is `NULL` for done and failed), so the filter on the status loses
-/// none of them. The two older functions stay for the binaries of the release before, which call
-/// them during a rolling deploy; they are dropped a release later.
+/// none of them.
 fn activity_by_epoch(p: &str, runs: &str) -> String {
     format!(
         "CREATE OR REPLACE FUNCTION {p}activity_by_epoch(in_agents text[], in_now timestamptz)

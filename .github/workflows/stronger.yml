@@ -168,7 +168,7 @@ jobs:
             fi
             echo
             grep -E 'budgets.toml\) are exceeded|^  .*(statements|ratio|measured)' budgets.log | sort -u | head -n 40 || true
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"  # the log too: a green run's ratios are what a budget is set from
       - uses: actions/upload-artifact@v7
         if: always()
         with:

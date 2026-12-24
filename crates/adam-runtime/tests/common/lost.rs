@@ -166,6 +166,13 @@ impl Store for LostRows {
         self.inner.activity(agents, now).await
     }
 
+    async fn open_runs_by_epoch(
+        &self,
+        agents: &[String],
+    ) -> StoreResult<Option<std::collections::BTreeMap<u32, u64>>> {
+        self.inner.open_runs_by_epoch(agents).await
+    }
+
     async fn push_put(&self, new: NewPushConfig) -> StoreResult<PushRecord> {
         self.inner.push_put(new).await
     }
@@ -377,6 +384,13 @@ impl Store for LostBlob {
         now: adam_core::Timestamp,
     ) -> StoreResult<adam_core::StoreActivity> {
         self.inner.activity(agents, now).await
+    }
+
+    async fn open_runs_by_epoch(
+        &self,
+        agents: &[String],
+    ) -> StoreResult<Option<std::collections::BTreeMap<u32, u64>>> {
+        self.inner.open_runs_by_epoch(agents).await
     }
 
     async fn push_put(&self, new: NewPushConfig) -> StoreResult<PushRecord> {

@@ -24,5 +24,5 @@ Indexes: `(agent, state, next_attempt_at)` to claim, `(run_id, id)` to list.
 
 ## Open runs by epoch
 
-`Store::activity` answers `open_runs` (ADR 0076) with one aggregation over `runnable` and `parked` runs, grouped by
+`Store::open_runs_by_epoch` (ADR 0076) is one aggregation over `runnable` and `parked` runs, grouped by
 `head.epoch`, else `state.epoch`, else 0. A value outside `0..=u32::MAX` counts as absent. No migration.

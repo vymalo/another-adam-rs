@@ -3000,23 +3000,17 @@ pub mod cases {
             .unwrap();
         assert_eq!(other.busy, 0, "another agent's runs are not counted");
         assert!(
-            other.open_runs.as_ref().is_some_and(|open| open.is_empty()),
-            "and they are in no epoch's count"
+            other.next_due_at.is_none(),
+            "nor is their schedule another agent's"
         );
     }
 
-    /// With no open run, `busy` is 0, there is no next due time, and the per-epoch view is `Some` of
-    /// an empty map (ANR-1575): a store never answers unknown.
+    /// With no open run, `busy` is 0 and there is no next due time.
     pub async fn activity_is_empty_without_open_runs(store: DynStore) {
         let agents = vec![agent()];
         let activity = store.activity(&agents, now()).await.unwrap();
         assert_eq!(activity.busy, 0);
         assert!(activity.next_due_at.is_none());
-        assert_eq!(
-            activity.open_runs,
-            Some(std::collections::BTreeMap::new()),
-            "an empty map, never unknown"
-        );
     }
 
     /// Open runs are counted by the journal epoch they started on (ADR 0076, ANR-1575): a run at
@@ -3027,9 +3021,8 @@ pub mod cases {
     pub async fn activity_counts_open_runs_by_epoch(store: DynStore) {
         let agent = agent();
         let agents = vec![agent.clone()];
-        let t = now();
         assert_eq!(
-            store.activity(&agents, t).await.unwrap().open_runs,
+            store.open_runs_by_epoch(&agents).await.unwrap(),
             Some(std::collections::BTreeMap::new()),
             "no run, an empty map and not unknown"
         );
@@ -3067,7 +3060,7 @@ pub mod cases {
             .unwrap();
         let expected = std::collections::BTreeMap::from([(0, 1), (1, 2), (2, 1), (3, 1)]);
         assert_eq!(
-            store.activity(&agents, t).await.unwrap().open_runs,
+            store.open_runs_by_epoch(&agents).await.unwrap(),
             Some(expected),
             "every open run by its epoch, a parked one with no due time included"
         );
@@ -3075,10 +3068,9 @@ pub mod cases {
         let both = vec![agent.clone(), format!("{agent}-other")];
         assert_eq!(
             store
-                .activity(&both, t)
+                .open_runs_by_epoch(&both)
                 .await
                 .unwrap()
-                .open_runs
                 .and_then(|open| open.get(&7).copied()),
             Some(1)
         );
@@ -3095,10 +3087,9 @@ pub mod cases {
             .unwrap();
         assert_eq!(
             store
-                .activity(&agents, t)
+                .open_runs_by_epoch(&agents)
                 .await
                 .unwrap()
-                .open_runs
                 .and_then(|open| open.get(&1).copied()),
             Some(2),
             "a commit that keeps the epoch keeps the count"
@@ -3113,10 +3104,9 @@ pub mod cases {
             .unwrap();
         assert_eq!(
             store
-                .activity(&agents, t)
+                .open_runs_by_epoch(&agents)
                 .await
                 .unwrap()
-                .open_runs
                 .and_then(|open| open.get(&1).copied()),
             Some(1),
             "a finished run leaves its epoch's count"

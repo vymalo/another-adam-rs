@@ -11,7 +11,8 @@
   last saw, a hint the function verifies.
 - `body_list` reads one generation. `gc_body` collects older ones, never the head's (schema 14).
 - Schema 15 adds the generated column `<prefix>runs.replay_epoch` (the `epoch` of the head, else the state, else 0; ADR
-  0076) and `<prefix>activity_epochs(agents)`. `Store::activity` answers `open_runs` from it.
+  0076) and `<prefix>activity_epochs(agents)`. `Store::open_runs_by_epoch` answers from it. `Store::activity` never reads
+  the column: it is computed from the document of every open run, several times the cost of the rest.
 
 **A `Store` wrapper must forward `load_head`**, `keeps_bodies`, `body_list` and `gc_body`. The trait default calls the
 wrapper's `load_run`, so a view reads the whole state and loses the head. The wrappers in
