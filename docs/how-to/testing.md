@@ -9,4 +9,5 @@ CI never passes by skipping.
 * [Adding a backend](testing/adding-a-backend.md)
 * [The live probe](testing/live-probe.md)
 * [Write a scenario](testing/write-a-scenario.md): Gherkin tests, one nextest test each
+* [The store load test](testing/store-load.md): what limits the PostgreSQL store
 * [Other checks](testing/other-checks.md) and [image smoke tests](testing/image-smoke-tests.md)
