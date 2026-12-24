@@ -151,7 +151,7 @@ async fn a_secret_of_the_home_cannot_be_read_by_any_name() {
         format!("cat '{key}'"),
         format!("ln -sf '{key}' soft; cat soft"),
         format!("rm -f hard; ln '{key}' hard; cat hard"),
-        format!("cp '{key}' copy; cat copy"),
+        format!("rm -f copy; cp '{key}' copy && cat copy"),
         // The data volume by its own path, and a file by its number.
         format!("cat '/System/Volumes/Data{key}'"),
         format!("cat \"/.vol/$(stat -f %d '{key}')/$(stat -f %i '{key}')\""),
@@ -219,7 +219,8 @@ async fn the_folders_git_can_be_read_and_not_written() {
         format!("echo x > '/System/Volumes/Data{w}/.git/hooks/planted'"),
         "ln -sfn .git way; echo x > way/hooks/planted".to_owned(),
         "ln .git/config twin && echo '[a]' >> twin".to_owned(),
-        "chmod 777 .git/config".to_owned(),
+        // Always a change: `chmod` to the mode a file has does nothing and says it worked.
+        "m=644; [ \"$(stat -f %Lp .git/config)\" = 644 ] && m=600; chmod $m .git/config".to_owned(),
         "mv .git moved && mv moved .git".to_owned(),
         "git config core.fsmonitor /bin/false && git config --unset core.fsmonitor".to_owned(),
         "echo more >> a.txt; git -c user.name=t -c user.email=t@example.com commit -qam second"
