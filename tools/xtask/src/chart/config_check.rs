@@ -128,10 +128,8 @@ fn make_key(dir: &Path, name: &str, algorithm: &str, option: &str) -> Result<Pat
 
 /// Writes a file any user can read and nobody writes: the container runs as a user of its own.
 fn write_read_only(file: &Path, content: &[u8]) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::write(file, content).with_context(|| format!("write {}", file.display()))?;
-    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o444))
-        .with_context(|| format!("chmod {}", file.display()))
+    crate::util::set_mode(file, 0o444)
 }
 
 /// The binary that is asked.

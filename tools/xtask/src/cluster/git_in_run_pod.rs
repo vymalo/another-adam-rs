@@ -574,15 +574,20 @@ pub fn run(sudo: bool) -> Result<()> {
 
 /// The volume and the script of the exchange, removed at the end.
 fn scratch() -> Result<(crate::util::TempDir, PathBuf, PathBuf)> {
-    use std::os::unix::fs::{PermissionsExt, chown};
     let dir = crate::util::TempDir::new("git-in-run-pod")?;
     let (volume, exchange) = (dir.path().join("volume"), dir.path().join("exchange.py"));
     std::fs::create_dir(&volume)?;
     std::fs::write(&exchange, EXCHANGE)?;
     for (path, mode) in [(dir.path(), 0o755), (&volume, 0o755), (&exchange, 0o644)] {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+        crate::util::set_mode(path, mode)?;
     }
-    chown(&volume, Some(10001), Some(10001)).context("give the volume to the pod's user")?;
+    let out = Cmd::new("chown")
+        .arg("10001:10001")
+        .arg(&volume)
+        .capture()?;
+    if !out.success() {
+        bail!("give the volume to the pod's user: {}", out.stderr.trim());
+    }
     Ok((dir, volume, exchange))
 }
 

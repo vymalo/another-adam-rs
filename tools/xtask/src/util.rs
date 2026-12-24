@@ -402,6 +402,40 @@ impl Cmd {
     }
 }
 
+/// Sets the mode of a file or a directory, whatever the umask is. The jobs that need it run on Linux; the xtask itself
+/// also builds on Windows, where this is an error and never a silent success.
+pub fn set_mode(path: &Path, mode: u32) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .with_context(|| format!("chmod {mode:o} {}", path.display()))
+    }
+    #[cfg(not(unix))]
+    bail!("no mode {mode:o} for {} on this system", path.display())
+}
+
+/// Writes a new file that only its owner can read, from the moment it exists. As `set_mode`, an error on Windows.
+pub fn write_private(path: &Path, content: &[u8]) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .and_then(|mut file| file.write_all(content))
+            .with_context(|| format!("write {}", path.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = content;
+        bail!("no private file {} on this system", path.display())
+    }
+}
+
 /// A variable of the environment, or its default when it is unset or empty.
 pub fn env_or(name: &str, default: &str) -> String {
     std::env::var(name)
@@ -522,5 +556,20 @@ mod tests {
     fn a_command_line_quotes_what_needs_it() {
         let c = Cmd::new("echo").args(["a b", "c"]);
         assert_eq!(c.line(), "+ echo 'a b' c");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_file_is_never_readable_by_others_and_never_replaces_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("write-private").unwrap();
+        let file = dir.path().join("secret");
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        write_private(&file, b"x").unwrap();
+        assert_eq!(mode(&file), 0o600);
+        assert!(write_private(&file, b"y").is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"x");
+        set_mode(&file, 0o444).unwrap();
+        assert_eq!(mode(&file), 0o444);
     }
 }

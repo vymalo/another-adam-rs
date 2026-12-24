@@ -1,7 +1,5 @@
 //! kubectl against the cluster under test, and what more than one job makes in it.
 
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -236,12 +234,7 @@ impl Kube {
             }}],
         });
         let path = dir.join("kubeconfig");
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .and_then(|mut f| f.write_all(config.to_string().as_bytes()))
+        crate::util::write_private(&path, config.to_string().as_bytes())
             .context("write the coder's kubeconfig")?;
         Ok(Self {
             namespace: self.namespace.clone(),
