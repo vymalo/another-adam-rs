@@ -49,19 +49,19 @@ mod buildscript;
 pub use diagnostic::{Diagnostic, Severity};
 pub use digest::{Digest, digest_with};
 pub use embedded::{
-    EmbeddedAgent, EmbeddedAuth, EmbeddedCommand, EmbeddedFile, EmbeddedInstructions, EmbeddedMcp,
-    EmbeddedMode, EmbeddedPackage, EmbeddedPart, EmbeddedRemote, EmbeddedSchedule, EmbeddedSkill,
-    EmbeddedSubagent,
+    EmbeddedAgent, EmbeddedAuth, EmbeddedCommand, EmbeddedCompaction, EmbeddedFile,
+    EmbeddedInstructions, EmbeddedMcp, EmbeddedMode, EmbeddedPackage, EmbeddedPart, EmbeddedRemote,
+    EmbeddedSchedule, EmbeddedSkill, EmbeddedSubagent,
 };
 pub use error::Error;
 pub use frontmatter::{Split, SplitError, split};
 pub use invisible::is_format_or_control;
 pub use load::{parse_mcp, parse_skill};
 pub use manifest::{
-    AgentManifest, COMMAND_DESCRIPTION_MAX, COMMAND_HINT_MAX, COMMAND_TEMPLATE_MAX, Command,
-    InstructionPart, Instructions, Layout, MAX_COMMANDS, MAX_MODES, MODE_DESCRIPTION_MAX,
-    MODE_TITLE_MAX, Mode, Package, RemoteAgent, RemoteAuth, Report, SKILL_RESOURCE_LIMIT, Schedule,
-    Skill, SkillLayout, Strictness, Subagent,
+    AgentManifest, COMMAND_DESCRIPTION_MAX, COMMAND_HINT_MAX, COMMAND_TEMPLATE_MAX,
+    COMPACTION_SUBAGENT, Command, CompactionPrompt, InstructionPart, Instructions, Layout,
+    MAX_COMMANDS, MAX_MODES, MODE_DESCRIPTION_MAX, MODE_TITLE_MAX, Mode, Package, RemoteAgent,
+    RemoteAuth, Report, SKILL_RESOURCE_LIMIT, Schedule, Skill, SkillLayout, Strictness, Subagent,
 };
 pub use schema::{
     AgentFrontmatter, Card, CardSkill, CommandFrontmatter, DEFAULT_RETRY_BACKOFF,

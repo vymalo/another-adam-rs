@@ -22,7 +22,9 @@ use crate::sessions::{SUBAGENT_LIST, SUBAGENT_SEND, SUBAGENT_START};
 /// The instruction a summary request ends with: the request as it stands, then this as one more user
 /// message, with `tool_choice: none`. A request is a summary request when its tool choice is
 /// [`ToolChoice::None`](adam_model::ToolChoice::None) and its last message's text ends with this
-/// (the closing turn also uses `none`, with another text).
+/// (the closing turn also uses `none`, with another text). An agent with a prompt of its own
+/// ([`LlmAgentBuilder::compaction_prompt`](crate::LlmAgentBuilder::compaction_prompt)) ends it with
+/// that instead.
 pub const COMPACTION_TURN: &str = "Summarise this run so far for yourself, to continue after the earlier \
 messages are removed. Do not call any tool. At most 1,500 words, under these headings: Task; Done; \
 Findings; Files touched; Open questions (asked and not answered); Next. Say \"unknown\" rather than guess.";

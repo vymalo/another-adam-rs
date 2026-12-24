@@ -15,6 +15,12 @@ An `adam_runtime::Agent` over [`adam-model`](../adam-model/README.md) (`DynModel
 - [Built-ins](docs/built-ins.md): `current_time`, files, session messaging, tool sources.
 - [The reviewer](docs/reviewer.md): the promotion judge.
 
+## The summary prompt
+
+`LlmAgentBuilder::compaction_prompt` replaces `COMPACTION_TURN`, the built-in words that ask for the summary of a
+history near its budget. The rest of the request stays the run's own (`tests/compaction.rs`). A folder sets it with
+[`subagents/compaction.md`](../../docs/reference/agent-files/compaction.md).
+
 ## Features
 
 | Feature | Default | What |

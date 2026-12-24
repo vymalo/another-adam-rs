@@ -34,6 +34,15 @@ pub const WAIT_MODEL_BUSY: &str = "model_busy";
 /// The key of the same metadata that holds the wait the gateway asked for, in whole seconds.
 pub const RETRY_AFTER_METADATA_KEY: &str = "adam.retry_after_secs";
 
+/// The key of the metadata of a `canceled` task's status message that says which safety check of
+/// the agent stopped the run (`"adam.stop": "cpu_guard"`). The value is a code of a closed list, so
+/// a host decides on it and never on the message's words. Absent for every other cancel: a
+/// client's own, a time limit, a parent that ended.
+pub const STOP_METADATA_KEY: &str = "adam.stop";
+
+/// The value of [`STOP_METADATA_KEY`] for a run the CPU guard of the run pods stopped.
+pub const STOP_CPU_GUARD: &str = "cpu_guard";
+
 /// Whether `message` is a resume: its metadata holds [`RESUME_METADATA_KEY`] as `true`.
 pub fn is_resume(message: &Message) -> bool {
     message

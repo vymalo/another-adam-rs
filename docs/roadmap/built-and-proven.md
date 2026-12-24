@@ -7,6 +7,7 @@ Part of the [roadmap](../../ROADMAP.md). Proven means CI runs it.
 | The durable loop: journaled steps, leases, a run resumed by any worker, state as a head and an append-only transcript (ADR 0055) | the store suite on PostgreSQL 18, MongoDB 5.0 and 8.0, and SQLite |
 | The A2A 1.0 server and its extensions | the dev stack's end-to-end scripts, on a scripted model |
 | Folder agents, `#[tool]`, subagents, MCP servers | CI, on mocks |
+| A folder says how its history is summarised ([`compaction`](../reference/agent-files/compaction.md), ADR 0039) | `a_long_run_is_summarised_with_the_folders_prompt` in `crates/adam-assembly/tests/compaction.rs`, on a scripted model |
 | The coder's tools: paged reads, plan, skills, background commands, language servers (ADR 0044) | CI, on mocks |
 | A subagent in the background, as a session (ADR 0045): the coder keeps its `reviewer` open across rounds, then closes it; the `explorer` is `sealed` too, and a kept-open helper is still there at the person's next message (slice 8) | `the_coder_keeps_its_reviewer_open_across_rounds_and_closes_it`, `the_coder_keeps_its_explorer_open_across_rounds_and_closes_it` and `a_helper_kept_open_is_still_there_at_the_persons_next_message` in `crates/adam-coder/tests/agent_files.rs`, on a scripted model |
 | Run pods, the egress proxy and the git sandbox | the `run-pods` CI job on kind |

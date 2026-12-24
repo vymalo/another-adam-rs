@@ -12,6 +12,7 @@ Names come from paths:
 |---|---|
 | `skills/<name>/SKILL.md`, `skills/<name>.md` | skill `<name>` |
 | `subagents/<name>.md`, `.agent.md`, `<name>/instructions.md` | subagent `<name>` (file name minus `.md` or `.agent.md`, as Copilot does, unless frontmatter sets `name`) |
+| a subagent called `compaction` | no subagent: [the agent's summary prompt](compaction.md) |
 | `schedules/a/b.md` | schedule `a/b` |
 | `commands/<name>.md` | command `<name>` |
 | `modes/<name>.md` | mode `<name>` |
