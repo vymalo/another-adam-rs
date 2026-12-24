@@ -127,7 +127,7 @@ whitespace. Empty means nothing is rendered and the binary's own default, `key`,
 The value of config.modelBaseUrl in values.yaml, a placeholder that is never a real gateway (the
 `.invalid` TLD is reserved, RFC 6761). It counts as "no URL given": with config.modelBaseUrlFromSecret
 the chart accepts an empty value or this one, and refuses anything else. Keep it equal to values.yaml
-(render-check.sh renders the option on with the default, so a drift fails there).
+(`cargo xtask chart render-check` renders the option on with the default, so a drift fails there).
 */}}
 {{- define "coder.modelBaseUrlPlaceholder" -}}https://gateway.example.invalid/v1{{- end -}}
 

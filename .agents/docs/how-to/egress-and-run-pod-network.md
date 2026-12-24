@@ -22,7 +22,7 @@ kubectl -n <ns> exec <run-pod> -c run -- sh -c 'curl -sS -m 5 --noproxy "*" http
 
 The run pods carry `app.kubernetes.io/component: run` (`deploy/coder/templates/_runpods.tpl:169`). `<fullname>` is the chart's full name:
 the release name, joined with the chart name unless it already contains it (`deploy/coder/templates/_helpers.tpl:6-14`). `curl` is in the
-workspace image the kind job runs (`deploy/coder/tests/kind-run-pods.sh:412`).
+workspace image the kind job runs (`tools/xtask/src/cluster/egress.rs`, `check_through_the_proxy`).
 
 ## Evidence
 
@@ -37,8 +37,8 @@ workspace image the kind job runs (`deploy/coder/tests/kind-run-pods.sh:412`).
 | one log line per decision, no path, query or header | `bin/adam-egress/README.md` "Logs" |
 | the idle sweep is `runPods.idleSecs` (900) and the coder waits `RUN_POD_WAIT_SECS` | `deploy/coder/templates/statefulset.yaml:367-370`; chart README "Run pods" |
 | the proxy's pods get TCP 443 only, except the blocked and cluster ranges | chart README "The egress proxy"; ADR 0042 decision 5 |
-| no policy names an IPv6 range | `deploy/coder/tests/render-check.sh` (asserted on the three policies); ADR 0042 decision 6 |
-| kindnet enforces the policies and the job fails where they are not | `deploy/coder/tests/kind-run-pods.sh`, `ADAM_TEST_CNI_MAY_IGNORE_POLICIES`; ADR 0042 "Facts" (*verified 2026-10-27*, run 40435825771, as the ADR says) |
+| no policy names an IPv6 range | `cargo xtask chart render-check` (asserted on the three policies); ADR 0042 decision 6 |
+| kindnet enforces the policies and the job fails where they are not | `cargo xtask cluster run-pods`, `ADAM_TEST_CNI_MAY_IGNORE_POLICIES`; ADR 0042 "Facts" (*verified 2026-10-27*, run 40435825771, as the ADR says) |
 
 ## Unverified
 

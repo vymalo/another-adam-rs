@@ -16,10 +16,10 @@ Written at `ce99d98` plus this change on 2026-11-27, amended the same day for AN
 | `.github/workflows/release-please.yml` | the App token (`:55-65`), release-please (`:67-73`), then on the release branch `cargo xtask release sync` (`:94-96`) and one commit of what it moved (`:98-`) |
 | `.github/workflows/release.yml` | on `v*`: `gate` (`:53-122`), `build` (`:125-188`), `publish` (`:192-`), the only job with `id-token: write` |
 | `cargo xtask check versions` | the marks are where a release needs them; with `vX.Y.Z`, every marked line says `X.Y.Z`. `ci.yml` job `fmt` runs it (`:58-59`), `release.yml`'s gate runs it with the tag |
-| `cargo xtask release sync` | `cargo metadata` on every tracked `Cargo.lock` outside `.agents/`, then `deploy/coder/tests/render-goldens.sh` |
+| `cargo xtask release sync` | `cargo metadata` on every tracked `Cargo.lock` outside `.agents/`, then `cargo xtask chart render-goldens` |
 | `cargo xtask release registry-digest` | the digest of a ghcr.io reference by a `HEAD` of its manifest: exit 0 and the digest, 3 for no such tag or package, 1 otherwise |
-| `deploy/coder/tests/render-goldens.sh` | writes the four goldens with the values `render-check.sh` compares each against |
-| `deploy/coder/bump-tag.sh` | accepts `sha-<7 hex>` (coder.yml's bump, unchanged) or `X.Y.Z` (the copy `release.yml` packages) |
+| `cargo xtask chart render-goldens` | writes the goldens with the values `cargo xtask chart render-check` compares each against |
+| `cargo xtask chart bump-tag` | accepts `sha-<7 hex>` (coder.yml's bump, unchanged) or `X.Y.Z` (the copy `release.yml` packages) |
 | `.github/workflows/release.yml`, jobs `adam-agent-preflight` (outputs `assets`: `none` or `complete`; a partial set fails), `adam-agent-build`, `adam-agent-publish`, `adam-agent-smoke`, `adam-agent-tap` | after `gate`, in this order: the release exists, is published and is the App's bot's; four native builds; sign `SHA256SUMS` and attach to the release; Homebrew install on four runners; the tap pull request. `adam-agent-publish` is the second job with `id-token: write` |
 | `tools/release/write-homebrew-formula.mjs` | writes `Formula/adam-agent.rb` (four `on_macos`/`on_linux` x `on_arm`/`on_intel` stanzas, a sha256 each from `SHA256SUMS`, `license` from `[workspace.package]`, `bin.install "adam-agent"`, `test do system bin/"adam-agent", "--version" end`) and upserts the tap README's row between `<!-- cli-packages:begin/end -->`; node standard library only |
 | `tools/release/update-homebrew-tap.mjs` | rebuilds `bot/adam-agent` from the tap's default branch, refuses a version older than the base's or the open branch's (`stale`), commits as `release-please[bot]`, pushes with `--force-with-lease`, creates or edits the one pull request |
@@ -39,7 +39,7 @@ Written at `ce99d98` plus this change on 2026-11-27, amended the same day for AN
    of a marked line. A marked line therefore carries only one. Where any member needs `default-features = false` on an internal crate,
    the root entry says it and each member that wants the defaults says `default-features = true`.
 2. **A marker changes no render.** The marks are YAML comments: `helm show chart deploy/coder` still says `version:
-   0.5.0` and `appVersion: 0.1.0`, and `render-check.sh` passes against the unchanged goldens (below).
+   0.5.0` and `appVersion: 0.1.0`, and `cargo xtask chart render-check` passes against the unchanged goldens (below).
 3. **`values.yaml`'s `image.tag` is never set to a release on main.** Only `coder.yml`'s bump writes it
    (`sha-<7>`); `release.yml` sets `X.Y.Z` in a copy under `$RUNNER_TEMP` and checks that the packaged chart renders
    only `ghcr.io/vymalo/another-adam-rs/coder:X.Y.Z`.

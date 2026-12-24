@@ -32,7 +32,7 @@ open is `MemoryError::Locked` (class `Invalid`, so exit 78 in `adam-coder` and `
 L1, ADR 0081 decision 12). The SQLite store does the same on `<path>.lock` (`lock_file`, `crates/adam-store-sqlite/src/lib.rs`).
 The workspace takes its own `flock` per operation (`crates/adam-workspace/src/workspace.rs`), so sharing a root is safe by design. Subprocesses
 (a run's commands, MCP servers) never open the memory: only `FolderSiMemory::open` in the two binaries does. Tests: `a_second_open_of_one_folder_is_refused_until_the_first_is_dropped`
-(`crates/adam-memory/tests/folder.rs`). The chart refuses `replicaCount > 1` with `config.siMemoryClaim` (`_validate.tpl`, `render-check.sh`). Invariant to check: no new
+(`crates/adam-memory/tests/folder.rs`). The chart refuses `replicaCount > 1` with `config.siMemoryClaim` (`_validate.tpl`, `cargo xtask chart render-check`). Invariant to check: no new
 folder-backed state without a lock or a documented reason.
 
 Two terms name no ADR of their own: the lease and `#[tool]`. Their glossary rows link the page that specifies them

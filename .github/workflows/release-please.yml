@@ -14,7 +14,7 @@ name: release-please
 # Two things move with a release and cannot be marked, so this job moves them on the release branch
 # (`cargo xtask release sync`): every Cargo.lock (`cargo metadata`, nothing compiled) and the chart's four
 # goldens (two labels of every object carry the chart's versions, and the checksums of the ConfigMaps
-# a pod reads follow them; deploy/coder/tests/render-goldens.sh renders them again, and render-check.sh
+# a pod reads follow them; `cargo xtask chart render-goldens` renders them again, and render-check
 # on the release pull request proves them).
 #
 # Why a GitHub App token and not GITHUB_TOKEN: GitHub raises no workflow event for what GITHUB_TOKEN

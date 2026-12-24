@@ -8,7 +8,7 @@ name: coder
 # The image is built on pull requests too and smoke-tested as a container (a
 # Postgres service, a stub model, a real start under tini), its five binaries are
 # checked to be static and to start in debian:bookworm-slim and alpine
-# (docker/coder/test/static-smoke.sh, ADR 0053 decision 11), then run through
+# (`cargo xtask image static-smoke`, ADR 0053 decision 11), then run through
 # the compose stack (scripted models, a git remote, a mock GitHub) with a task
 # that must end in a branch and one pull request (dev/coder-e2e.sh; also a task that names no
 # repository, which ends in a pull request on a repository named later; and all of them again with
@@ -21,7 +21,7 @@ name: coder
 # agent folder mounted in place of the default one (dev/greeting-e2e.sh). The same
 # image's one binary (adam-agent, ADR 0109) runs the coder with ADAM_PROFILE=coder, and serves any agent
 # folder in its default profile, `chat`: that is smoke-tested as a container by running the image with the
-# entrypoint `tini -- adam-agent` (docker/coder/test/agent-smoke.sh) and in the
+# entrypoint `tini -- adam-agent` (`cargo xtask image agent-smoke`) and in the
 # compose stack as the service `agent`, where "hi" must be answered in role by the
 # folder it serves and a changed folder must change the answer after a restart
 # (dev/agent-e2e.sh), the coder asks three questions as one form and goes on with the
@@ -57,6 +57,12 @@ on:
       - Cargo.lock
       - deploy/coder/**
       - docker/coder/**
+      # The checks of the chart and the smoke tests of the image.
+      - tools/xtask/src/chart.rs
+      - tools/xtask/src/chart/**
+      - tools/xtask/src/image.rs
+      - tools/xtask/src/image/**
+      - tools/xtask/src/util.rs
       # The compose e2e below: the scripted models, the git remote, the script.
       - compose.yaml
       - dev/**
@@ -128,7 +134,7 @@ jobs:
             rust=true; docker=true
           fi
           echo "$changed" | grep -qE '^(crates/|bin/)' && rust=true
-          echo "$changed" | grep -qE '^(docker/)' && docker=true
+          echo "$changed" | grep -qE '^(docker/|tools/xtask/src/image)' && docker=true
           printf 'rust=%s\ndocker=%s\n' "$rust" "$docker" >> "$GITHUB_OUTPUT"
 
   helm:
@@ -139,15 +145,16 @@ jobs:
       - uses: azure/setup-helm@v5
         with:
           version: ${{ env.HELM_VERSION }}
+      - uses: ./.github/actions/xtask
       - run: helm lint deploy/coder
       - run: helm template coder deploy/coder --namespace another-agentic-system > /dev/null
       - name: Rendered chart keeps its guarantees
-        run: sh deploy/coder/tests/render-check.sh
-      # The release writes the goldens with render-goldens.sh (`cargo xtask release sync`): it must write
-      # exactly what render-check.sh compares against, or the release pull request fails.
-      - name: render-goldens.sh writes the committed goldens
+        run: cargo xtask chart render-check
+      # The release writes the goldens the same way (`cargo xtask release sync`): it must write exactly what
+      # render-check compares against, or the release pull request fails.
+      - name: render-goldens writes the committed goldens
         run: |
-          sh deploy/coder/tests/render-goldens.sh
+          cargo xtask chart render-goldens
           git diff --exit-code -- deploy/coder/tests/golden
       # Schema-check the render: core kinds against the Kubernetes schemas, the
       # CNPG Cluster and the ExternalSecret against the CRD schemas vendored in
@@ -303,9 +310,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck
-        run: shellcheck deploy/coder/bump-tag.sh deploy/coder/tests/*.sh docker/coder/test/*.sh dev/*.sh
-      - name: bump-tag.sh is idempotent and edits only image.tag
-        run: sh deploy/coder/tests/bump-tag-test.sh
+        run: shellcheck deploy/coder/tests/*.sh docker/coder/test/*.sh dev/*.sh
       - name: the stub model compiles
         run: python3 -m py_compile docker/coder/test/fake-model.py
 
@@ -315,12 +320,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/xtask
       - name: What the bump would change on main
         env:
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           tag="sha-$(printf '%s' "$SHA" | cut -c1-7)"
-          sh deploy/coder/bump-tag.sh deploy/coder/values.yaml "$tag"
+          cargo xtask chart bump-tag deploy/coder/values.yaml "$tag"
           {
             echo "### Tag bump dry run"
             echo
@@ -392,29 +398,29 @@ jobs:
             ADAM_BUILD_REVISION=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max,ignore-error=true
+      - uses: ./.github/actions/xtask
+        if: steps.guard.outputs.ready == 'true'
       # ADR 0053 decision 11: the six binaries are static and start in an image with a different C
       # library (debian:bookworm-slim and alpine), as uid 10001 with no configuration, ending on their
       # own configuration error. That is what lets the bench start the coder from any task image
       # (ADR 0052 decision 10).
       - name: The six binaries are static and start in a foreign image
         if: steps.guard.outputs.ready == 'true'
-        run: sh docker/coder/test/static-smoke.sh coder:smoke
+        run: cargo xtask image static-smoke coder:smoke
       - name: Container smoke test
         if: steps.guard.outputs.ready == 'true'
         env:
           EXPECT_REVISION: ${{ github.sha }}
-        run: sh docker/coder/test/container-smoke.sh coder:smoke
+        run: cargo xtask image container-smoke coder:smoke
       # The same image, the other binary: no agent folder, no agent (exit 78); with the example
       # folder mounted it serves that card, completes a task and stops on SIGTERM.
       - name: Container smoke test of adam-agent
         if: steps.guard.outputs.ready == 'true'
         env:
           EXPECT_REVISION: ${{ github.sha }}
-        run: sh docker/coder/test/agent-smoke.sh coder:smoke
+        run: cargo xtask image agent-smoke coder:smoke
       # A fixable HIGH or CRITICAL vulnerability fails this job, and `image-push` needs it: nothing is pushed
       # (`cargo xtask ci scan-image`).
-      - uses: ./.github/actions/xtask
-        if: steps.guard.outputs.ready == 'true'
       - name: Scan the image with Trivy
         if: steps.guard.outputs.ready == 'true'
         timeout-minutes: 15
@@ -432,7 +438,7 @@ jobs:
           version: ${{ env.HELM_VERSION }}
       - name: The rendered adam.yaml passes config check, in the image
         if: steps.guard.outputs.ready == 'true'
-        run: sh deploy/coder/tests/config-check-in-image.sh coder:smoke
+        run: cargo xtask chart config-check coder:smoke
       # The gated suite of the real language servers (ADR 0044 slice 17), in the image that was just
       # built: its workspace base carries rust-analyzer, typescript-language-server, pyright-langserver
       # and gopls (another-agentic-images#15), the six of ADR 0091 (#41: taplo, yaml-language-server,
@@ -668,6 +674,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: main
+      - uses: ./.github/actions/xtask
       - name: Set image.tag and push
         env:
           SHA: ${{ github.sha }}
@@ -686,7 +693,7 @@ jobs:
               echo "main has moved on since $SHA; the newer build will bump"
               exit 0
             fi
-            result="$(sh deploy/coder/bump-tag.sh deploy/coder/values.yaml "$tag")"
+            result="$(cargo xtask chart bump-tag deploy/coder/values.yaml "$tag")"
             echo "$result"
             case "$result" in
               unchanged*) exit 0 ;;

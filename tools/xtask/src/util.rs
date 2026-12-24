@@ -373,6 +373,82 @@ impl Cmd {
     }
 }
 
+/// A child that runs in the background (a stub server, a port-forward), stopped when this is dropped.
+pub struct Background(std::process::Child);
+
+impl Background {
+    /// Whether the child still runs.
+    pub fn alive(&mut self) -> bool {
+        matches!(self.0.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Cmd {
+    /// Starts it in the background, with nothing on its input and its standard output discarded.
+    pub fn spawn(&self) -> Result<Background> {
+        self.command()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .map(Background)
+            .with_context(|| format!("start {}", self.prog))
+    }
+}
+
+/// A variable of the environment, or its default when it is unset or empty.
+pub fn env_or(name: &str, default: &str) -> String {
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
+
+/// The `ok` and `FAIL` lines of a test that runs against something real.
+#[derive(Default)]
+pub struct Report {
+    failed: usize,
+}
+
+impl Report {
+    pub fn ok(&mut self, message: impl AsRef<str>) {
+        println!("ok   {}", message.as_ref());
+    }
+
+    pub fn bad(&mut self, message: impl AsRef<str>) {
+        println!("FAIL {}", message.as_ref());
+        self.failed += 1;
+    }
+
+    /// One line: `good` when it passed, `bad` when it did not.
+    pub fn check(&mut self, passed: bool, good: impl AsRef<str>, bad: impl AsRef<str>) {
+        if passed {
+            self.ok(good);
+        } else {
+            self.bad(bad);
+        }
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failed > 0
+    }
+
+    /// The end of the test: an error when a line failed.
+    pub fn verdict(&self, name: &str) -> Result<()> {
+        if self.failed() {
+            bail!("{name} FAILED ({} of its checks)", self.failed);
+        }
+        println!("{name} passed");
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,6 +483,25 @@ mod tests {
             .capture()
             .unwrap();
         assert_eq!(out.stdout, "ONLY=1\n");
+    }
+
+    #[test]
+    fn a_report_fails_when_one_line_failed() {
+        let mut r = Report::default();
+        r.check(true, "a", "b");
+        assert!(!r.failed() && r.verdict("x").is_ok());
+        r.check(false, "a", "b");
+        r.ok("c");
+        assert!(r.failed() && r.verdict("x").is_err());
+    }
+
+    #[test]
+    fn a_child_in_the_background_ends_with_its_guard() {
+        let mut child = Cmd::new("sleep").arg("60").spawn().unwrap();
+        assert!(child.alive());
+        let pid = child.0.id();
+        drop(child);
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
     }
 
     #[test]

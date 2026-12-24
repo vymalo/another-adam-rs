@@ -1,6 +1,6 @@
 #!/bin/sh
 # A scratch project whose own configuration runs a program, the vector the git sandbox exists for (ADR 0041, open decision 6;
-# issue vymalo/another-adam-rs#118). tests/kind-run-pods.sh feeds this to `sh -s` in the coder container of a pod shaped like the
+# issue vymalo/another-adam-rs#118). `cargo xtask cluster run-pods` copies this to the coder container of a pod shaped like the
 # chart's coder pod, then lets git add the project's files twice: through the git sandbox (adam-git) and as the coder's own git
 # (the control). It writes only files; nothing here runs the program.
 #

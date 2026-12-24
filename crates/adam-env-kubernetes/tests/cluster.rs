@@ -13,17 +13,17 @@
 //!   test of the quota;
 //! * optionally `ADAM_TEST_KUBE_ISOLATION_MIRROR` and `ADAM_TEST_KUBE_ISOLATION_ADMIN`, which turn on the
 //!   test that a run pod sees only its own run. The volume must hold, made by whoever sets the cluster
-//!   up (`kind-run-pods.sh` does): a bare mirror at the first path, a worktree of it for the run
+//!   up (`cargo xtask cluster run-pods` does): a bare mirror at the first path, a worktree of it for the run
 //!   `kind-iso-a` at `/work/workspaces/kind-iso-a/r` whose directory in the mirror is the second path, a
 //!   worktree of the same mirror for the run `kind-iso-b` with a file `private.txt` in it,
 //!   `/work/meta/kind-iso-b/r.json`, and another mirror at `/work/git/example.test/p/other.git`.
 //! * optionally the `ADAM_TEST_KUBE_PERSON_*` variables, which turn on `person_mirrors_against_a_real_cluster`
 //!   (issue 122, ADR 0041 amendment): two people on one repository, each run pod mounts only its own
-//!   person's mirror. `kind-person-mirrors.sh` seeds the volume and sets them; see that scenario's header.
+//!   person's mirror. `cargo xtask cluster person-mirrors` seeds the volume and sets them; see that scenario's header.
 //! * optionally `ADAM_TEST_KUBE_REPOSITORY_IMAGE` and `ADAM_TEST_KUBE_REPOSITORY_PREFIX`, which turn on
 //!   the repository-image scenario (ADR 0052): an image the chart's admission policy admits under the
 //!   prefix, with a marker at `/etc/adam-repository-image` that the deployment's image does not have.
-//!   `kind-run-pods.sh` builds and loads both.
+//!   `cargo xtask cluster run-pods` builds and loads both.
 //!
 //! The template's `/work` must be a volume the pod's user can write, and its image must have `sh`,
 //! `env`, `cat` and `sleep` and carry `adam-exec` at `/opt/adam/bin` (the chart's init container); the
@@ -31,7 +31,7 @@
 //!
 //! `ADAM_TEST_REQUIRE_KUBERNETES=1` makes a run that would skip fail instead (the `kind` job sets it).
 //! The job that sets all of this up is `.github/workflows/ci.yml` (`run-pods`), and
-//! `deploy/coder/tests/kind-run-pods.sh` is what it runs.
+//! `cargo xtask cluster run-pods` is what it runs.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use adam_cell::Cell;
@@ -993,7 +993,7 @@ async fn the_admission_policy_refuses_everything_but_the_intended_pod(c: &Cluste
 /// not their files, not `meta/`, not another mirror, and it cannot write the mirror.
 ///
 /// The pod is made as `ensure` makes it (the template with the run's mounts), by the coder's
-/// ServiceAccount, so the policy admits it too. Needs the volume `kind-run-pods.sh` seeds: see the header.
+/// ServiceAccount, so the policy admits it too. Needs the volume `cargo xtask cluster run-pods` seeds: see the header.
 async fn a_run_pod_sees_only_its_own_run(c: &Cluster) {
     eprintln!("--- a run pod sees only its own run");
     let (Ok(mirror), Ok(admin)) = (
@@ -1235,7 +1235,7 @@ async fn the_quota_refuses_a_pod_beyond_its_limit(c: &Cluster) {
     }
 }
 
-/// What `kind-person-mirrors.sh` seeded for one person: the pseudonym (made up, test-only), the run, the
+/// What `cargo xtask cluster person-mirrors` seeded for one person: the pseudonym (made up, test-only), the run, the
 /// slot's directory name, the worktree's directory in the person's mirror and an unpushed commit of the
 /// person's branch.
 struct Person {
@@ -1332,7 +1332,7 @@ async fn person_pod(c: &Cluster, person: &Person) {
 
 /// Two people on one repository (issue 122, ADR 0041): each run pod lists only its own person's mirror, and
 /// nothing of the other's `worktrees/`, refs or objects; and a run with no verified person is refused before
-/// anything is made. Needs the volume `kind-person-mirrors.sh` seeds: see that script.
+/// anything is made. Needs the volume `cargo xtask cluster person-mirrors` seeds: see its file in tools/xtask.
 #[tokio::test]
 async fn person_mirrors_against_a_real_cluster() {
     let Some(cluster) = cluster().await else {

@@ -7,7 +7,7 @@ The image (`docker/coder/Dockerfile`) holds five static `x86_64-unknown-linux-mu
 ```sh
 helm lint deploy/coder
 helm template coder deploy/coder --namespace another-agentic-system
-sh deploy/coder/tests/render-check.sh            # the guarantees, asserted on the render
+cargo xtask chart render-check                   # the guarantees, asserted on the render
 helm template coder deploy/coder --set topology=split
 helm template coder deploy/coder -f deploy/coder/examples/production.values.yaml
 ```

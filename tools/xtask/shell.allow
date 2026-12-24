@@ -20,6 +20,13 @@ crates/adam-coder/tests/fixtures/language-servers/shell/main.sh
 # Kept: runs inside the run pod, which has a shell and no cargo.
 crates/adam-env-kubernetes/src/adam-exec.sh
 
+# Kept: runs in the coder container of a cluster, which has no cargo; `cargo xtask cluster run-pods` copies it there.
+deploy/coder/tests/git-sandbox-vector.sh
+
+# Kept: a step of the coder image's build, and `cargo xtask image container-smoke` runs it in the container. Neither has
+# xtask.
+docker/coder/test/github-mcp-tools.sh
+
 # Kept: runs inside the git-server container of the dev stack (nginx, busybox) or is the seed repository it serves.
 dev/git-server/cgi.sh
 dev/git-server/entrypoint.sh
@@ -35,16 +42,6 @@ tools/commit-lint.sh
 
 # To port: the scripts CI and people run on a machine that has cargo.
 bench/dry-run.sh
-deploy/coder/bump-tag.sh
-deploy/coder/tests/bump-tag-test.sh
-deploy/coder/tests/config-check-in-image.sh
-deploy/coder/tests/git-in-run-pod.sh
-deploy/coder/tests/git-sandbox-vector.sh
-deploy/coder/tests/kind-cache-isolation.sh
-deploy/coder/tests/kind-person-mirrors.sh
-deploy/coder/tests/kind-run-pods.sh
-deploy/coder/tests/render-check.sh
-deploy/coder/tests/render-goldens.sh
 dev/agent-cards-e2e.sh
 dev/agent-e2e.sh
 dev/chat.sh
@@ -59,9 +56,3 @@ dev/painter-e2e.sh
 dev/promotion-e2e.sh
 dev/resume-e2e.sh
 dev/uploads-e2e.sh
-docker/agent/test/smoke.sh
-docker/coder/test/agent-smoke.sh
-docker/coder/test/container-smoke.sh
-docker/coder/test/github-mcp-tools.sh
-docker/coder/test/http-smoke.sh
-docker/coder/test/static-smoke.sh

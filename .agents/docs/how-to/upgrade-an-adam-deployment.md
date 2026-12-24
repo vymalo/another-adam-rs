@@ -35,7 +35,7 @@ commands and the evidence. Checked at `257175c` on 2026-11-26. The skill for a r
    ```
 
    `chore(deploy): bump coder to sha-<7>` commits are image bumps, not changes.
-4. **Render before the roll:** `helm template <release> deploy/coder -n <ns> -f my-values.yaml`; `sh deploy/coder/tests/render-check.sh` asserts the chart's own guarantees.
+4. **Render before the roll:** `helm template <release> deploy/coder -n <ns> -f my-values.yaml`; `cargo xtask chart render-check` asserts the chart's own guarantees.
 5. **Roll:** `helm upgrade --install <release> deploy/coder -n <ns> -f my-values.yaml`.
 6. **Verify:** `GET <PUBLIC_URL>.well-known/agent-card.json`, `version` is `<crate version>+<first 7>` (ADR 0028). `EXPECT_REVISION` is what CI's smoke tests compare it with.
 
@@ -44,7 +44,7 @@ commands and the evidence. Checked at `257175c` on 2026-11-26. The skill for a r
 | Claim on the page for people | Where it is true |
 |---|---|
 | the image is pushed after the smoke tests, then `image.tag` is bumped | `.github/workflows/coder.yml`; `docs/how-to/deploy-the-coder.md` "How a change reaches the chart" |
-| the chart only knows `image.tag` | `deploy/coder/values.yaml` (`image.repository`, `image.tag`); a retired signing value is refused by `_validate.tpl`, shown by `deploy/coder/tests/render-check.sh` ("signing is gone") |
+| the chart only knows `image.tag` | `deploy/coder/values.yaml` (`image.repository`, `image.tag`); a retired signing value is refused by `_validate.tpl`, shown by `cargo xtask chart render-check` ("signing is gone") |
 | every role migrates at start, after a connection check | `crates/adam-service/src/serve.rs:103-115` (`ChosenStore::ready`) and `:889-891` (its call); SQLite and MongoDB migrate when chosen, `:678` and `:705` |
 | a failed migration exits by its class (69 for an unreachable store) | `crates/adam-service/src/exit.rs:91-92` (`Connect` and `Migrate` add no code; the cause next in the chain decides, by class), test at `:187` |
 | PostgreSQL schema version 6, MongoDB 5, SQLite 1 | `crates/adam-store-postgres/src/lib.rs:89`, `crates/adam-store-mongodb/src/lib.rs:113`, `crates/adam-store-sqlite/src/lib.rs:69` |

@@ -52,7 +52,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    image that passed** (`docker tag coder:smoke "$IMAGE:$tag"`). The image carries the label
    `org.opencontainers.image.revision` with the full commit sha.
 3. **The chart tag follows by itself.** After a push the workflow's `bump` job runs
-   `deploy/coder/bump-tag.sh deploy/coder/values.yaml sha-<7>` and pushes
+   `cargo xtask chart bump-tag deploy/coder/values.yaml sha-<7>` and pushes
    `chore(deploy): bump coder to sha-<7>` to main (it is idempotent, edits only `image.tag`, and
    skips when `main` moved on). Pull requests get a dry run that shows the edit. Do not edit
    `image.tag` by hand in a pull request. 
@@ -62,12 +62,12 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    every line marked `# x-release-please-version` (the workspace `version`, every path dependency's
    `version`, `deploy/coder/Chart.yaml`'s `version` and `appVersion`) moves together, and the job
    then runs `cargo xtask release sync` on the release branch (`cargo metadata` for the lockfiles,
-   `deploy/coder/tests/render-goldens.sh` for the goldens, whose labels and ConfigMap checksums carry
+   `cargo xtask chart render-goldens` for the goldens, whose labels and ConfigMap checksums carry
    the chart's version). On the tag, `.github/workflows/release.yml` waits for `coder.yml`'s image
    job to pass on that commit, builds the image again with `provenance: mode=max` and `sbom: true`,
    pushes it by digest, smoke-tests that digest, signs it with cosign keyless and only then tags it
    `X.Y.Z` and `X.Y` (never `latest`); it packages `deploy/coder` with `image.tag` set to `X.Y.Z` in a
-   copy (`bump-tag.sh` accepts `X.Y.Z`), pushes it to `oci://ghcr.io/vymalo/another-adam-rs/charts`
+   copy (`cargo xtask chart bump-tag` accepts `X.Y.Z`), pushes it to `oci://ghcr.io/vymalo/another-adam-rs/charts`
    and signs it. A new path dependency with a version needs the mark, or
    `cargo xtask check versions` (CI, job `fmt`) fails. The release needs a GitHub App
    (secrets `RELEASE_PLEASE_APP_CLIENT_ID`, `RELEASE_PLEASE_APP_PRIVATE_KEY`): a tag made with
@@ -147,7 +147,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      breaking flip for a Chat-Completions-only gateway: set `chat` before moving the image**; `anthropic` is Anthropic Messages, with
      `config.modelAnthropicAuth` (`x-api-key` or `bearer`) and `config.modelAnthropicVersion`, rendered only when set and
      refused without `modelWire: anthropic`. Refused beside `config.extraEnv.MODEL_WIRE`. Workers only. **Image dependency**: an image older than
-     the slice ignores the variable and speaks chat (`render-check.sh`, "The model wire").
+     the slice ignores the variable and speaks chat (`cargo xtask chart render-check`, "The model wire").
    * The urgency settings of ADR 0098, each empty/null by default and then not rendered (the default render, and so
      the goldens another-agentic-platform reads, do not move): `config.modelUrgencyCeiling` (`interactive|deferred|bulk`),
      `modelUrgencyFallback` (`nearest|fail`), `modelUrgencyDeferredOrder` (`tier-first|off-peak-first`),
@@ -158,7 +158,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      `model.*` key of adam.yaml (workers only) and is refused beside the same variable in `config.extraEnv`;
      `_validate.tpl` refuses what the binary exits 78 on: a bad word or time, a tier budget without a tier, a tier off
      the `chat` wire, a batch on it, a background window off the `responses` wire, a job wait without a batch or window.
-     The effective wire is `modelWire`, else `extraEnv.MODEL_WIRE`, else `responses`. Tests: `render-check.sh`, "The
+     The effective wire is `modelWire`, else `extraEnv.MODEL_WIRE`, else `responses`. Tests: `cargo xtask chart render-check`, "The
      urgency settings". Chart only: an image without ADR 0098 refuses the unknown keys (exit 78).
    * `config.modelContextWindow` (null): `DEFAULT_MODEL_CONTEXT_WINDOW` (ADR 0088; it rendered `MODEL_CONTEXT_WINDOW`,
      now the binary's deprecated alias, before 2026-11-28), the model's window in tokens when its profile names no
@@ -210,7 +210,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      cannot start (chart README, "Hook programs").
 6. **Change the chart with its guards.** Render-time validation is in
    `deploy/coder/templates/_validate.tpl`; the default render is pinned by
-   `deploy/coder/tests/golden/combined.yaml`; `deploy/coder/tests/render-check.sh` asserts the
+   `deploy/coder/tests/golden/combined.yaml`; `cargo xtask chart render-check` asserts the
    guarantees on the render. A new CRD kind needs its schema in `deploy/coder/tests/schemas`
    (kubeconform has no `-ignore-missing-schemas`). The chart is **Helm 4 only** (v4.3.2 in CI, ADR 0080) and its
    `kubeVersion` floor is **Kubernetes 1.37**: `helm template --kube-version 1.36.0` fails. Helm 4 installs with
@@ -224,10 +224,10 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    The mechanism is `templates/_config.tpl`: `coder.workerEnvRaw` and `coder.frontEnvRaw` hold the env the templates always
    wrote, `coder.configSplit` moves each variable with a row of its key table to the file, typed by the row. **A new setting is
    a row in the Rust key table first (`adam_coder::config::keys()`, which regenerates `docs/reference/adam-coder.config.schema.json`),
-   then the same `VARIABLE key kind` line in `_config.tpl`**: `render-check.sh` compares the two tables. A variable with no row
+   then the same `VARIABLE key kind` line in `_config.tpl`**: `cargo xtask chart render-check` compares the two tables. A variable with no row
    stays in `env`. Read the effective settings of a pod with `kubectl exec <pod> -- adam-coder config print --sources` (each secret is `<redacted>`, each value says `default`, `file` or `env`); check a rendered file before you roll it with `adam-coder config check --config <file>` (exit 0 or 78; set the variables its `${VAR}` references name). A secret is never a literal in the file: it is `${VAR}` or `${file:/path}`. A consumer moving across C4 reads the `adam-upgrade` row of ADR 0099.
    `coder.yml` runs `adam-coder config check` on each rendered file in the built image
-   (`deploy/coder/tests/config-check-in-image.sh`). Rendering the goldens again changes the platform's parity goldens
+   (`cargo xtask chart config-check`). Rendering the goldens again changes the platform's parity goldens
    (another-agentic-platform, its parity `regen.sh`): say so in the pull request.
 7. **Deploy a folder agent from the same image**: run the image with the entrypoint
    `tini -- adam-agent`, the folder mounted at `ADAM_AGENT_DIR`, readable by uid 10001
@@ -241,20 +241,20 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
 ```sh
 helm lint deploy/coder
 helm template coder deploy/coder --namespace <ns> > /dev/null
-sh deploy/coder/tests/render-check.sh        # from the repository root
-sh deploy/coder/tests/config-check-in-image.sh coder:smoke   # the rendered adam.yaml passes `adam-coder config check` in the image (needs helm, docker, jq)
-sh deploy/coder/tests/bump-tag-test.sh
+cargo xtask chart render-check        # from the repository root
+cargo xtask chart config-check coder:smoke   # the rendered adam.yaml passes `adam-coder config check` in the image (needs helm, docker)
+cargo test --manifest-path tools/xtask/Cargo.toml bump_tag
 cargo xtask check versions           # every version a release moves is marked, and the Cargo lines agree
-sh deploy/coder/tests/render-goldens.sh && git diff --exit-code deploy/coder/tests/golden   # goldens are the chart's render
-shellcheck deploy/coder/bump-tag.sh deploy/coder/tests/*.sh docker/coder/test/*.sh dev/*.sh
+cargo xtask chart render-goldens && git diff --exit-code deploy/coder/tests/golden   # goldens are the chart's render
+shellcheck deploy/coder/tests/*.sh docker/coder/test/*.sh dev/*.sh
 docker buildx build -f docker/coder/Dockerfile -t coder:smoke --load .
-sh docker/coder/test/static-smoke.sh coder:smoke    # `file` says static; each starts in debian:bookworm-slim and alpine
-sh docker/coder/test/container-smoke.sh coder:smoke   # needs a reachable Postgres, see the script header; EXPECT_REVISION=<sha> checks the build argument
-sh docker/coder/test/agent-smoke.sh coder:smoke
+cargo xtask image static-smoke coder:smoke    # `file` says static; each starts in debian:bookworm-slim and alpine
+cargo xtask image container-smoke coder:smoke   # needs a reachable Postgres, see tools/xtask/src/image.rs; EXPECT_REVISION=<sha> checks the build argument
+cargo xtask image agent-smoke coder:smoke
 ```
 
-The smoke tests start the image twice (`docker/coder/test/http-smoke.sh`,
-https://github.com/vymalo/another-adam-rs/blob/main/docker/coder/test/http-smoke.sh): with the defaults they check that
+The smoke tests start the image twice (`cargo xtask image http-smoke`,
+https://github.com/vymalo/another-adam-rs/blob/main/tools/xtask/src/image/http.rs): with the defaults they check that
 the card lists no interface and that the standard bindings, `/docs` and `/openapi.json` are not served; with
 `A2A_BINDINGS=standard` and `A2A_DOCS=true` (ADR 0108) they check that `/docs` and `/openapi.json` are public and that `GET /tasks`
 (the HTTP+JSON binding) needs the token.

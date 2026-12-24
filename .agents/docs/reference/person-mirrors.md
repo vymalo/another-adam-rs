@@ -39,8 +39,8 @@ template mounts the work volume once, whole. The coder replaces that mount when 
 the run's directory, each slot and the git directories of each worktree. With the mode on, those git directories are under the slot's own
 `git/p-<label>/`. So a pod holds its own person's mirror and nothing of another's, and the chart's render is the same with the mode on and off.
 The admission policy checks the volume's claim and not its `subPath`s: which directories a pod gets is the coder's decision alone.
-Two checks hold this. `render-check.sh` fails if the template names a git directory or mounts the volume in parts.
-[`kind-person-mirrors.sh`](../../../deploy/coder/tests/kind-person-mirrors.sh) shows, on a cluster, two people on one repository each seeing only
+Two checks hold this. `cargo xtask chart render-check` fails if the template names a git directory or mounts the volume in parts.
+`cargo xtask cluster person-mirrors` shows, on a cluster, two people on one repository each seeing only
 their own mirror, and a run with no verified person refused.
 
 ### Storage for the chart
