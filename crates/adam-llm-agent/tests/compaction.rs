@@ -827,6 +827,50 @@ async fn the_summary_request_extends_the_previous_request() {
     assert_eq!(summary.messages.last().unwrap().text(), COMPACTION_TURN);
 }
 
+/// An agent's own summary prompt takes the place of the built-in one and of nothing else: the request
+/// is still the one before it and one message more, so the provider's cache serves it, and no tool
+/// may be called.
+#[tokio::test]
+async fn an_agents_own_compaction_prompt_replaces_the_built_in_one() {
+    let rig = Rig::with(MockModel::new(), BUDGET, |b| {
+        b.compaction_prompt("Keep every invoice number.")
+    });
+    script_one_compaction(&rig.mock, "SUMMARY: invoice 7");
+    let run = rig.start().await;
+    let (requests, state) = rig.finish(run).await;
+    assert!(
+        !requests.iter().any(is_summary),
+        "the built-in prompt is gone"
+    );
+    let at = requests
+        .iter()
+        .position(|r| r.tool_choice == ToolChoice::None)
+        .expect("a summary request");
+    let (before, summary) = (&requests[at - 1], &requests[at]);
+    assert_eq!(
+        summary.messages.last().unwrap().text(),
+        "Keep every invoice number."
+    );
+    assert_eq!(summary.messages.len(), before.messages.len() + 1 + 2);
+    assert_eq!(summary.system, before.system);
+    assert_eq!(summary.tools, before.tools);
+    assert_eq!(summary.model, before.model);
+    assert!(open_messages(summary).starts_with(&open_messages(before)));
+    assert_eq!(summary.max_output_tokens, Some(4096));
+    assert_eq!(state.compactions.len(), 1);
+    assert!(state.messages[0].text().contains("SUMMARY: invoice 7"));
+}
+
+/// An empty prompt would ask for nothing: the built-in one stays.
+#[tokio::test]
+async fn an_empty_compaction_prompt_keeps_the_built_in_one() {
+    let rig = Rig::with(MockModel::new(), BUDGET, |b| b.compaction_prompt(" \n"));
+    script_one_compaction(&rig.mock, "S");
+    let run = rig.start().await;
+    let (requests, _) = rig.finish(run).await;
+    assert_eq!(split(&requests).1.len(), 1);
+}
+
 #[tokio::test]
 async fn a_cap_below_the_summary_bound_is_asked_on_the_summary() {
     let rig = Rig::with(MockModel::new(), BUDGET, |b| {

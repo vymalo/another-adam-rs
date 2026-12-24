@@ -5,7 +5,7 @@ use url::Url;
 use super::{Front, read_front};
 use crate::diagnostic::Sink;
 use crate::frontmatter::{Split, clean_body, key_line};
-use crate::manifest::RemoteAuth;
+use crate::manifest::{COMPACTION_SUBAGENT, RemoteAuth};
 use crate::schema::{
     AgentFrontmatter, DEFAULT_RETRY_BACKOFF, MAX_INLINE_UPLOAD_BYTES_LIMIT, MAX_MINUTES_LIMIT,
     MAX_OPEN_SESSIONS_LIMIT, MAX_PARALLEL_LIMIT, MAX_PROCESSES_LIMIT, MAX_RETRY_ATTEMPTS,
@@ -200,7 +200,12 @@ pub(crate) fn parse_agent_file(
     } else {
         None
     };
+    let is_compaction = kind == FileKind::Sub && name == COMPACTION_SUBAGENT;
+    if is_compaction {
+        check_compaction(sink, &split, &fm);
+    }
     if kind == FileKind::Sub
+        && !is_compaction
         && fm
             .description
             .as_deref()
@@ -226,6 +231,49 @@ pub(crate) fn parse_agent_file(
         body,
         remote,
     })
+}
+
+/// The `compaction` subagent is only a prompt, asked of the agent's own model with the agent's own
+/// request (ADR 0039 decision 5). Another agent cannot be asked (an error: the history would
+/// leave), and every other key says something that does not happen (a warning).
+fn check_compaction(sink: &mut Sink<'_>, split: &Split<'_>, fm: &AgentFrontmatter) {
+    if fm.a2a.is_some() {
+        sink.error(
+            key_line(split, "a2a"),
+            format!(
+                "`{COMPACTION_SUBAGENT}` cannot be a remote subagent: it is the prompt the agent's \
+                 own model summarises the history with"
+            ),
+        );
+        return;
+    }
+    // Read from the JSON, so that a key added to the schema is covered.
+    let Ok(serde_json::Value::Object(keys)) = serde_json::to_value(fm) else {
+        return;
+    };
+    for key in keys.keys() {
+        let says_nothing = match key.as_str() {
+            "name" | "description" | "metadata" => true,
+            "model" => matches!(fm.model, None | Some(ModelRef::Inherit)),
+            // Already reported on every subagent.
+            "card" | "references" | "files" => true,
+            key => fm.extra.contains_key(key),
+        };
+        if !says_nothing {
+            let line = key_line(split, key).or_else(|| {
+                (key == "limits")
+                    .then(|| key_line(split, "maxTurns"))
+                    .flatten()
+            });
+            sink.warn(
+                line,
+                format!(
+                    "`{key}` is ignored: `{COMPACTION_SUBAGENT}` is only the prompt the agent's own \
+                     model summarises the history with"
+                ),
+            );
+        }
+    }
 }
 
 /// Warn when a prompt is longer than Copilot accepts, so a file that must stay portable does

@@ -11,7 +11,7 @@ Part of [the CPU guard](../turn-on-the-cpu-guard.md).
 A build, test or compile runs inside a tool call, so a command the run waits on is activity and is never flagged. A
 `bg-` command (a dev server) counts as activity only while the run called a tool in the last `quietSecs`.
 
-With `action: stop` the coder **cancels the run first** (reason `cpu_guard`), then deletes the pod. It refuses to make a pod for that run again, because deleting the pod alone would let the next command make another. The person sees one line: stopped by a safety check, reason `cpu_guard`, with no number or threshold.
+With `action: stop` the coder **cancels the run first** (reason `cpu_guard`), then deletes the pod. It refuses to make a pod for that run again, because deleting the pod alone would let the next command make another. The person sees one line: stopped by a safety check, reason `cpu_guard`, with no number or threshold. An A2A client reads the same reason as a [code](../../reference/a2a-server/safety-stop.md).
 
 At the defaults a miner can burn about 15 minutes of a pod's limit (5 quiet, 10 sustained) before it is stopped.
 

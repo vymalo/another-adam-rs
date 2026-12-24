@@ -8,6 +8,7 @@ agent/
 ├── instructions/            optional: more .md files, appended in filename order
 ├── skills/<name>/SKILL.md   Agent Skills (or skills/<name>.md); loaded on demand
 ├── subagents/<name>.md      a child run the parent starts with subagent_start (or <name>/instructions.md)
+├── subagents/compaction.md  no subagent: what a summary of a long history must keep
 ├── commands/<name>.md       a prompt template a message invokes by name: `/review acme/app`
 └── mcp.json                 MCP servers whose tools the agent gets
 ```

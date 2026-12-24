@@ -14,8 +14,8 @@ Part of the [roadmap](../../ROADMAP.md).
 
 ## Next
 
-1. Check the `v0.38.1` failure and the `v0.39.x` release runs. The owner decides on re-publishing `v0.26.0` and `v0.27.0`. Then `cosign verify` a release.
+1. Run `cosign verify` on a release. The owner decides on re-publishing `v0.26.0` and `v0.27.0`.
 2. Run the Homebrew path for real: merge the tap pull request, then `brew install vymalo/tap/adam-agent` on a clean machine.
 3. Run the person's envelope and binding through a real gateway (#102). A COSE envelope is accepted; a compact JWS is refused.
 4. Run the coder once against a real model and GitHub (#102), with the bench.
-5. Prove #121 and #122 on a real cluster (both built; #122 is still open).
+5. Prove #121 and #122 on a real cluster (both built and closed).

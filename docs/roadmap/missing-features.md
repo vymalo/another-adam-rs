@@ -4,7 +4,6 @@ Part of the [roadmap](../../ROADMAP.md). None has a card yet.
 
 | What | Why it matters |
 |---|---|
-| A folder's own `compaction` subagent (ADR 0044, slice 9) | compaction is a single summary today |
 | Images out, made by the model | deferred by the owner until a provider is named |
 | Encrypted webhook credentials, an extended card per caller | A2A push notifications (ADR 0030) |
 | Approvals over A2A (`approvals/v1`); in process only today | approve one command of a remote run |

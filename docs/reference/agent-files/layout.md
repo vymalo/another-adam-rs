@@ -13,7 +13,8 @@ my-agent/                       # a normal Cargo package
 │   ├── subagents/
 │   │   ├── reviewer.md              # or reviewer.agent.md
 │   │   ├── researcher/instructions.md  # directory form: own skills/, mcp.json, subagents/
-│   │   └── billing.md               # `a2a: <agent-card URL>` makes it remote
+│   │   ├── billing.md               # `a2a: <agent-card URL>` makes it remote
+│   │   └── compaction.md            # no subagent: how this agent's history is summarised
 │   ├── commands/review.md      # prompt template, `/review ...`
 │   ├── modes/build.md          # a mode a person picks per message (`agent-mode/v1`, ADR 0039)
 │   ├── modes/plan.md           # own prompt and `tools:`; the tier caps it

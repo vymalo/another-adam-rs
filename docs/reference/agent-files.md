@@ -9,6 +9,7 @@ Goal: agents, skills and more in plain Markdown, tools in code through macros. W
 - [The idea in six lines](agent-files/idea.md)
 - [Layout](agent-files/layout.md) and [discovery rules](agent-files/discovery.md)
 - [The `general` subagent](agent-files/general-subagent.md)
+- [The `compaction` subagent](agent-files/compaction.md): how the history is summarised
 - [Build time: `build.rs` and `include_agent!`](agent-files/build-time.md)
 - [Run-time folders](agent-files/run-time-folders.md)
 
