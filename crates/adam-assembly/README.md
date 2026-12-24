@@ -26,6 +26,9 @@ let runtime = assembly.register(Runtime::builder(store)).build();
 
 Each stage is a type, so none can be skipped; `model` builds the agents and finds a missing state.
 
+A folder's `subagents/compaction.md` is bound as the agent's summary prompt, with the agent's vars
+(`AgentInfo::compaction_prompt`, `tests/compaction.rs`).
+
 More: [run-time folders](docs/run-time-folders.md), [attached tools](docs/attached-tools.md),
 [urgency and groups](docs/tools-and-groups.md), [tier and subagents](docs/tier-subagents-errors.md),
 [errors](docs/errors.md).

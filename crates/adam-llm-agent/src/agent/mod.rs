@@ -323,6 +323,9 @@ pub struct LlmAgent {
     /// What follows the skills section in every request: the session tools' guide, when the agent
     /// has them.
     tail: Option<String>,
+    /// What a summary request ends with: [`COMPACTION_TURN`], or the agent's own
+    /// ([`LlmAgentBuilder::compaction_prompt`]).
+    compaction_prompt: Arc<str>,
     tools: Vec<DynTool>,
     sources: Vec<DynToolSource>,
     index: HashMap<String, usize>,
@@ -515,6 +518,7 @@ impl LlmAgent {
             instructions: None,
             catalog: None,
             tail: None,
+            compaction_prompt: Arc::from(COMPACTION_TURN),
             tools: Vec::new(),
             sources: Vec::new(),
             limits: Limits::default(),

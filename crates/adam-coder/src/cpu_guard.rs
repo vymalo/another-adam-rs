@@ -5,6 +5,8 @@
 //! connected. It writes the run's failure (`cancelled: cpu_guard`) in one commit, as an A2A
 //! `CancelTask` does; a worker stepping the run, here or in another replica, sees the run turn
 //! terminal and stops its step (its cancel watch). A run that is over already is not an error.
+//! The A2A server says the reason as a code, `adam.stop: "cpu_guard"`
+//! ([`adam_a2a::STOP_METADATA_KEY`]).
 
 use std::sync::Arc;
 
@@ -60,4 +62,14 @@ pub async fn run(
         () = stop.cancelled() => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    /// The guard and the A2A server sit in crates that do not know each other. The server sends
+    /// the code of a stop only for this reason, so the two words must stay one.
+    #[test]
+    fn the_guards_reason_is_the_code_the_a2a_server_sends() {
+        assert_eq!(adam_env_kubernetes::STOP_REASON, adam_a2a::STOP_CPU_GUARD);
+    }
 }

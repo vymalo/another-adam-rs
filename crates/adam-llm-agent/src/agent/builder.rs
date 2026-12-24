@@ -13,6 +13,7 @@ pub struct LlmAgentBuilder {
     /// What follows the skills section in every request (the session tools' guide), when there is
     /// one.
     pub(super) tail: Option<String>,
+    pub(super) compaction_prompt: Arc<str>,
     pub(super) tools: Vec<DynTool>,
     pub(super) sources: Vec<DynToolSource>,
     pub(super) limits: Limits,
@@ -121,6 +122,22 @@ impl LlmAgentBuilder {
     /// relies on holds.
     pub fn prompt_tail(mut self, text: impl Into<String>) -> Self {
         self.tail = Some(text.into());
+        self
+    }
+
+    /// The words that ask for the summary of a history that nears the budget, instead of the
+    /// built-in [`COMPACTION_TURN`] (ADR 0039 decision 5: a folder's `compaction` subagent). They are
+    /// the last user message of a request that is otherwise the run's own: its model, its
+    /// instructions and its history, with no tool to call. What the loop bounds stays bounded: the
+    /// answer is at most 4,096 tokens, and code writes the rest of the marker. An empty text
+    /// keeps the built-in one.
+    pub fn compaction_prompt(mut self, text: impl Into<String>) -> Self {
+        let text = text.into();
+        self.compaction_prompt = if text.trim().is_empty() {
+            Arc::from(COMPACTION_TURN)
+        } else {
+            Arc::from(text)
+        };
         self
     }
 
@@ -584,6 +601,7 @@ impl LlmAgentBuilder {
             instructions,
             catalog: self.catalog,
             tail: self.tail,
+            compaction_prompt: self.compaction_prompt,
             tools,
             sources: self.sources,
             index,

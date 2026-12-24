@@ -14,6 +14,9 @@ secret. [`adam-assembly`](../adam-assembly/README.md) binds the result.
 `EmbeddedPackage` (what `build.rs` generates) is the second implementation. Both give an equal `Package` and
 equal digests for the same files (the tests assert it). Reading at run time is `Dir::new(root).load()`.
 
+**`subagents/compaction.md`** is no subagent: it is `AgentManifest::compaction`, the prompt an agent's history is
+summarised with ([its page](../../docs/reference/agent-files/compaction.md), `tests/compaction.rs`).
+
 **`urgency:`** (ADR 0098) is `interactive`, `deferred` or `bulk`, any case. The loader refuses another word on
 the key's line and warns that a remote subagent ignores it. The assembly never defers a person's turn. A literal
 `AgentFrontmatter` needs `urgency: None` or `..Default::default()`.

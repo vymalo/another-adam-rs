@@ -13,8 +13,9 @@ use crate::diagnostic::{Diagnostic, Sink};
 use crate::frontmatter::{clean_body, key_line, split};
 use crate::load::{self, AgentFile, FileKind, RemoteSpec};
 use crate::manifest::{
-    AgentManifest, Command, InstructionPart, Instructions, Layout, MAX_COMMANDS, MAX_MODES, Mode,
-    Package, RemoteAgent, Report, Schedule, Skill, SkillLayout, Subagent,
+    AgentManifest, COMPACTION_SUBAGENT, Command, CompactionPrompt, InstructionPart, Instructions,
+    Layout, MAX_COMMANDS, MAX_MODES, Mode, Package, RemoteAgent, Report, Schedule, Skill,
+    SkillLayout, Subagent,
 };
 use crate::schema::ToolList;
 
@@ -391,10 +392,11 @@ impl Loader<'_> {
             Some(d) => self.skills(&d)?,
             None => Vec::new(),
         };
-        let subagents = match find("subagents", EntryKind::Dir) {
+        let mut subagents = match find("subagents", EntryKind::Dir) {
             Some(d) => self.subagents(&d)?,
             None => Vec::new(),
         };
+        let compaction = self.take_compaction(&mut subagents);
         if let Some(message) = names_a_subagent(frontmatter.tools.as_ref(), &subagents) {
             let line = split(&text)
                 .ok()
@@ -473,6 +475,7 @@ impl Loader<'_> {
             instructions,
             skills,
             subagents,
+            compaction,
             mcp,
             schedules,
             commands,
@@ -605,6 +608,38 @@ impl Loader<'_> {
         Ok(found)
     }
 
+    /// Take the `compaction` subagent out of the agent's list: it is the agent's summary prompt.
+    /// What its file says that a prompt cannot use was reported when the file was read
+    /// (`load::parse_agent_file`); what its directory holds is reported here.
+    fn take_compaction(&mut self, subagents: &mut Vec<Subagent>) -> Option<CompactionPrompt> {
+        let at = subagents
+            .iter()
+            .position(|sub| sub.name() == COMPACTION_SUBAGENT)?;
+        // A remote one is an error already.
+        let Subagent::Local(found) = subagents.remove(at) else {
+            return None;
+        };
+        for (what, there) in [
+            ("skills", !found.skills.is_empty()),
+            (
+                "subagents",
+                !found.subagents.is_empty() || found.compaction.is_some(),
+            ),
+            ("mcp.json", found.mcp.is_some()),
+        ] {
+            if there {
+                self.warn(
+                    &found.path,
+                    format!("`{what}` is ignored: `{COMPACTION_SUBAGENT}` is only a prompt"),
+                );
+            }
+        }
+        Some(CompactionPrompt {
+            path: found.path,
+            instructions: found.instructions,
+        })
+    }
+
     /// A flat subagent file: local (a prompt) or remote (`a2a:`).
     fn subagent_file(&mut self, path: &Path, stem: &str) -> Result<Option<Subagent>, Error> {
         let rel = self.rel(path);
@@ -658,6 +693,7 @@ impl Loader<'_> {
             },
             skills: Vec::new(),
             subagents: Vec::new(),
+            compaction: None,
             mcp: None,
             schedules: Vec::new(),
             commands: Vec::new(),

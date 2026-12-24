@@ -152,7 +152,8 @@ mod tier;
 pub use auth::AuthConfig;
 pub use backend::{
     BackendError, Caller, DynTaskBackend, RESUME_METADATA_KEY, RETRY_AFTER_METADATA_KEY,
-    TaskBackend, TaskEvent, WAIT_METADATA_KEY, WAIT_MODEL_BUSY, is_resume,
+    STOP_CPU_GUARD, STOP_METADATA_KEY, TaskBackend, TaskEvent, WAIT_METADATA_KEY, WAIT_MODEL_BUSY,
+    is_resume,
 };
 #[cfg(feature = "signed")]
 pub use call::{CallVerifier, Signer, VerifiedCall};

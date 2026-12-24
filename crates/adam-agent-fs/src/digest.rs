@@ -145,6 +145,7 @@ mod tests {
             },
             skills: Vec::new(),
             subagents: Vec::new(),
+            compaction: None,
             mcp: None,
             schedules: Vec::new(),
             commands: Vec::new(),

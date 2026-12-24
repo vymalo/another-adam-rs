@@ -63,6 +63,7 @@ fn manifest(tools: &[&str]) -> AgentManifest {
         },
         skills: vec![],
         subagents: vec![],
+        compaction: None,
         mcp: None,
         schedules: vec![],
         commands: vec![],
