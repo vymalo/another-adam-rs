@@ -474,6 +474,7 @@ impl BoundDef {
                     node.tail.as_deref(),
                 )
                 .unwrap_or_default(),
+                compaction_prompt: node.compaction.clone(),
                 tools: {
                     let mut tools: Vec<String> =
                         node.tools.iter().map(|(name, _)| name.clone()).collect();
@@ -1085,6 +1086,9 @@ impl BoundDef {
         if let Some(tail) = &node.tail {
             builder = builder.prompt_tail(tail.clone());
         }
+        if let Some(compaction) = &node.compaction {
+            builder = builder.compaction_prompt(compaction.clone());
+        }
         if let Some(fallback) = fallback {
             builder = builder.model_fallback(fallback);
         }
@@ -1199,6 +1203,9 @@ pub struct AgentInfo {
     /// instructions of its **eager** MCP servers, then the skills catalog and the preloaded skills.
     /// A server with a `when` adds its section to a run, when the run loads it.
     pub prompt: String,
+    /// What asks its model for the summary of its history, when its folder has a `compaction`
+    /// subagent (ADR 0039 decision 5): the vars substituted. `None`: the built-in words.
+    pub compaction_prompt: Option<String>,
     /// The names of its tools, in the order the model is shown them: its own, then `load_skill`
     /// and `read_skill_file` when it has skills to load and files to read, then one per local
     /// subagent (the subagent's name: the entries of `info()` whose `parent` is this agent). An

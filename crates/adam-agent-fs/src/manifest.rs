@@ -273,6 +273,25 @@ pub struct Mode {
     pub path: PathBuf,
 }
 
+/// The name of the subagent that is not one: `subagents/compaction.md` is an agent's
+/// [`CompactionPrompt`].
+pub const COMPACTION_SUBAGENT: &str = "compaction";
+
+/// How an agent asks for the summary of its history (`subagents/compaction.md`, or
+/// `subagents/compaction/instructions.md`; ADR 0039 decision 5).
+///
+/// It is written as a subagent and is none: the parent cannot start it, and it has no model, tools
+/// or limits of its own. Its body is the instruction the agent's own model gets when the
+/// history nears the budget, instead of the built-in one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CompactionPrompt {
+    /// The file, relative to the source root.
+    #[serde(serialize_with = "portable_path")]
+    pub path: PathBuf,
+    /// The instruction. Its `{{placeholders}}` are the agent's own `vars:`.
+    pub instructions: Instructions,
+}
+
 /// One agent with everything that belongs to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentManifest {
@@ -289,6 +308,11 @@ pub struct AgentManifest {
     pub skills: Vec<Skill>,
     /// The agent's subagents, sorted by name. Subagents inherit nothing from their parent.
     pub subagents: Vec<Subagent>,
+    /// The agent's own summary prompt, when its folder has one: it is not in
+    /// [`subagents`](Self::subagents). Left out of the JSON (and so of the digest) when there is
+    /// none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<CompactionPrompt>,
     /// The agent's own `mcp.json`.
     pub mcp: Option<McpConfig>,
     /// The agent's schedules (root agents only), sorted by name.
