@@ -300,6 +300,22 @@ jobs:
       # The crates and their flags are in the job, so that they are run the same way by hand.
       - run: cargo xtask ci windows-test
 
+  # The macOS limits and sandbox of a command, on a GitHub-hosted Mac (`cargo xtask ci macos-test`): the memory
+  # watchdog, the background priority, and each escape from Seatbelt, run first without it.
+  macos-test:
+    runs-on: macos-26
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # The crates and their flags are in the job, so that they are run the same way by hand.
+      - run: cargo xtask ci macos-test
+
   # The Gherkin scenarios of `adam-scenarios`, one nextest test each (`cargo xtask ci scenarios`). The workspace
   # run picks them up too; this job fails on a run that lists none. The scenarios tagged `@macos` and `@windows`
   # get their own legs when the first one exists.
@@ -370,7 +386,7 @@ jobs:
     name: lint
     # `changes` is in the list so a failure in the decider cannot pass as "everything was skipped":
     # if it fails, this job fails with it.
-    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, sqlite-rusqlite-minimum, phone-targets, wasm-questions, windows-check, windows-test, sandbox]
+    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, sqlite-rusqlite-minimum, phone-targets, wasm-questions, windows-check, windows-test, macos-test, sandbox]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -393,6 +409,7 @@ jobs:
             "wasm-questions=${{ needs['wasm-questions'].result }}" \
             "windows-check=${{ needs['windows-check'].result }}" \
             "windows-test=${{ needs['windows-test'].result }}" \
+            "macos-test=${{ needs['macos-test'].result }}" \
             "sandbox=${{ needs.sandbox.result }}"
           do
             name=${pair%%=*}

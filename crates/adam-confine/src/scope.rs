@@ -119,6 +119,7 @@ impl SystemdScope {
         self.memory
     }
 
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) fn describe_missing(&self) -> String {
         match self.describe() {
             Enforcement::Partial(missing) => missing.join(", "),

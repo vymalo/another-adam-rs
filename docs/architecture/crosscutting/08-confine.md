@@ -8,7 +8,8 @@ Admission says whether a command may start. The OS holds it to what it was given
 |---|---|---|
 | `SystemdScope` | a transient scope per command: `MemoryMax`, `CPUQuota`, `TasksMax`, and the rlimits below except address space | `Full`, or `Partial` naming each controller not delegated |
 | `Rlimits` | `RLIMIT_FSIZE`, `NOFILE`, `CPU`, `AS` (Linux), `nice` 10, a process group; never `NPROC` | `Partial`: no CPU share or process count; address space, not resident memory |
+| `DarwinBackground` (macOS) | `RLIMIT_FSIZE`, `NOFILE`, `CPU`, background priority, a process group, and a watchdog that reads the command's memory once a second | `Partial`: no CPU share or process count; memory between two checks |
 | `JobLimits` (Windows) | one Job Object per command: memory of the whole tree, a hard CPU rate cap, user CPU time, process count, kill on close, below-normal priority | `Partial(["file size"])` |
 | `NoConfine` | nothing (the command runs elsewhere) | `None` |
 
-`adam-coder` probes at start (`adam_confine::best_effort`) and logs what is enforced. The command must start through `Confined::spawn`, so the Job Object holds it before it runs. The macOS backend is not built. The Windows backend's tests passed in `windows-test` on 2026-12-20.
+`adam-coder` probes at start (`adam_confine::best_effort`) and logs what is enforced. The command must start through `Confined::spawn`, so the Job Object holds it before it runs. On macOS the watchdog begins there too. The Windows backend's tests passed in `windows-test` on 2026-12-20.

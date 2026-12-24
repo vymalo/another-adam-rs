@@ -6,7 +6,9 @@
 use std::sync::Arc;
 
 use adam_confine::{Rlimits, SystemdScope};
-use adam_workspace::{Confine, DynConfine, Enforcement, NoConfine, ProcessLimits};
+#[cfg(target_os = "linux")]
+use adam_workspace::ProcessLimits;
+use adam_workspace::{Confine, DynConfine, Enforcement, NoConfine};
 
 mod rlimits {
     use super::*;
@@ -65,8 +67,22 @@ async fn the_rlimit_backend_says_what_it_does_not_enforce() {
     assert!(missing.contains(&"cpu share"));
 }
 
+/// The limits of macOS, where they are enforced.
+#[cfg(target_os = "macos")]
+mod darwin {
+    use super::*;
+
+    fn make() -> DynConfine {
+        Arc::new(adam_confine::DarwinBackground::new())
+    }
+
+    adam_confine_testkit::confine_conformance!(crate::darwin::make);
+}
+
 /// The card's memory-hog proof, and the control that shows it can fail: under `NoConfine` the hog
-/// (700 MB) finishes; confined to 256 MB, it does not.
+/// (700 MB) finishes; confined to 256 MB, it does not. Linux: macOS enforces no memory rlimit
+/// (`tests/macos_limits.rs` has its watchdog).
+#[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_memory_hog_finishes_unconfined_and_is_stopped_confined() {
     let dir = tempfile::tempdir().unwrap();
