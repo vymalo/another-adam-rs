@@ -6,9 +6,9 @@
 //!   their new version (it resolves and compiles nothing; a missed mark fails here, not at someone's
 //!   next build);
 //! * the chart's goldens (deploy/coder/tests/golden/*.yaml), rendered again by
-//!   deploy/coder/tests/render-goldens.sh: a version moves two labels of every object and, through
+//!   `cargo xtask chart render-goldens`: a version moves two labels of every object and, through
 //!   them, the checksum annotations of the ConfigMaps a pod reads, so rewriting the labels alone
-//!   leaves the checksums stale. render-check.sh, run on the release pull request, proves them right.
+//!   leaves the checksums stale. `cargo xtask chart render-check`, run on the release pull request, proves them right.
 //!
 //! Run from anywhere in the checkout (`CARGO_NET_OFFLINE=true` works offline). Needs git, cargo and
 //! helm 4.
@@ -56,9 +56,7 @@ pub fn run() -> Result<()> {
             .dir(&dir)
             .run_quiet()?;
     }
-    Cmd::new("sh")
-        .arg("deploy/coder/tests/render-goldens.sh")
-        .run()?;
+    crate::chart::goldens::run()?;
     println!("sync: the lockfiles, and the goldens at coder-{version} and \"{app}\"");
     Ok(())
 }

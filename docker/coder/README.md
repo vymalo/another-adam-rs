@@ -45,12 +45,12 @@ gateway, GitHub or a git remote.
 
 | Script | What it checks |
 |---|---|
-| `test/static-smoke.sh <image>` | `file` says each binary is static, the image's default user is 10001, and each starts in `debian:bookworm-slim` and Alpine as uid 10001, ending on its configuration error (78; 64 for `adam-kube-exec`), never a loader error |
-| `test/container-smoke.sh <image>` | the coder starts under tini twice against a stub model (needs a Postgres): with the defaults it serves no standard A2A binding and no docs, with `A2A_BINDINGS=standard` and `A2A_DOCS=true` it serves both bindings fail-closed and takes a task to completion |
-| `test/agent-smoke.sh <image>` | the same two starts of the image with `--entrypoint tini -- adam-agent` |
-| `test/http-smoke.sh <base-url> <bearer-token>` | the HTTP checks of one start: `EXPECT_STANDARD=false` (default) asserts the card lists no interface and `/`, HTTP+JSON, `/docs`, `/openapi.json` and `/rpc` are not served; `EXPECT_STANDARD=true` asserts both bindings, the docs, 401 without a token and one task (run by the container and agent smoke tests) |
+| `cargo xtask image static-smoke <image>` | `file` says each binary is static, the image's default user is 10001, and each starts in `debian:bookworm-slim` and Alpine as uid 10001, ending on its configuration error (78; 64 for `adam-kube-exec`), never a loader error |
+| `cargo xtask image container-smoke <image>` | the coder starts under tini twice against a stub model (needs a Postgres): with the defaults it serves no standard A2A binding and no docs, with `A2A_BINDINGS=standard` and `A2A_DOCS=true` it serves both bindings fail-closed and takes a task to completion |
+| `cargo xtask image agent-smoke <image>` | the same two starts of the image with `--entrypoint tini -- adam-agent` |
+| `cargo xtask image http-smoke <base-url> <bearer-token>` | the HTTP checks of one start: `EXPECT_STANDARD=false` (default) asserts the card lists no interface and `/`, HTTP+JSON, `/docs`, `/openapi.json` and `/rpc` are not served; `EXPECT_STANDARD=true` asserts both bindings, the docs, 401 without a token and one task (run by the container and agent smoke tests) |
 | `test/github-mcp-tools.sh` | the GitHub MCP server lists the coder's read tools over stdio, with no credential |
 
-`.github/workflows/coder.yml` runs the build, `static-smoke.sh`, the other smoke tests and the compose
+`.github/workflows/coder.yml` runs the build, `cargo xtask image static-smoke`, the other smoke tests and the compose
 scenarios; `image-push` pushes the image on `main`, and `release.yml` signs and tags it (the image's signature, not a model-call signature). Deployment is in [`deploy/coder/README.md`](../../deploy/coder/README.md); the walk-through is
 [`docs/how-to/deploy-the-coder.md`](../../docs/how-to/deploy-the-coder.md).

@@ -27,4 +27,4 @@ environment.spawn_reaper();
 | [CPU guard](docs/cpu-guard.md) | draft mining detection |
 
 With `PERSON_MODE` on, a pod mounts only its own person's mirrors (`git/p-<label>/...`).
-Test: `deploy/coder/tests/kind-person-mirrors.sh`.
+Test: `cargo xtask cluster person-mirrors`.

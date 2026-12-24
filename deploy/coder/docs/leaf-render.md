@@ -6,6 +6,6 @@ The key is made in the coder's memory: no key, chain or key variable is rendered
 
 The issuer allows a leaf by ServiceAccount. Each pod that holds one runs as its own: `<release>` (with run pods, the one they already make) and, with `split`, `<release>-front`. Name those in the issuer's allow-list.
 
-`MODEL_AUTH` is `leaf` unless `config.modelAuth` says otherwise (`key`, `device`, `injector`). `MODEL_API_KEY` must be empty: set the AWS property to an empty string. `config.modelAuth=leaf` without `leaf.enabled` is refused. `tests/render-check.sh` asserts all this.
+`MODEL_AUTH` is `leaf` unless `config.modelAuth` says otherwise (`key`, `device`, `injector`). `MODEL_API_KEY` must be empty: set the AWS property to an empty string. `config.modelAuth=leaf` without `leaf.enabled` is refused. `cargo xtask chart render-check` asserts all this.
 
 Back to [the leaf](leaf.md).

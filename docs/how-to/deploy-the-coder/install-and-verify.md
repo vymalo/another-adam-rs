@@ -7,7 +7,7 @@ Part of [deploy the coder](../deploy-the-coder.md).
 ```sh
 helm lint deploy/coder
 helm template coder deploy/coder --namespace another-agentic-system     # read what it creates
-sh deploy/coder/tests/render-check.sh                                   # the guarantees, on the render
+cargo xtask chart render-check                                   # the guarantees, on the render
 helm upgrade --install coder deploy/coder --namespace another-agentic-system -f my-values.yaml
 ```
 

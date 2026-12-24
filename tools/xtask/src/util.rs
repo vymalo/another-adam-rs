@@ -373,6 +373,116 @@ impl Cmd {
     }
 }
 
+/// A child that runs in the background (a stub server, a port-forward), stopped when this is dropped.
+pub struct Background(std::process::Child);
+
+impl Background {
+    /// Whether the child still runs.
+    pub fn alive(&mut self) -> bool {
+        matches!(self.0.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Cmd {
+    /// Starts it in the background, with nothing on its input and its standard output discarded.
+    pub fn spawn(&self) -> Result<Background> {
+        self.command()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .map(Background)
+            .with_context(|| format!("start {}", self.prog))
+    }
+}
+
+/// Sets the mode of a file or a directory, whatever the umask is. The jobs that need it run on Linux; the xtask itself
+/// also builds on Windows, where this is an error and never a silent success.
+pub fn set_mode(path: &Path, mode: u32) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .with_context(|| format!("chmod {mode:o} {}", path.display()))
+    }
+    #[cfg(not(unix))]
+    bail!("no mode {mode:o} for {} on this system", path.display())
+}
+
+/// Writes a new file that only its owner can read, from the moment it exists. As `set_mode`, an error on Windows.
+pub fn write_private(path: &Path, content: &[u8]) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .and_then(|mut file| file.write_all(content))
+            .with_context(|| format!("write {}", path.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = content;
+        bail!("no private file {} on this system", path.display())
+    }
+}
+
+/// A variable of the environment, or its default when it is unset or empty.
+pub fn env_or(name: &str, default: &str) -> String {
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
+
+/// The `ok` and `FAIL` lines of a test that runs against something real.
+#[derive(Default)]
+pub struct Report {
+    failed: usize,
+}
+
+impl Report {
+    pub fn ok(&mut self, message: impl AsRef<str>) {
+        println!("ok   {}", message.as_ref());
+    }
+
+    pub fn bad(&mut self, message: impl AsRef<str>) {
+        println!("FAIL {}", message.as_ref());
+        self.failed += 1;
+    }
+
+    /// One line: `good` when it passed, `bad` when it did not.
+    pub fn check(&mut self, passed: bool, good: impl AsRef<str>, bad: impl AsRef<str>) {
+        if passed {
+            self.ok(good);
+        } else {
+            self.bad(bad);
+        }
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failed > 0
+    }
+
+    /// The end of the test: an error when a line failed.
+    pub fn verdict(&self, name: &str) -> Result<()> {
+        if self.failed() {
+            bail!("{name} FAILED ({} of its checks)", self.failed);
+        }
+        println!("{name} passed");
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,6 +520,25 @@ mod tests {
     }
 
     #[test]
+    fn a_report_fails_when_one_line_failed() {
+        let mut r = Report::default();
+        r.check(true, "a", "b");
+        assert!(!r.failed() && r.verdict("x").is_ok());
+        r.check(false, "a", "b");
+        r.ok("c");
+        assert!(r.failed() && r.verdict("x").is_err());
+    }
+
+    #[test]
+    fn a_child_in_the_background_ends_with_its_guard() {
+        let mut child = Cmd::new("sleep").arg("60").spawn().unwrap();
+        assert!(child.alive());
+        let pid = child.0.id();
+        drop(child);
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    }
+
+    #[test]
     fn a_file_guard_puts_the_file_back_when_dropped() {
         let dir = TempDir::new("guard").unwrap();
         let file = dir.path().join("f.txt");
@@ -427,5 +556,20 @@ mod tests {
     fn a_command_line_quotes_what_needs_it() {
         let c = Cmd::new("echo").args(["a b", "c"]);
         assert_eq!(c.line(), "+ echo 'a b' c");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_file_is_never_readable_by_others_and_never_replaces_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("write-private").unwrap();
+        let file = dir.path().join("secret");
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        write_private(&file, b"x").unwrap();
+        assert_eq!(mode(&file), 0o600);
+        assert!(write_private(&file, b"y").is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"x");
+        set_mode(&file, 0o444).unwrap();
+        assert_eq!(mode(&file), 0o444);
     }
 }

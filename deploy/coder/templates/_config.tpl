@@ -20,7 +20,7 @@ used to render, in the same order and under the same conditions. Nothing else de
 The table: one row for each variable of the coder profile of adam-agent, "VARIABLE key kind". The kind is s (a string), i (an
 integer), n (a number), b (a boolean), l (a list: the variable's comma-separated text) and j (a JSON value). It is the
 schema's table (docs/reference/adam-coder.config.schema.json: `x-adam-env`, the path, the type);
-render-check.sh generates it again from the schema and fails when the two differ.
+`cargo xtask chart render-check` generates it again from the schema and fails when the two differ.
 */}}
 {{- define "coder.configKeys" }}
 A2A_BEARER_TOKENS a2a.bearer_tokens l

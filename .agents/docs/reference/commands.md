@@ -51,7 +51,8 @@ runs the same command; it never keeps a copy of the logic in a workflow file.
 | `cargo xtask ci macos-test` | The macOS limits and sandbox of `adam-confine`, with its lint. Run it on a Mac; elsewhere the macOS-only tests are not built. A new macOS test goes into `tools/xtask/src/ci/macos_test.rs`. `ci.yml` job `macos-test`. |
 | `cargo xtask check windows-check [self-test]` | Every ported crate (`PORTED` in `tools/xtask/src/check/windows_check.rs`) type-checks with its tests for `x86_64-pc-windows-gnu`. `self-test` plants a Unix-only import in four files and expects each to fail. `ci.yml` job `windows-check`. |
 | `cargo xtask check embedded-deps [tree\|self-test]` | The embedded feature set (ADR 0047): each split crate builds with its defaults off and with each feature alone, no dev-dependency turns a gate back on, and adam-engine's tree holds none of the forbidden crates. `self-test` plants `axum`, `rustls` and a turned-on gate. `ci.yml` job `embedded`. |
-| `cargo xtask release sync` | `cargo metadata` on every tracked `Cargo.lock` outside `.agents/`, then `deploy/coder/tests/render-goldens.sh`. `release-please.yml`. |
+| `cargo xtask chart`, `image` and `cluster` | The coder's chart, the images and the run pods: [chart, image and cluster jobs](xtask-chart-image-cluster.md). |
+| `cargo xtask release sync` | `cargo metadata` on every tracked `Cargo.lock` outside `.agents/`, then `cargo xtask chart render-goldens`. `release-please.yml`. |
 | `cargo xtask release registry-digest REF TAG` | The digest of a `ghcr.io` reference. Exit 3: no such tag or package; 2: not a ghcr.io reference. Reads `GHCR_USER` and `GHCR_TOKEN`. `release.yml`. |
 | `cargo xtask release homebrew-smoke VERSION SUMS CARGO_TOML` | Homebrew installs adam-agent from the release's formula, which runs. Needs `brew` and `node`. `release.yml` job `adam-agent-smoke`. |
 

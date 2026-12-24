@@ -75,7 +75,7 @@ spec:
           set shareProcessNamespace), so it cannot read the coder's /proc. It has the work volume at the same path as
           the coder (the commands carry paths), runs as the same user (one writes the files the other reads), a
           read-only root file system and a /tmp of its own. The coder talks to it over the socket in an emptyDir.
-          render-check.sh asserts each of these, and the run-pods job shows them on a cluster. It starts before the
+          `cargo xtask chart render-check` asserts each of these, and the run-pods job shows them on a cluster. It starts before the
           coder (a startup probe asks it for `git --version`) and stops after it, so the steps the coder finishes on
           SIGTERM still find it.
         */}}

@@ -84,7 +84,7 @@ jobs:
           echo "$changed" | grep -qE '^(\.cargo/|rust-toolchain|mise\.toml$|tools/xtask/|tools/workflow-pins\.txt$)' && rust=true
           echo "$changed" | grep -qE '^(docs/|\.agents/|README|CONTRIBUTING|SECURITY|.*\.md$|tools/docs-check/)' && docs=true
           echo "$changed" | grep -qE '^(compose\.yaml|dev/|docker/)' && compose=true
-          echo "$changed" | grep -qE '^(deploy/|dev/|docker/|tools/xtask/src/check/workspace_signature\.rs$)' && run_pods=true
+          echo "$changed" | grep -qE '^(deploy/|dev/|docker/|tools/xtask/src/(util\.rs|cluster|chart/values\.rs|check/workspace_signature\.rs))' && run_pods=true
           # A Mac is scarce, and `lint` waits for it: only what the macOS code is made of asks for one.
           echo "$changed" | grep -qE '^(crates/adam-(confine|confine-testkit|workspace)/|tools/xtask/src/ci/macos_test\.rs$)' && macos=true
           printf 'rust=%s\ndocs=%s\ncompose=%s\nrun_pods=%s\nmacos=%s\n' "$rust" "$docs" "$compose" "$run_pods" "$macos" >> "$GITHUB_OUTPUT"
@@ -1075,7 +1075,7 @@ jobs:
         run: cargo xtask check workspace-signature
 
   # The run pods (crates/adam-env-kubernetes, the chart's `runPods`, ADR 0019) against a real cluster:
-  # deploy/coder/tests/kind-run-pods.sh applies the chart's run-pod objects (the template, the priority
+  # `cargo xtask cluster run-pods` applies the chart's run-pod objects (the template, the priority
   # class and quota, the RBAC, the admission policy, the network policies and the egress proxy) to a kind
   # cluster and runs the cluster test of adam-env-kubernetes as the coder's ServiceAccount. What it proves:
   # the objects apply, the policy refuses what it should and the quota refuses a fifth pod, and a pod made
@@ -1100,11 +1100,11 @@ jobs:
   # the job, like `adam-egress`. What it does not prove: the coder over a model through it, the images (a small
   # local one plays the run image, the coder's, the proxy's and the sandbox's), IPv6 (kind is IPv4 only: only
   # that no rule names an IPv6 range is checked) and a CNI other than kindnet.
-  # kind-cache-isolation.sh then proves, on the same cluster, that no shared writable cache exists (ADR 0040,
+  # `cache-isolation` then proves, on the same cluster, that no shared writable cache exists (ADR 0040,
   # amended 2026-11-26): the rendered run pod template carries no /cache mount, a file run A writes under /cache
   # is invisible to run B, the control (two pods on one claim) does share it, and the admission policy admits the
   # work claim and cache.allowedClaims and refuses any other claim.
-  # kind-person-mirrors.sh then proves, on the same cluster, a git mirror for each person (issue 122, ADR 0041 amendment): on
+  # `person-mirrors` then proves, on the same cluster, a git mirror for each person (issue 122, ADR 0041 amendment): on
   # a volume seeded as the coder leaves it with PERSON_MODE on, the run pods of two people on one repository, made from the
   # chart's template with the mounts the coder plans, each list only their own person's `git/p-<label>/` mirror and none of
   # the other's `worktrees/`, refs or objects, and a run with no verified person is refused before anything is made.
@@ -1124,12 +1124,18 @@ jobs:
       KIND_NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            tools/xtask
       # ADR 0041: what git does in a run pod whose mirror is mounted read-only and whose worktree's own
       # directory in it is read-write, with real git and real bind mounts in a private mount namespace.
       - name: Git in a run pod's mounts
-        run: sudo env ADAM_TEST_REQUIRE_MOUNTS=1 sh deploy/coder/tests/git-in-run-pod.sh
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+        env:
+          ADAM_TEST_REQUIRE_MOUNTS: "1"
+        run: cargo xtask cluster git-in-run-pod --sudo
       - name: A kind cluster
         run: |
           set -eu
@@ -1137,8 +1143,8 @@ jobs:
           kind create cluster --image "$KIND_NODE_IMAGE" --wait 180s
           kubectl version
       - name: The chart's run pod objects, the cluster test as the coder's ServiceAccount, and the network policies
-        run: sh deploy/coder/tests/kind-run-pods.sh
+        run: cargo xtask cluster run-pods
       - name: "No shared writable cache: two runs cannot share a poisoned file"
-        run: sh deploy/coder/tests/kind-cache-isolation.sh
+        run: cargo xtask cluster cache-isolation
       - name: "A git mirror for each person: two people on one repository see only their own"
-        run: sh deploy/coder/tests/kind-person-mirrors.sh
+        run: cargo xtask cluster person-mirrors

@@ -219,7 +219,7 @@ before you rely on a detail here.
   gets 401.
 * **End to end in the repository's stack**: `sh dev/agent-e2e.sh` (the card, "hi" answered in
   role, then a restart on an edited copy of the folder). The container smoke test is
-  `sh docker/coder/test/agent-smoke.sh <image>` (`AGENT_FOLDER` names an `agent/` folder).
+  `cargo xtask image agent-smoke <image>` (`AGENT_FOLDER` names an `agent/` folder).
 
 ## Pitfalls
 

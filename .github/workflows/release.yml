@@ -236,15 +236,15 @@ jobs:
           docker save coder:release -o "${RUNNER_TEMP}/image.tar"
           cargo xtask ci scan-image "${RUNNER_TEMP}/image.tar"
       - name: The six binaries are static and start in a foreign image
-        run: sh docker/coder/test/static-smoke.sh coder:release
+        run: cargo xtask image static-smoke coder:release
       - name: Container smoke test
         env:
           EXPECT_REVISION: ${{ github.sha }}
-        run: sh docker/coder/test/container-smoke.sh coder:release
+        run: cargo xtask image container-smoke coder:release
       - name: Container smoke test of adam-agent
         env:
           EXPECT_REVISION: ${{ github.sha }}
-        run: sh docker/coder/test/agent-smoke.sh coder:release
+        run: cargo xtask image agent-smoke coder:release
 
   # Sign the image's digest, then name it X.Y.Z and X.Y; package the chart with image.tag X.Y.Z, push it and
   # sign it. The only job with an OIDC token.
@@ -325,7 +325,7 @@ jobs:
           work="$RUNNER_TEMP/chart"
           mkdir -p "$work/src" "$work/out"
           cp -R deploy/coder "$work/src/coder"
-          sh deploy/coder/bump-tag.sh "$work/src/coder/values.yaml" "$VERSION"
+          cargo xtask chart bump-tag "$work/src/coder/values.yaml" "$VERSION"
           helm lint "$work/src/coder"
           images=$(helm template coder "$work/src/coder" --namespace release-check \
             | grep -oE "${IMAGE}:[^\" ]+" | sort -u)
@@ -477,7 +477,7 @@ jobs:
       - name: Container smoke test of the agent image
         env:
           EXPECT_REVISION: ${{ github.sha }}
-        run: sh docker/agent/test/smoke.sh agent:release
+        run: cargo xtask image agent-image-smoke agent:release
 
   agent-image-publish:
     name: sign and tag the release agent image

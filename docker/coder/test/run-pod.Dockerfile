@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# The image of the `run-pods` CI job (deploy/coder/tests/kind-run-pods.sh), which plays four parts that the chart gives to
+# The image of the `run-pods` CI job (`cargo xtask cluster run-pods`), which plays four parts that the chart gives to
 # two images: the run container (a shell, tini, coreutils and curl; no npm, as in the real run image), the coder's image as the init container's source
 # (/opt/adam/bin/adam-exec), the coder's image as the egress proxy's (`adam-egress`, ADR 0042), and the coder's
 # image as the coder pod's own two containers, the coder and its git sandbox (`adam-git-sandbox` and `adam-git`, ADR 0041
