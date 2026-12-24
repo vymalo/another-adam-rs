@@ -262,6 +262,59 @@ async fn an_own_key_refusal_is_final_and_is_never_parked() {
     }
 }
 
+/// On the signed path the same refusals come in CBOR, never in JSON: the sentence is read there too.
+#[tokio::test]
+async fn an_own_key_refusal_on_the_signed_path_keeps_the_gateways_sentence() {
+    let sentence = "Your daily cap on your OpenAI key is reached. It resets at 00:00 UTC.";
+    let code = "own_key_cap_reached";
+    let stream = ResponseTemplate::new(429)
+        .insert_header("Error-Code", code)
+        .set_body_raw(
+            cbor(&Value::Array(vec![
+                Value::Integer(5.into()),
+                Value::Map(vec![
+                    (text("class"), text("gateway")),
+                    (text("retryable"), Value::Bool(false)),
+                    (text("message"), text(sentence)),
+                ]),
+            ])),
+            "application/cbor-seq",
+        );
+    let mut body = cbor(&Value::Map(vec![(
+        Value::Integer(2.into()),
+        Value::Integer(1.into()),
+    )]));
+    body.extend(cbor(&Value::Map(vec![
+        (text("code"), text("resource_exhausted")),
+        (text("message"), text(sentence)),
+        (
+            text("details"),
+            Value::Map(vec![(text("error_code"), text(code))]),
+        ),
+    ])));
+    let answer =
+        ResponseTemplate::new(429).set_body_raw(body, "application/vnd.another.cose+cbor-seq; v=1");
+    // a body that cannot be read still names the refusal, in the fixed sentence
+    let broken = ResponseTemplate::new(429)
+        .insert_header("Error-Code", code)
+        .set_body_raw(b"\x80".to_vec(), "application/cbor-seq");
+    for (form, response, expected) in [
+        ("stream", stream, sentence),
+        ("answer", answer, sentence),
+        (
+            "broken",
+            broken,
+            "Your own model key cannot be used right now.",
+        ),
+    ] {
+        let error = refused_with(response).await;
+        let ModelError::OwnKey { message, .. } = &error else {
+            panic!("{form}: a final own-key error, got {error:?}");
+        };
+        assert_eq!(message, expected, "{form}");
+    }
+}
+
 /// The other gateway answers for an own model keep the ways they had: a busy provider waits, a missing one is final.
 #[tokio::test]
 async fn the_other_own_key_answers_keep_their_old_reading() {

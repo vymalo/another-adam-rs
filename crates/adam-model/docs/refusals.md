@@ -4,7 +4,7 @@ ADR 0067 decision 3. A client that gets status 400 or above builds a `Refusal` a
 
 `model_locked` on a status other than 402 is `ModelLocked`. A `402` is `Refused` with `over_limit` whatever the problem document said. The run tries another model once, then parks until woken.
 
-A gateway's `own_key_refused` (403) and `own_key_cap_reached` (429), the refusals of a call to a person's own model, are `OwnKey` whatever the provider would park: final, never parked or retried, and a run on a person's own model never falls back to a platform model on any answer (ADR 0137). `model_not_found`, `provider_limited`, `502` and `503` keep the readings they had.
+A gateway's `own_key_refused` (403) and `own_key_cap_reached` (429), the refusals of a call to a person's own model, are `OwnKey` whatever the provider would park: final, never parked or retried, and a run on a person's own model never falls back to a platform model on any answer (ADR 0137). `model_not_found`, `provider_limited`, `502` and `503` keep the readings they had. The person reads the gateway's own sentence, taken from the JSON body, the stream's error item or the signed-wire item.
 
 `InjectedRun` reads the slug from the `Error-Code` header, a signed-wire item's `details.error_code`, a problem body's `type`, or a JSON body's `error.code`.
 

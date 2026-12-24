@@ -66,16 +66,19 @@ pub fn from_http(status: StatusCode, retry_after: Option<Duration>, body: &str) 
 
 /// The gateway's refusal of a call to a person's own model that no wait and no other model cures
 /// ([`ModelError::OwnKey`]): its key was refused by the provider, or the day's cap on it is reached. `None` for any other slug.
-/// The message is the gateway's own sentence, cut; a body that has none gets a fixed one.
+/// The message is the gateway's own sentence, cut; a body that has none gets a fixed one. It is read in every form a
+/// refusal has ([`refusal_code`]): JSON, the stream's error item and the signed wire's answer.
 #[must_use]
-pub fn own_key_refusal(status: u16, slug: &str, body: &str) -> Option<ModelError> {
+pub fn own_key_refusal(
+    status: u16,
+    slug: &str,
+    content_type: Option<&str>,
+    body: &[u8],
+) -> Option<ModelError> {
     if slug != adam_model::OWN_KEY_REFUSED_SLUG && slug != adam_model::OWN_KEY_CAP_REACHED_SLUG {
         return None;
     }
-    let message = serde_json::from_str::<Value>(body)
-        .ok()
-        .as_ref()
-        .and_then(error_message)
+    let message = refusal_message(content_type, body)
         .map(|m| clip(&m, MAX_DETAIL))
         .filter(|m| !m.trim().is_empty())
         .unwrap_or_else(|| "Your own model key cannot be used right now.".to_owned());
@@ -186,32 +189,61 @@ pub fn refusal_code(
     problem_type(content_type, &String::from_utf8_lossy(body))
 }
 
-fn is_signed_wire(content_type: Option<&str>) -> bool {
-    content_type
-        .and_then(|value| value.split(';').next())
-        .is_some_and(|essence| {
-            essence
-                .trim()
-                .eq_ignore_ascii_case("application/vnd.another.cose+cbor-seq")
-        })
+/// The sentence of a refusal, in the form its media type names.
+fn refusal_message(content_type: Option<&str>, body: &[u8]) -> Option<String> {
+    let item = if is_signed_wire(content_type) {
+        signed_wire_error(body)?
+    } else if is_media_type(content_type, "application/cbor-seq") {
+        stream_error(body)?
+    } else {
+        return error_message(&serde_json::from_slice(body).ok()?);
+    };
+    member(&item, "message")?.into_text().ok()
 }
 
-/// The code of the error item of a signed-wire answer: the sequence's second item, after the answer's
-/// configuration.
+fn is_signed_wire(content_type: Option<&str>) -> bool {
+    is_media_type(content_type, "application/vnd.another.cose+cbor-seq")
+}
+
+fn is_media_type(content_type: Option<&str>, name: &str) -> bool {
+    content_type
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|essence| essence.trim().eq_ignore_ascii_case(name))
+}
+
+type Entries = Vec<(ciborium::Value, ciborium::Value)>;
+
+fn member(entries: &Entries, name: &str) -> Option<ciborium::Value> {
+    entries
+        .iter()
+        .find(|(key, _)| key.as_text() == Some(name))
+        .map(|(_, value)| value.clone())
+}
+
+/// The map of the stream's error item, `[5, {class, retryable, message}]`.
+fn stream_error(body: &[u8]) -> Option<Entries> {
+    let item: ciborium::Value = ciborium::from_reader(body).ok()?;
+    match <[ciborium::Value; 2]>::try_from(item.into_array().ok()?).ok()? {
+        [kind, ciborium::Value::Map(error)] if kind == ciborium::Value::Integer(5.into()) => {
+            Some(error)
+        }
+        _ => None,
+    }
+}
+
+/// The error item of a signed-wire answer: the sequence's second item, after the answer's configuration.
+fn signed_wire_error(body: &[u8]) -> Option<Entries> {
+    let mut rest = body;
+    ciborium::from_reader::<ciborium::Value, _>(&mut rest).ok()?;
+    let error: ciborium::Value = ciborium::from_reader(&mut rest).ok()?;
+    error.into_map().ok()
+}
+
+/// The code of the error item of a signed-wire answer.
 fn signed_wire_code(body: &[u8]) -> ProblemType {
     use ciborium::Value;
-    let mut rest = body;
-    let Ok(_config) = ciborium::from_reader::<Value, _>(&mut rest) else {
+    let Some(error) = signed_wire_error(body) else {
         return ProblemType::Absent;
-    };
-    let Ok(Value::Map(error)) = ciborium::from_reader::<Value, _>(&mut rest) else {
-        return ProblemType::Absent;
-    };
-    let member = |entries: &[(Value, Value)], name: &str| {
-        entries
-            .iter()
-            .find(|(key, _)| key.as_text() == Some(name))
-            .map(|(_, value)| value.clone())
     };
     let code = member(&error, "details")
         .and_then(|details| match details {
