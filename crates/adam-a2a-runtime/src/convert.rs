@@ -61,7 +61,8 @@ pub type InboundFn = Arc<dyn Fn(&Message) -> Result<Inbound, String> + Send + Sy
 /// The default [`PromptFn`]: `state.pending_wait.question` (what
 /// `adam_llm_agent::Conversation` stores while it waits for the user), or
 /// `state.pending_question.question` (what it stored before it could also wait
-/// for a child run, so runs parked by an older build keep their prompt) or a
+/// for a child run, so runs parked by an older build keep their prompt), the
+/// question of a child it waits on (`state.pending_wait.child_question`) or a
 /// string at `state.question` or, failing those, `state.model_wait.reason` (a run
 /// parked on the model until woken, ADR 0067). A run that waits for a child run
 /// has no question of its own: its reason comes from the child's copied wait
@@ -71,6 +72,7 @@ pub fn default_prompt(view: &RunView) -> Option<String> {
     let state = &view.state;
     state
         .pointer("/pending_wait/question")
+        .or_else(|| state.pointer("/pending_wait/child_question/question"))
         .or_else(|| state.pointer("/pending_question/question"))
         .or_else(|| state.get("question"))
         .or_else(|| state.pointer("/model_wait/reason"))
@@ -186,7 +188,10 @@ fn state_name(state: &TaskState) -> &'static str {
 /// the run is `input-required` and only when it holds a non-empty `questions` array.
 fn status_ui<'v>(view: &'v RunView, state: &TaskState) -> Option<&'v Value> {
     (*state == TaskState::InputRequired)
-        .then(|| view.state.pointer("/pending_wait/ui"))
+        .then(|| {
+            let own = view.state.pointer("/pending_wait/ui");
+            own.or_else(|| view.state.pointer("/pending_wait/child_question/ui"))
+        })
         .flatten()
         .filter(|set| {
             set.get("questions")

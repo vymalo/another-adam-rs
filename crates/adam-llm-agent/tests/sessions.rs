@@ -6782,6 +6782,138 @@ mod cases {
         }
     }
 
+    /// A one-shot or sealed helper the parent waits for asks the person: the parent waits with no
+    /// timer and shows the question, and the person's answer to the parent is the helper's. A second
+    /// question is asked the same way, and nothing the person answered is in the parent's history.
+    pub async fn a_helper_the_parent_waits_for_asks_the_person_through_it(store: DynStore) {
+        for mode in ["one_shot", "sealed"] {
+            let rig = Rig::new().asking();
+            rig.child_mock
+                .push_tool_calls(vec![ask_call("q1", "which branch?")])
+                .push_tool_calls(vec![ask_call("q2", "sure?")])
+                .push_text("pushed to main");
+            rig.parent_mock
+                .push_tool_calls(vec![start_with("c1", json!({"mode": mode, "wait": true}))])
+                .push_text("all done");
+            let (parent_agent, child_agent) = (rig.parent(), rig.child());
+            let rt = rig.together(&store, &parent_agent, &child_agent);
+            let parent = rig.start(&rt, &conv_id()).await;
+            let worker = spawn_worker(&rt);
+
+            for (question, id, answer) in [("which branch?", "m1", "main"), ("sure?", "m2", "yes")]
+            {
+                let asked = json!({ "question": question });
+                let view = wait_for(&rt, parent, question, |v| {
+                    v.waiting && v.state.pointer("/pending_wait/child_question") == Some(&asked)
+                })
+                .await;
+                assert_eq!(view.status, RunStatus::Parked);
+                let answer = user_message(answer).with_id(id);
+                rt.deliver(parent, answer.clone()).await.unwrap();
+                // A second copy of the same message says nothing.
+                let _ = rt.deliver(parent, answer).await;
+            }
+            wait_done(&rt, parent).await;
+            let child = state_of(&rt, child_run_id(parent, "c1")).await;
+            let said = tool_results(&child);
+            assert_eq!(result_of(&said, "q1").1, "main");
+            assert_eq!(result_of(&said, "q2").1, "yes");
+            let state = state_of(&rt, parent).await;
+            assert!(
+                result_of(&tool_results(&state), "c1")
+                    .1
+                    .contains("pushed to main")
+            );
+            let words: Vec<String> = state
+                .messages
+                .iter()
+                .filter(|m| matches!(m, Message::User { .. }))
+                .map(Message::text)
+                .collect();
+            assert_eq!(words, ["go"], "{mode}");
+            worker.stop().await;
+        }
+    }
+
+    /// Nobody waits for a helper in the background, so it is told that nobody can answer it.
+    pub async fn a_helper_in_the_background_cannot_ask_through_the_parent(store: DynStore) {
+        let rig = Rig::new().asking();
+        rig.child_mock
+            .push_tool_calls(vec![ask_call("q1", "which branch?")])
+            .push_text("did it without asking");
+        rig.parent_mock
+            .push_tool_calls(vec![start_with("c1", json!({"wait": false}))])
+            .push_text("started")
+            .push_text("all done");
+        let (parent_agent, child_agent) = (rig.parent(), rig.child());
+        let rt = rig.together(&store, &parent_agent, &child_agent);
+        let parent = rig.start(&rt, &conv_id()).await;
+        let worker = spawn_worker(&rt);
+        wait_done(&rt, parent).await;
+        let said = tool_results(&state_of(&rt, child_run_id(parent, "c1")).await);
+        let (_, refusal, is_error) = result_of(&said, "q1");
+        assert!(
+            *is_error && refusal.contains("nobody can answer this run"),
+            "{refusal}"
+        );
+        worker.stop().await;
+    }
+
+    /// A helper of a helper asks through both: each run that waits shows the question of the one
+    /// under it, and the answer goes down the same way.
+    pub async fn a_helper_of_a_helper_asks_through_both(store: DynStore) {
+        let rig = Rig::new().asking();
+        let middle_name = format!("middle-{}", RunId::new());
+        let middle_mock = Arc::new(MockModel::new());
+        let one = |agent: &str| {
+            SessionTools::new([SessionAgent {
+                name: "helper".into(),
+                agent: agent.to_owned(),
+                description: "Does a piece of work.".into(),
+                within: None,
+                remote: false,
+                bounds: adam_runtime::SessionBounds::default(),
+                session: adam_llm_agent::SessionDefaults::default(),
+            }])
+        };
+        let build = |name: &str, mock: &Arc<MockModel>, helper: &str| {
+            let model: DynModel = mock.clone();
+            let mut agent = LlmAgent::builder(name, model, "m").session_agents([helper.to_owned()]);
+            for tool in one(helper).tools() {
+                agent = agent.dyn_tool(tool);
+            }
+            agent.build()
+        };
+        rig.child_mock
+            .push_tool_calls(vec![ask_call("q1", "which branch?")])
+            .push_text("pushed");
+        for (mock, end) in [
+            (&middle_mock, "middle done"),
+            (&rig.parent_mock, "all done"),
+        ] {
+            mock.push_tool_calls(vec![start_with("c1", json!({"wait": true}))])
+                .push_text(end);
+        }
+        let rt = rig
+            .builder(&store, "w")
+            .agent(build(&rig.parent_name, &rig.parent_mock, &middle_name))
+            .agent(build(&middle_name, &middle_mock, &rig.child_name))
+            .agent(rig.child())
+            .build();
+        let parent = rig.start(&rt, &conv_id()).await;
+        let worker = spawn_worker(&rt);
+        wait_for(&rt, parent, "the question two levels up", |v| {
+            v.waiting && v.state["pending_wait"]["child_question"]["question"] == "which branch?"
+        })
+        .await;
+        rt.deliver(parent, user_message("main")).await.unwrap();
+        wait_done(&rt, parent).await;
+        let child = child_run_id(child_run_id(parent, "c1"), "c1");
+        let said = tool_results(&state_of(&rt, child).await);
+        assert_eq!(result_of(&said, "q1").1, "main");
+        worker.stop().await;
+    }
+
     /// ADR 0089 slice C2: each `mode` is the session's header, and what happens after the first
     /// round follows it: `one_shot` closes and refuses a send, `sealed` and `open` stay idle and
     /// take the parent's next round.
@@ -7615,6 +7747,9 @@ macro_rules! session_suite {
                 a_persons_round_that_asks_the_person_is_blocked_and_the_answer_resumes_it,
                 a_child_run_that_is_no_shown_session_cannot_ask,
                 a_model_started_session_asks_only_when_the_client_shows_child_sessions,
+                a_helper_the_parent_waits_for_asks_the_person_through_it,
+                a_helper_in_the_background_cannot_ask_through_the_parent,
+                a_helper_of_a_helper_asks_through_both,
                 each_mode_is_kept_in_the_header_and_decides_what_follows_the_round,
                 a_start_that_waits_answers_its_first_report_once,
                 keep_open_maps_onto_mode_and_a_disagreement_is_refused,

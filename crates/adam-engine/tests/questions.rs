@@ -182,6 +182,73 @@ async fn a_paused_run_shows_its_set_typed() {
     rig.stop().await;
 }
 
+/// The set of a helper the run waits for is shown on the run, typed, and the host answers it there:
+/// a broken answer is refused before it is sent, and a good one is the helper's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_set_of_a_waited_helper_is_answered_on_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("agent/subagents")).unwrap();
+    std::fs::write(dir.path().join("agent/instructions.md"), CHAT).unwrap();
+    std::fs::write(
+        dir.path().join("agent/subagents/planner.md"),
+        "---\ndescription: Plans the work.\ntools: [questions]\n---\nYou plan.\n",
+    )
+    .unwrap();
+    let def = AgentDef::from_source(&Dir::new(dir.path()), Strictness::Lenient)
+        .unwrap()
+        .remove(0);
+    let store: DynStore = Arc::new(MemoryStore::new());
+    let mock = Arc::new(MockModel::new());
+    mock.push_tool_calls(vec![ToolCall {
+        id: "s1".into(),
+        name: "subagent_start".into(),
+        arguments: json!({"agent": "planner", "description": "plan it", "prompt": "Plan.",
+                          "wait": true}),
+        ..Default::default()
+    }])
+    .push_tool_calls(vec![ask()])
+    .push_text("planned on Postgres")
+    .push_text("done");
+    let model: DynModel = mock.clone();
+    let engine = Engine::builder(store.clone(), def, model, "m")
+        .start()
+        .await
+        .expect("the agent starts");
+    let rig = Rig {
+        store,
+        mock,
+        engine,
+    };
+    let waiting = rig.parked().await;
+    let set = waiting.questions.as_ref().expect("the helper's set");
+    assert_eq!(set.ask_id, ASK_ID);
+    let question = waiting.question.as_deref().unwrap_or_default();
+    assert!(question.contains("Which database?"), "{question}");
+
+    let mut broken = postgres();
+    broken.answers[0].choices = Some(vec!["oracle".into()]);
+    let refused = rig
+        .engine
+        .answer_questions(waiting.run, ASK_ID, broken)
+        .await;
+    assert!(
+        matches!(refused, Err(EngineError::Questions(_))),
+        "{refused:?}"
+    );
+
+    rig.engine
+        .answer_questions(waiting.run, ASK_ID, postgres())
+        .await
+        .unwrap();
+    rig.wait(waiting.run, RunState::Done).await;
+    let requests = rig.mock.requests();
+    let helper = format!("{:?}", requests[2].messages);
+    assert!(helper.contains("Postgres"), "the helper reads it: {helper}");
+    let parent = format!("{:?}", requests[3].messages);
+    assert!(parent.contains("planned on Postgres"), "{parent}");
+    rig.stop().await;
+}
+
 /// A stream opened before the run parks says the set once, as it is stored.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_stream_says_the_set_when_the_run_parks() {

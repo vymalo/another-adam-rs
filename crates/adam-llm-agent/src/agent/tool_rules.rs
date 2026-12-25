@@ -30,10 +30,11 @@ pub const UNATTENDED: &str = "nobody answers this run: a schedule started it, no
 can be asked. Do what you can without asking, and say in your final answer what is still needed";
 
 /// The result a tool that asks the person gets in a child run that may not ask (ADR 0045 decision
-/// 9): only a round of an `open` session (ADR 0089) that a client shows (`child-sessions/v1`) has
-/// somebody to answer it, so the model is told to go on and say what it needs in its report.
-pub const NOT_ASKABLE: &str = "nobody can answer this run: only an open subagent session whose \
-client shows child sessions may ask the person. Do what you can without asking, and say in your \
+/// 9): only a round of an `open` session (ADR 0089) that a client shows (`child-sessions/v1`), or one
+/// whose parent waits on it and may ask, has somebody to answer it, so the model is told to go on and
+/// say what it needs in its report.
+pub const NOT_ASKABLE: &str = "nobody can answer this run: only a subagent the main agent \
+waits for, or an open session whose client shows child sessions, may ask the person. Do what you can without asking, and say in your \
 final answer what is still needed. If you are a helper, the main agent does this step: say so";
 
 /// The result of a call a `before_tool` hook asked a person to approve, in a run nobody can approve

@@ -117,7 +117,7 @@ impl LlmAgent {
                 Some(early) if approved.is_none() => early.take_one(&call).await,
                 _ => None,
             };
-            let may_ask = state.may_ask_person(ctx.conversation_id());
+            let may_ask = state.may_ask(ctx.run_id(), ctx.conversation_id());
             // An approved call's `tool.started` was told before it asked (its key is the same).
             if approved.is_none() {
                 self.observe_tool_started(ctx, state.root_run, &call);
@@ -358,6 +358,7 @@ impl LlmAgent {
                         tool: call.name.clone(),
                         session,
                         model_wait: None,
+                        child_question: None,
                     }));
                     return Ok(Flow::Wait);
                 }
@@ -782,7 +783,7 @@ impl LlmAgent {
                         files_kept(&state.artifacts),
                         Some(live),
                         is_unattended(ctx.conversation_id(), Some(&state.context)),
-                        state.may_ask_person(ctx.conversation_id()),
+                        state.may_ask(ctx.run_id(), ctx.conversation_id()),
                         false,
                     )
                     .await?
@@ -1733,8 +1734,8 @@ impl LlmAgent {
                 .await;
                 ToolResult::error(&call.id, backstop(&reason, &call.name, false).into_owned())
             }
-            // Only a round of an `open` session a client shows may ask the person (ADR 0045
-            // decision 9, ADR 0089): a child that cannot would wait for an answer nobody can give.
+            // Only a round of an `open` session a client shows, or one its parent waits on, may ask
+            // the person (ADR 0045 decision 9, ADR 0089): any other child that cannot would wait for an answer nobody can give.
             Err(ToolError::NeedsInput { question, .. }) if !may_ask => {
                 let reason = format!("{NOT_ASKABLE}. The question was: {question}");
                 say(

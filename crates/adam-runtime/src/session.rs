@@ -2140,6 +2140,7 @@ fn waiting_reason(state: &Value) -> Option<String> {
     let agent = state.get("agent")?;
     agent
         .pointer("/pending_wait/question")
+        .or_else(|| agent.pointer("/pending_wait/child_question/question"))
         .or_else(|| agent.pointer("/pending_question/question"))
         .or_else(|| agent.get("question"))
         .or_else(|| agent.pointer("/model_wait/reason"))

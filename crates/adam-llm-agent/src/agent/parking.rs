@@ -425,8 +425,10 @@ impl LlmAgent {
     /// The model wait of `round`, the first round of a session this run started and waits on,
     /// copied into the run's wait on it (`/pending_wait/model_wait`, where a front reads it), as
     /// [`PendingWait::Run`] keeps a child's: a message or a resume that woke this run (`waking`) is
-    /// forwarded to a round parked on the model as one resume. Returns whether the round is parked
-    /// until it is woken, so that this run waits with no timer.
+    /// forwarded to a round parked on the model as one resume. The question of a round that asks the
+    /// person through this run is copied the same way
+    /// ([`PendingSession::child_question`](crate::PendingSession)). Returns whether the round is
+    /// parked until it is woken or answered, so that this run waits with no timer.
     pub(super) async fn carry_round_park(
         &self,
         ctx: &mut Ctx,
@@ -439,6 +441,10 @@ impl LlmAgent {
             .as_ref()
             .filter(|look| !look.status.is_finished())
             .and_then(|look| Self::model_wait_of(look.head.as_ref()));
+        let question = look
+            .as_ref()
+            .filter(|look| look.status.status == RunStatus::Parked)
+            .and_then(|look| Self::question_of(look.head.as_ref(), round));
         let forwarded = match (&copy, waking) {
             (Some(_), Some(waking)) => {
                 ctx.resume_child(round, forwarded_resume_id(waking, round))
@@ -453,8 +459,69 @@ impl LlmAgent {
                 .is_some_and(|wait| wait.park == ModelPark::UntilWoken);
         if let Some(PendingWait::Session(stored)) = &mut state.pending_wait {
             stored.model_wait = if forwarded { None } else { copy };
+            stored.child_question = question;
+            return Ok(until_woken || stored.child_question.is_some());
         }
         Ok(until_woken)
+    }
+
+    /// The question `round` waits on, from the head of its state, when it asks the person through the
+    /// run that reads this: its own, or the one it shows of a round it waits on itself.
+    fn question_of(head: Option<&Value>, round: RunId) -> Option<ChildQuestion> {
+        let head = head?;
+        let context = head.get("context")?.as_object()?;
+        if !crate::conversation::asks_through(context, round) {
+            return None;
+        }
+        let wait = head.get("pending_wait")?;
+        let asked = wait.get("child_question").unwrap_or(wait);
+        serde_json::from_value(asked.clone()).ok()
+    }
+
+    /// Hand the person's answer down: when this run shows the question of a round it waits on, the
+    /// first message of `inbox` answers that question, and is delivered to the round under an id a
+    /// replay writes again. What is left is read by this run. The message's context stays here, as a
+    /// child is given only its parent's limits; a round that ended meanwhile takes no message, and
+    /// this run reads it as words.
+    pub(super) async fn hand_answer_down(
+        &self,
+        ctx: &mut Ctx,
+        state: &mut Conversation,
+        mut inbox: Vec<Inbound>,
+    ) -> Result<Vec<Inbound>, AgentError> {
+        let round = match &state.pending_wait {
+            Some(PendingWait::Session(wait)) if wait.child_question.is_some() => wait.session,
+            _ => return Ok(inbox),
+        };
+        let Some(at) = inbox.iter().position(|i| {
+            i.kind == crate::MESSAGE_KIND
+                && !state.has_read(&i.id)
+                && !crate::approval::is_typed(&i.payload)
+                && parse_user_text(&i.payload).is_ok()
+        }) else {
+            return Ok(inbox);
+        };
+        let mut payload = inbox[at].payload.clone();
+        if let Some(members) = payload.as_object_mut() {
+            members.remove("context");
+            members.remove(adam_runtime::SESSION_STATE_KEY);
+        }
+        let answer = Inbound::new(crate::MESSAGE_KIND, payload)
+            .with_id(forwarded_answer_id(&inbox[at].id, round));
+        if ctx.tell_child(round, answer).await? {
+            let read = inbox.remove(at);
+            state.note_read(&read.id);
+            if let Some(context) = parse_context(&read.payload) {
+                state.merge_context(context);
+            }
+            if let Some(prompt) = parse_prompt_statement(&read.payload) {
+                state.prompt_statement = Some(prompt);
+            }
+        }
+        if let Some(PendingWait::Session(wait)) = &mut state.pending_wait {
+            wait.child_question = None;
+        }
+        Ok(inbox)
     }
 
     pub(super) fn model_wait_of(head: Option<&Value>) -> Option<ModelWait> {

@@ -1376,6 +1376,60 @@ async fn a_shown_round_asks_the_person_who_answers_it_in_the_child_context() {
     }
 }
 
+/// A helper its parent waits for asks through the parent's task: that task is `input-required` with
+/// the question, for a client that activated `child-sessions/v1` and one that did not, and a message
+/// to it is the answer.
+#[tokio::test]
+async fn a_waited_helper_asks_the_person_on_the_parents_task() {
+    for store in stores().await {
+        for who in [alice(), plain("alice")] {
+            let rig = Rig::with(
+                &store,
+                Options {
+                    asks: true,
+                    ..Options::new()
+                },
+            );
+            rig.helper_mock
+                .push_tool_calls(vec![ToolCall::new(
+                    "q1",
+                    "ask",
+                    json!({"question": "which branch?"}),
+                )])
+                .push_text("pushed to main");
+            rig.parent_mock
+                .push_tool_calls(vec![ToolCall::new(
+                    "c1",
+                    "subagent_start",
+                    json!({"agent": "helper", "description": "work", "prompt": "work", "wait": true}),
+                )])
+                .push_text("parent done");
+            let context = uniq("ctx-through");
+            let parent = rig
+                .submit(&who, said("use the helper", Some(&context)), None)
+                .await
+                .unwrap();
+            let waiting = rig.until(&who, &parent.id, TaskState::InputRequired).await;
+            let asked = waiting
+                .status
+                .message
+                .as_ref()
+                .and_then(|m| m.parts.first())
+                .and_then(a2a::Part::as_text)
+                .unwrap_or_default();
+            assert_eq!(asked, "which branch?");
+
+            rig.submit(&who, said("main", Some(&context)), Some(&parent.id))
+                .await
+                .unwrap();
+            rig.until(&who, &parent.id, TaskState::Completed).await;
+            let read = format!("{:?}", rig.helper_mock.requests().last().unwrap());
+            assert!(read.contains("main"), "{read}");
+            rig.stop().await;
+        }
+    }
+}
+
 /// A message to an idle session starts round 2, which continues round 1's conversation; one to a
 /// session that closes when its round ends is refused after it.
 #[tokio::test]

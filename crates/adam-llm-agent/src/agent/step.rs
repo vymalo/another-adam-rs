@@ -319,6 +319,8 @@ impl LlmAgent {
         // a refused one is left out, its files are not kept, and the task goes on. Each decision is
         // a journaled step of its own; a replay reads it and asks no hook again.
         let inbox = decide_inbox(&self.hooks, ctx, &mut state, inbox).await?;
+        // The person answers a subagent's question here, on the run that waits on it.
+        let inbox = self.hand_answer_down(ctx, &mut state, inbox).await?;
         // The images that came with a message are admitted and kept in journaled steps of their
         // own, before the message is read: it is read from the references those steps recorded.
         let admitted = self.admit_images(ctx, &mut state, &inbox).await?;

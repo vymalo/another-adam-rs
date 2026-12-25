@@ -224,11 +224,18 @@ pub const LOCALE_CONTEXT_KEY: &str = "vymalo.locale";
 pub const VERIFIED_PERSON_CONTEXT_KEY: &str = "vymalo.verifiedPerson";
 
 /// The context key a session tool writes into every round of a **copy** of its parent (`general`,
-/// ADR 0115): `true` means the round never asks the person, in any mode, because nothing shows a
-/// helper's question yet and it would park its parent for ever. A declared helper has no such key
-/// and asks as before ([`Conversation::may_ask_person`]). Protected, so a large context never loses
+/// ADR 0115): `true` means the round never asks the person, in any mode, not even
+/// through the run that waits on it ([`ASK_THROUGH_CONTEXT_KEY`]). A declared helper has no such key
+/// ([`Conversation::may_ask`]). Protected, so a large context never loses
 /// it and a child run keeps it.
 pub const CANNOT_ASK_CONTEXT_KEY: &str = "vymalo.cannotAsk";
+
+/// The context key a `subagent_start` that waits writes into the round it starts, when the run that
+/// starts it may itself ask the person: the id of that round. A question of the round is then shown
+/// on the run that waits on it ([`PendingSession::child_question`]), and the person's answer to that
+/// run is handed down. The value names the round, so nothing the round starts, and no later round of
+/// its session, may ask by it.
+pub const ASK_THROUGH_CONTEXT_KEY: &str = "vymalo.askThrough";
 
 /// The context key under which a message says its client **shows child sessions**
 /// (`child-sessions/v1` activated): `true`, written by the A2A front, and cleared by a message that
@@ -282,6 +289,14 @@ pub const MAX_PROTECTED_VALUE_BYTES: usize = 1024;
 /// The context an inbound payload carries: the object under its `"context"` key, or nothing.
 pub(crate) fn parse_context(payload: &Value) -> Option<&Map<String, Value>> {
     payload.get("context").and_then(Value::as_object)
+}
+
+/// Whether `context` lets the tools of `run` ask the person through the run that waits on it
+/// ([`ASK_THROUGH_CONTEXT_KEY`]).
+pub(crate) fn asks_through(context: &Map<String, Value>, run: RunId) -> bool {
+    context.get(CANNOT_ASK_CONTEXT_KEY) != Some(&Value::Bool(true))
+        && context.get(ASK_THROUGH_CONTEXT_KEY).and_then(Value::as_str)
+            == Some(run.to_string().as_str())
 }
 
 /// A tool call that asked the user a question and waits for the answer.
@@ -427,6 +442,24 @@ pub struct PendingSession {
         skip_serializing_if = "Option::is_none"
     )]
     pub model_wait: Option<crate::ModelWait>,
+    /// The question round 1 waits on, for a `subagent_start` that waits
+    /// ([`ASK_THROUGH_CONTEXT_KEY`]): `Some` while the round is parked on it. This run then waits
+    /// with **no timer** and shows the question as its own; the next message a person sends it goes
+    /// down to the round. In the head at `/pending_wait/child_question`; absent from state written
+    /// before it existed, and not written while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_question: Option<ChildQuestion>,
+}
+
+/// The question of a child that asks the person through the run that waits on it: what a front shows
+/// of a [`PendingQuestion`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChildQuestion {
+    /// The question.
+    pub question: String,
+    /// The interface that came with it ([`PendingQuestion::ui`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<Value>,
 }
 
 /// What a parked run is waiting for, so that one result can complete the call
@@ -1803,16 +1836,15 @@ impl Conversation {
         self.context.get(CHILD_SESSIONS_CONTEXT_KEY) == Some(&Value::Bool(true))
     }
 
-    /// Whether a tool of this run may **ask the person** ([`ToolError::NeedsInput`], ADR 0045
-    /// decision 9): a root run always; a round of a session only when the session is `open`, so the
+    /// Whether the person can answer this run **itself** ([`ToolError::NeedsInput`], ADR 0045
+    /// decision 9), which an approval needs and a tool's question does not
+    /// ([`may_ask`](Self::may_ask)): a root run always; a round of a session only when the session is `open`, so the
     /// person may write to it ([`SessionMode::Open`](adam_runtime::SessionMode::Open), ADR 0089: a
     /// `sealed` or `one_shot` round cannot be answered), and a client shows it
     /// ([`SessionHeader::visible`](adam_runtime::SessionHeader::visible)); and no
     /// other child run at all, because nobody would answer it and it would wait for ever. A round
     /// of a session that carries no header (one an embedder made with
     /// `Runtime::start_child_continuing`) is no root either: nobody sees it.
-    ///
-    /// The agent refuses the question in words instead of parking when this is `false`.
     ///
     /// [`ToolError::NeedsInput`]: crate::ToolError::NeedsInput
     #[must_use]
@@ -1828,6 +1860,15 @@ impl Conversation {
                         .is_none_or(|c| adam_runtime::parse_session_conversation_id(c).is_none())
             }
         }
+    }
+
+    /// Whether a **tool** of this run may ask the person: [`may_ask_person`](Self::may_ask_person),
+    /// or the run that waits on this one shows its questions ([`ASK_THROUGH_CONTEXT_KEY`]). A hook's
+    /// approval is not asked that way. The agent refuses the question in words instead of parking
+    /// when this is `false`.
+    #[must_use]
+    pub fn may_ask(&self, run: RunId, conversation_id: Option<&str>) -> bool {
+        self.may_ask_person(conversation_id) || asks_through(&self.context, run)
     }
 
     /// Whether text part `part` of message `message` is the marker that says turns were left out

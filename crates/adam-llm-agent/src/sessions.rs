@@ -32,7 +32,8 @@ use serde_json::{Value, json};
 
 use crate::agent::render_output;
 use crate::conversation::{
-    CANNOT_ASK_CONTEXT_KEY, MESSAGE_KIND, MODEL_CONTEXT_KEY, SESSION_TOOLS_CONTEXT_KEY,
+    ASK_THROUGH_CONTEXT_KEY, CANNOT_ASK_CONTEXT_KEY, MESSAGE_KIND, MODEL_CONTEXT_KEY,
+    SESSION_TOOLS_CONTEXT_KEY,
 };
 use crate::paging::{
     PAGE_LINES, PageError, clip_item, end_line, escape_text, more_line, page_lines, window,
@@ -1514,7 +1515,14 @@ impl Tool for Start {
         let mut header = first_header(ctx, session, &agent.agent, description);
         header.mode = mode;
         header.config = config;
-        let input = round_message(ctx, prompt, &header, self.roster.is_copy(&agent.agent));
+        let is_copy = self.roster.is_copy(&agent.agent);
+        let mut input = round_message(ctx, prompt, &header, is_copy);
+        // This run waits on the round, so it can show the round's question and hand the answer down.
+        // A round the person sees and may write to asks them itself.
+        let asks_itself = header.mode.takes_person_messages() && header.visible;
+        if wait && !is_copy && !asks_itself && ctx.may_ask() {
+            input.payload["context"][ASK_THROUGH_CONTEXT_KEY] = json!(session.to_string());
+        }
         let within = round_within(agent, header.config.as_ref());
         starter
             .start_round(session, session, &agent.agent, input, None, within)

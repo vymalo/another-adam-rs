@@ -1463,7 +1463,9 @@ impl Engine {
         if view.status != RunStatus::Parked || !view.waiting {
             return None;
         }
-        serde_json::from_value(view.state.pointer("/pending_wait/ui")?.clone()).ok()
+        let asked = |at| view.state.pointer(at);
+        let set = asked("/pending_wait/ui").or_else(|| asked("/pending_wait/child_question/ui"))?;
+        serde_json::from_value(set.clone()).ok()
     }
 
     /// Answer the `questions/v1` set `run` waits on ([`RunInfo::questions`]), typed: no A2A part
