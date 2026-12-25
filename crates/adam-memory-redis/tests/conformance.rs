@@ -47,3 +47,17 @@ async fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
 }
 
 adam_memory_testkit::memory_conformance!(crate::make, crate::available);
+
+/// A person's lessons opened from the deployment's store are that person's, over one connection.
+#[tokio::test]
+async fn scopes_opened_from_one_store_are_apart() {
+    let Some(url) = adam_core::testing::test_env("ADAM_TEST_REDIS_URL") else {
+        return;
+    };
+    let settings = LessonPlan::default().settings;
+    let memory = adam_memory_redis::RedisMemory::open(url, settings, MemoryScope::new("opener"))
+        .expect("the URL parses")
+        .with_key_prefix(prefix());
+    adam_memory_testkit::scopes_cases::lessons_opened_from_one_store_are_apart(Arc::new(memory))
+        .await;
+}

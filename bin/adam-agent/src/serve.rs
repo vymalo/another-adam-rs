@@ -179,7 +179,15 @@ pub async fn serve(
     // L1 and L2 and the model its reviewer asks, before `parts` is spent by the assembly.
     let promotion = match (&config.worker, &parts, memories) {
         (Some(worker), Some(parts), Some(memories)) => {
-            promotion_of(worker, &agent_name, memories, &parts.model, parts.alias).await?
+            promotion_of(
+                worker,
+                &agent_name,
+                config.service.person.is_on(),
+                memories,
+                &parts.model,
+                parts.alias,
+            )
+            .await?
         }
         (Some(worker), _, None) if worker.promotion.is_some() => {
             tracing::error!(
@@ -210,9 +218,11 @@ pub async fn serve(
 /// The promotion pass `worker.promotion` asks for, over this process's stores and the model its
 /// reviewer asks (ADR 0096). `None` when the deployment did not switch it on, and, with one error
 /// line, when it did and the L2 could not be reached at start (a restart schedules it).
+/// `per_person`: over each verified person's memory by itself.
 async fn promotion_of(
     worker: &crate::config::WorkerConfig,
     name: &str,
+    per_person: bool,
     memories: Memories,
     model: &adam_model::DynModel,
     alias: &str,
@@ -247,10 +257,9 @@ async fn promotion_of(
         settings,
         adam_memory_a2a::PassParts {
             l1: memories.l1,
-            l1_scope: adam_memory::Scope::agent(name, "-", name),
+            over: adam_memory_a2a::PassOver::of_agent(name, per_person),
             l2,
             lesson_settings: memories.lesson_settings,
-            memory_scope: adam_memory::MemoryScope::new(name),
             evidence,
             reviewer: std::sync::Arc::new(adam_llm_agent::ModelReviewer::new(model, alias)),
         },
@@ -314,7 +323,7 @@ impl Workers {
 /// This process's L1 and, when `MEMORY_URL` named one that connected, its L2.
 struct Memories {
     l1: adam_memory::DynSiMemory,
-    l2: Option<adam_memory::DynMemory>,
+    l2: Option<adam_memory::DynMemoryScopes>,
     lesson_settings: adam_memory::LessonSettings,
 }
 
@@ -358,30 +367,22 @@ async fn for_workers_in(
             return Ok(Workers::without_memory(def));
         }
     };
-    // The folder is the deployment's L1, so its key is the agent it serves; two agents of one
-    // process are kept apart by the agent key as well. The caller is the message's: the A2A
-    // conversation id is `<subject>:<context id>`.
+    // One folder holds every run's memory: `memory_scopes_of` says whose part of it a run works in,
+    // the verified person's or, where no person is verified, the calling server's.
     let name = def.name().to_owned();
     let l1: adam_memory::DynSiMemory = memory.clone();
     let handle = adam_llm_agent::SiMemoryHandle::new(
         memory,
-        adam_memory::Scope::agent(name.clone(), "-", name.clone()),
-        |ctx: &adam_llm_agent::ToolCtx| {
-            ctx.conversation_id()
-                .and_then(|id| id.split_once(':'))
-                .map(|(subject, _)| subject.to_owned())
-                .filter(|subject| !subject.is_empty())
-                .unwrap_or_else(|| "-".to_owned())
-        },
+        adam_service::memory_scopes_of(config.service.person.is_on(), &name),
     );
-    // The deployment's L2, when `MEMORY_URL` names one: the audience's lessons come back from
+    // The deployment's L2, when `MEMORY_URL` names one: the run's own lessons come back from
     // `si_recall` after the L1 problems. A store that cannot be reached is a warning, not a
     // refusal to serve (ADR 0081 decision 12).
     let lesson_settings =
         adam_memory::LessonSettings::new(adam_memory::Scrubber::new(move |text: &str| {
             crate::redact::scrub(&secrets, text)
         }));
-    let l2: Option<adam_memory::DynMemory> = match &worker.memory {
+    let l2: Option<adam_memory::DynMemoryScopes> = match &worker.memory {
         None => None,
         Some(crate::config::MemoryStore::Postgres(url)) => {
             match adam_store_postgres::PgMemory::connect(
@@ -425,11 +426,11 @@ async fn for_workers_in(
         }
         Some(crate::config::MemoryStore::Redis(url)) => {
             redis_l2(url, lesson_settings.clone(), &name)
-                .map(|l2| std::sync::Arc::new(l2) as adam_memory::DynMemory)
+                .map(|l2| std::sync::Arc::new(l2) as adam_memory::DynMemoryScopes)
         }
     };
     let handle = match &l2 {
-        Some(l2) => handle.with_l2(l2.clone(), adam_memory::Audience::new(name.clone())),
+        Some(l2) => handle.with_l2(l2.clone()),
         None => handle,
     };
     tracing::info!(dir = %dir.display(), l2 = l2.is_some(), "the self-improvement memory (L1) is on");

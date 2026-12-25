@@ -59,10 +59,12 @@
 //! [`Memory`] is an async port (ADR 0093 decision 1) and this adapter uses the driver's async API
 //! directly: it owns no runtime and blocks no thread.
 
+use std::sync::Arc;
+
 use adam_core::Timestamp;
 use adam_memory::{
-    Audience, Lesson, LessonDraft, LessonSettings, Memory, MemoryError, MemoryResult, MemoryScope,
-    prepare, sort_lessons_newest_first,
+    Audience, DynMemory, Lesson, LessonDraft, LessonSettings, Memory, MemoryError, MemoryResult,
+    MemoryScope, MemoryScopes, prepare, sort_lessons_newest_first,
 };
 use async_trait::async_trait;
 use mongodb::bson::{Bson, Document, doc, from_document, to_bson, to_document};
@@ -343,5 +345,16 @@ impl Memory for MongoMemory {
             .await
             .map_err(MemoryError::backend)?;
         Ok(before.is_some())
+    }
+}
+
+impl MemoryScopes for MongoMemory {
+    /// The same store, connection and settings, for `scope`.
+    fn open(&self, scope: &MemoryScope) -> DynMemory {
+        Arc::new(Self {
+            scope: scope.clone(),
+            collection: self.collection.clone(),
+            settings: self.settings.clone(),
+        })
     }
 }

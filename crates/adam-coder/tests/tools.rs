@@ -129,6 +129,13 @@ fn l2() -> Arc<adam_memory::InProcessMemory> {
     ))
 }
 
+/// The settings' handle over `l2`, every run reading the scope `l2` was built with.
+fn lesson_memory(l2: Arc<adam_memory::InProcessMemory>) -> adam_coder::LessonMemory {
+    let scope = l2.scope().clone();
+    let scopes = adam_memory::ConfiguredScope::new("test", "coder", scope);
+    adam_coder::LessonMemory::new(l2, Arc::new(scopes))
+}
+
 /// Record one approved lesson for `audience`.
 async fn lesson(
     memory: &adam_memory::InProcessMemory,
@@ -193,7 +200,7 @@ async fn a_prepared_repositorys_lessons_follow_its_agents_md_block() {
     let l2 = l2();
     let fx = Fixture::with({
         let l2 = Arc::clone(&l2);
-        move |settings| settings.memory = Some(adam_coder::LessonMemory::new(l2))
+        move |settings| settings.memory = Some(lesson_memory(l2))
     })
     .await;
     fx.commit_to_main("AGENTS.md", "root rules: run make check.\n");
@@ -239,7 +246,7 @@ async fn a_lesson_for_another_repository_is_not_served() {
     let l2 = l2();
     let fx = Fixture::with({
         let l2 = Arc::clone(&l2);
-        move |settings| settings.memory = Some(adam_coder::LessonMemory::new(l2))
+        move |settings| settings.memory = Some(lesson_memory(l2))
     })
     .await;
     fx.commit_to_main("AGENTS.md", "root rules: run make check.\n");
@@ -270,7 +277,7 @@ async fn lessons_over_the_cap_are_cut_with_the_note() {
     let l2 = l2();
     let fx = Fixture::with({
         let l2 = Arc::clone(&l2);
-        move |settings| settings.memory = Some(adam_coder::LessonMemory::new(l2))
+        move |settings| settings.memory = Some(lesson_memory(l2))
     })
     .await;
     fx.commit_to_main("AGENTS.md", "root rules: run make check.\n");

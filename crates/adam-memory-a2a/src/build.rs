@@ -5,43 +5,75 @@
 //! reviewer the binary gives, `a2a` is an [`A2aPass`] over the delegate the settings name. Either
 //! way the L1 half and the pure rule are [`PassLocal`]'s.
 //!
-//! **Evidence is process-local.** No durable `Evidence` adapter exists yet, so the pass files its
-//! evidence in an [`InProcessEvidence`] that lives as long as the process. One process is one L1
-//! scope: under the default policy (`min_l1_scopes` of two) a lone process finds no candidate, and
-//! a restart forgets what it filed (the first pass after it resubmits every problem of L1, an
-//! upsert). Judging across processes needs a shared evidence store, which is the next slice.
+//! [`PassOver`] says whose memory the pass works through: the one scope the deployment configured,
+//! or every verified holder's, each by itself ([`PerHolder`]). A person's evidence, candidates and
+//! lessons then never leave that person's L2 scope.
+//!
+//! With no [`PassParts::evidence`] the evidence lives as long as the process: a restart forgets it,
+//! and the first pass after it resubmits every problem of L1, an upsert.
 
 use std::sync::Arc;
 
+use adam_error::Classify as _;
 use adam_memory::{
-    BuiltinPass, DynEvidence, DynMemory, DynPromotionPass, DynReviewer, DynSiMemory,
-    EvidenceSettings, InProcessEvidence, LessonSettings, MemoryScope, PassLocal, Scope, l1_label,
+    Audience, BuiltinPass, DynEvidenceScopes, DynMemoryScopes, DynPromotionPass, DynReviewer,
+    DynSiMemory, EvidenceSettings, InProcessEvidence, Kind, LessonSettings, MemoryScope, PassError,
+    PassInput, PassLocal, PassReport, PromotionPass, Scope, l1_label,
 };
 use adam_schedule::{PromotionMode, PromotionSettings};
+use async_trait::async_trait;
 use thiserror::Error;
 
 use crate::{A2aPass, ConfigError, Delegate};
+
+/// Whose memory a pass works through. A closed set (CLAUDE.md rule 3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PassOver {
+    /// The one L1 scope and L2 scope the deployment configured, for the audience of the input.
+    Configured {
+        /// The L1 scope the pass reads.
+        l1: Scope,
+        /// The L2 scope of its evidence and lessons.
+        l2: MemoryScope,
+    },
+    /// Every L1 scope of a verified holder, each with the L2 scope and the audience of its own.
+    EachHolder,
+}
+
+impl PassOver {
+    /// The pass of `agent`: over each person's memory where the deployment keeps people apart,
+    /// else over the scope named after the agent.
+    #[must_use]
+    pub fn of_agent(agent: &str, per_person: bool) -> Self {
+        if per_person {
+            Self::EachHolder
+        } else {
+            Self::Configured {
+                l1: Scope::agent(agent, "-", agent),
+                l2: MemoryScope::new(agent),
+            }
+        }
+    }
+}
 
 /// What a pass is built over: this process's L1 and the L2 lessons.
 #[derive(Clone)]
 pub struct PassParts {
     /// This process's L1.
     pub l1: DynSiMemory,
-    /// The L1 scope the pass reads (the agent's own).
-    pub l1_scope: Scope,
+    /// Whose memory the pass works through.
+    pub over: PassOver,
     /// The L2 lessons: what is read to skip a lesson already served, and where approvals go.
-    pub l2: DynMemory,
+    pub l2: DynMemoryScopes,
     /// What `l2` was built with: its scrubber and bounds also check a delegate's suggested text and
     /// scrub the evidence.
     pub lesson_settings: LessonSettings,
-    /// The L2 scope, which names the in-process evidence's scope and the delegate's pass id.
-    pub memory_scope: MemoryScope,
     /// The judge of the `builtin` pass.
     pub reviewer: DynReviewer,
     /// The L2 evidence the pass files its own in and reads every scope's from. `None`: a store of
     /// this process alone (see the module's note); a deployment with a shared evidence store gives
     /// it here.
-    pub evidence: Option<DynEvidence>,
+    pub evidence: Option<DynEvidenceScopes>,
 }
 
 /// Why a configured pass cannot be built. The settings were checked at startup, so this is the
@@ -67,37 +99,126 @@ pub fn build_pass(
     settings: &PromotionSettings,
     parts: PassParts,
 ) -> Result<DynPromotionPass, BuildError> {
-    let label = l1_label(&settings.label_key(), &parts.l1_scope);
-    let evidence: DynEvidence = parts.evidence.unwrap_or_else(|| {
-        Arc::new(InProcessEvidence::new(
-            EvidenceSettings::new(parts.lesson_settings.scrubber.clone()),
-            parts.memory_scope.clone(),
-        ))
-    });
-    let local = PassLocal::new(
-        parts.l1.clone(),
-        parts.l1_scope.clone(),
-        label.clone(),
-        evidence.clone(),
-        parts.l2.clone(),
-    );
-    match &settings.mode {
-        PromotionMode::Builtin => Ok(Arc::new(BuiltinPass::new(
-            parts.l1,
-            parts.l1_scope,
-            label,
-            evidence,
-            parts.l2,
-            parts.reviewer,
-        ))),
+    let judge = match &settings.mode {
+        PromotionMode::Builtin => Judge::Reviewer(parts.reviewer),
         PromotionMode::A2a { url, token } => {
-            let delegate = Delegate::new(url, token.clone())?.timeout(settings.timeout);
-            Ok(Arc::new(
-                A2aPass::new(local, parts.l2, parts.lesson_settings, delegate)
-                    .scope_label(parts.memory_scope.as_str()),
-            ))
+            Judge::Delegate(Delegate::new(url, token.clone())?.timeout(settings.timeout))
         }
         // `PromotionMode` is non-exhaustive: a mode this build does not know is not built.
-        _ => Err(BuildError::UnknownMode),
+        _ => return Err(BuildError::UnknownMode),
+    };
+    let evidence: DynEvidenceScopes = parts.evidence.unwrap_or_else(|| {
+        Arc::new(InProcessEvidence::new(
+            EvidenceSettings::new(parts.lesson_settings.scrubber.clone()),
+            MemoryScope::new("-"),
+        ))
+    });
+    let stores = Stores {
+        l1: parts.l1,
+        l2: parts.l2,
+        evidence,
+        lesson_settings: parts.lesson_settings,
+        label_key: settings.label_key(),
+        judge,
+    };
+    Ok(match parts.over {
+        PassOver::Configured { l1, l2 } => {
+            let name = l2.as_str().to_owned();
+            stores.pass(&l1, &l2, &name)
+        }
+        PassOver::EachHolder => Arc::new(PerHolder(stores)),
+    })
+}
+
+/// Who judges the candidates.
+enum Judge {
+    Reviewer(DynReviewer),
+    Delegate(Delegate),
+}
+
+/// The stores and the judge, before they are narrowed to one scope.
+struct Stores {
+    l1: DynSiMemory,
+    l2: DynMemoryScopes,
+    evidence: DynEvidenceScopes,
+    lesson_settings: LessonSettings,
+    label_key: Vec<u8>,
+    judge: Judge,
+}
+
+impl Stores {
+    /// The pass over one L1 scope and one L2 scope. `name` tells a delegate's passes apart.
+    fn pass(&self, l1: &Scope, l2: &MemoryScope, name: &str) -> DynPromotionPass {
+        let label = l1_label(&self.label_key, l1);
+        let evidence = self.evidence.open(l2);
+        let lessons = self.l2.open(l2);
+        match &self.judge {
+            Judge::Reviewer(reviewer) => Arc::new(BuiltinPass::new(
+                self.l1.clone(),
+                l1.clone(),
+                label,
+                evidence,
+                lessons,
+                reviewer.clone(),
+            )),
+            Judge::Delegate(delegate) => {
+                let local = PassLocal::new(
+                    self.l1.clone(),
+                    l1.clone(),
+                    label,
+                    evidence,
+                    lessons.clone(),
+                );
+                let settings = self.lesson_settings.clone();
+                Arc::new(A2aPass::new(local, lessons, settings, delegate.clone()).scope_label(name))
+            }
+        }
+    }
+}
+
+/// The pass over every verified holder's memory, one holder after the other.
+///
+/// It lists L1's scopes at each run, so a person who came since the last one is there, and passes
+/// over a calling server's scopes, whose L2 scope only a deployment can configure. The input's
+/// audience is not used: each scope has its own. A holder whose pass fails does not stop the
+/// others; the run then answers the first error, so the watermark stays and every pass is made
+/// again (each is idempotent).
+struct PerHolder(Stores);
+
+#[async_trait]
+impl PromotionPass for PerHolder {
+    async fn run(&self, input: &PassInput) -> Result<PassReport, PassError> {
+        let mut out = PassReport::new(0, input.next_watermark());
+        let mut failed = None;
+        for scope in self.0.l1.scopes().await? {
+            let Some(l2) = scope.memory_scope() else {
+                continue;
+            };
+            let mut input = input.clone();
+            input.audience = match scope.kind() {
+                Kind::Agent => scope.audience(),
+                Kind::Repository(repository) => Audience::new(repository.key()),
+            };
+            // The label is keyed, so a delegate learns no holder from the name of the pass.
+            let name = l1_label(&self.0.label_key, &scope);
+            match self.0.pass(&scope, &l2, &name).run(&input).await {
+                Ok(report) => {
+                    out.evidence_submitted += report.evidence_submitted;
+                    out.promoted.extend(report.promoted);
+                    out.rejected.extend(report.rejected);
+                    out.deferred.extend(report.deferred);
+                }
+                Err(error) => {
+                    // Never whose memory it was: a scope names a person.
+                    tracing::warn!(
+                        class = ?error.class(),
+                        error = %adam_error::report(&error),
+                        "the promotion pass failed for one memory; the others go on"
+                    );
+                    failed.get_or_insert(error);
+                }
+            }
+        }
+        failed.map_or(Ok(out), Err)
     }
 }

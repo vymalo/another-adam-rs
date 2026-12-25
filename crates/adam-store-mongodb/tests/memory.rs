@@ -472,3 +472,26 @@ async fn a_full_audience_accepts_the_rewrite_of_a_served_lesson() {
     assert_eq!(again.created, first.created);
     assert_eq!(memory.recall(&audience).await.unwrap().len(), 2);
 }
+
+/// What is opened for one person from the deployment's store is that person's.
+#[tokio::test]
+async fn scopes_opened_from_one_store_are_apart() {
+    let Some(uri) = adam_core::testing::test_env("ADAM_TEST_MONGODB_URI") else {
+        return;
+    };
+    let database = std::env::var("ADAM_TEST_MONGODB_DB").unwrap_or_else(|_| "adam_test".into());
+    let client = mongodb::Client::with_uri_str(&uri)
+        .await
+        .expect("a MongoDB client");
+    let store = MongoMemory::new(
+        &client.database(&database),
+        collection(),
+        LessonPlan::default().settings,
+        MemoryScope::new("opener"),
+    )
+    .expect("a collection");
+    adam_memory_testkit::scopes_cases::lessons_opened_from_one_store_are_apart(
+        std::sync::Arc::new(store),
+    )
+    .await;
+}

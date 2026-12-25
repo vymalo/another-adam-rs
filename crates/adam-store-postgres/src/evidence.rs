@@ -27,8 +27,9 @@ use std::sync::Arc;
 use adam_core::StoreResult;
 use adam_core::time::Timestamp;
 use adam_memory::{
-    Audience, Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings, MemoryError, MemoryResult,
-    MemoryScope, PromotionId, prepare_evidence, sort_evidence_freshest_first,
+    Audience, DynEvidence, Evidence, EvidenceDraft, EvidenceRecord, EvidenceScopes,
+    EvidenceSettings, MemoryError, MemoryResult, MemoryScope, PromotionId, prepare_evidence,
+    sort_evidence_freshest_first,
 };
 use adam_postgres::{PgConfig, classify, classify_pool};
 use async_trait::async_trait;
@@ -308,5 +309,17 @@ impl Evidence for PgEvidence {
             .map_err(MemoryError::backend)?;
         let gone: i64 = row.try_get(0).map_err(|error| corrupt(error.to_string()))?;
         Ok(gone > 0)
+    }
+}
+
+impl EvidenceScopes for PgEvidence {
+    /// The same store, connection and settings, for `scope`.
+    fn open(&self, scope: &MemoryScope) -> DynEvidence {
+        Arc::new(Self {
+            scope: scope.clone(),
+            pool: self.pool.clone(),
+            sql: self.sql.clone(),
+            settings: self.settings.clone(),
+        })
     }
 }

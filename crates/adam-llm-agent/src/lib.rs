@@ -274,7 +274,9 @@ pub use sessions::{
     SUBAGENT_LIST, SUBAGENT_READ, SUBAGENT_SEND, SUBAGENT_START, SessionAgent, SessionDefaults,
     SessionTools,
 };
-pub use si_memory::{SI_MEMORY_GROUP, SI_RECALL, SI_RECORD, SiMemoryHandle, SiRecall, SiRecord};
+pub use si_memory::{
+    SI_MEMORY_GROUP, SI_RECALL, SI_RECORD, SiMemoryHandle, SiRecall, SiRecord, run_subject,
+};
 pub use si_observer::{SI_CHECK_EVENT, SiOutcomeObserver, emit_check_outcome, si_check_event};
 pub use source::{
     Declared, DynToolSource, Listing, MAX_SOURCE_TOOLS, SourceCtx, ToolNote, ToolSource, Withheld,

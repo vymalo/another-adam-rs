@@ -108,6 +108,7 @@ mod pass;
 mod promotion;
 mod resolver;
 mod reviewer;
+mod scopes;
 pub use load::Load;
 #[cfg(feature = "stronger")]
 pub mod stronger;
@@ -116,6 +117,7 @@ pub mod stronger;
 pub use adam_memory::Deferral;
 
 pub use resolver::person_scope_cases;
+pub use scopes::scopes_cases;
 
 pub use pass::{
     MakePass, PassFixture, PassStores, Say, Script, ScriptedReviewer, pass_cases, pass_doubles,
@@ -878,6 +880,41 @@ pub mod cases {
                 .await
                 .unwrap()
         );
+    }
+
+    /// `scopes` lists each scope that holds a problem once, whoever holds it, and no longer lists
+    /// one whose last problem is gone.
+    ///
+    /// # Panics
+    ///
+    /// When a scope is missing, listed twice, or listed while it is empty.
+    pub async fn scopes_lists_every_scope_that_holds_a_problem(store: DynSiMemory, _plan: Plan) {
+        let ada = Reader::new("ada");
+        let held = [
+            scope("scopes"),
+            repository_scope("scopes"),
+            Scope::of(&ada, &Place::Person),
+            Scope::of(&ada, &Place::Agent("scopes".to_owned())),
+            Scope::of(&ada, &Place::Project("p-1".to_owned())),
+        ];
+        assert!(store.scopes().await.unwrap().is_empty(), "an empty memory");
+        for (index, scope) in held.iter().enumerate() {
+            record(&store, scope, "the first", &format!("a-{index}")).await;
+            record(&store, scope, "the second", &format!("b-{index}")).await;
+        }
+        let mut want = held.to_vec();
+        want.sort();
+        let mut listed = store.scopes().await.unwrap();
+        listed.sort();
+        assert_eq!(listed, want);
+
+        for root in ["the first", "the second"] {
+            assert!(store.forget(&held[2], root).await.unwrap());
+        }
+        want.retain(|scope| *scope != held[2]);
+        let mut listed = store.scopes().await.unwrap();
+        listed.sort();
+        assert_eq!(listed, want, "an empty scope is still listed");
     }
 
     /// `forget` takes the stored, scrubbed root cause, as `recall` shows it; the draft's unscrubbed
@@ -1895,6 +1932,15 @@ macro_rules! si_memory_conformance {
             async fn forget_takes_the_stored_root_cause_and_frees_its_place() {
                 $(if !$available() { return; })?
                 $crate::cases::forget_takes_the_stored_root_cause_and_frees_its_place(
+                    make(&Plan::default()).await,
+                    Plan::default(),
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn scopes_lists_every_scope_that_holds_a_problem() {
+                $(if !$available() { return; })?
+                $crate::cases::scopes_lists_every_scope_that_holds_a_problem(
                     make(&Plan::default()).await,
                     Plan::default(),
                 ).await;

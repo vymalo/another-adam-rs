@@ -17,10 +17,16 @@ use crate::{
     SiMemory,
 };
 
+/// One scope and its problems, by root cause.
+struct Held {
+    scope: Scope,
+    problems: BTreeMap<String, Problem>,
+}
+
 /// An L1 memory in a `BTreeMap`, keyed by the scope's canonical key and the root cause.
 pub struct InProcessSiMemory {
     settings: Settings,
-    scopes: Cell<BTreeMap<String, BTreeMap<String, Problem>>>,
+    scopes: Cell<BTreeMap<String, Held>>,
 }
 
 impl InProcessSiMemory {
@@ -47,7 +53,13 @@ impl SiMemory for InProcessSiMemory {
         let now = Timestamp::now();
         let prepared = prepare(scope, draft, &self.settings, now)?;
         self.scopes.with(|scopes| {
-            let problems = scopes.entry(scope.key()).or_default();
+            let problems = &mut scopes
+                .entry(scope.key())
+                .or_insert_with(|| Held {
+                    scope: scope.clone(),
+                    problems: BTreeMap::new(),
+                })
+                .problems;
             if let Some(existing) = problems.get(&prepared.root_cause) {
                 if existing
                     .attempts
@@ -82,8 +94,8 @@ impl SiMemory for InProcessSiMemory {
         self.scopes.with(|scopes| {
             let problem = scopes
                 .get_mut(&scope.key())
-                .and_then(|problems| {
-                    problems
+                .and_then(|held| {
+                    held.problems
                         .values_mut()
                         .find(|problem| problem.attempts.iter().any(|stored| stored.id == *attempt))
                 })
@@ -107,7 +119,7 @@ impl SiMemory for InProcessSiMemory {
         self.scopes.with(|scopes| {
             let mut problems: Vec<Problem> = scopes
                 .get(&scope.key())
-                .map(|problems| problems.values().cloned().collect())
+                .map(|held| held.problems.values().cloned().collect())
                 .unwrap_or_default();
             crate::sort_newest_first(&mut problems);
             Ok(problems)
@@ -117,11 +129,11 @@ impl SiMemory for InProcessSiMemory {
     async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
         scope.validate()?;
         self.scopes.with(|scopes| {
-            let Some(problems) = scopes.get_mut(&scope.key()) else {
+            let Some(held) = scopes.get_mut(&scope.key()) else {
                 return Ok(0);
             };
             let mut removed = 0_u64;
-            problems.retain(|_, problem| {
+            held.problems.retain(|_, problem| {
                 let kept = problem.attempts.len();
                 problem
                     .attempts
@@ -138,7 +150,17 @@ impl SiMemory for InProcessSiMemory {
         self.scopes.with(|scopes| {
             Ok(scopes
                 .get_mut(&scope.key())
-                .is_some_and(|problems| problems.remove(root_cause).is_some()))
+                .is_some_and(|held| held.problems.remove(root_cause).is_some()))
         })
+    }
+
+    async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
+        Ok(self.scopes.read(|scopes| {
+            scopes
+                .values()
+                .filter(|held| !held.problems.is_empty())
+                .map(|held| held.scope.clone())
+                .collect()
+        }))
     }
 }

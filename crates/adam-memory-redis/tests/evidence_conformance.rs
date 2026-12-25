@@ -42,3 +42,18 @@ async fn make(plan: &EvidencePlan, scope: &MemoryScope) -> DynEvidence {
 }
 
 adam_memory_testkit::evidence_conformance!(crate::make, crate::available);
+
+/// A person's evidence opened from the deployment's store is that person's.
+#[tokio::test]
+async fn scopes_opened_from_one_store_are_apart() {
+    let Some(url) = adam_core::testing::test_env("ADAM_TEST_REDIS_URL") else {
+        return;
+    };
+    let settings = EvidencePlan::default().settings;
+    let evidence =
+        adam_memory_redis::RedisEvidence::open(url, settings, MemoryScope::new("opener"))
+            .expect("the URL parses")
+            .with_key_prefix(prefix());
+    adam_memory_testkit::scopes_cases::evidence_opened_from_one_store_is_apart(Arc::new(evidence))
+        .await;
+}

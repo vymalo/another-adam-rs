@@ -19,8 +19,8 @@ use async_trait::async_trait;
 
 use crate::evidence::{prepare_evidence, sort_evidence_freshest_first};
 use crate::{
-    Audience, Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings, MemoryError, MemoryResult,
-    MemoryScope, PromotionId,
+    Audience, DynEvidence, Evidence, EvidenceDraft, EvidenceRecord, EvidenceScopes,
+    EvidenceSettings, MemoryError, MemoryResult, MemoryScope, PromotionId,
 };
 
 /// One memory scope's records, keyed by promotion id and L1 scope label.
@@ -157,5 +157,15 @@ impl Evidence for InProcessEvidence {
             records.retain(|(promotion, _), _| *promotion != id);
             Ok(records.len() < before)
         })
+    }
+}
+
+impl EvidenceScopes for InProcessEvidence {
+    fn open(&self, scope: &MemoryScope) -> DynEvidence {
+        Arc::new(Self::shared(
+            self.settings.clone(),
+            scope.clone(),
+            self.store.clone(),
+        ))
     }
 }

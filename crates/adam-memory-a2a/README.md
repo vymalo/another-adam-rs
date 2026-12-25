@@ -16,6 +16,6 @@ let delegate = Delegate::new("https://judge.example.com", SecretString::from(tok
 let pass = A2aPass::new(local, memory.clone(), lesson_settings, delegate).scope_label("my-scope");
 ```
 
-`local` is a `PassLocal`. `lesson_settings` is what `memory` was built with. The binaries use `build_pass(settings, PassParts)` (`adam_service::with_promotion`). `PassParts::evidence` is the store `MEMORY_URL` names. `None` keeps evidence in the process, lost on restart.
+`local` is a `PassLocal`. `lesson_settings` is what `memory` was built with. The binaries use `build_pass(settings, PassParts)` (`adam_service::with_promotion`). `PassParts::evidence` is the store `MEMORY_URL` names. `None` keeps evidence in the process, lost on restart. `PassParts::over` says whose memory the pass works through: the one configured scope, or every verified holder's, each by itself. There the pass id is made from a keyed label, never from the person.
 
 [Failures](docs/fail-closed.md), [the delegate](docs/delegate.md), [the sample delegate and tests](docs/sample-delegate.md).

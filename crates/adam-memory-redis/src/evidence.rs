@@ -22,10 +22,13 @@
 //! `last_observed` in Rust so the comparison is exact. The rules are [`prepare_evidence`]'s. The
 //! durability notes of the crate apply (AOF and `maxmemory-policy noeviction`).
 
+use std::sync::Arc;
+
 use adam_core::Timestamp;
 use adam_memory::{
-    Audience, Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings, MemoryError, MemoryResult,
-    MemoryScope, PromotionId, prepare_evidence, sort_evidence_freshest_first,
+    Audience, DynEvidence, Evidence, EvidenceDraft, EvidenceRecord, EvidenceScopes,
+    EvidenceSettings, MemoryError, MemoryResult, MemoryScope, PromotionId, prepare_evidence,
+    sort_evidence_freshest_first,
 };
 use async_trait::async_trait;
 use redis::aio::MultiplexedConnection;
@@ -73,7 +76,7 @@ pub struct RedisEvidence {
     scope: MemoryScope,
     client: Client,
     key_prefix: String,
-    connection: Mutex<Option<MultiplexedConnection>>,
+    connection: Arc<Mutex<Option<MultiplexedConnection>>>,
     submit: Script,
     forget: Script,
 }
@@ -95,7 +98,7 @@ impl RedisEvidence {
             scope,
             client,
             key_prefix: DEFAULT_KEY_PREFIX.to_owned(),
-            connection: Mutex::new(None),
+            connection: Arc::default(),
             submit: Script::new(SUBMIT),
             forget: Script::new(FORGET),
         })
@@ -221,5 +224,20 @@ impl Evidence for RedisEvidence {
             }
         };
         Ok(gone > 0)
+    }
+}
+
+impl EvidenceScopes for RedisEvidence {
+    /// The same store, connection and settings, for `scope`.
+    fn open(&self, scope: &MemoryScope) -> DynEvidence {
+        Arc::new(Self {
+            scope: scope.clone(),
+            settings: self.settings.clone(),
+            client: self.client.clone(),
+            key_prefix: self.key_prefix.clone(),
+            connection: self.connection.clone(),
+            submit: self.submit.clone(),
+            forget: self.forget.clone(),
+        })
     }
 }

@@ -14,13 +14,14 @@
 use std::sync::Arc;
 
 use adam_memory::{
-    AttemptDraft, AttemptId, Audience, Lesson, Memory, MemoryError, Problem, Provenance, Scope,
-    SiMemory,
+    AttemptDraft, AttemptId, DynMemoryScopes, DynScopeResolver, Lesson, MemoryError, MemoryResult,
+    MemoryScope, Problem, Provenance, Reader, RunScope, RunSubject, Scope, ScopeResolver, SiMemory,
 };
 use adam_model::ToolSpec;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
+use crate::conversation::VERIFIED_PERSON_CONTEXT_KEY;
 use crate::tool::{Tool, ToolCtx, ToolError, ToolOutput};
 use crate::toolset::ToolSet;
 
@@ -33,55 +34,74 @@ pub const SI_RECORD: &str = "si_record";
 /// The lazy group the two tools load together under (ADR 0066): `load__group__memory`.
 pub const SI_MEMORY_GROUP: &str = "memory";
 
-/// What the two tools read: the store, the scope this run writes and reads in, and how the
-/// **caller** is named (ADR 0081 decision 4: no L1 entry crosses a caller).
+/// What the two tools read: the store, and the [`ScopeResolver`] that says whose memory a run
+/// works in (ADR 0107 slice M3).
 ///
-/// The caller is a property of the message, not of the process: `adam-agent` serves several, so a
-/// handle built once cannot hold one fixed caller. It holds the deployment, the agent and the kind,
-/// and a resolver that names the caller of the call being made — `adam-service` supplies one that
-/// reads the A2A subject, and a process with no callers passes
-/// [`one_caller`](Self::one_caller).
+/// Whose memory it is belongs to the message, not to the process: one process serves many people.
+/// So the handle holds no scope. Each call builds the run's [`run_subject`] and asks the resolver.
 #[derive(Clone)]
 pub struct SiMemoryHandle {
     memory: Arc<dyn SiMemory>,
-    scope: Scope,
-    caller: CallerResolver,
-    /// The deployment's L2, when it configured one (`MEMORY_URL`), and the audience this agent's
-    /// runs read. `None` is L1 alone, which is a working deployment (ADR 0081 decision 11).
-    l2: Option<Arc<dyn Memory>>,
-    audience: Option<Audience>,
+    scopes: DynScopeResolver,
+    /// The deployment's L2, when it configured one (`MEMORY_URL`). `None` is L1 alone, which is a
+    /// working deployment (ADR 0081 decision 11).
+    l2: Option<DynMemoryScopes>,
     /// The attempts this process's runs recorded, for the outcome observer ([`Self::with_outcomes`]).
     tracker: Arc<crate::si_observer::Tracker>,
     /// Whether the deployment's check tool reports to an outcome observer.
     outcomes: bool,
 }
 
-/// How a handle names the caller of one call.
-type CallerResolver = Arc<dyn Fn(&ToolCtx) -> String + Send + Sync>;
+/// What the host verified of the run `ctx` belongs to, for a [`ScopeResolver`].
+///
+/// The caller is the part of the conversation id before its first `:` (the A2A conversation id is
+/// `<caller>:<context id>`), or `-`. The person comes only from [`VERIFIED_PERSON_CONTEXT_KEY`],
+/// which the host writes over whatever a message says while it verifies people. With that check off
+/// nobody writes it, so a deployment then uses a resolver that reads the caller alone
+/// (`adam_memory::ConfiguredScope`).
+#[must_use]
+pub fn run_subject(ctx: &ToolCtx) -> RunSubject {
+    let caller = ctx
+        .conversation_id()
+        .and_then(|id| id.split_once(':'))
+        .map(|(caller, _)| caller)
+        .filter(|caller| !caller.is_empty())
+        .unwrap_or("-");
+    let subject = RunSubject::new(caller);
+    match ctx
+        .context(VERIFIED_PERSON_CONTEXT_KEY)
+        .and_then(|person| person.get("sub"))
+        .and_then(Value::as_str)
+    {
+        Some(person) => subject.person(Reader::new(person)),
+        None => subject,
+    }
+}
+
+/// One scope for every run: a process that serves one caller, or a test.
+struct OneScope(RunScope);
+
+#[async_trait]
+impl ScopeResolver for OneScope {
+    async fn resolve(&self, _subject: &RunSubject) -> MemoryResult<RunScope> {
+        Ok(self.0.clone())
+    }
+}
 
 impl std::fmt::Debug for SiMemoryHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SiMemoryHandle")
-            .field("scope", &self.scope)
-            .finish_non_exhaustive()
+        f.debug_struct("SiMemoryHandle").finish_non_exhaustive()
     }
 }
 
 impl SiMemoryHandle {
-    /// A handle over `memory` for the run that works in `scope`, with `caller` naming the caller of
-    /// every call.
+    /// A handle over `memory`, where `scopes` says which scope each run reads and writes.
     #[must_use]
-    pub fn new(
-        memory: Arc<dyn SiMemory>,
-        scope: Scope,
-        caller: impl Fn(&ToolCtx) -> String + Send + Sync + 'static,
-    ) -> Self {
+    pub fn new(memory: Arc<dyn SiMemory>, scopes: DynScopeResolver) -> Self {
         Self {
             memory,
-            scope,
-            caller: Arc::new(caller),
+            scopes,
             l2: None,
-            audience: None,
             tracker: Arc::default(),
             outcomes: false,
         }
@@ -108,26 +128,29 @@ impl SiMemoryHandle {
         })
     }
 
-    /// The same handle reading the deployment's L2 as well: the lessons of `audience` come back
-    /// from `si_recall` after the L1 problems (ADR 0081 decision 6).
+    /// The same handle reading the deployment's L2 as well: the lessons of the run's own L2 scope
+    /// come back from `si_recall` after the L1 problems (ADR 0081 decision 6).
     #[must_use]
-    pub fn with_l2(mut self, memory: Arc<dyn Memory>, audience: Audience) -> Self {
+    pub fn with_l2(mut self, memory: DynMemoryScopes) -> Self {
         self.l2 = Some(memory);
-        self.audience = Some(audience);
         self
     }
 
-    /// A handle whose every call is the same caller: a process that serves one, or a test.
+    /// A handle whose every call is the same caller: a process that serves one, or a test. Its L2
+    /// scope is the holder's own, or the agent's name for a caller, which has none.
     #[must_use]
     pub fn one_caller(memory: Arc<dyn SiMemory>, scope: Scope, caller: impl Into<String>) -> Self {
-        let caller = caller.into();
-        Self::new(memory, scope, move |_| caller.clone())
+        let l1 = scope.with_caller(caller);
+        let audience = l1.audience();
+        let l2 = l1
+            .memory_scope()
+            .unwrap_or_else(|| MemoryScope::new(audience.as_str()));
+        Self::new(memory, Arc::new(OneScope(RunScope { l1, l2, audience })))
     }
 
-    /// The scope of one call: the handle's deployment, agent and kind, and the caller the resolver
-    /// names for `ctx`.
-    fn scope_for(&self, ctx: &ToolCtx) -> Scope {
-        self.scope.clone().with_caller((self.caller)(ctx))
+    /// Where the run of `subject` keeps its memory, or why it has none.
+    async fn scope_for(&self, subject: &RunSubject) -> Result<RunScope, ToolError> {
+        self.scopes.resolve(subject).await.map_err(refuse)
     }
 
     /// The two tools, ready for a [`ToolSet`] and a group named [`SI_MEMORY_GROUP`].
@@ -167,13 +190,14 @@ impl Tool for SiRecall {
     }
 
     async fn call(&self, ctx: &ToolCtx, _args: Value) -> Result<ToolOutput, ToolError> {
-        let problems = match self.handle.memory.recall(&self.handle.scope_for(ctx)).await {
+        let run = self.handle.scope_for(&run_subject(ctx)).await?;
+        let problems = match self.handle.memory.recall(&run.l1).await {
             Ok(problems) => problems,
             Err(error) => return Err(refuse(error)),
         };
         let mut text = render(&problems);
-        if let (Some(l2), Some(audience)) = (&self.handle.l2, &self.handle.audience) {
-            match l2.recall(audience).await {
+        if let Some(l2) = &self.handle.l2 {
+            match l2.open(&run.l2).recall(&run.audience).await {
                 Ok(lessons) => {
                     text.push_str("\n\n");
                     text.push_str(&render_lessons(&lessons));
@@ -238,12 +262,14 @@ impl Tool for SiRecord {
             Ok(text) => text,
             Err(why) => return Ok(ToolOutput::error(why)),
         };
+        let subject = run_subject(ctx);
         let attempt = AttemptId::for_call(ctx.run_id(), ctx.call_id());
-        let draft = AttemptDraft::new(
-            root_cause,
-            attempt.clone(),
-            Provenance::new(ctx.run_id(), ctx.conversation_id().unwrap_or("-")),
-        );
+        let mut provenance = Provenance::new(ctx.run_id(), ctx.conversation_id().unwrap_or("-"));
+        // A project's members share one scope, so an attempt says whose run made it.
+        if let (Some(person), Some(_)) = (&subject.person, &subject.project) {
+            provenance = provenance.person(person.as_str());
+        }
+        let draft = AttemptDraft::new(root_cause, attempt.clone(), provenance);
         let draft = match optional_text(&args, "remedy") {
             Ok(Some(remedy)) => draft.remedy(remedy),
             Ok(None) => draft,
@@ -259,7 +285,7 @@ impl Tool for SiRecord {
             Ok(None) => draft,
             Err(why) => return Ok(ToolOutput::error(why)),
         };
-        let scope = self.handle.scope_for(ctx);
+        let scope = self.handle.scope_for(&subject).await?.l1;
         match self.handle.memory.record(&scope, draft).await {
             Ok(problem) => {
                 if self.handle.outcomes {
@@ -371,8 +397,9 @@ fn optional_text(args: &Value, name: &str) -> Result<Option<String>, String> {
 #[cfg(test)]
 mod tests {
     use adam_memory::{
-        Audience, InProcessMemory, InProcessSiMemory, LessonDraft, LessonProvenance,
-        LessonSettings, MemoryScope, REDACTION_MARKER, Scrubber, Settings,
+        Audience, ConfiguredScope, InProcessMemory, InProcessSiMemory, LessonDraft,
+        LessonProvenance, LessonSettings, Memory, MemoryScopes, PersonScope, REDACTION_MARKER,
+        Scrubber, Settings,
     };
     use serde_json::json;
 
@@ -560,7 +587,8 @@ mod tests {
         )
         .await
         .expect("a valid lesson");
-        let handle = handle(memory()).with_l2(l2, Audience::new("adam-coder"));
+        let scopes = ConfiguredScope::new("dep", "adam-coder", MemoryScope::new("release-1"));
+        let handle = SiMemoryHandle::new(memory(), Arc::new(scopes)).with_l2(l2);
         let read = SiRecall { handle }
             .call(&ctx("call-1"), json!({}))
             .await
@@ -575,6 +603,75 @@ mod tests {
             "{}",
             read.content
         );
+    }
+
+    /// A call of `person`'s run, as the host puts the person it verified into the run's context.
+    /// Every run here comes from one calling server.
+    fn run_of(call: &str, person: Option<&str>) -> ToolCtx {
+        let context = person.map(|sub| {
+            (
+                VERIFIED_PERSON_CONTEXT_KEY.to_owned(),
+                json!({ "sub": sub }),
+            )
+        });
+        ctx(call).with_context(context.into_iter().collect())
+    }
+
+    /// M3's acceptance: two people of one agent, behind one server, never see each other's
+    /// problems nor lessons.
+    #[tokio::test]
+    async fn two_people_of_one_agent_never_see_each_others_memory() {
+        let l2 = Arc::new(InProcessMemory::new(
+            LessonSettings::new(Scrubber::new(|text: &str| text.to_owned())),
+            MemoryScope::new("release-1"),
+        ));
+        let scopes = PersonScope::new("adam-coder");
+        let handle = SiMemoryHandle::new(memory(), Arc::new(scopes.clone())).with_l2(l2.clone());
+        for person in ["ada", "ben"] {
+            let run = run_of("call-1", Some(person));
+            let root = format!("a problem of {person}");
+            record_in(&handle, &run, json!({ "root_cause": root }))
+                .await
+                .expect("a valid record");
+            let own = scopes.resolve(&run_subject(&run)).await.expect("a person");
+            let provenance = LessonProvenance::new(["l1"], "the reviewer");
+            l2.open(&own.l2)
+                .record(LessonDraft::new(
+                    own.audience,
+                    format!("a lesson of {person}"),
+                    provenance,
+                ))
+                .await
+                .expect("a valid lesson");
+        }
+        for (person, other) in [("ada", "ben"), ("ben", "ada")] {
+            let tool = SiRecall {
+                handle: handle.clone(),
+            };
+            let read = tool
+                .call(&run_of("call-2", Some(person)), json!({}))
+                .await
+                .expect("a readable memory")
+                .content;
+            for kind in ["problem", "lesson"] {
+                assert!(read.contains(&format!("a {kind} of {person}")), "{read}");
+                assert!(!read.contains(&format!("a {kind} of {other}")), "{read}");
+            }
+        }
+    }
+
+    /// Where memory is per person, a run with no verified person reads and writes nothing, and the
+    /// model is told: a refusal, not a failure to try again.
+    #[tokio::test]
+    async fn a_run_with_no_verified_person_has_no_memory() {
+        let l1 = memory();
+        let handle = SiMemoryHandle::new(l1.clone(), Arc::new(PersonScope::new("adam-coder")));
+        let nobody = run_of("call-1", None);
+        let written = record_in(&handle, &nobody, json!({ "root_cause": "a problem" })).await;
+        assert!(matches!(written, Err(ToolError::Permanent(_))));
+        let read = SiRecall { handle }.call(&nobody, json!({})).await;
+        assert!(matches!(read, Err(ToolError::Permanent(_))));
+        assert!(l1.scopes().await.expect("readable").is_empty());
     }
 
     /// The two tools are a group: their names, and nothing else, so a run with `si_memory: off`
