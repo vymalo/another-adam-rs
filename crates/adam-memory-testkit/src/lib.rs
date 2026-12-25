@@ -102,6 +102,8 @@
 
 mod catalog;
 pub use catalog::{CatalogHarness, catalog_cases, catalog_entry};
+mod copies;
+pub use copies::{Copies, copy_cases};
 pub mod doubles;
 mod load;
 mod pass;
@@ -1954,6 +1956,87 @@ macro_rules! si_memory_conformance {
                     Plan::default(),
                 ).await;
             }
+
+            async fn copies(plan: &Plan) -> $crate::Copies {
+                [make(plan).await, make(plan).await, make(plan).await]
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn two_copies_converge() {
+                $(if !$available() { return; })?
+                let plan = Plan::default();
+                $crate::copy_cases::two_copies_converge(copies(&plan).await, plan).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_forget_on_one_copy_hides_it_on_every_other() {
+                $(if !$available() { return; })?
+                let plan = Plan::default();
+                $crate::copy_cases::a_forget_on_one_copy_hides_it_on_every_other(copies(&plan).await, plan).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_copy_forgets_what_it_never_held() {
+                $(if !$available() { return; })?
+                let plan = Plan::default();
+                $crate::copy_cases::a_copy_forgets_what_it_never_held(copies(&plan).await, plan).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_problem_recorded_after_a_forget_is_new_everywhere() {
+                $(if !$available() { return; })?
+                let plan = Plan::default();
+                $crate::copy_cases::a_problem_recorded_after_a_forget_is_new_everywhere(copies(&plan).await, plan).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn replaying_changes_changes_nothing() {
+                $(if !$available() { return; })?
+                let plan = Plan::default();
+                $crate::copy_cases::replaying_changes_changes_nothing(copies(&plan).await, plan).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn changes_tell_what_is_new_since_the_cursor() {
+                $(if !$available() { return; })?
+                let plan = Plan::default();
+                $crate::copy_cases::changes_tell_what_is_new_since_the_cursor(copies(&plan).await, plan).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_copy_in_between_carries_the_changes() {
+                $(if !$available() { return; })?
+                let plan = Plan::default();
+                $crate::copy_cases::a_copy_in_between_carries_the_changes(copies(&plan).await, plan).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn only_its_own_copy_writes_an_attempt() {
+                $(if !$available() { return; })?
+                let plan = Plan::default();
+                $crate::copy_cases::only_its_own_copy_writes_an_attempt(copies(&plan).await, plan).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_change_is_checked_like_a_record() {
+                $(if !$available() { return; })?
+                let plan = Plan::default();
+                $crate::copy_cases::a_change_is_checked_like_a_record(copies(&plan).await, plan).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn the_bounds_hold_for_each_copy_and_for_a_recall() {
+                $(if !$available() { return; })?
+                let plan = Plan::default();
+                $crate::copy_cases::the_bounds_hold_for_each_copy_and_for_a_recall(copies(&plan).await, plan).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn any_order_of_work_converges() {
+                $(if !$available() { return; })?
+                let plan = Plan::default();
+                $crate::copy_cases::any_order_of_work_converges(copies(&plan).await, plan).await;
+            }
         }
     };
 }
@@ -3246,6 +3329,7 @@ macro_rules! evidence_conformance {
 mod tests {
     use std::sync::Arc;
 
+    use crate::doubles::{CursorBlindSiMemory, DeafToForgettingSiMemory};
     use adam_memory::{
         InProcessEvidence, InProcessEvidenceStore, InProcessLessonStore, InProcessMemory,
         InProcessSiMemory,
@@ -3351,6 +3435,34 @@ mod tests {
         lesson_cases::forget_reaches_only_its_audience_and_frees_its_place(new("b"), plan.clone())
             .await;
         lesson_cases::forget_takes_the_stored_root_cause(new("c"), plan).await;
+    }
+
+    async fn rejects_copy<S, F, Fut>(double: fn(Settings) -> S, case: F) -> bool
+    where
+        S: SiMemory,
+        F: FnOnce(Copies, Plan) -> Fut,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let plan = Plan::default();
+        let copy = || -> DynSiMemory { Arc::new(double(plan.settings.clone())) };
+        let copies = [copy(), copy(), copy()];
+        tokio::spawn(case(copies, plan)).await.is_err()
+    }
+
+    #[tokio::test]
+    async fn a_copy_that_is_deaf_to_forgetting_fails_the_forget_case() {
+        let case = copy_cases::a_forget_on_one_copy_hides_it_on_every_other;
+        assert!(rejects_copy(DeafToForgettingSiMemory::new, case).await);
+        assert!(!rejects_copy(InProcessSiMemory::new, case).await);
+        let random = copy_cases::any_order_of_work_converges;
+        assert!(rejects_copy(DeafToForgettingSiMemory::new, random).await);
+    }
+
+    #[tokio::test]
+    async fn a_copy_that_is_blind_to_cursors_fails_the_cursor_case() {
+        let case = copy_cases::changes_tell_what_is_new_since_the_cursor;
+        assert!(rejects_copy(CursorBlindSiMemory::new, case).await);
+        assert!(!rejects_copy(InProcessSiMemory::new, case).await);
     }
 
     #[tokio::test]

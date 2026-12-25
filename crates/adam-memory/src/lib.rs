@@ -220,6 +220,7 @@
 
 mod catalog;
 mod catalog_memory;
+mod copies;
 mod error;
 mod evidence;
 mod evidence_memory;
@@ -232,6 +233,7 @@ mod promotion;
 mod resolver;
 mod reviewer;
 mod scope;
+mod shelf;
 mod slug;
 mod types;
 mod validate;
@@ -241,6 +243,7 @@ pub use catalog::{
     MAX_QUERY_BYTES, MemoryCatalog, Place, ProjectRole, Reader, Source, Tier,
 };
 pub use catalog_memory::InProcessCatalog;
+pub use copies::{Change, Changes, Cursor, Forgotten, Origin, Pulled, pull};
 pub use error::{MemoryError, MemoryResult};
 pub use evidence::{
     EvidenceDraft, EvidenceLimits, EvidenceRecord, EvidenceSettings, PromotionId, prepare_evidence,
@@ -303,6 +306,8 @@ pub trait SiMemory: Send + Sync + 'static {
 
     /// Stamp what an observer saw for one attempt.
     ///
+    /// Only an attempt recorded in this copy is stamped here; another copy's is for that copy.
+    ///
     /// The attempt is the key: the adapter finds the problem in `scope` that holds it, so an
     /// observer needs no root cause (ADR 0093 decision 2). The first observation is the record: a
     /// second one is ignored, so a replayed event does not move the outcome. The observation's
@@ -326,7 +331,8 @@ pub trait SiMemory: Send + Sync + 'static {
     async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>>;
 
     /// Remove the attempts recorded before `before`, and the problems they leave empty; return how
-    /// many attempts went.
+    /// many attempts went. It is this copy's housekeeping, whoever wrote the attempts: it is no
+    /// change to tell, and each copy sweeps itself.
     ///
     /// # Errors
     ///
@@ -338,10 +344,15 @@ pub trait SiMemory: Send + Sync + 'static {
     ///
     /// `root_cause` is the problem's stored root cause, as [`record`](Self::record) returned it
     /// (the scrubbed text), the key [`recall`](Self::recall) shows. Forgetting is a deletion, not
-    /// a retirement: nothing of the problem stays in the adapter, so it is not recalled and no
-    /// later pass can read it as a candidate. It reaches this scope only: another scope's problem
-    /// with the same root cause stays. A problem that is not there is `Ok(false)`, so a retried
-    /// forget lands once and a caller never needs to ask first.
+    /// a retirement: nothing of the problem's text stays in the adapter, so it is not recalled and
+    /// no later pass can read it as a candidate. It reaches this scope only: another scope's
+    /// problem with the same root cause stays. A problem that is not there is `Ok(false)`, so a
+    /// retried forget lands once and a caller never needs to ask first.
+    ///
+    /// It takes the attempts of every copy, not only this one's, and leaves a **tombstone** with a
+    /// digest of the root cause, which [`changes`](Self::changes) tells the other copies. It leaves
+    /// one also when it answers `Ok(false)`, because another copy may hold the problem. A later
+    /// `record` opens a new problem, in every copy.
     ///
     /// New required method (CLAUDE.md rule 2): every implementer must add it.
     ///
@@ -363,6 +374,37 @@ pub trait SiMemory: Send + Sync + 'static {
     /// A backend failure. A scope whose stored problems cannot be read is left out, so one damaged
     /// file never stops the work of the others; a [`recall`](Self::recall) of it says why.
     async fn scopes(&self) -> MemoryResult<Vec<Scope>>;
+
+    /// What this copy of `scope` learned since `since`, oldest first: its own attempts, those it
+    /// took from other copies, and what was forgotten. `None`, or a cursor of another copy, asks
+    /// for everything.
+    ///
+    /// The answer names no scope: whoever carries it to another copy must know whose it is (see
+    /// [`Change`]).
+    ///
+    /// New required method (CLAUDE.md rule 2): every implementer must add it.
+    ///
+    /// # Errors
+    ///
+    /// As [`recall`](Self::recall).
+    async fn changes(&self, scope: &Scope, since: Option<&Cursor>) -> MemoryResult<Changes>;
+
+    /// Take a change another copy of `scope` told, and say whether it changed anything here.
+    ///
+    /// `scope` is the caller's word for whose memory it is, from the session it verified and never
+    /// from the other side. An attempt is checked as [`record`](Self::record) checks one: the
+    /// scrub, the marker, the addresses and the bounds. What this copy already knows, and what was
+    /// forgotten since, is `Ok(false)`, so a change may come twice and in any order. A forget holds
+    /// at once, also for a problem that arrives after it. Only its own copy may write an attempt:
+    /// one that names this copy as its origin is `Ok(false)`.
+    ///
+    /// New required method (CLAUDE.md rule 2): every implementer must add it.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::BadChange`] for one no copy makes, [`MemoryError::TooManyCopies`], the
+    /// refusals of `record`, or a backend failure.
+    async fn apply(&self, scope: &Scope, change: Change) -> MemoryResult<bool>;
 }
 
 /// A [`SiMemory`] held behind an `Arc`: what a host or a tool is given.
@@ -397,6 +439,14 @@ impl<T: SiMemory + ?Sized> SiMemory for Arc<T> {
 
     async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
         (**self).scopes().await
+    }
+
+    async fn changes(&self, scope: &Scope, since: Option<&Cursor>) -> MemoryResult<Changes> {
+        (**self).changes(scope, since).await
+    }
+
+    async fn apply(&self, scope: &Scope, change: Change) -> MemoryResult<bool> {
+        (**self).apply(scope, change).await
     }
 }
 

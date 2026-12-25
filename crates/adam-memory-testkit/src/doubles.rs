@@ -4,7 +4,8 @@
 //! proves. [`ScopeBlindSiMemory`] answers the first scope it saw, whatever scope is asked;
 //! [`DoubleWritingSiMemory`] writes the attempt twice; [`AttemptBlindSiMemory`] stamps the first
 //! attempt it holds, whatever attempt the observation names; [`RestampingSiMemory`] lets a second
-//! observation overwrite the first. For L2 evidence, [`ScopeBlindEvidence`] ignores its configured
+//! observation overwrite the first; [`DeafToForgettingSiMemory`] and [`CursorBlindSiMemory`] are bad
+//! copies of another L1. For L2 evidence, [`ScopeBlindEvidence`] ignores its configured
 //! scope, [`AppendingEvidence`] appends a submission instead of replacing the stored one,
 //! [`SinceBlindEvidence`] ignores the `since` of a gather and [`EvictingEvidence`] evicts the oldest
 //! record when full instead of refusing. The testkit's own tests run the suite's cases against
@@ -14,11 +15,11 @@ use adam_cell::Cell;
 
 use adam_core::Timestamp;
 use adam_memory::{
-    AttemptDraft, AttemptId, Audience, Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings,
-    InProcessEvidence, InProcessEvidenceStore, InProcessLessonStore, InProcessMemory,
-    InProcessSiMemory, Lesson, LessonDraft, LessonSettings, Memory, MemoryError, MemoryResult,
-    MemoryScope, Observation, Problem, PromotionId, Scope, Settings, SiMemory, prepare_evidence,
-    sort_evidence_freshest_first,
+    AttemptDraft, AttemptId, Audience, Change, Changes, Cursor, Evidence, EvidenceDraft,
+    EvidenceRecord, EvidenceSettings, InProcessEvidence, InProcessEvidenceStore,
+    InProcessLessonStore, InProcessMemory, InProcessSiMemory, Lesson, LessonDraft, LessonSettings,
+    Memory, MemoryError, MemoryResult, MemoryScope, Observation, Problem, PromotionId, Scope,
+    Settings, SiMemory, prepare_evidence, sort_evidence_freshest_first,
 };
 use async_trait::async_trait;
 
@@ -85,6 +86,14 @@ impl SiMemory for ScopeBlindSiMemory {
     async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
         self.inner.scopes().await
     }
+
+    async fn changes(&self, scope: &Scope, since: Option<&Cursor>) -> MemoryResult<Changes> {
+        self.inner.changes(scope, since).await
+    }
+
+    async fn apply(&self, scope: &Scope, change: Change) -> MemoryResult<bool> {
+        self.inner.apply(scope, change).await
+    }
 }
 
 /// A memory that writes every attempt twice, the second under a derived id, so one record leaves
@@ -138,6 +147,14 @@ impl SiMemory for DoubleWritingSiMemory {
 
     async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
         self.inner.scopes().await
+    }
+
+    async fn changes(&self, scope: &Scope, since: Option<&Cursor>) -> MemoryResult<Changes> {
+        self.inner.changes(scope, since).await
+    }
+
+    async fn apply(&self, scope: &Scope, change: Change) -> MemoryResult<bool> {
+        self.inner.apply(scope, change).await
     }
 }
 
@@ -287,6 +304,14 @@ impl SiMemory for AttemptBlindSiMemory {
     async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
         self.inner.scopes().await
     }
+
+    async fn changes(&self, scope: &Scope, since: Option<&Cursor>) -> MemoryResult<Changes> {
+        self.inner.changes(scope, since).await
+    }
+
+    async fn apply(&self, scope: &Scope, change: Change) -> MemoryResult<bool> {
+        self.inner.apply(scope, change).await
+    }
 }
 
 /// A memory that stamps an attempt every time it is observed: a second observation overwrites the
@@ -364,6 +389,14 @@ impl SiMemory for RestampingSiMemory {
     async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
         self.inner.scopes().await
     }
+
+    async fn changes(&self, scope: &Scope, since: Option<&Cursor>) -> MemoryResult<Changes> {
+        self.inner.changes(scope, since).await
+    }
+
+    async fn apply(&self, scope: &Scope, change: Change) -> MemoryResult<bool> {
+        self.inner.apply(scope, change).await
+    }
 }
 
 /// An L1 memory whose `forget` is not scoped: it deletes the root cause from every scope it
@@ -428,6 +461,14 @@ impl SiMemory for ForgetAnyScopeSiMemory {
 
     async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
         self.inner.scopes().await
+    }
+
+    async fn changes(&self, scope: &Scope, since: Option<&Cursor>) -> MemoryResult<Changes> {
+        self.inner.changes(scope, since).await
+    }
+
+    async fn apply(&self, scope: &Scope, change: Change) -> MemoryResult<bool> {
+        self.inner.apply(scope, change).await
     }
 }
 
@@ -727,5 +768,124 @@ impl Evidence for EvictingEvidence {
             records.retain(|held| held.promotion_id != id);
             records.len() < before
         }))
+    }
+}
+
+/// A copy that takes other copies' attempts and not their forgets.
+///
+/// It passes every case of one copy and fails
+/// [`crate::copy_cases::a_forget_on_one_copy_hides_it_on_every_other`].
+pub struct DeafToForgettingSiMemory {
+    inner: InProcessSiMemory,
+}
+
+impl DeafToForgettingSiMemory {
+    /// A double with `settings`' scrub and bounds.
+    #[must_use]
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            inner: InProcessSiMemory::new(settings),
+        }
+    }
+}
+
+#[async_trait]
+impl SiMemory for DeafToForgettingSiMemory {
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
+        self.inner.record(scope, draft).await
+    }
+
+    async fn observe(
+        &self,
+        scope: &Scope,
+        attempt: &AttemptId,
+        observation: Observation,
+    ) -> MemoryResult<Problem> {
+        self.inner.observe(scope, attempt, observation).await
+    }
+
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+        self.inner.recall(scope).await
+    }
+
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        self.inner.sweep(scope, before).await
+    }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(scope, root_cause).await
+    }
+
+    async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
+        self.inner.scopes().await
+    }
+
+    async fn changes(&self, scope: &Scope, since: Option<&Cursor>) -> MemoryResult<Changes> {
+        self.inner.changes(scope, since).await
+    }
+
+    async fn apply(&self, scope: &Scope, change: Change) -> MemoryResult<bool> {
+        match change {
+            Change::Problem { .. } => self.inner.apply(scope, change).await,
+            Change::Forgotten { .. } => Ok(false),
+        }
+    }
+}
+
+/// A copy that tells everything, whatever the reader's cursor.
+///
+/// It converges all the same and fails
+/// [`crate::copy_cases::changes_tell_what_is_new_since_the_cursor`].
+pub struct CursorBlindSiMemory {
+    inner: InProcessSiMemory,
+}
+
+impl CursorBlindSiMemory {
+    /// A double with `settings`' scrub and bounds.
+    #[must_use]
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            inner: InProcessSiMemory::new(settings),
+        }
+    }
+}
+
+#[async_trait]
+impl SiMemory for CursorBlindSiMemory {
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
+        self.inner.record(scope, draft).await
+    }
+
+    async fn observe(
+        &self,
+        scope: &Scope,
+        attempt: &AttemptId,
+        observation: Observation,
+    ) -> MemoryResult<Problem> {
+        self.inner.observe(scope, attempt, observation).await
+    }
+
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+        self.inner.recall(scope).await
+    }
+
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        self.inner.sweep(scope, before).await
+    }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(scope, root_cause).await
+    }
+
+    async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
+        self.inner.scopes().await
+    }
+
+    async fn changes(&self, scope: &Scope, _since: Option<&Cursor>) -> MemoryResult<Changes> {
+        self.inner.changes(scope, None).await
+    }
+
+    async fn apply(&self, scope: &Scope, change: Change) -> MemoryResult<bool> {
+        self.inner.apply(scope, change).await
     }
 }

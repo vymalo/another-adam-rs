@@ -3,9 +3,10 @@
 
 use adam_core::Timestamp;
 
+use crate::shelf::bad;
 use crate::{
-    Attempt, AttemptDraft, Kind, MemoryError, MemoryResult, Observation, REDACTION_MARKER, Scope,
-    Settings,
+    Attempt, AttemptDraft, Kind, MemoryError, MemoryResult, Observation, Origin, Problem,
+    REDACTION_MARKER, Scope, Settings,
 };
 
 pub(crate) struct Prepared {
@@ -72,6 +73,89 @@ pub(crate) fn prepare_observation(
     Ok(Observation {
         outcome: observation.outcome,
         detail: text(scope, "observation", &observation.detail, settings)?,
+    })
+}
+
+/// The longest id another copy may give itself, in bytes.
+const MAX_ORIGIN_BYTES: usize = 128;
+
+/// Check a problem another copy told, as if its attempts were written here: another machine's
+/// scrubber and bounds are not this one's.
+pub(crate) fn prepare_received(
+    scope: &Scope,
+    origin: &Origin,
+    problem: Problem,
+    settings: &Settings,
+) -> MemoryResult<Problem> {
+    let id = origin.as_str();
+    if id.is_empty() || id.len() > MAX_ORIGIN_BYTES || !id.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(bad("the copy's id is not one"));
+    }
+    if problem.attempts.is_empty() {
+        return Err(bad("the problem has no attempt"));
+    }
+    let limits = &settings.limits;
+    if problem.attempts.len() > limits.attempts_per_problem {
+        return Err(MemoryError::ProblemFull {
+            limit: limits.attempts_per_problem,
+        });
+    }
+    let mut attempts: Vec<Attempt> = Vec::with_capacity(problem.attempts.len());
+    for received in problem.attempts {
+        for (field, text) in [
+            ("attempt id", received.id.as_str()),
+            (
+                "provenance conversation",
+                received.provenance.conversation.as_str(),
+            ),
+            (
+                "provenance agent",
+                received.provenance.agent.as_deref().unwrap_or_default(),
+            ),
+            (
+                "provenance person",
+                received.provenance.person.as_deref().unwrap_or_default(),
+            ),
+        ] {
+            if text.len() > limits.field_bytes {
+                return Err(MemoryError::TooManyBytes {
+                    field,
+                    bytes: text.len(),
+                    limit: limits.field_bytes,
+                });
+            }
+        }
+        if attempts.iter().any(|attempt| attempt.id == received.id) {
+            return Err(bad("the problem holds one attempt twice"));
+        }
+        let draft = AttemptDraft {
+            root_cause: problem.root_cause.clone(),
+            id: received.id,
+            remedy: received.remedy,
+            rationale: received.rationale,
+            predicted: received.predicted,
+            anchors: received.anchors,
+            provenance: received.provenance,
+        };
+        let prepared = prepare(scope, draft, settings, received.recorded)?;
+        // The root cause is the key every copy shares. One this copy would have to change is
+        // another problem here, and a forget of it would miss this one.
+        if prepared.root_cause != problem.root_cause {
+            return Err(bad("the root cause is not scrubbed"));
+        }
+        let observed = received
+            .observed
+            .map(|observation| prepare_observation(scope, observation, settings))
+            .transpose()?;
+        attempts.push(Attempt {
+            observed_at: observed.as_ref().and(received.observed_at),
+            observed,
+            ..prepared.attempt
+        });
+    }
+    Ok(Problem {
+        attempts,
+        ..problem
     })
 }
 

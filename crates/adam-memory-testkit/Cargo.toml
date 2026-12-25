@@ -21,6 +21,7 @@ adam-error.workspace = true
 async-trait.workspace = true
 adam-memory.workspace = true
 proptest = { workspace = true, optional = true }
+serde_json.workspace = true
 tokio.workspace = true
 
 [lints]

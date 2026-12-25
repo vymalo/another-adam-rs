@@ -14,7 +14,7 @@ fn make(plan: &Plan) -> DynSiMemory {
 adam_memory_testkit::si_memory_conformance!(crate::make);
 ```
 
-`$make` is a path to a `fn(&Plan) -> DynSiMemory`. In a file under `tests/` write `crate::make`, and keep the function out of the generated module. The cases are synchronous: no runtime.
+`$make` is a path to a `fn(&Plan) -> DynSiMemory`. In a file under `tests/` write `crate::make`, and keep the function out of the generated module. Each call must give a separate, empty memory: the `copy_cases` build three and let them tell each other their changes. The cases are synchronous: no runtime.
 
 ## L2
 

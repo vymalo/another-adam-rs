@@ -18,10 +18,10 @@ use std::time::Duration;
 
 use adam_core::Timestamp;
 use adam_memory::{
-    AttemptDraft, AttemptId, Audience, Evidence, EvidenceDraft, EvidenceLimits, EvidenceRecord,
-    EvidenceSettings, InProcessEvidence, InProcessMemory, InProcessSiMemory, Lesson, LessonDraft,
-    LessonLimits, LessonSettings, Limits, Memory, MemoryError, MemoryResult, MemoryScope,
-    Observation, Problem, Scope, Settings, SiMemory,
+    AttemptDraft, AttemptId, Audience, Change, Changes, Cursor, Evidence, EvidenceDraft,
+    EvidenceLimits, EvidenceRecord, EvidenceSettings, InProcessEvidence, InProcessMemory,
+    InProcessSiMemory, Lesson, LessonDraft, LessonLimits, LessonSettings, Limits, Memory,
+    MemoryError, MemoryResult, MemoryScope, Observation, Problem, Scope, Settings, SiMemory,
 };
 use async_trait::async_trait;
 
@@ -189,6 +189,14 @@ impl SiMemory for MutantSiMemory {
 
     async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
         self.inner.scopes().await
+    }
+
+    async fn changes(&self, scope: &Scope, since: Option<&Cursor>) -> MemoryResult<Changes> {
+        self.inner.changes(scope, since).await
+    }
+
+    async fn apply(&self, scope: &Scope, change: Change) -> MemoryResult<bool> {
+        self.inner.apply(scope, change).await
     }
 }
 

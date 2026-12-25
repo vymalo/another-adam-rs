@@ -278,6 +278,10 @@ pub struct Limits {
     /// Anchors one attempt keeps at most. The ADR bounds every list but names no count; this
     /// slice's value is 16.
     pub anchors_per_attempt: usize,
+    /// Other copies one scope keeps attempts of at most ([`SiMemory::apply`](crate::SiMemory::apply)).
+    /// The other bounds hold for each copy's own attempts, and again for what a recall serves of all
+    /// of them together: the freshest.
+    pub copies_per_scope: usize,
 }
 
 impl Default for Limits {
@@ -288,6 +292,7 @@ impl Default for Limits {
             field_bytes: 1024,
             root_cause_chars: 200,
             anchors_per_attempt: 16,
+            copies_per_scope: 16,
         }
     }
 }
