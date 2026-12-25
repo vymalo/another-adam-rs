@@ -5,6 +5,8 @@ The two memories of adam-rs.
 - **L1**: the self-improvement memory beside the agent (problems, attempts, observations). Its only adapter is a folder of plain files.
 - **L2**, `Memory`: lessons that held across L1 scopes, shared over the network, keyed by audience within a configured scope.
 
+- **What a person sees**, `MemoryCatalog`: one list and one forget over both, for one `Place` (the person, a project, or an agent with that person). `InProcessCatalog` is its only adapter; nothing serves it yet ([`memory/v1`](../../docs/reference/memory-v1.md), a draft).
+
 ADR 0081 (decisions 2 to 5, 10) and ADR 0093 (`Evidence`, promotion rule, `Reviewer`).
 
 - [Bounds](docs/bounds.md) and [forgetting](docs/forgetting.md): what each store holds, and what deletion means.
@@ -17,9 +19,9 @@ ADR 0081 (decisions 2 to 5, 10) and ADR 0093 (`Evidence`, promotion rule, `Revie
 
 | Class | Cases |
 |---|---|
-| `Invalid` | a refused text, bound, empty field or address; contradictory evidence; a `Locked` folder |
-| `Rejected` | a full scope, problem, audience or evidence scope |
-| `NotFound` | an unknown problem, attempt or lesson |
+| `Invalid` | a refused text, bound, empty field or address; contradictory evidence; a `Locked` folder; a foreign cursor |
+| `Rejected` | a full scope, problem, audience or evidence scope; a forget the reader may not do |
+| `NotFound` | an unknown problem, attempt or lesson; a place the reader is not in |
 | `Corrupt` | a file that does not parse |
 | `Transient` | a storage failure (decision 12) |
 

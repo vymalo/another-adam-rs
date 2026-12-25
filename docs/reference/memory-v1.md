@@ -1,0 +1,20 @@
+# `memory/v1`: list and forget
+
+**Draft.** No agent serves it yet, and no card declares it. The types and the port are in
+[`adam-memory`](https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-memory/README.md); build a client against `InProcessCatalog`.
+
+A person sees and deletes what agents learned. The agent takes the person from the statement it verified. A request that names a
+person is refused.
+
+| `op` | Takes | Data part of the answer |
+|---|---|---|
+| `list` | `place`; `tier`, `search`, `conversation`, `cursor`, `limit` | `{"entries": [..], "next": "<cursor>"}` |
+| `forget` | `place`, `id` | `{"forgotten": true}`, or `false` when there was none |
+
+| `place` | Whose memory |
+|---|---|
+| `{"kind": "person"}` | the caller's own, for all their agents |
+| `{"kind": "project", "id": ".."}` | the project's; every member reads it |
+| `{"kind": "agent", "id": ".."}` | what one agent learned with the caller, and with nobody else |
+
+An entry never moves to another place. Its fields, limits and rules: [entries and rules](memory-v1/entries.md).

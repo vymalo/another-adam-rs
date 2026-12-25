@@ -4,6 +4,7 @@
 |---|---|---|---|
 | `SiMemory` (L1) | `adam-memory` | `FolderSiMemory`, L1's only one (ADR 0081 decision 2) | `InProcessSiMemory` (reference) |
 | `Memory` (L2) | `adam-memory` | `PgMemory`, `MongoMemory` (feature `memory`), `RedisMemory` (ADR 0081 M2b to M2d) | `InProcessMemory` (reference) |
+| `MemoryCatalog` (what a person sees and deletes) | `adam-memory` | none yet | `InProcessCatalog` (reference) |
 | `RunSource` | `adam-export` | `RuntimeSource`: any `Store` through a `Runtime` | `source_conformance!`; `RuntimeSource` over `MemoryStore` |
 | `RecordSink` | `adam-export` | `JsonLines`: any `std::io::Write` | `sink_conformance!`; `JsonLines` |
 

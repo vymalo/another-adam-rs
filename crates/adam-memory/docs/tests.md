@@ -16,6 +16,7 @@ Other suites, each over one shared in-process store so two scopes are two scopes
 | `--test evidence` | `evidence_conformance!` |
 | `--test promotion --test promotion_wrapped` | `promotion_conformance!`, directly and through a `Rule` |
 | `--test reviewer` | `reviewer_conformance!` |
+| `--test catalog` | `catalog_conformance!` on `InProcessCatalog`, and a catalog that mixes people, which it must reject |
 | `--test pass` | `promotion_pass_conformance!` on `BuiltinPass` |
 
 The unit tests cover the class table, promotion id, marker, address detector, slug and digest. They also check the Wilson bound at z = 1.96: 5 of 5 is 0.5655, 10 of 10 is 0.7225, 8 of 10 is 0.4902.
