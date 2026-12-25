@@ -232,6 +232,13 @@ mod tests {
                 last: false,
                 abandoned: false,
             },
+            RunEvent::SurfaceDelta {
+                stream: "d-a1b2c3d4".into(),
+                offset: 3,
+                text: "{\"version\":\"1.0\"}\n".into(),
+                last: true,
+                abandoned: true,
+            },
             RunEvent::ReasoningDelta {
                 stream: "run-r0-a1b2c3d4".into(),
                 offset: 0,

@@ -568,6 +568,30 @@ impl Tracker {
                 .map(|chunk| vec![TaskEvent::Artifact(chunk)])
                 .unwrap_or_default()
             }
+            RunEvent::SurfaceDelta {
+                stream,
+                offset,
+                text,
+                last,
+                abandoned,
+            } => {
+                // Only to a client that activated the extension: one that did not is sent the
+                // drawing whole, as the call's artifact.
+                if !self.text_stream {
+                    return Vec::new();
+                }
+                text_stream::surface_chunk(
+                    &self.task_id,
+                    &self.context_id,
+                    &stream,
+                    offset,
+                    text,
+                    last,
+                    abandoned,
+                )
+                .map(|chunk| vec![TaskEvent::Artifact(chunk)])
+                .unwrap_or_default()
+            }
             RunEvent::Custom { kind, payload } => {
                 // The words of a turn that were streamed, said whole: a status of their own, with the
                 // stream's id, so the chunks they are the text of are known by it.

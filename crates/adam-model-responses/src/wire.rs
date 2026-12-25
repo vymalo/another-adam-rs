@@ -966,6 +966,8 @@ struct PartialCall {
     name: String,
     arguments: String,
     started: bool,
+    /// How much of `arguments`, in bytes, was said as [`ModelDelta::ToolCallArguments`].
+    said: usize,
     announced: bool,
 }
 
@@ -1055,6 +1057,16 @@ impl Assembler {
                 if let Some(delta) = delta() {
                     let call = self.calls.entry(index).or_default();
                     call.arguments.push_str(&delta);
+                    if let (true, Some(id)) = (call.started && !call.announced, &call.id)
+                        && let Some(text) =
+                            call.arguments.get(call.said..).filter(|t| !t.is_empty())
+                    {
+                        out.push(ModelDelta::ToolCallArguments {
+                            id: id.clone(),
+                            text: text.to_owned(),
+                        });
+                        call.said = call.arguments.len();
+                    }
                     self.announce(index, &mut out);
                 }
             }

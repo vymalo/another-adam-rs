@@ -14,7 +14,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use adam_a2a::A2UI_MEDIA_TYPE;
-use adam_llm_agent::{Artifact, StepStyle, Tool, ToolCtx, ToolError, ToolOutput, parse_args};
+use adam_llm_agent::{
+    Artifact, Preview, StepStyle, Tool, ToolCtx, ToolError, ToolOutput, parse_args,
+};
 use adam_model::ToolSpec;
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -22,6 +24,7 @@ use serde_json::{Value, json};
 
 use crate::catalog::Catalog;
 use crate::resolve::{Resolved, UiState};
+use crate::show_preview::ShowPreview;
 use crate::surface::{safe_id, surface};
 
 /// The name of the tool that draws.
@@ -90,6 +93,15 @@ fn cut(mut text: String) -> String {
     text
 }
 
+/// What the root of a `show` is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Root {
+    /// The only block, when there is one and no title; a `Column` otherwise.
+    Fitting,
+    /// Always a `Column`: a drawing that grows gets its second block under the same root.
+    Column,
+}
+
 /// The components of a `show`: the blocks as `b1`..`bn`, laid out in a `Column` (under a `Text` that
 /// is the title, when there is one), the `Column` being the root. A single block with no title is the
 /// root itself, so a screen with no `Column` can still show one component.
@@ -103,10 +115,11 @@ fn cut(mut text: String) -> String {
 /// # Errors
 ///
 /// What is wrong with the call, for the model.
-fn components(
+pub(crate) fn components(
     catalog: &Catalog,
     blocks: &[Value],
     title: Option<&str>,
+    root: Root,
 ) -> Result<Vec<Value>, String> {
     if blocks.is_empty() || blocks.len() > MAX_BLOCKS {
         return Err(format!(
@@ -141,7 +154,7 @@ fn components(
                     .into(),
             );
         }
-        [only] => {
+        [only] if root == Root::Fitting => {
             // One block and no title: it is the root.
             for component in &mut made {
                 if component["id"] == Value::String(only.clone()) {
@@ -423,8 +436,19 @@ impl Show {
     }
 }
 
+/// The surface the call `call_id` draws, early and in the end.
+fn surface_of(call_id: &str) -> String {
+    format!("show-{}", safe_id(call_id))
+}
+
 #[async_trait]
 impl Tool for Show {
+    /// Draws the blocks while the model writes them, with a catalog this process already holds.
+    fn preview(&self, call_id: &str, context: &serde_json::Map<String, Value>) -> Option<Preview> {
+        let catalog = self.state.current_if_held(context)?;
+        Some(Preview::new(ShowPreview::new(catalog, surface_of(call_id))))
+    }
+
     /// Draws on the person's screen: two `show` calls keep the model's order (ADR 0049).
     fn access(&self, _args: &serde_json::Value) -> ToolAccess {
         ToolAccess::writes("screen")
@@ -454,7 +478,7 @@ impl Tool for Show {
                             "additionalProperties": true
                         }
                     },
-                    "title": {"type": "string", "description": "A heading drawn above the blocks"}
+                    "title": {"type": "string", "description": "A heading drawn above the blocks. Write it before `blocks`: the person sees the call as you write it"}
                 },
                 "required": ["blocks"]
             }),
@@ -470,11 +494,12 @@ impl Tool for Show {
             Ok(catalog) => catalog,
             Err(output) => return Ok(output),
         };
-        let components = match components(&catalog, &args.blocks, args.title.as_deref()) {
-            Ok(components) => components,
-            Err(problem) => return Ok(ToolOutput::error(cut(problem))),
-        };
-        let id = format!("show-{}", safe_id(ctx.call_id()));
+        let components =
+            match components(&catalog, &args.blocks, args.title.as_deref(), Root::Fitting) {
+                Ok(components) => components,
+                Err(problem) => return Ok(ToolOutput::error(cut(problem))),
+            };
+        let id = surface_of(ctx.call_id());
         let messages = surface(&id, catalog.catalog_id(), components);
         Ok(
             ToolOutput::text("Shown to the person.").with_artifact(Artifact::new(

@@ -1049,6 +1049,8 @@ struct PartialCall {
     /// The call's opaque members, last value wins per key.
     opaque: BTreeMap<String, Value>,
     started: bool,
+    /// How much of `arguments`, in bytes, was said as [`ModelDelta::ToolCallArguments`].
+    said: usize,
     /// [`ModelDelta::ToolCallComplete`] was said for it: a client says it once per call.
     announced: bool,
 }
@@ -1210,6 +1212,15 @@ impl Assembler {
                 id,
                 name: call.name.clone(),
             });
+        }
+        if let (true, Some(id)) = (call.started && !call.announced, &call.id)
+            && let Some(text) = call.arguments.get(call.said..).filter(|t| !t.is_empty())
+        {
+            out.push(ModelDelta::ToolCallArguments {
+                id: id.clone(),
+                text: text.to_owned(),
+            });
+            call.said = call.arguments.len();
         }
         // The arguments are whole the first time they parse as an object: the call can start. A
         // call with no name yet is not a call (`finish` refuses it): its arguments wait for the
@@ -2555,11 +2566,53 @@ mod tests {
         assert_eq!(map_finish("weird"), FinishReason::Other("weird".into()));
     }
 
+    /// What the chunks say, the pieces of argument text apart ([`arguments`] reads those).
     fn feed<S: AsRef<str>>(asm: &mut Assembler, chunks: &[S]) -> Vec<ModelDelta> {
         chunks
             .iter()
             .flat_map(|c| asm.push(c.as_ref()).unwrap())
+            .filter(|d| !matches!(d, ModelDelta::ToolCallArguments { .. }))
             .collect()
+    }
+
+    /// The pieces of argument text one chunk says.
+    fn arguments(asm: &mut Assembler, chunk: &str) -> Vec<(String, String)> {
+        asm.push(chunk)
+            .unwrap()
+            .into_iter()
+            .filter_map(|d| match d {
+                ModelDelta::ToolCallArguments { id, text } => Some((id, text)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_argument_text_is_said_as_it_arrives_once_the_call_has_a_name() {
+        let mut asm = Assembler::default();
+        let piece = |text: &str| vec![("c1".to_owned(), text.to_owned())];
+        assert!(
+            arguments(
+                &mut asm,
+                &call_chunk(0, r#""id":"c1","function":{"arguments":"{\"a\""}"#)
+            )
+            .is_empty(),
+            "not a call yet"
+        );
+        // What came before the name goes with it.
+        assert_eq!(
+            arguments(
+                &mut asm,
+                &call_chunk(0, r#""function":{"name":"w","arguments":":"}"#)
+            ),
+            piece("{\"a\":")
+        );
+        assert_eq!(
+            arguments(&mut asm, &call_chunk(0, r#""function":{"arguments":"1}"}"#)),
+            piece("1}")
+        );
+        // The call is whole: what follows it is nobody's.
+        assert!(arguments(&mut asm, &call_chunk(0, r#""function":{"arguments":" "}"#)).is_empty());
     }
 
     /// A chunk that says one thing about tool call `index`.

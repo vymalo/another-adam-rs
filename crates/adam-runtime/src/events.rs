@@ -397,6 +397,31 @@ pub enum RunEvent {
         #[serde(default, skip_serializing_if = "is_false")]
         abandoned: bool,
     },
+    /// A piece of a **drawing** the model is writing: the arguments of a tool call that draws on the
+    /// person's screen, read while they arrive. Shaped like [`RunEvent::TextDelta`], with a stream of
+    /// its own per call; the whole text is lines, each one interface message (A2UI) as JSON, so a
+    /// reader draws every line that is whole. Not durable, and never the drawing itself: the call's
+    /// artifact is, and takes its place. `abandoned` says that none follows. The A2A server serves it
+    /// as `text-stream/v1` chunks marked `kind: "a2ui"` to a client that activated the extension, and
+    /// as nothing to one that did not. The bounds are [`RunEvent::TextDelta`]'s.
+    ///
+    /// A new variant: a process that does not know it ignores the event.
+    SurfaceDelta {
+        /// Which drawing this is a piece of: unique within the run, at most
+        /// [`MAX_STREAM_ID_BYTES`](crate::MAX_STREAM_ID_BYTES) bytes.
+        stream: String,
+        /// Where `text` begins in the whole text of the stream, in UTF-8 bytes.
+        offset: u64,
+        /// The piece. At most [`MAX_TEXT_DELTA_BYTES`](crate::MAX_TEXT_DELTA_BYTES) bytes, whole
+        /// characters; empty only on the last piece.
+        text: String,
+        /// The last piece of the stream: nothing follows it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        last: bool,
+        /// With `last`: the call cannot be drawn, so what was shown of it goes away.
+        #[serde(default, skip_serializing_if = "is_false")]
+        abandoned: bool,
+    },
     /// A model call completed: its tokens, its model, and the step of the task it ran under (see
     /// [`UsageEvent`]). The A2A server serves it as a `usage/v1` call report to a client that
     /// activated the extension, and as nothing to one that did not.
@@ -725,7 +750,8 @@ fn run_event_bytes(event: &RunEvent) -> usize {
                 + step.output.as_ref().map_or(0, |output| output.text.len())
         }
         RunEvent::TextDelta { stream, text, .. }
-        | RunEvent::ReasoningDelta { stream, text, .. } => stream.len() + text.len(),
+        | RunEvent::ReasoningDelta { stream, text, .. }
+        | RunEvent::SurfaceDelta { stream, text, .. } => stream.len() + text.len(),
         RunEvent::Usage(usage) => {
             usage.call.len()
                 + opt_str_bytes(&usage.step)

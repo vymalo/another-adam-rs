@@ -15,4 +15,4 @@ card (ADR 0006). The crate sits above [`adam-llm-agent`](../adam-llm-agent/READM
 ## Pages
 
 [Wiring](docs/wiring.md) · [Tools](docs/tools.md) · [`Ui::source`](docs/source.md) · [`questions`](docs/questions.md) ·
-[Answers](docs/answers.md) · [Uploads](docs/uploads.md) · [Catalogs and the card](docs/catalog.md)
+[Drawing early](docs/drawing-early.md) · [Answers](docs/answers.md) · [Uploads](docs/uploads.md) · [Catalogs and the card](docs/catalog.md)

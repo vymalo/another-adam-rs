@@ -266,6 +266,83 @@ pub trait Tool: Send + Sync + 'static {
     async fn cancel_remote(&self, task: &str) {
         let _ = task;
     }
+
+    /// Reads the arguments of the call `call_id` **while the model writes them**, to draw what is
+    /// ready before the call can run. `context` is the run's inbound context. `None`, the default, is
+    /// a tool with nothing to draw early; so is one that would have to wait for something to know.
+    ///
+    /// It is a look ahead and nothing else: it must change nothing, because the call may never run.
+    /// **A new method with a default**, so no implementer breaks. A tool that wraps another (see
+    /// [`ToolSet::wrap`](crate::ToolSet::wrap)) should forward it, scrubbed if it scrubs
+    /// ([`Preview::scrubbed`]); one that does not only loses the early drawing.
+    fn preview(&self, call_id: &str, context: &Map<String, Value>) -> Option<Preview> {
+        let _ = (call_id, context);
+        None
+    }
+}
+
+/// Reads the arguments of one call as they arrive: see [`Tool::preview`].
+pub trait ReadArguments: Send {
+    /// `arguments` is the argument text so far, from its start: the interface messages that draw what
+    /// is new in it since the last time, or none.
+    fn read(&mut self, arguments: &str) -> Vec<Value>;
+
+    /// The arguments are whole: the messages that are left, or `None` when the call cannot be drawn
+    /// and what was drawn of it must go.
+    fn end(&mut self, arguments: &Value) -> Option<Vec<Value>>;
+}
+
+/// Cleans one drawn message in place.
+type Scrub = Box<dyn Fn(&mut Value) + Send>;
+
+/// A [`ReadArguments`], and what its messages pass through on the way out.
+pub struct Preview {
+    reader: Box<dyn ReadArguments>,
+    scrubs: Vec<Scrub>,
+}
+
+impl std::fmt::Debug for Preview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Preview")
+            .field("scrubs", &self.scrubs.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Preview {
+    /// A preview made by `reader`.
+    pub fn new(reader: impl ReadArguments + 'static) -> Self {
+        Self {
+            reader: Box::new(reader),
+            scrubs: Vec::new(),
+        }
+    }
+
+    /// The same preview with every message passed through `scrub`: for a wrapper that hides secrets.
+    #[must_use]
+    pub fn scrubbed(mut self, scrub: impl Fn(&mut Value) + Send + 'static) -> Self {
+        self.scrubs.push(Box::new(scrub));
+        self
+    }
+
+    fn clean(&self, mut messages: Vec<Value>) -> Vec<Value> {
+        for message in &mut messages {
+            self.scrubs.iter().for_each(|scrub| scrub(message));
+        }
+        messages
+    }
+
+    /// [`ReadArguments::read`], scrubbed.
+    pub fn read(&mut self, arguments: &str) -> Vec<Value> {
+        let messages = self.reader.read(arguments);
+        self.clean(messages)
+    }
+
+    /// [`ReadArguments::end`], scrubbed.
+    pub fn end(&mut self, arguments: &Value) -> Option<Vec<Value>> {
+        let messages = self.reader.end(arguments)?;
+        Some(self.clean(messages))
+    }
 }
 
 /// What a tool says about an answer to its own question: see [`Tool::read_answer`].

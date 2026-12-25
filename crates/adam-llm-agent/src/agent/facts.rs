@@ -240,6 +240,17 @@ impl<'a> Early<'a> {
         )
     }
 
+    /// What reads the arguments of the call `id` of `tool` while the model writes them, when the call
+    /// can run at all: a closing turn calls nothing, and a source's tool has no preview.
+    pub(crate) fn preview(&self, id: &str, tool: &str) -> Option<crate::tool::Preview> {
+        if self.facts.turn.closing || self.facts.ctx.cancel.is_cancelled() {
+            return None;
+        }
+        let none = Map::new();
+        let context = self.facts.context.as_deref().unwrap_or(&none);
+        self.agent.tool(tool)?.preview(id, context)
+    }
+
     /// Whether a started call is still running.
     pub(crate) fn is_running(&self) -> bool {
         !self.running.is_empty()

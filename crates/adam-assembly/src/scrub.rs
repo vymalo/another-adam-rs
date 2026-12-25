@@ -41,12 +41,7 @@ impl Scrubbed {
 
     /// Every string of `value`, keys apart, passed through the scrub.
     fn scrub_value(&self, value: &mut Value) {
-        match value {
-            Value::String(text) => *text = (self.scrub)(text),
-            Value::Array(items) => items.iter_mut().for_each(|item| self.scrub_value(item)),
-            Value::Object(members) => members.values_mut().for_each(|item| self.scrub_value(item)),
-            _ => {}
-        }
+        scrub_strings(&self.scrub, value);
     }
 
     fn error(&self, error: ToolError) -> ToolError {
@@ -85,6 +80,18 @@ impl Scrubbed {
             }
             None => ctx.clone().with_scrub(move |text| scrub(text)),
         }
+    }
+}
+
+/// Every string of `value`, keys apart, passed through `scrub`.
+fn scrub_strings(scrub: &Scrub, value: &mut Value) {
+    match value {
+        Value::String(text) => *text = scrub(text),
+        Value::Array(items) => items.iter_mut().for_each(|item| scrub_strings(scrub, item)),
+        Value::Object(members) => members
+            .values_mut()
+            .for_each(|item| scrub_strings(scrub, item)),
+        _ => {}
     }
 }
 
@@ -146,6 +153,19 @@ impl Tool for Scrubbed {
         self.inner.read_answer(call_id, args, ui, payload).scrubbed(
             |text: String| (self.scrub)(&text),
             |ui| self.scrub_value(ui),
+        )
+    }
+
+    fn preview(
+        &self,
+        call_id: &str,
+        context: &serde_json::Map<String, Value>,
+    ) -> Option<adam_llm_agent::Preview> {
+        let scrub = Arc::clone(&self.scrub);
+        Some(
+            self.inner
+                .preview(call_id, context)?
+                .scrubbed(move |message| scrub_strings(&scrub, message)),
         )
     }
 

@@ -1274,6 +1274,18 @@ impl Tool for Gated {
         self.inner.retry_policy()
     }
 
+    fn preview(
+        &self,
+        call_id: &str,
+        context: &serde_json::Map<String, Value>,
+    ) -> Option<adam_llm_agent::Preview> {
+        // A call the tier refuses draws nothing, so only one every tier allows is shown early.
+        if self.needs > AccessTier::Plan {
+            return None;
+        }
+        self.inner.preview(call_id, context)
+    }
+
     async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
         // Every tier allows what needs the lowest one: no read of the notes for a look.
         if self.needs > AccessTier::Plan {
@@ -1508,6 +1520,19 @@ impl Tool for Redacting {
         self.inner
             .read_answer(call_id, args, ui, payload)
             .scrubbed(|text| r.scrub_string(text), |ui| r.scrub_value(ui))
+    }
+
+    fn preview(
+        &self,
+        call_id: &str,
+        context: &serde_json::Map<String, Value>,
+    ) -> Option<adam_llm_agent::Preview> {
+        let redactor = self.redactor.clone();
+        Some(
+            self.inner
+                .preview(call_id, context)?
+                .scrubbed(move |message| redactor.scrub_value(message)),
+        )
     }
 
     async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
