@@ -106,6 +106,7 @@ pub mod doubles;
 mod load;
 mod pass;
 mod promotion;
+mod resolver;
 mod reviewer;
 pub use load::Load;
 #[cfg(feature = "stronger")]
@@ -113,6 +114,8 @@ pub mod stronger;
 
 /// Re-exported for `promotion_pass_conformance!`, which names the deferral a judge's "not now" is.
 pub use adam_memory::Deferral;
+
+pub use resolver::person_scope_cases;
 
 pub use pass::{
     MakePass, PassFixture, PassStores, Say, Script, ScriptedReviewer, pass_cases, pass_doubles,
@@ -133,8 +136,8 @@ use adam_error::{Classify, ErrorClass};
 use adam_memory::{
     AttemptDraft, AttemptId, Evidence, EvidenceDraft, EvidenceLimits, EvidenceRecord,
     EvidenceSettings, Lesson, LessonDraft, LessonLimits, LessonProvenance, LessonSettings,
-    LessonState, Limits, Memory, MemoryError, Observation, Outcome, Problem, PromotionId,
-    Provenance, REDACTION_MARKER, Repository, Scope, Scrubber, Settings, SiMemory,
+    LessonState, Limits, Memory, MemoryError, Observation, Outcome, Place, Problem, PromotionId,
+    Provenance, REDACTION_MARKER, Reader, Repository, Scope, Scrubber, Settings, SiMemory,
 };
 
 pub use adam_memory::{Audience, DynEvidence, DynMemory, DynSiMemory, MemoryScope};
@@ -353,7 +356,8 @@ pub mod cases {
         );
     }
 
-    /// A scope answers only its own entries: another agent's, another caller's, another kind's.
+    /// A scope answers only its own entries: another agent's, another caller's, another
+    /// person's, a project's, another kind's.
     ///
     /// # Panics
     ///
@@ -367,19 +371,32 @@ pub mod cases {
         record(&store, &b, "the second problem", "b/tool:1").await;
         record(&store, &repository, "the third problem", "r/tool:1").await;
         record(&store, &other_caller, "the fourth problem", "c/tool:1").await;
+        let place = Place::Agent("scope-a".to_owned());
+        let ada = Scope::of(&Reader::new("ada"), &place);
+        let ben = Scope::of(&Reader::new("ben"), &place);
+        let ada_everywhere = Scope::of(&Reader::new("ada"), &Place::Person);
+        let project = Scope::of(&Reader::new("ada"), &Place::Project("p-1".to_owned()));
+        record(&store, &ada, "the fifth problem", "d/tool:1").await;
+        record(&store, &ben, "the sixth problem", "e/tool:1").await;
+        record(&store, &ada_everywhere, "the seventh problem", "f/tool:1").await;
+        record(&store, &project, "the eighth problem", "g/tool:1").await;
 
         for (scope, root_cause) in [
             (&a, "the first problem"),
             (&b, "the second problem"),
             (&repository, "the third problem"),
             (&other_caller, "the fourth problem"),
+            (&ada, "the fifth problem"),
+            (&ben, "the sixth problem"),
+            (&ada_everywhere, "the seventh problem"),
+            (&project, "the eighth problem"),
         ] {
             let recalled = store.recall(scope).await.unwrap();
             assert_eq!(
                 recalled.len(),
                 1,
                 "{:?} must answer one problem, not {recalled:?}",
-                scope.agent_name()
+                scope.holder()
             );
             assert_eq!(recalled[0].root_cause, root_cause);
         }

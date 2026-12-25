@@ -69,6 +69,10 @@ impl fmt::Display for MemoryScope {
 pub struct Audience(String);
 
 impl Audience {
+    /// The audience of a memory that several agents share: a person's or a project's. It is only
+    /// used in the L2 scope of such a place, which serves no other audience.
+    pub const ANY_AGENT: &'static str = "any-agent";
+
     /// An audience. It is not checked here: a call refuses an empty one.
     #[must_use]
     pub fn new(audience: impl Into<String>) -> Self {
