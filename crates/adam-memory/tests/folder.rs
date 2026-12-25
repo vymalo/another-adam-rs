@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use adam_core::Timestamp;
 use adam_memory::{
-    AttemptDraft, AttemptId, DynSiMemory, FolderSiMemory, MemoryError, Observation, Outcome,
-    Scrubber, Settings, SiMemory,
+    AttemptDraft, AttemptId, Changes, Cursor, DynSiMemory, FolderSiMemory, MemoryError,
+    Observation, Outcome, Scrubber, Settings, SiMemory,
 };
 use adam_memory_testkit::{Plan, draft, scope};
 use tempfile::TempDir;
@@ -201,4 +201,154 @@ async fn a_second_open_of_one_folder_is_refused_until_the_first_is_dropped() {
     );
     drop(first);
     FolderSiMemory::open(dir.path(), settings()).unwrap();
+}
+
+/// The files of a folder with this extension.
+fn files(root: &Path, extension: &str) -> Vec<PathBuf> {
+    let dirs = std::fs::read_dir(root).unwrap().map(|e| e.unwrap().path());
+    dirs.filter(|path| path.is_dir())
+        .flat_map(|dir| std::fs::read_dir(dir).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|kind| kind == extension))
+        .collect()
+}
+
+/// What `from` says to `to` as text, the way a link between two machines carries it.
+async fn send(from: &FolderSiMemory, to: &FolderSiMemory, since: Option<&Cursor>) -> Cursor {
+    let scope = scope("two-devices");
+    let line = serde_json::to_string(&from.changes(&scope, since).await.unwrap()).unwrap();
+    let told: Changes = serde_json::from_str(&line).unwrap();
+    for change in told.changes {
+        to.apply(&scope, change).await.unwrap();
+    }
+    told.next
+}
+
+/// ADR 0107 M5's acceptance: two folders converge over an in-memory link, a forget on one hides the
+/// entry on the other at once, and all of it holds after a restart.
+#[tokio::test]
+async fn two_folders_converge_over_a_link_and_a_forget_reaches_both() {
+    let (laptop_dir, cloud_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let scope = scope("two-devices");
+    let open = |dir: &TempDir| FolderSiMemory::open(dir.path(), settings()).unwrap();
+    let (laptop, cloud) = (open(&laptop_dir), open(&cloud_dir));
+    laptop.record(&scope, one_draft()).await.unwrap();
+    let taken = draft("the port is taken", "run/tool:2");
+    cloud.record(&scope, taken).await.unwrap();
+    let heard = send(&laptop, &cloud, None).await;
+    send(&cloud, &laptop, None).await;
+    let both = laptop.recall(&scope).await.unwrap();
+    assert_eq!(both.len(), 2);
+    assert_eq!(both, cloud.recall(&scope).await.unwrap());
+
+    assert!(cloud.forget(&scope, "the lockfile is stale").await.unwrap());
+    send(&cloud, &laptop, None).await;
+    let left = laptop.recall(&scope).await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].root_cause, "the port is taken");
+
+    // The text is gone from both disks, the tombstone's file included.
+    for dir in [&laptop_dir, &cloud_dir] {
+        let (problems, tombstones) = (files(dir.path(), "json"), files(dir.path(), "gone"));
+        assert_eq!((problems.len(), tombstones.len()), (1, 1));
+        for file in problems.iter().chain(&tombstones) {
+            assert!(!file.display().to_string().contains("lockfile"));
+            assert!(!std::fs::read_to_string(file).unwrap().contains("lockfile"));
+        }
+    }
+
+    // A restart is the same copy: its cursor still works, and the forgotten stays so.
+    drop((laptop, cloud));
+    let (laptop, cloud) = (open(&laptop_dir), open(&cloud_dir));
+    assert_eq!(laptop.recall(&scope).await.unwrap(), left);
+    let told = laptop.changes(&scope, Some(&heard)).await.unwrap();
+    assert_eq!(
+        told.changes.len(),
+        2,
+        "the port's problem and the tombstone"
+    );
+    laptop.record(&scope, one_draft()).await.unwrap();
+    send(&laptop, &cloud, None).await;
+    assert_eq!(
+        cloud.recall(&scope).await.unwrap().len(),
+        2,
+        "a new problem"
+    );
+}
+
+/// A folder from before the copies: its files have no stamp, and are this copy's own.
+#[tokio::test]
+async fn a_folder_from_before_the_copies_reads_and_tells_its_problems() {
+    let dir = TempDir::new().unwrap();
+    let scope = scope("two-devices");
+    drop({
+        let store = FolderSiMemory::open(dir.path(), settings()).unwrap();
+        store.record(&scope, one_draft()).await.unwrap();
+        store
+    });
+    let file = json_files(dir.path()).remove(0);
+    let mut stored: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    for stamp in ["epoch", "version", "seq"] {
+        stored.as_object_mut().unwrap().remove(stamp).unwrap();
+    }
+    std::fs::write(&file, stored.to_string()).unwrap();
+    std::fs::remove_file(dir.path().join(".origin")).unwrap();
+
+    let store = FolderSiMemory::open(dir.path(), settings()).unwrap();
+    let other_dir = TempDir::new().unwrap();
+    let other = FolderSiMemory::open(other_dir.path(), settings()).unwrap();
+    send(&store, &other, None).await;
+    store
+        .record(&scope, draft("the lockfile is stale", "run/tool:2"))
+        .await
+        .unwrap();
+    send(&store, &other, None).await;
+    let held = other.recall(&scope).await.unwrap();
+    assert_eq!(held[0].attempts.len(), 2);
+    assert_eq!(held, store.recall(&scope).await.unwrap());
+}
+
+/// A crash between a tombstone and the files it covers leaves a file behind: it is never served,
+/// and it goes.
+#[tokio::test]
+async fn a_forgotten_file_that_outlived_a_crash_is_never_served() {
+    let dir = TempDir::new().unwrap();
+    let scope = scope("two-devices");
+    let store = FolderSiMemory::open(dir.path(), settings()).unwrap();
+    store.record(&scope, one_draft()).await.unwrap();
+    let file = json_files(dir.path()).remove(0);
+    let bytes = std::fs::read(&file).unwrap();
+    store.forget(&scope, "the lockfile is stale").await.unwrap();
+    std::fs::write(&file, bytes).unwrap();
+    assert!(store.recall(&scope).await.unwrap().is_empty());
+    assert!(!file.exists());
+}
+
+/// A damaged file stops what needs it and nothing else; a damaged tombstone stops everything,
+/// because what it forgot could come back.
+#[tokio::test]
+async fn a_damaged_file_stops_only_what_needs_it() {
+    let dir = TempDir::new().unwrap();
+    let scope = scope("two-devices");
+    let store = FolderSiMemory::open(dir.path(), settings()).unwrap();
+    store.record(&scope, one_draft()).await.unwrap();
+    std::fs::write(json_files(dir.path()).remove(0), "{ not json").unwrap();
+    let taken = "the port is taken";
+    store
+        .record(&scope, draft(taken, "run/tool:2"))
+        .await
+        .unwrap();
+    assert!(store.forget(&scope, taken).await.unwrap());
+    for refused in [
+        store.forget(&scope, "the lockfile is stale").await.err(),
+        store.record(&scope, one_draft()).await.err(),
+        store.changes(&scope, None).await.err(),
+    ] {
+        assert!(matches!(refused, Some(MemoryError::Corrupt { .. })));
+    }
+
+    std::fs::write(files(dir.path(), "gone").remove(0), "").unwrap();
+    let refused = store.record(&scope, draft(taken, "run/tool:3")).await;
+    assert!(matches!(refused, Err(MemoryError::Corrupt { .. })));
 }

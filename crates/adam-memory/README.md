@@ -19,6 +19,7 @@ The two memories of adam-rs.
 ADR 0081 (decisions 2 to 5, 10) and ADR 0093 (`Evidence`, promotion rule, `Reviewer`).
 
 - [Bounds](docs/bounds.md) and [forgetting](docs/forgetting.md): what each store holds, and what deletion means.
+- [Several copies of one L1](docs/copies.md): `SiMemory::changes` and `SiMemory::apply`, one forget for all of them. **Both are new required methods.**
 - [Scrubbing and refusal](docs/scrubbing.md): what a text may say.
 - [Tests](docs/tests.md) and [the stronger suites](docs/stronger.md).
 
@@ -28,8 +29,8 @@ ADR 0081 (decisions 2 to 5, 10) and ADR 0093 (`Evidence`, promotion rule, `Revie
 
 | Class | Cases |
 |---|---|
-| `Invalid` | a refused text, bound, empty field or address; contradictory evidence; a `Locked` folder; a foreign cursor |
-| `Rejected` | a full scope, problem, audience or evidence scope; a forget the reader may not do; a run with no verified person |
+| `Invalid` | a refused text, bound, empty field or address; contradictory evidence; a `Locked` folder; a foreign cursor; a change no copy makes |
+| `Rejected` | a full scope, problem, audience or evidence scope; too many copies; a forget the reader may not do; a run with no verified person |
 | `NotFound` | an unknown problem, attempt or lesson; a place the reader is not in |
 | `Corrupt` | a file that does not parse |
 | `Transient` | a storage failure (decision 12) |

@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use adam_core::{RunId, Timestamp};
 use adam_memory::{
-    AttemptDraft, InProcessSiMemory, MemoryError, MemoryResult, Problem, Provenance,
-    REDACTION_MARKER, Scrubber, Settings,
+    AttemptDraft, Change, Changes, Cursor, InProcessSiMemory, MemoryError, MemoryResult, Problem,
+    Provenance, REDACTION_MARKER, Scrubber, Settings,
 };
 use adam_plugin::EventHeader;
 use async_trait::async_trait;
@@ -71,6 +71,14 @@ impl SiMemory for Counting {
 
     async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
         self.inner.scopes().await
+    }
+
+    async fn changes(&self, scope: &Scope, since: Option<&Cursor>) -> MemoryResult<Changes> {
+        self.inner.changes(scope, since).await
+    }
+
+    async fn apply(&self, scope: &Scope, change: Change) -> MemoryResult<bool> {
+        self.inner.apply(scope, change).await
     }
 }
 

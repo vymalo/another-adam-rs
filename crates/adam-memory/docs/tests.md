@@ -6,7 +6,9 @@
 - the folder holds plain JSON files;
 - a second open of one folder is refused (`MemoryError::Locked`) until the first is dropped;
 - two scopes share a folder and stay apart;
-- a corrupt file is reported, not served, and hides no other scope.
+- a corrupt file is reported, not served, and hides no other scope. It stops only what needs it, and a corrupt tombstone stops the scope;
+- two folders converge over an in-memory link, a forget on one reaches the other, and both hold after a restart;
+- a folder from before the copies is read and told, and a forgotten file that outlived a crash is never served.
 
 Other suites, each over one shared in-process store so two scopes are two scopes on one store:
 

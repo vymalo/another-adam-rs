@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use adam_core::Timestamp;
 use adam_memory::{
-    AttemptDraft, AttemptId, DynSiMemory, FolderSiMemory, MemoryResult, Observation, Problem,
-    Scope, SiMemory,
+    AttemptDraft, AttemptId, Change, Changes, Cursor, DynSiMemory, FolderSiMemory, MemoryResult,
+    Observation, Problem, Scope, SiMemory,
 };
 use adam_memory_testkit::Plan;
 use async_trait::async_trait;
@@ -48,6 +48,14 @@ impl SiMemory for Held {
 
     async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
         self.inner.scopes().await
+    }
+
+    async fn changes(&self, scope: &Scope, since: Option<&Cursor>) -> MemoryResult<Changes> {
+        self.inner.changes(scope, since).await
+    }
+
+    async fn apply(&self, scope: &Scope, change: Change) -> MemoryResult<bool> {
+        self.inner.apply(scope, change).await
     }
 }
 

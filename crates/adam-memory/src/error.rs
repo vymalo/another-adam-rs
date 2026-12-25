@@ -130,6 +130,18 @@ pub enum MemoryError {
     /// The reader sees the entry and may not delete it.
     #[error("this reader may not delete the entry")]
     ForgetDenied,
+    /// The scope already kept the attempts of as many other copies as it may.
+    #[error("the scope keeps the attempts of {limit} other copies already")]
+    TooManyCopies {
+        /// The bound.
+        limit: usize,
+    },
+    /// Another copy told a change that no copy makes. Nothing was stored.
+    #[error("not a change of another copy: {reason}")]
+    BadChange {
+        /// What is wrong with it.
+        reason: &'static str,
+    },
     /// A cursor this catalog did not make.
     #[error("the cursor is not one of this catalog's")]
     BadCursor,
@@ -188,11 +200,13 @@ impl Classify for MemoryError {
             | Self::TooManyOutcomes { .. }
             | Self::InconsistentEvidence { .. }
             | Self::BadCursor
+            | Self::BadChange { .. }
             | Self::Locked { .. } => ErrorClass::Invalid,
             Self::ScopeFull { .. }
             | Self::ProblemFull { .. }
             | Self::AudienceFull { .. }
             | Self::EvidenceFull { .. }
+            | Self::TooManyCopies { .. }
             | Self::ForgetDenied
             | Self::NoPerson => ErrorClass::Rejected,
             Self::ProblemNotFound(_)
@@ -298,6 +312,11 @@ mod tests {
             (MemoryError::NoPerson, ErrorClass::Rejected),
             (MemoryError::ForgetDenied, ErrorClass::Rejected),
             (MemoryError::BadCursor, ErrorClass::Invalid),
+            (MemoryError::BadChange { reason: "r" }, ErrorClass::Invalid),
+            (
+                MemoryError::TooManyCopies { limit: 1 },
+                ErrorClass::Rejected,
+            ),
             (
                 MemoryError::Corrupt {
                     path: "p".to_owned(),
