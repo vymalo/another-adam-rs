@@ -18,7 +18,7 @@ use adam_error::Classify as _;
 use adam_memory::{
     Audience, BuiltinPass, DynEvidenceScopes, DynMemoryScopes, DynPromotionPass, DynReviewer,
     DynSiMemory, EvidenceSettings, InProcessEvidence, Kind, LessonSettings, MemoryScope, PassError,
-    PassInput, PassLocal, PassReport, PromotionPass, Scope, l1_label,
+    PassInput, PassLocal, PassReport, PromotionPass, Scope, Sources, l1_label,
 };
 use adam_schedule::{PromotionMode, PromotionSettings};
 use async_trait::async_trait;
@@ -180,7 +180,8 @@ impl Stores {
 ///
 /// It lists L1's scopes at each run, so a person who came since the last one is there, and passes
 /// over a calling server's scopes, whose L2 scope only a deployment can configure. The input's
-/// audience is not used: each scope has its own. A holder whose pass fails does not stop the
+/// audience is not used: each scope has its own. Neither is what must agree by its policy: one
+/// holder's chats are the separate sources here ([`Sources::Conversations`]). A holder whose pass fails does not stop the
 /// others; the run then answers the first error, so the watermark stays and every pass is made
 /// again (each is idempotent).
 struct PerHolder(Stores);
@@ -195,6 +196,8 @@ impl PromotionPass for PerHolder {
                 continue;
             };
             let mut input = input.clone();
+            // A holder has one L1 scope, so their chats are what must agree, never two scopes.
+            input.policy = input.policy.sources(Sources::Conversations);
             input.audience = match scope.kind() {
                 Kind::Agent => scope.audience(),
                 Kind::Repository(repository) => Audience::new(repository.key()),

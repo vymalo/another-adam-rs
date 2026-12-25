@@ -264,7 +264,14 @@ impl Tool for SiRecord {
         };
         let subject = run_subject(ctx);
         let attempt = AttemptId::for_call(ctx.run_id(), ctx.call_id());
-        let mut provenance = Provenance::new(ctx.run_id(), ctx.conversation_id().unwrap_or("-"));
+        // The chat a person can open, also for a helper's run: its rounds are the same proof.
+        let conversation = ctx
+            .conversation_id()
+            .map(adam_runtime::root_conversation_id);
+        let mut provenance = Provenance::new(
+            ctx.run_id(),
+            conversation.as_deref().unwrap_or(Provenance::UNNAMED),
+        );
         // A project's members share one scope, so an attempt says whose run made it.
         if let (Some(person), Some(_)) = (&subject.person, &subject.project) {
             provenance = provenance.person(person.as_str());

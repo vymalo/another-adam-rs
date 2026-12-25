@@ -58,6 +58,11 @@ impl std::fmt::Debug for ModelReviewer {
 
 /// The candidate as the model sees it: its text and the counts, never an L1 key or an id.
 fn prompt(candidate: &Candidate) -> String {
+    // One L1 scope is a candidate only where its chats had to agree.
+    let agreeing_sources = match candidate.l1_scopes.len() {
+        0 | 1 => candidate.conversations,
+        scopes => scopes as u64,
+    };
     serde_json::json!({
         "root_cause": candidate.root_cause,
         "remedy": candidate.remedy,
@@ -65,7 +70,7 @@ fn prompt(candidate: &Candidate) -> String {
         "failures": candidate.failures,
         "runs": candidate.runs,
         "conversations": candidate.conversations,
-        "agreeing_sources": candidate.l1_scopes.len(),
+        "agreeing_sources": agreeing_sources,
         "score": candidate.score,
     })
     .to_string()

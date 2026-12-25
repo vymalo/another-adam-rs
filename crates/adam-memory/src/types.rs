@@ -53,7 +53,7 @@ impl fmt::Display for AttemptId {
 pub struct Provenance {
     /// The run whose tool step wrote the attempt.
     pub run: RunId,
-    /// The run's conversation.
+    /// The run's conversation, or [`UNNAMED`](Self::UNNAMED).
     pub conversation: String,
     /// The agent that ran, where several agents share a scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,6 +64,10 @@ pub struct Provenance {
 }
 
 impl Provenance {
+    /// The conversation of a run that belongs to none, so nobody can name it. It is proof of
+    /// nothing: the promotion rule does not count it as a conversation.
+    pub const UNNAMED: &'static str = "-";
+
     /// The provenance of an attempt written by `run` in `conversation`.
     #[must_use]
     pub fn new(run: RunId, conversation: impl Into<String>) -> Self {

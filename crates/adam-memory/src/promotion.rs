@@ -41,7 +41,7 @@ const Z_95: f64 = 1.96;
 /// [`PromotionPolicy::min_score`].
 ///
 /// A scorer can only relax or tighten **the confidence test**. Every other rule of [`candidates`]
-/// holds whatever it answers: one L1 scope alone is never a candidate, a failure among the newest
+/// holds whatever it answers: one source alone is never a candidate, a failure among the newest
 /// outcomes blocks, a lesson blocks, and the thresholds on successes, runs and conversations.
 ///
 /// **Fail closed**: an answer that is NaN, or outside `0.0..=1.0`, makes the group not a
@@ -154,8 +154,11 @@ pub struct PromotionPolicy {
     /// least. Default: 3.
     pub min_conversations: u32,
     /// Distinct L1 scopes with at least one success a candidate needs at least. Default: 2. A value
-    /// below 2 is read as 2: **one L1 scope alone is never a candidate**.
+    /// below 2 is read as 2: **one L1 scope alone is never a candidate**, unless
+    /// [`sources`](Self::sources) counts chats, which does not read this field.
     pub min_l1_scopes: u32,
+    /// What must agree. Default: [`Sources::L1Scopes`].
+    pub sources: Sources,
     /// The least [`score`](Self::score) of `successes / (successes + failures)` a candidate has.
     /// Default: 0.6.
     pub min_score: f64,
@@ -175,6 +178,7 @@ impl Default for PromotionPolicy {
             min_runs: 5,
             min_conversations: 3,
             min_l1_scopes: 2,
+            sources: Sources::L1Scopes,
             min_score: 0.6,
             score: Arc::new(WilsonLowerBound::default()),
             recent_failures_window: 3,
@@ -218,6 +222,33 @@ impl PromotionPolicy {
         self
     }
 
+    /// What must agree before a problem is a candidate.
+    #[must_use]
+    pub fn sources(mut self, sources: Sources) -> Self {
+        self.sources = sources;
+        self
+    }
+
+    /// The L1 scopes with a success a candidate really needs: [`min_l1_scopes`](Self::min_l1_scopes)
+    /// and never fewer than 2, or 1 where chats are the sources.
+    #[must_use]
+    pub fn needed_l1_scopes(&self) -> u32 {
+        match self.sources {
+            Sources::L1Scopes => self.min_l1_scopes.max(2),
+            Sources::Conversations => 1,
+        }
+    }
+
+    /// The conversations a candidate really needs: [`min_conversations`](Self::min_conversations),
+    /// and never fewer than 2 where chats are the sources.
+    #[must_use]
+    pub fn needed_conversations(&self) -> u32 {
+        match self.sources {
+            Sources::L1Scopes => self.min_conversations,
+            Sources::Conversations => self.min_conversations.max(2),
+        }
+    }
+
     /// The least score a candidate has.
     #[must_use]
     pub fn min_score(mut self, min: f64) -> Self {
@@ -238,6 +269,24 @@ impl PromotionPolicy {
         self.recent_failures_window = window;
         self
     }
+}
+
+/// What counts as separate proof of a problem: the things that must agree on it.
+///
+/// Neither rule is ever met by one source alone. Which one fits depends on whose memory it is, so
+/// the pass picks it, not the deployment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sources {
+    /// L1 scopes: several callers, or several agents, saw the same thing. For a memory that many
+    /// share.
+    #[default]
+    L1Scopes,
+    /// The chats of one memory: one person has one L1 scope, so asking for a second would mean
+    /// that nothing they meet is ever learned. At least two chats must have seen the remedy
+    /// succeed. A chat counts once however many runs it had, and one nobody can name
+    /// ([`Provenance::UNNAMED`]) counts for nothing. Of several L1 scopes only the one with the
+    /// most chats is read, because one chat may have written to each of them.
+    Conversations,
 }
 
 /// The lower bound of the Wilson score interval for `successes` out of `total` trials, at `z`.
@@ -285,9 +334,11 @@ pub struct Candidate {
     pub failures: u64,
     /// Distinct runs, summed over the L1 scopes that had a success.
     pub runs: u64,
-    /// Distinct conversations, summed over the L1 scopes that had a success.
+    /// Distinct conversations, summed over the L1 scopes that had a success (the most of any one
+    /// of them where chats are the sources).
     pub conversations: u64,
-    /// The labels of the L1 scopes that had a success, sorted, at least two.
+    /// The labels of the L1 scopes that had a success, sorted: at least two, or at least one where
+    /// chats are the sources ([`Sources::Conversations`]).
     pub l1_scopes: Vec<String>,
     /// The policy's [`SuccessScore`] of `successes / (successes + failures)`: in `0.0..=1.0` and at
     /// least the policy's `min_score`.
@@ -307,7 +358,11 @@ pub struct Candidate {
 /// [`PromotionId`] is one):
 ///
 /// * `successes` and `failures` count the observed attempts by outcome;
-/// * `runs` and `conversations` count the distinct [`Provenance`] runs and conversations of them;
+/// * `runs` and `conversations` count the distinct [`Provenance`] runs and conversations of them.
+///   Attempts whose conversation nobody can name ([`Provenance::UNNAMED`]) add no conversation, and
+///   where chats are the sources ([`Sources::Conversations`]) neither do attempts that failed. A
+///   draft with none left says 1, the least `submit` takes, which is never enough by itself where
+///   chats are the sources;
 /// * `last_outcomes` are the newest observed attempts' outcomes, newest first (by `observed_at`,
 ///   then `recorded`, then the attempt id), at most [`EvidenceLimits::last_outcomes`];
 /// * `first_observed` and `last_observed` are the earliest and latest `observed_at`;
@@ -359,7 +414,7 @@ pub fn evidence(
     }
     groups
         .into_values()
-        .filter_map(|seen| draft_of(seen, audience, l1_scope, limits))
+        .filter_map(|seen| draft_of(seen, audience, l1_scope, policy.sources, limits))
         .collect()
 }
 
@@ -380,6 +435,7 @@ fn draft_of(
     mut seen: Vec<Seen<'_>>,
     audience: &Audience,
     l1_scope: &str,
+    sources: Sources,
     limits: &EvidenceLimits,
 ) -> Option<EvidenceDraft> {
     // Oldest first, a total order, so the "newest" below never depends on the input order.
@@ -413,7 +469,15 @@ fn draft_of(
         .count();
     let failures = seen.len() - successes;
     let runs: BTreeSet<_> = seen.iter().map(|s| provenance(s).run).collect();
-    let conversations: BTreeSet<_> = seen.iter().map(|s| &provenance(s).conversation).collect();
+    let conversations: BTreeSet<_> = seen
+        .iter()
+        .filter(|s| match sources {
+            Sources::L1Scopes => true,
+            Sources::Conversations => s.outcome == Outcome::Success,
+        })
+        .map(|s| &provenance(s).conversation)
+        .filter(|conversation| *conversation != Provenance::UNNAMED)
+        .collect();
     let last_outcomes = seen
         .iter()
         .rev()
@@ -432,7 +496,8 @@ fn draft_of(
             saturating(successes),
             saturating(failures),
             saturating(runs.len()),
-            saturating(conversations.len()),
+            // `submit` refuses a draft with none.
+            saturating(conversations.len()).max(1),
         )
         .last_outcomes(last_outcomes),
     )
@@ -473,7 +538,10 @@ fn cut_at_char_boundary(mut text: String, max_bytes: usize) -> String {
 ///    records with one L1 scope label, only the newest submission counts (so the same evidence twice
 ///    is one record, whether the store deduplicated it or not).
 /// 2. At least `max(min_l1_scopes, 2)` distinct L1 scopes **with at least one success** contributed.
-///    One L1 scope alone is never a candidate, whatever its counts.
+///    One L1 scope alone is never a candidate, whatever its counts. Where chats are the sources
+///    ([`Sources::Conversations`]) one L1 scope is enough, and rule 3 needs at least
+///    `max(min_conversations, 2)` conversations that saw a success: one chat alone is never a
+///    candidate.
 /// 3. Summed over the live records: `successes >= min_successes`, and over the scopes that had a
 ///    success, `runs >= min_runs` and `conversations >= min_conversations`.
 /// 4. The policy's [`SuccessScore`] of `successes` out of `successes + failures` (the Wilson lower
@@ -506,7 +574,9 @@ fn cut_at_char_boundary(mut text: String, max_bytes: usize) -> String {
 /// * **Scopes, runs, conversations.** A scope counts toward `min_l1_scopes` only with a success. Runs
 ///   and conversations are summed over those scopes: L1 scopes are keyed by caller, and a run or a
 ///   conversation belongs to one caller, so the sum is the distinct count. A host that labels one
-///   caller's scopes apart, so that one run writes under two labels, over-counts.
+///   caller's scopes apart, so that one run writes under two labels, over-counts. Where chats are
+///   the sources that would let one chat pass for two, so conversations are then not summed: the
+///   scope with the most of them is read.
 /// * **Lessons.** A lesson blocks a candidate when it is `Active` **or** `Proposed` (served, or
 ///   awaiting review: either way proposing it again would duplicate it) and has the same
 ///   [`PromotionId`] as the candidate, that is the same audience and the same root cause after the
@@ -594,20 +664,21 @@ fn candidate_of(
     }
     let mut with_success: Vec<&EvidenceRecord> =
         group.iter().copied().filter(|r| r.successes > 0).collect();
-    if with_success.len() < policy.min_l1_scopes.max(2) as usize {
+    if with_success.len() < policy.needed_l1_scopes() as usize {
         return None;
     }
     with_success.sort_by(|a, b| a.l1_scope.cmp(&b.l1_scope));
     let successes: u64 = group.iter().map(|r| u64::from(r.successes)).sum();
     let failures: u64 = group.iter().map(|r| u64::from(r.failures)).sum();
     let runs: u64 = with_success.iter().map(|r| u64::from(r.runs)).sum();
-    let conversations: u64 = with_success
-        .iter()
-        .map(|r| u64::from(r.conversations))
-        .sum();
+    let of_each = with_success.iter().map(|r| u64::from(r.conversations));
+    let conversations: u64 = match policy.sources {
+        Sources::L1Scopes => of_each.sum(),
+        Sources::Conversations => of_each.max().unwrap_or(0),
+    };
     if successes < u64::from(policy.min_successes)
         || runs < u64::from(policy.min_runs)
-        || conversations < u64::from(policy.min_conversations)
+        || conversations < u64::from(policy.needed_conversations())
     {
         return None;
     }

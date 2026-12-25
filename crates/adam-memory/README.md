@@ -14,7 +14,7 @@ The two memories of adam-rs.
 | `PersonScope`, where people are verified | one per verified person and agent, or per project. No verified person, no memory | the same place |
 | `ConfiguredScope`, elsewhere | one per caller, which is a server and not a person | the scope the deployment configured, for everyone |
 
-`MemoryScopes` and `EvidenceScopes` open the lessons and the evidence of any scope over one store. Every L2 adapter implements the one of its port. `SiMemory::scopes` lists the L1 scopes that hold something, for the promotion pass.
+`MemoryScopes` and `EvidenceScopes` open the lessons and the evidence of any scope over one store. Every L2 adapter implements the one of its port. `SiMemory::scopes` lists the L1 scopes that hold something, for the promotion pass. `PromotionPolicy::sources` says what must agree: two L1 scopes, or two chats of one memory (`Sources::Conversations`).
 
 ADR 0081 (decisions 2 to 5, 10) and ADR 0093 (`Evidence`, promotion rule, `Reviewer`).
 

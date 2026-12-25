@@ -51,7 +51,7 @@ pub struct WirePolicy {
     /// The distinct conversations it needed.
     #[serde(deserialize_with = "whole::u32")]
     pub min_conversations: u32,
-    /// The distinct L1 scopes it needed.
+    /// The distinct L1 scopes it needed: 1 where the chats of one memory had to agree instead.
     #[serde(deserialize_with = "whole::u32")]
     pub min_l1_scopes: u32,
     /// The least score it needed.
@@ -69,8 +69,8 @@ impl WirePolicy {
             window_seconds: policy.window.as_secs(),
             min_successes: policy.min_successes,
             min_runs: policy.min_runs,
-            min_conversations: policy.min_conversations,
-            min_l1_scopes: policy.min_l1_scopes,
+            min_conversations: policy.needed_conversations(),
+            min_l1_scopes: policy.needed_l1_scopes(),
             min_score: policy.min_score,
             recent_failures_window: u32::try_from(policy.recent_failures_window)
                 .unwrap_or(u32::MAX),

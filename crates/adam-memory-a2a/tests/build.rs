@@ -183,6 +183,21 @@ async fn a_pass_over_each_holder_keeps_every_persons_lessons_theirs() {
     );
 }
 
+/// One person's own chats are proof enough: six of them agree, and no second L1 scope exists.
+#[tokio::test]
+async fn one_persons_chats_agree_with_each_other() {
+    let fixture = PassFixture::standalone();
+    let ada = of_person(&fixture, "ada");
+    ada.observe("a problem of ada", 6).await;
+    let model = Arc::new(MockModel::new());
+    model.push_text("{\"decision\": \"approve\", \"reason\": \"it held\"}");
+    let report = run(&each_holder(&fixture, &model), &fixture)
+        .await
+        .expect("a clean pass");
+    assert_eq!(report.promoted.len(), 1, "{report:?}");
+    assert_eq!(ada.lessons().await, ["a problem of ada"]);
+}
+
 /// What two people each saw never adds up: the same problem, half the evidence with each, is
 /// nobody's candidate.
 #[tokio::test]

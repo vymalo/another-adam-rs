@@ -259,8 +259,8 @@ pub use pass::{
     PromotionPass, l1_label,
 };
 pub use promotion::{
-    Candidate, PlainRate, PromotionPolicy, SuccessScore, WilsonLowerBound, candidates, evidence,
-    wilson_lower_bound,
+    Candidate, PlainRate, PromotionPolicy, Sources, SuccessScore, WilsonLowerBound, candidates,
+    evidence, wilson_lower_bound,
 };
 pub use resolver::{
     ConfiguredScope, DynScopeResolver, PersonScope, RunScope, RunSubject, ScopeResolver,
