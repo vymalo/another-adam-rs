@@ -155,7 +155,7 @@ pub struct CatalogEntry {
     pub sources: Vec<Source>,
     /// How many conversations it came from, those the reader may not open included.
     pub conversations: u32,
-    /// The device that holds it, when it is on one device only.
+    /// The id of the device that holds it, never its name, when it is on one device only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
     /// When it was first stored.
