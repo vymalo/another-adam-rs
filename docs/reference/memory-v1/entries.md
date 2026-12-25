@@ -9,7 +9,7 @@
 | `rootCause`, `remedy`, `rationale` | the lesson; `rationale` is left out when empty |
 | `sources` | the conversations the caller may open: `conversation`, `agent`, `at` |
 | `conversations` | how many it came from, the others included |
-| `device` | the device that holds it, when only one does |
+| `device` | the id of the device that holds it, when only one does; never a name, the caller looks that up |
 | `created`, `updated` | times |
 | `canForget` | whether this caller may delete it |
 
