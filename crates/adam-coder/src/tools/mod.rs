@@ -116,6 +116,7 @@ use sandbox::Meter;
 pub mod access;
 pub mod admin;
 pub mod background;
+pub mod changed;
 pub mod checks;
 pub mod consent;
 pub mod create;

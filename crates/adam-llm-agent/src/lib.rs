@@ -141,6 +141,7 @@ mod access;
 mod agent;
 mod approval;
 mod catalog;
+mod cited;
 mod clock;
 mod compaction;
 mod conversation;
@@ -211,6 +212,7 @@ pub use approval::{
 /// The skills section of an agent's system prompt (ADR 0054, slice 7): what a
 /// [`SkillCatalog`] answers and the one function that composes the prompt.
 pub use catalog::{DynSkillCatalog, SkillCatalog, system_prompt};
+pub use cited::{MAX_SOURCES, Source};
 pub use clock::CURRENT_TIME_TOOL;
 pub use compaction::{
     COMPACTION_TURN, Compaction, CompactionReason, MAX_COMPACTIONS, MIN_ANSWER_TOKENS, PromptSize,

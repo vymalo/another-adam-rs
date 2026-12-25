@@ -35,6 +35,7 @@ mod approval;
 mod backend;
 mod caller;
 mod child_sessions;
+mod cited;
 mod commands;
 mod convert;
 mod files_in;
