@@ -3652,6 +3652,14 @@ mod promotion_tests {
     }
 
     #[test]
+    fn a_sources_blind_rule_fails_the_chats_case() {
+        assert!(rejects(
+            promotion_cases::where_chats_are_the_sources_one_chat_alone_is_never_a_candidate,
+            rule_doubles::sources_blind()
+        ));
+    }
+
+    #[test]
     fn a_score_blind_rule_fails_the_custom_score_cases() {
         for case in [
             promotion_cases::a_custom_score_decides_the_confidence_test,

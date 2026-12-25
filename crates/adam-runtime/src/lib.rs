@@ -154,7 +154,8 @@ pub use session::{
     SESSION_STATE_KEY, SessionBounds, SessionConfig, SessionEdit, SessionEditRequest,
     SessionEditor, SessionHeader, SessionLimits, SessionList, SessionMode, SessionPatch,
     SessionState, SessionSummary, SessionView, closing_round_payload, editing_round_payload, glob,
-    parse_session_conversation_id, session_conversation_id, session_conversation_prefix,
+    parse_session_conversation_id, root_conversation_id, session_conversation_id,
+    session_conversation_prefix,
 };
 pub use session_message::{
     SESSION_DELIVERY_FAILED_KIND, SESSION_MESSAGE_KIND, SessionInbox, delivery_failed_inbound,

@@ -13,7 +13,7 @@ use adam_llm_agent::{
 };
 use adam_memory::{InProcessSiMemory, Outcome, Scope, Scrubber, Settings, SiMemory};
 use adam_model::{MockModel, ToolCall, ToolSpec};
-use adam_runtime::Runtime;
+use adam_runtime::{Runtime, session_conversation_id};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
@@ -56,13 +56,20 @@ fn scope() -> Scope {
 }
 
 async fn run_to_done(store: DynStore, agent: LlmAgent) -> RunId {
+    run_in(store, agent, None).await
+}
+
+async fn run_in(store: DynStore, agent: LlmAgent, conversation: Option<&str>) -> RunId {
     let rt = Runtime::builder(store)
         .agent(agent)
         .worker_id("w")
         .poll_interval(Duration::from_millis(20))
         .lease_ttl(Duration::from_secs(10))
         .build();
-    let run = rt.start("llm", user_message("go"), None).await.unwrap();
+    let run = rt
+        .start("llm", user_message("go"), conversation)
+        .await
+        .unwrap();
     let (stop, rx) = tokio::sync::oneshot::channel::<()>();
     let worker = {
         let rt = rt.clone();
@@ -213,4 +220,23 @@ async fn without_the_observer_nothing_is_stamped_and_the_check_still_runs() {
     tokio::time::sleep(Duration::from_millis(150)).await;
     let problems = memory.recall(&scope()).await.unwrap();
     assert!(problems[0].attempts[0].observed.is_none());
+}
+
+/// A helper's attempt names the chat it helps in, so its rounds are no second proof.
+#[tokio::test]
+async fn a_helpers_attempt_names_the_chat_it_helps_in() {
+    let memory = memory();
+    let handle = handle(memory.clone());
+    let (agent, _) = agent(
+        &handle,
+        None,
+        vec![vec![call("c1", "si_record", record_args())]],
+    );
+    let helper = session_conversation_id("ada:chat-1", RunId::new());
+    run_in(Arc::new(MemoryStore::new()), agent, Some(&helper)).await;
+    let problems = memory.recall(&scope()).await.unwrap();
+    assert_eq!(
+        problems[0].attempts[0].provenance.conversation,
+        "ada:chat-1"
+    );
 }

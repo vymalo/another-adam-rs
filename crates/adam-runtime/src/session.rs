@@ -126,6 +126,30 @@ pub fn parse_session_conversation_id(conversation_id: &str) -> Option<(String, R
     Some((unescape(escaped)?, RunId(parsed)))
 }
 
+/// The conversation a person can open that `conversation_id` belongs to: a session's or a timer's
+/// parent, up to the first that is neither. An id that names no parent is its own answer.
+///
+/// ```
+/// use adam_core::RunId;
+/// use adam_runtime::{root_conversation_id, session_conversation_id};
+///
+/// let helper = session_conversation_id("alice:ctx1", RunId::new());
+/// let nested = session_conversation_id(&helper, RunId::new());
+/// assert_eq!(root_conversation_id(&nested), "alice:ctx1");
+/// assert_eq!(root_conversation_id("alice:ctx1"), "alice:ctx1");
+/// ```
+pub fn root_conversation_id(conversation_id: &str) -> String {
+    let mut id = conversation_id.to_owned();
+    // Each parent is shorter than its child, so this ends.
+    while let Some(parent) = parse_session_conversation_id(&id)
+        .map(|(parent, _)| parent)
+        .or_else(|| parse_timer_conversation_id(&id))
+    {
+        id = parent;
+    }
+    id
+}
+
 /// The session a conversation id names, if it is a session conversation of `parent_conversation`
 /// itself (not of a session's own children).
 pub(crate) fn session_of(parent_conversation: &str, conversation_id: &str) -> Option<RunId> {

@@ -15,8 +15,8 @@ use adam_memory::{
     AttemptDraft, AttemptId, Audience, Candidate, Evidence, EvidenceDraft, EvidenceLimits,
     EvidenceRecord, EvidenceSettings, InProcessEvidence, InProcessSiMemory, Lesson, LessonDraft,
     LessonProvenance, LessonSettings, LessonState, Observation, Outcome, PlainRate, Problem,
-    PromotionId, PromotionPolicy, Provenance, Scope, Scrubber, SiMemory, SuccessScore, prepare,
-    prepare_evidence, wilson_lower_bound,
+    PromotionId, PromotionPolicy, Provenance, Scope, Scrubber, SiMemory, Sources, SuccessScore,
+    prepare, prepare_evidence, wilson_lower_bound,
 };
 
 use crate::{Plan, at, audience, memory_scope, repository_scope, scope};
@@ -287,6 +287,43 @@ pub mod promotion_cases {
         assert!(
             candidates_of(&rule, &failed_elsewhere, &[], &wide_open).is_empty(),
             "a scope with no success is not a second scope"
+        );
+    }
+
+    /// Where chats are the sources ([`Sources::Conversations`]) one L1 scope is enough, and one chat
+    /// alone never is, whatever the policy asks for. The chats of two L1 scopes are not added: one
+    /// chat may have written to both.
+    ///
+    /// # Panics
+    ///
+    /// When one chat makes a candidate, or enough chats of one L1 scope do not.
+    pub fn where_chats_are_the_sources_one_chat_alone_is_never_a_candidate(rule: Rule) {
+        let a = audience("adam-coder");
+        let clean = [Outcome::Success; 3];
+        let of = |scope: &str, chats: u32| record(&a, scope, ROOT, (100, 0, 100, chats), &clean, 1);
+        let policy = PromotionPolicy::default().sources(Sources::Conversations);
+        let found = candidates_of(&rule, &[of("l1-a", 3)], &[], &policy);
+        assert_eq!(found.len(), 1, "three chats of one scope");
+        assert_eq!((found[0].conversations, found[0].l1_scopes.len()), (3, 1));
+        assert!(candidates_of(&rule, &[of("l1-a", 2)], &[], &policy).is_empty());
+
+        let wide_open = policy
+            .min_l1_scopes(0)
+            .min_successes(0)
+            .min_runs(0)
+            .min_conversations(0)
+            .min_score(0.0);
+        assert_eq!(
+            candidates_of(&rule, &[of("l1-a", 2)], &[], &wide_open).len(),
+            1
+        );
+        assert!(
+            candidates_of(&rule, &[of("l1-a", 1)], &[], &wide_open).is_empty(),
+            "a policy asking for fewer than two chats is read as two"
+        );
+        assert!(
+            candidates_of(&rule, &[of("l1-a", 1), of("l1-b", 1)], &[], &wide_open).is_empty(),
+            "one chat seen by two scopes is one chat"
         );
     }
 
@@ -897,6 +934,64 @@ pub mod promotion_cases {
         );
     }
 
+    /// Where chats are the sources, `evidence()` counts the chats that saw a success: several runs
+    /// of one chat once, and neither a chat nobody can name nor one that only saw a failure.
+    ///
+    /// # Panics
+    ///
+    /// When a chat is counted that proves nothing, or twice.
+    pub async fn evidence_counts_the_chats_that_prove_something(rule: Rule) {
+        let si = InProcessSiMemory::new(Plan::default().settings);
+        let sc = scope("evidence-chats");
+        let (s, f) = (Some(Outcome::Success), Some(Outcome::Failure));
+        let unnamed = Provenance::UNNAMED;
+        observed_problems(
+            &si,
+            &sc,
+            ROOT,
+            &[
+                ("a1", RunId::new(), "c1", s, "fix"),
+                ("a2", RunId::new(), "c1", s, "fix"),
+                ("a3", RunId::new(), "c2", s, "fix"),
+                ("a4", RunId::new(), "c3", f, "fix"),
+                ("a5", RunId::new(), unnamed, s, "fix"),
+            ],
+        )
+        .await;
+        let nameless = "the port was taken";
+        observed_problems(
+            &si,
+            &sc,
+            nameless,
+            &[
+                ("b1", RunId::new(), unnamed, s, "fix"),
+                ("b2", RunId::new(), unnamed, s, "fix"),
+            ],
+        )
+        .await;
+        let problems = si.recall(&sc).await.expect("a readable memory");
+        let count = |sources: Sources, root: &str| {
+            (rule.evidence)(
+                &problems,
+                &audience("adam-coder"),
+                "l1-a",
+                &PromotionPolicy::default().sources(sources),
+                &EvidenceLimits::default(),
+                later(Duration::from_secs(60)),
+            )
+            .into_iter()
+            .find(|draft| draft.root_cause == root)
+            .map(|draft| draft.conversations)
+        };
+        assert_eq!(count(Sources::Conversations, ROOT), Some(2), "c1 and c2");
+        assert_eq!(count(Sources::L1Scopes, ROOT), Some(3), "c1, c2 and c3");
+        assert_eq!(
+            count(Sources::Conversations, nameless),
+            Some(1),
+            "the least a draft may say, and never enough by itself"
+        );
+    }
+
     /// `evidence()` keeps at most `EvidenceLimits::last_outcomes` outcomes, newest first, takes the
     /// latest attempt's remedy when none succeeded, merges two spellings of one root cause into one
     /// draft and makes none for a problem with no observed attempt.
@@ -1307,6 +1402,21 @@ pub mod rule_doubles {
         Rule::new(adam_memory::evidence, candidates)
     }
 
+    /// Reads every policy as one whose sources are L1 scopes. Fails
+    /// `where_chats_are_the_sources_one_chat_alone_is_never_a_candidate`.
+    #[must_use]
+    pub fn sources_blind() -> Rule {
+        fn candidates(
+            r: &[EvidenceRecord],
+            l: &[Lesson],
+            p: &PromotionPolicy,
+            n: Timestamp,
+        ) -> Vec<Candidate> {
+            reference_candidates(r, l, &p.clone().sources(Sources::L1Scopes), n)
+        }
+        Rule::new(adam_memory::evidence, candidates)
+    }
+
     /// Ignores the lessons. Fails `an_active_lesson_with_the_key_blocks_it`.
     #[must_use]
     pub fn lesson_blind() -> Rule {
@@ -1418,6 +1528,7 @@ macro_rules! promotion_conformance {
             $crate::promotion_conformance!(@sync
                 exactly_at_each_threshold_is_a_candidate
                 one_l1_scope_alone_is_never_a_candidate
+                where_chats_are_the_sources_one_chat_alone_is_never_a_candidate
                 the_same_evidence_twice_is_one_candidate
                 a_failure_among_the_last_three_blocks_it
                 a_lesson_never_widens
@@ -1435,6 +1546,7 @@ macro_rules! promotion_conformance {
             );
             $crate::promotion_conformance!(@async
                 evidence_counts_the_observed_attempts_in_the_window
+                evidence_counts_the_chats_that_prove_something
                 evidence_bounds_merges_and_falls_back
                 evidence_leaves_what_may_not_leave_l1
                 evidence_is_never_refused_by_submit
