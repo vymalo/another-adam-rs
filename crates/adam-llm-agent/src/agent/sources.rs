@@ -422,6 +422,12 @@ pub(super) fn forwarded_resume_id(waking: &str, child: RunId) -> String {
     format!("{}:{waking}:{child}", crate::MODEL_RESUME_KIND)
 }
 
+/// The id of the message by which a run hands the person's message `answer` down to `child`: derived,
+/// as [`forwarded_resume_id`] is.
+pub(super) fn forwarded_answer_id(answer: &str, child: RunId) -> String {
+    format!("adam.answer:{answer}:{child}")
+}
+
 /// `messages` with every tool output over [`OVERFLOW_OUTPUT_CHARS`] shortened, for the summary
 /// request that follows a rejection: the history was too long for the provider once already.
 pub(super) fn shortened_for_overflow(messages: &[Message]) -> Vec<Message> {

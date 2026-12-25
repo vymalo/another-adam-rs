@@ -45,8 +45,8 @@ use crate::compaction::{
     RETRY_AFTER_TURNS,
 };
 use crate::conversation::{
-    ArtifactRef, Conversation, FixedSystem, LOCALE_CONTEXT_KEY, LimitHit, LimitKind, Loaded,
-    Loader, MODEL_CONTEXT_KEY, ModelSwitch, PendingQuestion, PendingRemote, PendingRun,
+    ArtifactRef, ChildQuestion, Conversation, FixedSystem, LOCALE_CONTEXT_KEY, LimitHit, LimitKind,
+    Loaded, Loader, MODEL_CONTEXT_KEY, ModelSwitch, PendingQuestion, PendingRemote, PendingRun,
     PendingSession, PendingWait, REASONING_EFFORT_CONTEXT_KEY, Repeats, asks_to_close,
     asks_to_edit, parse_context, parse_model_run, parse_prompt_statement, parse_root_run,
     parse_root_step, parse_session, parse_user_text,

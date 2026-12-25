@@ -813,8 +813,23 @@ impl Ctx {
     /// [`Transient`](AgentError::Transient). A child whose record does not decode is nothing to
     /// wake, not the parent's failure (a look at it reports the damage instead).
     pub async fn resume_child(&self, run: RunId, id: impl Into<String>) -> Result<(), AgentError> {
+        let resume = Inbound::new(RESUME_KIND, serde_json::json!({})).with_id(id.into());
+        self.tell_child(run, resume).await.map(drop)
+    }
+
+    /// Deliver `inbound` to a child of this run: what a run that shows the question of a child it
+    /// waits on sends it, with the person's answer. Returns whether the child took it: `false` for
+    /// one that has ended or cannot be read.
+    ///
+    /// Give `inbound` an id derived from what woke this run, so that a step that runs again sends the
+    /// same one.
+    ///
+    /// # Errors
+    ///
+    /// As [`resume_child`](Self::resume_child).
+    pub async fn tell_child(&self, run: RunId, inbound: Inbound) -> Result<bool, AgentError> {
         let Some(rec) = self.store.load_run(run).await.map_err(store_error)? else {
-            return Ok(());
+            return Ok(false);
         };
         if rec.parent_id != Some(self.run) {
             return Err(AgentError::permanent(format!(
@@ -822,16 +837,15 @@ impl Ctx {
                 self.run
             )));
         }
-        let inbound = Inbound::new(RESUME_KIND, serde_json::json!({})).with_id(id.into());
         match self.runtime.deliver(run, inbound).await {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(true),
             // It ended between the read and the delivery: there is nothing left to wake.
-            Err(RuntimeError::Finished { .. } | RuntimeError::NotFound(_)) => Ok(()),
+            Err(RuntimeError::Finished { .. } | RuntimeError::NotFound(_)) => Ok(false),
             // Its record does not decode: nothing can be woken, and a child's damage does not fail
             // the parent (as a look at a corrupt child reports it instead).
             Err(e @ RuntimeError::Corrupt { .. }) => {
                 tracing::warn!(%run, error = %e, "the child's record is unreadable; nothing to wake");
-                Ok(())
+                Ok(false)
             }
             Err(RuntimeError::Store(e)) => Err(AgentError::Store(e)),
             Err(RuntimeError::Agent(e)) => Err(e),

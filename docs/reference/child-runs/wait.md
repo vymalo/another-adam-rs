@@ -13,3 +13,17 @@ leaves the root `input-required` with a stale reason until a message or resume w
 
 **`Conversation::pending_wait`** is what the parent is parked on. It is a `Question` for the user (once `pending_question`; state stored under that name still loads) or a `Run` for a child. A2A reads a run parked on a timer as `working`, and only a run
 parked with no timer as `input-required`. A parent waiting for a child is `working`. If the child waits until woken, the parent waits with no timer and reads `input-required` with the child's reason.
+
+## Who may ask the person
+
+| Run | Where its question shows |
+|---|---|
+| the main run | on its own task |
+| a round of an `open` session whose client activated `child-sessions/v1` | in the session's own context |
+| round 1 of any other helper, started with `wait: true` by a run that may itself ask | on the task of the run that waits |
+| any other helper: one in the background, a later round, a copy of the agent itself (`general`), a run with nobody watching | nowhere: the call is refused, and the helper says what it needs in its report |
+
+In the third case the waiting run copies the helper's question to `pending_wait.child_question`, waits with no timer and
+reads `input-required`. The next message the person sends to that task goes to the helper, not to the parent's model. A
+helper of a helper asks through both. The helper's time limit goes on while it waits. A host's own one-shot tool
+(`ToolCtx::start_one_shot_session`) does not carry questions, and no helper can wait for an approval.

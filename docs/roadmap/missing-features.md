@@ -6,4 +6,4 @@ Part of the [roadmap](../../ROADMAP.md). None has a card yet.
 |---|---|
 | Images out, made by the model | deferred by the owner until a provider is named |
 | Encrypted webhook credentials, an extended card per caller | A2A push notifications (ADR 0030) |
-| A plain subagent asks the person; the person talks to a running subagent | reach and steer a helper |
+| The person talks to a running subagent that is no open session | steer a helper |

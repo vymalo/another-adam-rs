@@ -1950,6 +1950,24 @@ impl ToolCtx {
         })
     }
 
+    /// Whether a tool of this run may ask the person, as [`Conversation::may_ask`] says it from the
+    /// state: read from what the call was given.
+    pub(crate) fn may_ask(&self) -> bool {
+        if crate::conversation::asks_through(&self.context, self.run_id) {
+            return true;
+        }
+        self.context.get(crate::CANNOT_ASK_CONTEXT_KEY) != Some(&Value::Bool(true))
+            && match &self.session {
+                Some(header) => header.mode.takes_person_messages() && header.visible,
+                None => {
+                    self.root_run == self.run_id
+                        && self.conversation_id.as_deref().is_none_or(|c| {
+                            adam_runtime::parse_session_conversation_id(c).is_none()
+                        })
+                }
+            }
+    }
+
     /// The first message of a child of this run (or of a session's round): `message`, the run and
     /// step the child works under, and the protected context keys of this run.
     pub(crate) fn child_message(&self, message: &str) -> Inbound {

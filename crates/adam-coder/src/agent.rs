@@ -1384,6 +1384,9 @@ fn commands_end_with(transition: &Transition<Conversation>, child: bool) -> Opti
             if matches!(
                 state.pending_wait,
                 Some(adam_llm_agent::PendingWait::Question(_))
+            ) || matches!(
+                &state.pending_wait,
+                Some(adam_llm_agent::PendingWait::Session(wait)) if wait.child_question.is_some()
             ) =>
         {
             Some("the run waits for the person's answer")
@@ -1773,6 +1776,7 @@ mod commands_tests {
                 tool: "subagent_read".into(),
                 session: adam_core::RunId::new(),
                 model_wait: None,
+                child_question: None,
             }),
         ] {
             assert_eq!(commands_end_with(&parked(Some(wait)), false), None);
