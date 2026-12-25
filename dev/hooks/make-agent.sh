@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes the coder's folder for the hooks scenario (ADR 0050): a copy of the shipped folder
 # (`crates/adam-coder/agent`) whose root lists the `audit` plugin the coder registers, so
-# `dev/hooks-e2e.sh` can read the audit line of a refused call. Nothing else differs, and nothing is
+# `cargo xtask dev e2e hooks` can read the audit line of a refused call. Nothing else differs, and nothing is
 # copied into the repository: the copy is made at the moment of the run, so it cannot drift.
 #
 #   CODER_AGENT_DIR=$(sh dev/hooks/make-agent.sh) docker compose -f compose.yaml \

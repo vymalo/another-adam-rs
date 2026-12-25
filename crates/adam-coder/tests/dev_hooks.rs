@@ -1,6 +1,6 @@
 //! The dev stack's hook program (`dev/hooks/no-git-push.sh`, ADR 0050 slices P1 and P2) decides
 //! every way the coder has to push, through the real adapter and the real file the stack mounts.
-//! `dev/hooks-e2e.sh` runs the same program in the compose stack; this test is its unit: each shape
+//! `cargo xtask dev e2e hooks` runs the same program in the compose stack; this test is its unit: each shape
 //! of call is decided here, so the e2e only has to show that the wiring holds.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests assert by unwrapping

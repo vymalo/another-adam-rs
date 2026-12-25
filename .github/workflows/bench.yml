@@ -6,10 +6,12 @@ on:
     branches: [main]
     paths:
       - 'bench/**'
+      - 'tools/xtask/src/bench.rs'
       - '.github/workflows/bench.yml'
   pull_request:
     paths:
       - 'bench/**'
+      - 'tools/xtask/src/bench.rs'
       - '.github/workflows/bench.yml'
 
 concurrency:

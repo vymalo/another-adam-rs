@@ -15,10 +15,10 @@ An SSE stream of updates, steps and artifacts ends in `TASK_STATE_COMPLETED` wit
 The agent card is at `/.well-known/agent-card.json`, public like `/healthz`. Swagger UI is at `/docs`: **Authorize**
 with the token.
 
-From a terminal: `dev/chat.sh` (the general agent) or `dev/chat.sh http://127.0.0.1:8080` (the coder). It keeps one
+From a terminal: `cargo xtask dev chat` (the general agent) or `cargo xtask dev chat http://127.0.0.1:8080` (the coder). It keeps one
 conversation and prints steps and the answer. For a real model add `-f dev/compose.real-model.yaml`:
 [try the agents](../../tutorials/try-the-agents.md).
 
-Other scenarios (a scratch project, a second repository, a repository created on request, a GitHub App) are scripts:
-[testing](../testing.md). A run's commands run in the coder's container; on
+Other scenarios (a scratch project, a second repository, a repository created on request, a GitHub App) are variants of `cargo xtask dev e2e coder`:
+[testing](../testing/other-checks.md). A run's commands run in the coder's container; on
 Kubernetes a repository's environment is a run pod of its image (ADR 0052).

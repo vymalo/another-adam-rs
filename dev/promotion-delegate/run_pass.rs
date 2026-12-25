@@ -1,5 +1,5 @@
 //! Runs ONE promotion pass against a delegate over A2A and prints what happened (ADR 0096, slice P4),
-//! for `dev/promotion-e2e.sh`.
+//! for `cargo xtask dev e2e promotion`.
 //!
 //! The binaries cannot host an `a2a` pass yet (no durable evidence store, ADR 0096 slice P2 note), so
 //! this builds the pass from the same parts `adam-agent` and `adam-coder` will use: the in-process L1,

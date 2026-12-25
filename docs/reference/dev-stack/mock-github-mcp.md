@@ -8,4 +8,4 @@ over the same transport (`http://127.0.0.1:8085/mcp`).
 - It answers JSON with no session id and no standalone stream (`GET` and `DELETE` are `405`). `rmcp`, the client of `adam-mcp`, accepts that (*verified* by `cargo test -p adam-mcp --test wiremock_compose`, which CI runs).
 - The dev `mcp.json` holds no credential. The coder sends each call's credentials, and a placeholder
   (`ghs_adam_listing_only`) to list the tools at startup.
-- `dev/coder-e2e.sh` reads the mock's journal.
+- `cargo xtask dev e2e coder` reads the mock's journal.

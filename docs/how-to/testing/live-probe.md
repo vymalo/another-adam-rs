@@ -2,7 +2,7 @@
 
 Part of [testing](../testing.md).
 
-`dev/live-probe.sh` checks that each model wire still works end to end against a real model. For each target it starts
+`cargo xtask dev live-probe` checks that each model wire still works end to end against a real model. For each target it starts
 `adam-agent` on `dev/agents/probe/agent` and asks it over A2A for three turns:
 
 | Turn | Passes when |

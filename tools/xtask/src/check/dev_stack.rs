@@ -15,6 +15,11 @@ use regex::Regex;
 
 use crate::util::{TempDir, root};
 
+/// What drives the dev stack.
+const SCENARIOS: &str = "tools/xtask/src/dev";
+/// The coder's scenario: it names every variant.
+const CODER_E2E: &str = "tools/xtask/src/dev/e2e/coder.rs";
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Scan {
     Engine,
@@ -49,15 +54,16 @@ impl Scan {
     /// dropped root, so a root list that lacks one is refused.
     fn required(self) -> &'static [&'static str] {
         match self {
-            Scan::Engine | Scan::Override => &["dev", ".github"],
+            Scan::Engine | Scan::Override => &["dev", ".github", SCENARIOS],
             Scan::Scenarios => &[
                 "dev",
+                SCENARIOS,
                 ".github",
                 "docs/reference",
                 "docs/how-to",
                 "docs/tutorials",
             ],
-            Scan::E2eScript => &["dev/coder-e2e.sh"],
+            Scan::E2eScript => &[CODER_E2E],
         }
     }
 }
@@ -186,13 +192,14 @@ fn problems(base: &Path) -> Vec<String> {
         (
             "the dev stack and CI name a container engine: ADR 0052 removes it (the lines above)",
             Scan::Engine,
-            &["dev", ".github"],
+            &["dev", ".github", SCENARIOS],
         ),
         (
             "a removed e2e scenario is named again: ADR 0052 removes devcontainer, default-env, broken-env and no-runtime",
             Scan::Scenarios,
             &[
                 "dev",
+                SCENARIOS,
                 ".github",
                 "docs/reference",
                 "docs/how-to",
@@ -203,14 +210,14 @@ fn problems(base: &Path) -> Vec<String> {
         (
             "a script or workflow names the removed devcontainer override: ADR 0052 removes dev/compose.devcontainer.yaml",
             Scan::Override,
-            &["dev", ".github"],
+            &["dev", ".github", SCENARIOS],
         ),
-        // The e2e script ran the four; it reads no devcontainer configuration itself, so the word has
+        // The coder's scenario ran the four; it reads no devcontainer configuration itself, so the word has
         // no place there at all (a case alternative is enough to accept a scenario again).
         (
-            "dev/coder-e2e.sh names a devcontainer scenario again",
+            "the coder's end-to-end scenario names devcontainer again",
             Scan::E2eScript,
-            &["dev/coder-e2e.sh"],
+            &[CODER_E2E],
         ),
     ];
     for (message, scan, roots) in trees {
@@ -252,10 +259,11 @@ mod tests {
             "docs/reference",
             "docs/how-to",
             "docs/tutorials",
+            "tools/xtask/src/dev/e2e",
         ] {
             std::fs::create_dir_all(t.path().join(d)).unwrap();
         }
-        std::fs::write(t.path().join("dev/coder-e2e.sh"), "echo ok\n").unwrap();
+        std::fs::write(t.path().join(CODER_E2E), "// ok\n").unwrap();
         for (p, c) in files {
             let full = t.path().join(p);
             std::fs::create_dir_all(full.parent().unwrap()).unwrap();
@@ -303,6 +311,20 @@ mod tests {
     }
 
     #[test]
+    fn the_scenarios_are_scanned() {
+        for word in ["podman", "compose.devcontainer.yaml", "no-runtime"] {
+            let t = tree(&[("tools/xtask/src/dev/e2e/new.rs", word)]);
+            assert_eq!(problems(t.path()).len(), 1, "{word}");
+        }
+        let t = tree(&[(CODER_E2E, "enum Variant { Devcontainer } // devcontainer")]);
+        let p = problems(t.path());
+        assert!(
+            p.iter().any(|m| m.contains("names devcontainer again")),
+            "{p:?}"
+        );
+    }
+
+    #[test]
     fn a_returned_path_fails() {
         let t = tree(&[("dev/podman/x", "y\n")]);
         let p = problems(t.path());
@@ -315,14 +337,14 @@ mod tests {
     #[test]
     fn a_narrowed_root_list_is_refused() {
         let t = tree(&[]);
-        let e = scan_over(Scan::Engine, &["dev"], t.path()).unwrap_err();
+        let e = scan_over(Scan::Engine, &["dev", SCENARIOS], t.path()).unwrap_err();
         assert!(e.to_string().contains("no longer reads .github"));
     }
 
     #[test]
     fn a_missing_root_is_refused() {
         let t = TempDir::new("empty").unwrap();
-        let e = scan_over(Scan::Engine, &["dev", ".github"], t.path()).unwrap_err();
+        let e = scan_over(Scan::Engine, &["dev", ".github", SCENARIOS], t.path()).unwrap_err();
         assert!(e.to_string().contains("did not read every root"));
     }
 }

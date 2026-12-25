@@ -5,7 +5,7 @@ Two examples in `dev/promotion-delegate/` make the extension runnable:
 - `promotion-delegate` is a small `adam-a2a` server whose card declares `promotion/v1`. It judges by a fixed rule with no model: approve, unless the remedy holds `rm -rf`, `--force`, `--no-verify` or `| sh`. `DELEGATE_LISTEN` (default `127.0.0.1:8095`) and `DELEGATE_TOKEN` (default the dummy `dev-token`) configure it.
 - `promotion-pass` runs one `A2aPass` over in-process stores with two candidates against `DELEGATE_URL`, and prints one `key=value` line per fact.
 
-`dev/promotion-e2e.sh` builds both and asserts the outcome. It expects a card with the extension, one lesson with the delegate's text, one rejection and an advanced watermark. A wrong token must fail and write nothing. It is not in CI.
+`cargo xtask dev e2e promotion` builds both and asserts the outcome. It expects a card with the extension, one lesson with the delegate's text, one rejection and an advanced watermark. A wrong token must fail and write nothing. It is not in CI.
 
 ## Tests
 

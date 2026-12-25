@@ -11,4 +11,4 @@ Part of the [bench guide](../README.md). Paths are under `bench/lib/` unless not
 | `runner.mjs` | one run through its states, resume of the ledger, a plan one run at a time |
 | `plan.mjs`, `schedule.mjs`, `budget.mjs`, `run-cli.mjs` | task blocks in a seeded balanced order; slots and the wait for budget; the pilot's budget and its confirmation; `bench pilot`, `confirm`, `run`, `regrade` |
 | `doctor.mjs` | `bench doctor` |
-| `agent-script.mjs`, `dryrun.mjs`, `dryrun-checks.mjs`, `bench/dry-run.sh` | the scripted model's turns, the dry run and what it asserts |
+| `agent-script.mjs`, `dryrun.mjs`, `dryrun-checks.mjs`, `cargo xtask bench dry-run` | the scripted model's turns, the dry run and what it asserts |

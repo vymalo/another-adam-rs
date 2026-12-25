@@ -1,6 +1,6 @@
 # Get started: a folder agent answers in minutes
 
-One success: the local stack up, a folder agent served, one message over A2A, its answer. `dev/agent-e2e.sh` runs these
+One success: the local stack up, a folder agent served, one message over A2A, its answer. `cargo xtask dev e2e agent` runs these
 commands in CI.
 
 Needs Docker with Compose v2, `curl`, `jq`, about 3 GB of disk, and ports 8084 (agent) and 5432 (Postgres) free.

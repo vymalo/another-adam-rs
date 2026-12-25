@@ -1,4 +1,4 @@
-// The dry run (`bench dry-run`, bench/dry-run.sh): the whole path with no model and no money. A scripted model
+// The dry run (`bench dry-run`, cargo xtask bench dry-run): the whole path with no model and no money. A scripted model
 // stands in for the endpoint and drives both agents through the three self-test tasks (bench/tasks/self) on the
 // stack of bench/compose.yaml. It proves, from the ledger (dryrun-checks.mjs):
 //   1. the grades are 1, 1, 0, for both agents;

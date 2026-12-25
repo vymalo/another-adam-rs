@@ -1,7 +1,7 @@
 name: bench dry run
 
-# The benchmark harness's dry run (bench/dry-run.sh): both agents on three self-test tasks and a scripted model, on the
-# stack of bench/compose.yaml with the arms as host containers of the task images. It needs the host's Docker and pulls
+# The benchmark harness's dry run (cargo xtask bench dry-run): both agents on three self-test tasks and a scripted
+# model, on the stack of bench/compose.yaml with the arms as host containers of the task images. It needs the host's Docker and pulls
 # the coder image (about 9.7 GB), so it is started by hand; the ordinary tests of the harness are bench.yml's. No model,
 # no key, no money.
 on:
@@ -31,10 +31,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
+      - uses: ./.github/actions/xtask
       - name: Tests that need no container runtime
         run: node --test "bench/test/*.test.mjs"
       - name: Dry run
         env:
           PHASE: ${{ inputs.phase }}
         run: |
-          BENCH_TEST_DOCKER=1 BENCH_TEST_REQUIRE_DOCKER=1 sh bench/dry-run.sh --phase "${PHASE:-all}"
+          BENCH_TEST_DOCKER=1 BENCH_TEST_REQUIRE_DOCKER=1 cargo xtask bench dry-run --phase "${PHASE:-all}"
