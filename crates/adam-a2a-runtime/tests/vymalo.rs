@@ -14,9 +14,9 @@ use adam_a2a::{
     TaskBackend, TaskEvent, UI_CATALOG_EXTENSION,
 };
 use adam_a2a_runtime::{
-    CONTEXT_A2UI_RENDERER, CONTEXT_CALLER, CONTEXT_LOCALE, CONTEXT_MENTIONS, CONTEXT_THREAD_TOOLS,
-    CONTEXT_UI_CATALOG, CONTEXT_UI_REF, CONTEXT_UPLOADS, RuntimeTaskBackend, UNREADABLE_CALLER,
-    asked_by_an_agent, vymalo_inbound,
+    CONTEXT_A2UI_RENDERER, CONTEXT_CALLER, CONTEXT_LOCALE, CONTEXT_MENTIONS, CONTEXT_QUESTIONS,
+    CONTEXT_THREAD_TOOLS, CONTEXT_UI_CATALOG, CONTEXT_UI_REF, CONTEXT_UPLOADS, RuntimeTaskBackend,
+    UNREADABLE_CALLER, asked_by_an_agent, vymalo_inbound,
 };
 use adam_core::{DynStore, MemoryStore, RunId};
 use adam_llm_agent::{Conversation, LlmAgent, Tool, ToolCtx, ToolError, ToolOutput};
@@ -445,6 +445,32 @@ fn the_offer_key_is_one_the_run_deletes_when_a_context_is_dropped() {
         adam_llm_agent::RENDERER_OFFER_CONTEXT_KEY
     );
     assert!(adam_llm_agent::PER_MESSAGE_CONTEXT_KEYS.contains(&CONTEXT_A2UI_RENDERER));
+    assert_eq!(
+        CONTEXT_QUESTIONS,
+        adam_llm_agent::QUESTIONS_OFFER_CONTEXT_KEY
+    );
+    assert!(adam_llm_agent::PER_MESSAGE_CONTEXT_KEYS.contains(&CONTEXT_QUESTIONS));
+}
+
+#[test]
+fn a_message_says_that_its_client_reads_an_options_code_or_takes_it_back() {
+    let read = |metadata: Value| {
+        let mut message = Message::new(Role::User, vec![Part::text("hi")]);
+        message.metadata = serde_json::from_value(metadata).unwrap();
+        vymalo_inbound(&message).unwrap().payload["context"][CONTEXT_QUESTIONS].clone()
+    };
+    let uri = adam_a2a::QUESTIONS_EXTENSION;
+    assert_eq!(
+        read(json!({uri: {"optionCode": true, "later": 1}})),
+        json!({"optionCode": true})
+    );
+    for none in [
+        json!({}),
+        json!({uri: {"optionCode": "yes"}}),
+        json!({uri: true}),
+    ] {
+        assert_eq!(read(none.clone()), Value::Null, "{none}");
+    }
 }
 
 /// A `catalogId` is at most 256 bytes (the contract's limit): 256 is kept, 257 is left out.

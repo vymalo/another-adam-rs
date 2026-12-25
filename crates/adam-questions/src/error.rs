@@ -201,6 +201,8 @@ pub enum SetCode {
     BadLabel,
     /// An option `description` is over 300 characters.
     OptionDescriptionTooLong,
+    /// An option's `code` is empty, over 2 KiB, or holds a control character.
+    BadCode,
     /// A `single` question has more than one recommended option.
     ManyRecommended,
     /// More than 4 attachments on an option, or 16 in the set.
@@ -221,7 +223,7 @@ pub enum SetCode {
 
 impl SetCode {
     /// Every code.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::UnsupportedVersion,
         Self::TooLarge,
         Self::BadAskId,
@@ -237,6 +239,7 @@ impl SetCode {
         Self::DuplicateOption,
         Self::BadLabel,
         Self::OptionDescriptionTooLong,
+        Self::BadCode,
         Self::ManyRecommended,
         Self::TooManyAttachments,
         Self::BadAttachment,
@@ -265,6 +268,7 @@ impl SetCode {
             Self::DuplicateOption => "duplicate_option",
             Self::BadLabel => "bad_label",
             Self::OptionDescriptionTooLong => "option_description_too_long",
+            Self::BadCode => "bad_code",
             Self::ManyRecommended => "many_recommended",
             Self::TooManyAttachments => "too_many_attachments",
             Self::BadAttachment => "bad_attachment",
@@ -294,6 +298,7 @@ impl SetCode {
             | Self::DuplicateOption
             | Self::BadLabel
             | Self::OptionDescriptionTooLong
+            | Self::BadCode
             | Self::ManyRecommended
             | Self::TooManyAttachments
             | Self::BadAttachment

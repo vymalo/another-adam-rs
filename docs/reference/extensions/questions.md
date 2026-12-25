@@ -11,6 +11,10 @@ media type `application/vnd.vymalo.questions+json` with the set.
 The answer is a data part of `application/vnd.vymalo.questions-answer+json` (files it names are `file-refs/v1` parts). A
 broken one is asked again with its code; a good one reaches the model as a short summary.
 
+An option may carry `code`: up to 2 KiB of plain text, the lines it stands for. The agent sends it only when the person's latest
+message has `{"optionCode": true}` in its metadata under the extension's URI. For any other client the code is in the
+question's `description`.
+
 - "Not now" (`skipped: true`) ends the call and the run goes on.
 - Words typed instead of the set reach the model as they are. No words are a consent to a repository or a merge.
 - `ask_user` and its `Choices` form are gone.

@@ -8,6 +8,9 @@ An inbound data part `...questions-answer+json` goes whole into payload `questio
 `{"oversize": true}`). A person's line that starts like an answer summary is marked `(typed) `, so only
 a tool's own summary reads as an answer.
 
+A message's `metadata[questions/v1]` `{"optionCode": true}` says that its client reads an option's `code`. It is the run's
+context `vymalo.questions` until the next message, which says it again or takes it away.
+
 ## `start.config.sessionSend`
 
 A boolean: the person's switch on a session's `session_send` tool, set at session start. `false`

@@ -19,7 +19,7 @@ plan_check	966	241
 plan_work	1213	303
 prepare_workspace	1463	365
 publish_scratch	2110	527
-questions	4460	1115
+questions	4574	1143
 read_file	1333	333
 read_files	1332	333
 read_output	936	234
@@ -31,7 +31,7 @@ run_checks	2950	737
 run_command	2000	500
 search_files	1380	345
 share_file	1843	460
-show	1458	364
+show	1626	406
 start_command	2224	556
 start_scratch	1245	311
 stop_command	666	166

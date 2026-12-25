@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use a2a::{Message, Part, PartContent};
 use adam_a2a::{
     A2UI_MEDIA_TYPE, Caller, LOCALE_EXTENSION, Locale, MENTIONS_EXTENSION,
-    QUESTIONS_ANSWER_MEDIA_TYPE, THREAD_TOOLS_EXTENSION, UI_CATALOG_EXTENSION,
+    QUESTIONS_ANSWER_MEDIA_TYPE, QUESTIONS_EXTENSION, THREAD_TOOLS_EXTENSION, UI_CATALOG_EXTENSION,
 };
 use adam_runtime::Inbound;
 use serde_json::{Map, Number, Value, json};
@@ -63,6 +63,13 @@ pub const CONTEXT_LOCALE: &str = "vymalo.locale";
 /// it to `null`, which deletes it: a run that continues another must not read the earlier message's
 /// mentions as its own.
 pub const CONTEXT_MENTIONS: &str = "vymalo.mentions";
+
+/// The context key of what the client of the **latest message** reads of a question set beyond the
+/// first version of `questions/v1`: `{optionCode: true}`, an option's `code`. A message that does not
+/// say so sets it to `null`, which deletes it: a set with a member its client refuses is not shown.
+///
+/// It is one of `adam_llm_agent::PER_MESSAGE_CONTEXT_KEYS` (a test keeps the two equal).
+pub const CONTEXT_QUESTIONS: &str = "vymalo.questions";
 
 /// The most mentions one message carries (the contract's limit); the ones after it are dropped.
 pub const MAX_MENTIONS: usize = 16;
@@ -166,8 +173,11 @@ pub(crate) fn locale_into(caller: &Caller, message: &Message, inbound: &mut Inbo
 /// | the `person` member of that entry, `{said: [<strings>], omitted?}`, what the person wrote in the thread (on the message of an agent another agent asked) | context [`CONTEXT_PERSON`](crate::CONTEXT_PERSON): the same, `omitted` as an integer and only above 0; `null` for any entry under the URI without a well-formed one ([`person_said`](crate::person_said)) |
 /// | `metadata[mentions/v1]` `{mentions: [{agentId, label, start, end, name?, cardUrl?}], coordinate?: {tool}}` | context [`CONTEXT_MENTIONS`], the mentions that are well formed (at most [`MAX_MENTIONS`]) and the `coordinate` tool; a message with other extension metadata and no mentions sets it to `null` |
 ///
-/// Every message has a `context`, which says at least [`CONTEXT_A2UI_RENDERER`]: `null` when the
-/// message has no renderer capabilities, so that a run never draws with an offer of an earlier turn.
+/// | `metadata[questions/v1]` `{optionCode: true}` | context [`CONTEXT_QUESTIONS`], the same; `null` for a message without it |
+///
+/// Every message has a `context`, which says at least [`CONTEXT_A2UI_RENDERER`] and
+/// [`CONTEXT_QUESTIONS`]: `null` when the message has no renderer capabilities or does not say what
+/// it reads of a set, so that a run never draws with an offer of an earlier turn.
 /// Any other capability key and any renderer-to-agent message that does not say
 /// `"version": "1.0"` are not read: A2UI v1.0 is the only protocol.
 ///
@@ -397,7 +407,7 @@ fn cut(text: &str, max: usize) -> String {
 // ---------------------------------------------------------------------------------------------
 
 /// What the message's metadata says about the screen, as the run's inbound context. It always
-/// holds [`CONTEXT_A2UI_RENDERER`].
+/// holds [`CONTEXT_A2UI_RENDERER`] and [`CONTEXT_QUESTIONS`].
 fn context_of(metadata: &HashMap<String, Value>) -> Map<String, Value> {
     let mut context = Map::new();
     if let Some(reference) = metadata.get(UI_CATALOG_EXTENSION).and_then(catalog_ref) {
@@ -437,6 +447,11 @@ fn context_of(metadata: &HashMap<String, Value>) -> Map<String, Value> {
         None => {}
     }
     context.insert(CONTEXT_A2UI_RENDERER.to_owned(), offered(metadata));
+    let reads_code = metadata
+        .get(QUESTIONS_EXTENSION)
+        .is_some_and(|entry| entry["optionCode"] == Value::Bool(true));
+    let reads = reads_code.then(|| json!({"optionCode": true}));
+    context.insert(CONTEXT_QUESTIONS.to_owned(), reads.unwrap_or(Value::Null));
     context
 }
 
@@ -798,7 +813,7 @@ mod tests {
         assert_eq!(ours.payload["text"], default.payload["text"]);
         assert_eq!(
             ours.payload,
-            json!({"text": "add hello.txt", "context": {CONTEXT_A2UI_RENDERER: null}})
+            json!({"text": "add hello.txt", "context": {CONTEXT_A2UI_RENDERER: null, CONTEXT_QUESTIONS: null}})
         );
         assert_eq!(ours.id, m.message_id);
         assert_eq!(ours.kind, "message");
@@ -1108,7 +1123,7 @@ mod tests {
             payload["context"],
             // A message that speaks for the screen and names no agent takes the earlier mentions away.
             json!({CONTEXT_UI_REF: {"catalogId": CATALOG_ID, "version": 2, "digest": DIGEST},
-                   CONTEXT_MENTIONS: null, CONTEXT_A2UI_RENDERER: null})
+                   CONTEXT_MENTIONS: null, CONTEXT_A2UI_RENDERER: null, CONTEXT_QUESTIONS: null})
         );
         assert!(payload["context"]["vymalo.ui.ref"]["version"].is_i64());
     }
@@ -1166,7 +1181,7 @@ mod tests {
             let m = with_metadata(text_message("hi"), json!({UI_CATALOG_EXTENSION: bad}));
             assert_eq!(
                 vymalo_inbound(&m).unwrap().payload["context"],
-                json!({CONTEXT_A2UI_RENDERER: null}),
+                json!({CONTEXT_A2UI_RENDERER: null, CONTEXT_QUESTIONS: null}),
                 "{bad}"
             );
         }
@@ -1197,7 +1212,7 @@ mod tests {
         assert_eq!(
             vymalo_inbound(&m).unwrap().payload["context"],
             json!({CONTEXT_THREAD_TOOLS: grant, CONTEXT_CALLER: {"caller": "main"},
-                   CONTEXT_PERSON: null, CONTEXT_MENTIONS: null, CONTEXT_A2UI_RENDERER: null})
+                   CONTEXT_PERSON: null, CONTEXT_MENTIONS: null, CONTEXT_A2UI_RENDERER: null, CONTEXT_QUESTIONS: null})
         );
         for missing in ["url", "token", "expiresAt"] {
             let mut partial = grant.clone();
@@ -1241,7 +1256,7 @@ mod tests {
         assert!(mentions.get(CONTEXT_CALLER).is_none());
         assert_eq!(
             context(json!({"something": 1})),
-            Some(json!({CONTEXT_A2UI_RENDERER: null}))
+            Some(json!({CONTEXT_A2UI_RENDERER: null, CONTEXT_QUESTIONS: null}))
         );
     }
 
@@ -1308,7 +1323,7 @@ mod tests {
         );
         assert_eq!(
             vymalo_inbound(&text_message("hi")).unwrap().payload["context"],
-            json!({CONTEXT_A2UI_RENDERER: null})
+            json!({CONTEXT_A2UI_RENDERER: null, CONTEXT_QUESTIONS: null})
         );
     }
 
@@ -1452,20 +1467,20 @@ mod tests {
         let m = with_metadata(text_message("hi"), json!({}));
         assert_eq!(
             vymalo_inbound(&m).unwrap().payload["context"],
-            json!({CONTEXT_A2UI_RENDERER: null})
+            json!({CONTEXT_A2UI_RENDERER: null, CONTEXT_QUESTIONS: null})
         );
     }
 
     #[test]
-    fn a_message_without_extensions_has_only_the_renderer_entry_and_it_is_null() {
+    fn a_message_without_extensions_takes_the_earlier_offers_back() {
         let m = with_metadata(text_message("hi"), json!({"something": {"else": true}}));
         assert_eq!(
             vymalo_inbound(&m).unwrap().payload["context"],
-            json!({CONTEXT_A2UI_RENDERER: null})
+            json!({CONTEXT_A2UI_RENDERER: null, CONTEXT_QUESTIONS: null})
         );
         assert_eq!(
             vymalo_inbound(&text_message("hi")).unwrap().payload["context"],
-            json!({CONTEXT_A2UI_RENDERER: null})
+            json!({CONTEXT_A2UI_RENDERER: null, CONTEXT_QUESTIONS: null})
         );
     }
 
