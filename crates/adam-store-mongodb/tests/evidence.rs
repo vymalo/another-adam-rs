@@ -51,3 +51,26 @@ async fn make(plan: &EvidencePlan, scope: &MemoryScope) -> DynEvidence {
 }
 
 adam_memory_testkit::evidence_conformance!(crate::make, crate::available);
+
+/// What is opened for one person from the deployment's store is that person's.
+#[tokio::test]
+async fn scopes_opened_from_one_store_are_apart() {
+    let Some(uri) = adam_core::testing::test_env("ADAM_TEST_MONGODB_URI") else {
+        return;
+    };
+    let database = std::env::var("ADAM_TEST_MONGODB_DB").unwrap_or_else(|_| "adam_test".into());
+    let client = mongodb::Client::with_uri_str(&uri)
+        .await
+        .expect("a MongoDB client");
+    let store = MongoEvidence::new(
+        &client.database(&database),
+        collection(),
+        EvidencePlan::default().settings,
+        MemoryScope::new("opener"),
+    )
+    .expect("a collection");
+    adam_memory_testkit::scopes_cases::evidence_opened_from_one_store_is_apart(
+        std::sync::Arc::new(store),
+    )
+    .await;
+}

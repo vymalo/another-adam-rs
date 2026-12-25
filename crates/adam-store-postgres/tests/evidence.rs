@@ -109,3 +109,21 @@ async fn migrate_is_idempotent() {
     evidence.migrate().await.expect("a second migrate");
     evidence.migrate().await.expect("a third migrate");
 }
+
+/// A person's evidence opened from the deployment's store is that person's.
+#[tokio::test]
+async fn scopes_opened_from_one_store_are_apart() {
+    if !available() {
+        return;
+    }
+    migrate_once().await;
+    let evidence = PgEvidence::from_pool(
+        pool(),
+        EvidencePlan::default().settings,
+        scoped(&MemoryScope::new("opener")),
+    )
+    .with_table_prefix(TABLE_PREFIX)
+    .expect("prefix");
+    adam_memory_testkit::scopes_cases::evidence_opened_from_one_store_is_apart(Arc::new(evidence))
+        .await;
+}

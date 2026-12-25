@@ -8,14 +8,15 @@
 //! L1 scopes). A store that cannot be reached is one warning, never a refusal to serve (ADR 0081
 //! decision 12).
 
-use adam_memory::{DynEvidence, EvidenceSettings, MemoryScope};
+use adam_memory::{DynEvidenceScopes, EvidenceSettings, MemoryScope};
 
 use crate::MemoryStore;
 
 /// The database `MEMORY_URL` selects for MongoDB: the same one the lessons use.
 const MEMORY_DATABASE: &str = "adam_memory";
 
-/// The evidence store for `store`, scoped to `scope` and scrubbed by `settings`.
+/// The evidence store for `store`, scrubbed by `settings`: `scope` is the deployment's own, and the
+/// pass opens each person's from it where memory is per person.
 ///
 /// PostgreSQL creates its table and function idempotently (`PgEvidence::migrate`), as the lessons'
 /// table is. Redis only parses the URL and connects on each call. `None` when no store is named or
@@ -24,7 +25,7 @@ pub async fn promotion_evidence(
     store: Option<&MemoryStore>,
     scope: MemoryScope,
     settings: EvidenceSettings,
-) -> Option<DynEvidence> {
+) -> Option<DynEvidenceScopes> {
     let store = store?;
     match store {
         #[cfg(feature = "store-postgres")]

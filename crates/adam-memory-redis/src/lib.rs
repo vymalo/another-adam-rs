@@ -60,10 +60,12 @@ mod evidence;
 
 pub use evidence::RedisEvidence;
 
+use std::sync::Arc;
+
 use adam_core::Timestamp;
 use adam_memory::{
-    Audience, Lesson, LessonDraft, LessonSettings, Memory, MemoryError, MemoryResult, MemoryScope,
-    prepare, sort_lessons_newest_first,
+    Audience, DynMemory, Lesson, LessonDraft, LessonSettings, Memory, MemoryError, MemoryResult,
+    MemoryScope, MemoryScopes, prepare, sort_lessons_newest_first,
 };
 use async_trait::async_trait;
 use redis::aio::MultiplexedConnection;
@@ -143,7 +145,7 @@ pub struct RedisMemory {
     client: Client,
     key_prefix: String,
     /// The one connection every call shares, opened by the first.
-    connection: Mutex<Option<MultiplexedConnection>>,
+    connection: Arc<Mutex<Option<MultiplexedConnection>>>,
     record: Script,
     retire: Script,
 }
@@ -168,7 +170,7 @@ impl RedisMemory {
             scope,
             client,
             key_prefix: DEFAULT_KEY_PREFIX.to_owned(),
-            connection: Mutex::new(None),
+            connection: Arc::default(),
             record: Script::new(&format!("{LUA_SWAP}{RECORD}")),
             retire: Script::new(&format!("{LUA_SWAP}{RETIRE}")),
         })
@@ -342,6 +344,21 @@ impl Memory for RedisMemory {
             }
         };
         Ok(deleted > 0)
+    }
+}
+
+impl MemoryScopes for RedisMemory {
+    /// The same store, connection and settings, for `scope`.
+    fn open(&self, scope: &MemoryScope) -> DynMemory {
+        Arc::new(Self {
+            scope: scope.clone(),
+            settings: self.settings.clone(),
+            client: self.client.clone(),
+            key_prefix: self.key_prefix.clone(),
+            connection: self.connection.clone(),
+            record: self.record.clone(),
+            retire: self.retire.clone(),
+        })
     }
 }
 

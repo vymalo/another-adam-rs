@@ -5,6 +5,8 @@
 - `parse_reviewer_model` and `reviewer_model` read `MEMORY_PROMOTION_REVIEWER_MODEL`, `_BASE_URL`, `_API_KEY` and
   `_WIRE`. The promotion pass's judge is a model of its own, all or nothing: never the deployment's gateway and key lent
   to another alias. The deployment's model judges only when none is configured.
+- `memory_scopes_of(per_person, agent)` says whose memory a run works in. With `PERSON_MODE` on, each verified person has
+  their own with the agent and a run with no verified person has none. With it off, the memory is the calling server's.
 - `promotion_evidence(store, scope, settings)` builds the `Evidence` adapter the store of `MEMORY_URL` names
   (PostgreSQL, which creates its table, MongoDB or Redis), or `None` when none is named or it cannot be reached. Both
   binaries so file the evidence in L2.

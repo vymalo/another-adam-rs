@@ -10,7 +10,8 @@
 //!
 //! L1 is keyed by [`Scope`]: its [`Holder`] (a verified person, one agent with that person, a
 //! project, or the caller where no person is verified) and its [`Kind`] (`agent`, or one repository).
-//! No entry crosses a holder. A [`ScopeResolver`] says which scope a run has, in both tiers. Every text is scrubbed by the injected [`Scrubber`] before it is
+//! No entry crosses a holder. A [`ScopeResolver`] says which scope a run has, in both tiers, and
+//! [`MemoryScopes`] and [`EvidenceScopes`] open it in L2. Every text is scrubbed by the injected [`Scrubber`] before it is
 //! written; a text that still holds [`REDACTION_MARKER`] is refused, not stored. Every list is
 //! bounded by [`Limits`], and an agent-scoped entry may not name a repository, a path, a URL, a
 //! host or an e-mail address.
@@ -349,6 +350,19 @@ pub trait SiMemory: Send + Sync + 'static {
     /// [`MemoryError::Corrupt`] when the stored problem does not parse or belongs to another scope,
     /// or a backend failure.
     async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool>;
+
+    /// Every scope that holds a problem, in a stable order.
+    ///
+    /// For the machinery that works through one memory scope by scope, such as the promotion pass.
+    /// It is never an answer to an agent: a scope names a person.
+    ///
+    /// New required method (CLAUDE.md rule 2): every implementer must add it.
+    ///
+    /// # Errors
+    ///
+    /// A backend failure. A scope whose stored problems cannot be read is left out, so one damaged
+    /// file never stops the work of the others; a [`recall`](Self::recall) of it says why.
+    async fn scopes(&self) -> MemoryResult<Vec<Scope>>;
 }
 
 /// A [`SiMemory`] held behind an `Arc`: what a host or a tool is given.
@@ -379,6 +393,10 @@ impl<T: SiMemory + ?Sized> SiMemory for Arc<T> {
 
     async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
         (**self).forget(scope, root_cause).await
+    }
+
+    async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
+        (**self).scopes().await
     }
 }
 
@@ -473,6 +491,19 @@ impl<T: Memory + ?Sized> Memory for Arc<T> {
     }
 }
 
+/// Opens the lessons of any [`MemoryScope`] over one store.
+///
+/// A [`Memory`] is one scope's. Where each person has a scope of their own, the run's
+/// [`RunScope::l2`] says which one to open. An adapter opens over the connection it already has: no
+/// call of its own, and no failure. Two scopes opened from one store never see each other's lessons.
+pub trait MemoryScopes: Send + Sync + 'static {
+    /// The lessons of `scope`.
+    fn open(&self, scope: &MemoryScope) -> DynMemory;
+}
+
+/// A [`MemoryScopes`] held behind an `Arc`.
+pub type DynMemoryScopes = Arc<dyn MemoryScopes>;
+
 /// The L2 evidence port: what each L1 scope observed of each problem, for the promotion rule.
 ///
 /// An adapter is configured with one [`MemoryScope`] and never serves another's evidence; every key
@@ -554,6 +585,15 @@ impl<T: Evidence + ?Sized> Evidence for Arc<T> {
         (**self).forget(audience, root_cause).await
     }
 }
+
+/// Opens the evidence of any [`MemoryScope`] over one store, as [`MemoryScopes`] opens its lessons.
+pub trait EvidenceScopes: Send + Sync + 'static {
+    /// The evidence of `scope`.
+    fn open(&self, scope: &MemoryScope) -> DynEvidence;
+}
+
+/// An [`EvidenceScopes`] held behind an `Arc`.
+pub type DynEvidenceScopes = Arc<dyn EvidenceScopes>;
 
 /// Forget a lesson everywhere L2 holds it: leave the tombstone for its evidence, then delete the
 /// lesson, whatever its state. Say whether a lesson was deleted.

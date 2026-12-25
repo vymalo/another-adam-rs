@@ -177,3 +177,21 @@ async fn two_scopes_on_one_database_never_see_each_other() {
             .is_empty()
     );
 }
+
+/// A person's lessons opened from the deployment's store are that person's.
+#[tokio::test]
+async fn scopes_opened_from_one_store_are_apart() {
+    if !available() {
+        return;
+    }
+    let memory = PgMemory::from_pool(
+        pool(),
+        LessonPlan::default().settings,
+        scoped(&memory_scope("opener")),
+    )
+    .with_table_prefix(TABLE_PREFIX)
+    .expect("prefix");
+    memory.migrate().await.expect("the memory DDL");
+    adam_memory_testkit::scopes_cases::lessons_opened_from_one_store_are_apart(Arc::new(memory))
+        .await;
+}

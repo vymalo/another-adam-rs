@@ -55,6 +55,12 @@ pub struct Provenance {
     pub run: RunId,
     /// The run's conversation.
     pub conversation: String,
+    /// The agent that ran, where several agents share a scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The verified person the run was for, where several people share a scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
 }
 
 impl Provenance {
@@ -64,7 +70,23 @@ impl Provenance {
         Self {
             run,
             conversation: conversation.into(),
+            agent: None,
+            person: None,
         }
+    }
+
+    /// The agent that ran.
+    #[must_use]
+    pub fn agent(mut self, agent: impl Into<String>) -> Self {
+        self.agent = Some(agent.into());
+        self
+    }
+
+    /// The verified person the run was for.
+    #[must_use]
+    pub fn person(mut self, person: impl Into<String>) -> Self {
+        self.person = Some(person.into());
+        self
     }
 }
 

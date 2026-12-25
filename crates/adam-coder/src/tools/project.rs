@@ -292,7 +292,8 @@ fn audience_of(url: &str) -> Option<Audience> {
 }
 
 /// What `prepare_workspace` appends after the root instructions block: the repository's approved
-/// L2 lessons, in their own block ([`audience_of`] for who they are served to).
+/// L2 lessons that are the run's to read, in their own block ([`audience_of`] for who they are served
+/// to).
 ///
 /// `None` when the deployment has no L2 (`MEMORY_URL` unset), the slot names no repository, there
 /// is no active lesson, or the read fails — a warning, never a failed prepare (ADR 0081 decision
@@ -300,7 +301,13 @@ fn audience_of(url: &str) -> Option<Audience> {
 async fn lessons(env: &ToolEnv, ctx: &ToolCtx, slot: &Slot) -> Option<String> {
     let l2 = env.settings.memory.as_ref()?;
     let audience = audience_of(&slot.checkout()?.repo().url)?;
-    let found = match l2.0.recall(&audience).await {
+    let found = match l2.of_run(ctx).await {
+        Ok(lessons) => lessons.recall(&audience).await,
+        // Nobody's run has nobody's lessons: that is how it is meant to be, not a failure.
+        Err(adam_memory::MemoryError::NoPerson) => return None,
+        Err(error) => Err(error),
+    };
+    let found = match found {
         Ok(lessons) => lessons,
         Err(error) => {
             tracing::warn!(

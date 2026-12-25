@@ -380,6 +380,32 @@ impl Folder {
     }
 }
 
+impl Folder {
+    /// The scope of every directory, as its first readable file names it. A directory that is not
+    /// the scope's own (a copied one) is left out, as its problems are refused.
+    fn scopes(&self) -> MemoryResult<Vec<Scope>> {
+        self.gate.with(|_gate| {
+            let mut scopes = Vec::new();
+            for entry in fs::read_dir(&self.root).map_err(MemoryError::backend)? {
+                let dir = entry.map_err(MemoryError::backend)?.path();
+                let Ok(files) = fs::read_dir(&dir) else {
+                    continue;
+                };
+                let scope = files
+                    .filter_map(|file| file.ok().map(|file| file.path()))
+                    .filter(|path| path.extension().is_some_and(|kind| kind == "json"))
+                    .find_map(|path| self.read_stored(&path).ok().flatten())
+                    .map(|stored| stored.scope);
+                if let Some(scope) = scope.filter(|scope| self.scope_dir(scope) == dir) {
+                    scopes.push(scope);
+                }
+            }
+            scopes.sort();
+            Ok(scopes)
+        })
+    }
+}
+
 #[async_trait]
 impl SiMemory for FolderSiMemory {
     async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
@@ -414,5 +440,9 @@ impl SiMemory for FolderSiMemory {
         let (scope, root_cause) = (scope.clone(), root_cause.to_owned());
         self.blocking(move |folder| folder.forget(&scope, &root_cause))
             .await
+    }
+
+    async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
+        self.blocking(Folder::scopes).await
     }
 }

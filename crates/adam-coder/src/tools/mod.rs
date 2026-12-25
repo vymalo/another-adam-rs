@@ -174,20 +174,41 @@ enum Ensure {
 /// an L2 is configured and never **where** (the URL may carry a password), so the handle prints
 /// that alone.
 #[derive(Clone)]
-pub struct LessonMemory(adam_memory::DynMemory);
+pub struct LessonMemory {
+    store: adam_memory::DynMemoryScopes,
+    scopes: adam_memory::DynScopeResolver,
+}
 
 impl LessonMemory {
-    /// A handle over the store `MEMORY_URL`'s adapter builds.
+    /// A handle over the store `MEMORY_URL`'s adapter builds, where `scopes` says whose lessons a
+    /// run reads.
     #[must_use]
-    pub fn new(memory: adam_memory::DynMemory) -> Self {
-        Self(memory)
+    pub fn new(store: adam_memory::DynMemoryScopes, scopes: adam_memory::DynScopeResolver) -> Self {
+        Self { store, scopes }
     }
 
     /// The store itself, shared: the same connection `L1`'s `si_recall` reads lessons from, not a
     /// second one.
     #[must_use]
-    pub fn memory(&self) -> adam_memory::DynMemory {
-        Arc::clone(&self.0)
+    pub fn store(&self) -> adam_memory::DynMemoryScopes {
+        Arc::clone(&self.store)
+    }
+
+    /// The lessons of the run `ctx` belongs to.
+    ///
+    /// # Errors
+    ///
+    /// [`adam_memory::MemoryError::NoPerson`] for a run with no verified person, where memory is
+    /// kept apart for each.
+    pub(crate) async fn of_run(
+        &self,
+        ctx: &ToolCtx,
+    ) -> adam_memory::MemoryResult<adam_memory::DynMemory> {
+        let run = self
+            .scopes
+            .resolve(&adam_llm_agent::run_subject(ctx))
+            .await?;
+        Ok(self.store.open(&run.l2))
     }
 }
 

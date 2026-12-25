@@ -6,7 +6,7 @@
 - the folder holds plain JSON files;
 - a second open of one folder is refused (`MemoryError::Locked`) until the first is dropped;
 - two scopes share a folder and stay apart;
-- a corrupt file is reported, not served.
+- a corrupt file is reported, not served, and hides no other scope.
 
 Other suites, each over one shared in-process store so two scopes are two scopes on one store:
 
@@ -18,6 +18,7 @@ Other suites, each over one shared in-process store so two scopes are two scopes
 | `--test reviewer` | `reviewer_conformance!` |
 | `--test catalog` | `catalog_conformance!` on `InProcessCatalog`, and a catalog that mixes people, which it must reject |
 | `--test resolver` | `person_scope_conformance!` on `PersonScope`, and `ConfiguredScope`, which it must reject |
+| `--test scopes` | `scopes_cases` on both in-process stores, and an opener that ignores the scope, which it must reject. The database adapters run the same cases |
 | `--test pass` | `promotion_pass_conformance!` on `BuiltinPass` |
 
 The unit tests cover the class table, promotion id, marker, address detector, slug and digest. They also check the Wilson bound at z = 1.96: 5 of 5 is 0.5655, 10 of 10 is 0.7225, 8 of 10 is 0.4902.

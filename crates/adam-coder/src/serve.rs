@@ -76,7 +76,7 @@ async fn build_agent(
     hooks: &adam_service::HooksSettings,
     agent_dir: Option<&std::path::Path>,
     signing: Option<adam_service::Signing>,
-    person_mirrors: bool,
+    per_person: bool,
     person_access: Option<Arc<adam_person::PersonAccess>>,
 ) -> anyhow::Result<(
     CoderAgent,
@@ -132,7 +132,7 @@ async fn build_agent(
         workspaces_for(worker, &redactor).context("building the GitHub credentials")?;
     // A deployment that verifies people (`PERSON_MODE` is not `off`) keeps a mirror for each person
     // (ADR 0041, the amendment on decision 3): a run with no verified person gets none.
-    let workspaces = if person_mirrors {
+    let workspaces = if per_person {
         tracing::info!("git mirrors are kept for each verified person");
         workspaces.with_person_mirrors()
     } else {
@@ -192,7 +192,9 @@ async fn build_agent(
     // The deployment's L2 lesson store (`MEMORY_URL`): a prepared repository's approved lessons
     // follow its `AGENTS.md` block (ADR 0081 decisions 4, 5 and 11). A store that cannot be reached
     // is a warning and no lessons (decision 12).
-    settings.memory = l2_memory(worker, &redactor).await;
+    // Whose memory a run works in, for both tiers: a verified person's, or the calling server's.
+    let memory_scopes = adam_service::memory_scopes_of(per_person, AGENT_NAME);
+    settings.memory = l2_memory(worker, &redactor, &memory_scopes).await;
 
     // The agent's definition: its own files, with the extra MCP servers `ADAM_EXTRA_MCP_FILE` names
     // added (a name the agent already has is refused: exit 78). Read before the environment, because
@@ -241,11 +243,20 @@ async fn build_agent(
         worker.si_memory,
         Some(&si_memory_dir),
         &redactor,
+        &memory_scopes,
         settings.memory.as_ref(),
     )?;
     // The promotion pass (ADR 0096), when the deployment switched it on: over this L1 and the L2
     // the coder already built, judged by the model the coder itself uses.
-    let promotion = promotion_of(worker, l1, settings.memory.as_ref(), &redactor, &model).await?;
+    let promotion = promotion_of(
+        worker,
+        per_person,
+        l1,
+        settings.memory.as_ref(),
+        &redactor,
+        &model,
+    )
+    .await?;
     let protected = crate::mcp_secrets::protect(&def.mcp_env_references(), &redactor, |name| {
         std::env::var(name).ok()
     });
@@ -380,9 +391,11 @@ const MEMORY_DATABASE: &str = "adam_memory";
 
 /// The promotion pass `worker.promotion` asks for (ADR 0096), over this process's L1 and the L2 the
 /// coder holds. `None` when the deployment did not switch it on, and, with one error line, when it
-/// did and this process has no L1 or no reachable L2 (a restart schedules it).
+/// did and this process has no L1 or no reachable L2 (a restart schedules it). `per_person`: over each
+/// verified person's memory by itself.
 async fn promotion_of(
     worker: &WorkerConfig,
+    per_person: bool,
     l1: Option<adam_memory::DynSiMemory>,
     l2: Option<&crate::tools::LessonMemory>,
     redactor: &Redactor,
@@ -426,10 +439,9 @@ async fn promotion_of(
         settings,
         adam_memory_a2a::PassParts {
             l1,
-            l1_scope: adam_memory::Scope::agent(AGENT_NAME, "-", AGENT_NAME),
-            l2: l2.memory(),
+            over: adam_memory_a2a::PassOver::of_agent(AGENT_NAME, per_person),
+            l2: l2.store(),
             lesson_settings,
-            memory_scope: adam_memory::MemoryScope::new(AGENT_NAME),
             evidence,
             reviewer: Arc::new(adam_llm_agent::ModelReviewer::new(model, alias)),
         },
@@ -450,8 +462,8 @@ async fn promotion_of(
 }
 
 /// The L2 lesson store `MEMORY_URL` names: the adapter its scheme takes (`PgMemory` or
-/// `MongoMemory`) over one [`adam_memory::MemoryScope`] — the agent's name, as `adam-agent` scopes
-/// its own, so one store may hold several agents' lessons without mixing them. Lesson texts are
+/// `MongoMemory`), built with the agent's name as its [`adam_memory::MemoryScope`], as `adam-agent`
+/// builds its own. A run reads the scope `scopes` gives it, opened from this one store. Lesson texts are
 /// scrubbed of this process's secrets on the way in and out, by the redactor every tool result
 /// passes.
 ///
@@ -461,6 +473,7 @@ async fn promotion_of(
 async fn l2_memory(
     worker: &WorkerConfig,
     redactor: &Redactor,
+    scopes: &adam_memory::DynScopeResolver,
 ) -> Option<crate::tools::LessonMemory> {
     let store = worker.memory.as_ref()?;
     let scrub = {
@@ -476,7 +489,10 @@ async fn l2_memory(
                 // shares that database has it already. `migrate` is idempotent and takes the same
                 // advisory lock, so a process that serves memory alone can create it here.
                 Ok(l2) => match l2.migrate().await {
-                    Ok(()) => Some(crate::tools::LessonMemory::new(Arc::new(l2))),
+                    Ok(()) => Some(crate::tools::LessonMemory::new(
+                        Arc::new(l2),
+                        Arc::clone(scopes),
+                    )),
                     Err(error) => {
                         tracing::warn!(%error, "the L2 memory table cannot be created; runs serve no lessons");
                         None
@@ -497,7 +513,10 @@ async fn l2_memory(
             )
             .await
             {
-                Ok(l2) => Some(crate::tools::LessonMemory::new(Arc::new(l2))),
+                Ok(l2) => Some(crate::tools::LessonMemory::new(
+                    Arc::new(l2),
+                    Arc::clone(scopes),
+                )),
                 Err(error) => {
                     tracing::warn!(%error, "the L2 memory cannot be reached; runs serve no lessons");
                     None
@@ -506,9 +525,8 @@ async fn l2_memory(
         }
         // `open` only parses the URL and connects on each call: an unreachable server shows as a
         // failed recall or record, which the lesson memory's callers already survive.
-        adam_service::MemoryStore::Redis(url) => {
-            redis_l2(url, settings, scope).map(|l2| crate::tools::LessonMemory::new(Arc::new(l2)))
-        }
+        adam_service::MemoryStore::Redis(url) => redis_l2(url, settings, scope)
+            .map(|l2| crate::tools::LessonMemory::new(Arc::new(l2), Arc::clone(scopes))),
     }
 }
 

@@ -18,8 +18,8 @@ use async_trait::async_trait;
 
 use crate::lesson::{prepare, sort_newest_first};
 use crate::{
-    Audience, Lesson, LessonDraft, LessonSettings, LessonState, Memory, MemoryError, MemoryResult,
-    MemoryScope,
+    Audience, DynMemory, Lesson, LessonDraft, LessonSettings, LessonState, Memory, MemoryError,
+    MemoryResult, MemoryScope, MemoryScopes,
 };
 
 /// One audience's lessons, keyed by root cause.
@@ -169,5 +169,15 @@ impl Memory for InProcessMemory {
                 .and_then(|audiences| audiences.get_mut(audience.as_str()))
                 .is_some_and(|lessons| lessons.remove(root_cause).is_some()))
         })
+    }
+}
+
+impl MemoryScopes for InProcessMemory {
+    fn open(&self, scope: &MemoryScope) -> DynMemory {
+        Arc::new(Self::shared(
+            self.settings.clone(),
+            scope.clone(),
+            self.store.clone(),
+        ))
     }
 }

@@ -19,7 +19,7 @@ mod delegate;
 mod pass;
 pub mod wire;
 
-pub use build::{BuildError, PassParts, build_pass};
+pub use build::{BuildError, PassOver, PassParts, build_pass};
 pub use delegate::{ConfigError, Delegate, DelegateError};
 pub use pass::{A2aPass, SUGGESTION_REFUSED};
 pub use wire::PROMOTION_EXTENSION;

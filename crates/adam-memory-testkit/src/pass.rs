@@ -16,12 +16,13 @@ use adam_core::time::span_of;
 use adam_core::{RunId, Timestamp};
 use adam_error::{Classify, ErrorClass};
 use adam_memory::{
-    AttemptDraft, AttemptId, BuiltinPass, Candidate, Deferral, DynEvidence, DynMemory,
-    DynPromotionPass, DynSiMemory, Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings,
-    InProcessEvidence, InProcessEvidenceStore, InProcessLessonStore, InProcessMemory,
-    InProcessSiMemory, LessonDraft, LessonProvenance, LessonSettings, Memory, MemoryResult,
-    MemoryScope, Observation, Outcome, PassError, PassInput, PassReport, PromotionId,
-    PromotionPass, ReviewError, Reviewer, Scope, Scrubber, Settings, SiMemory, Verdict,
+    AttemptDraft, AttemptId, BuiltinPass, Candidate, Deferral, DynEvidence, DynEvidenceScopes,
+    DynMemory, DynMemoryScopes, DynPromotionPass, DynSiMemory, Evidence, EvidenceDraft,
+    EvidenceRecord, EvidenceSettings, InProcessEvidence, InProcessEvidenceStore,
+    InProcessLessonStore, InProcessMemory, InProcessSiMemory, LessonDraft, LessonProvenance,
+    LessonSettings, Memory, MemoryResult, MemoryScope, Observation, Outcome, PassError, PassInput,
+    PassReport, PromotionId, PromotionPass, ReviewError, Reviewer, Scope, Scrubber, Settings,
+    SiMemory, Verdict,
 };
 use async_trait::async_trait;
 
@@ -180,6 +181,7 @@ pub struct PassFixture {
     pub audience: Audience,
     /// The L2 scope.
     pub memory_scope: MemoryScope,
+    stores: PassStores,
 }
 
 impl PassFixture {
@@ -203,7 +205,48 @@ impl PassFixture {
             l1_label: "l1:this-process".to_owned(),
             audience: Audience::new("adam-coder"),
             memory_scope,
+            stores: stores.clone(),
         }
+    }
+
+    /// The same stores and L1, for the verified holder of `l1_scope`.
+    ///
+    /// # Panics
+    ///
+    /// When `l1_scope` is a caller's, which has no L2 scope of its own.
+    #[must_use]
+    pub fn of_holder(&self, l1_scope: &Scope) -> Self {
+        let memory_scope = l1_scope.memory_scope().expect("a verified holder");
+        Self {
+            evidence: self.evidence_scopes().open(&memory_scope),
+            memory: self.lesson_scopes().open(&memory_scope),
+            l1: self.l1.clone(),
+            l1_scope: l1_scope.clone(),
+            l1_label: self.l1_label.clone(),
+            audience: l1_scope.audience(),
+            memory_scope,
+            stores: self.stores.clone(),
+        }
+    }
+
+    /// The lessons of any scope of this fixture's store.
+    #[must_use]
+    pub fn lesson_scopes(&self) -> DynMemoryScopes {
+        Arc::new(InProcessMemory::shared(
+            LessonSettings::new(identity()),
+            self.memory_scope.clone(),
+            self.stores.lessons.clone(),
+        ))
+    }
+
+    /// The evidence of any scope of this fixture's store.
+    #[must_use]
+    pub fn evidence_scopes(&self) -> DynEvidenceScopes {
+        Arc::new(InProcessEvidence::shared(
+            EvidenceSettings::new(identity()),
+            self.memory_scope.clone(),
+            self.stores.evidence.clone(),
+        ))
     }
 
     /// A fixture on stores of its own.

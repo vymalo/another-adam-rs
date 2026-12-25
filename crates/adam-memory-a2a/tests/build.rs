@@ -5,8 +5,10 @@
 use std::sync::Arc;
 
 use adam_llm_agent::ModelReviewer;
-use adam_memory::{PassInput, PassReport, PromotionPass as _, Scope, Scrubber, Settings};
-use adam_memory_a2a::{PassParts, build_pass};
+use adam_memory::{
+    PassInput, PassReport, Place, PromotionPass as _, Reader, Scope, Scrubber, Settings,
+};
+use adam_memory_a2a::{PassOver, PassParts, build_pass};
 use adam_memory_testkit::PassFixture;
 use adam_model::{MockModel, ModelError};
 use adam_schedule::{PromotionSettings, parse_promotion};
@@ -26,12 +28,14 @@ fn settings(vars: &[(&str, &str)]) -> PromotionSettings {
 fn parts(fixture: &PassFixture, model: &Arc<MockModel>) -> PassParts {
     PassParts {
         l1: fixture.l1.clone(),
-        l1_scope: fixture.l1_scope.clone(),
-        l2: fixture.memory.clone(),
+        over: PassOver::Configured {
+            l1: fixture.l1_scope.clone(),
+            l2: fixture.memory_scope.clone(),
+        },
+        l2: fixture.lesson_scopes(),
         lesson_settings: adam_memory::LessonSettings::new(Scrubber::new(|t: &str| t.to_owned())),
-        memory_scope: fixture.memory_scope.clone(),
         reviewer: Arc::new(ModelReviewer::new(model.clone(), "reviewer-model")),
-        evidence: Some(fixture.evidence.clone()),
+        evidence: Some(fixture.evidence_scopes()),
     }
 }
 
@@ -136,4 +140,86 @@ async fn an_a2a_pass_builds_over_its_delegate_and_sends_nothing_at_build() {
         Scope::agent("d", "c", "a"),
         Settings::new(Scrubber::new(|t: &str| t.to_owned())),
     );
+}
+
+/// One agent with `person`, over the stores of `fixture`.
+fn of_person(fixture: &PassFixture, person: &str) -> PassFixture {
+    let place = Place::Agent("writer".to_owned());
+    fixture.of_holder(&Scope::of(&Reader::new(person), &place))
+}
+
+fn each_holder(fixture: &PassFixture, model: &Arc<MockModel>) -> adam_memory::DynPromotionPass {
+    let parts = PassParts {
+        over: PassOver::of_agent("writer", true),
+        ..parts(fixture, model)
+    };
+    build_pass(&settings(&[("MEMORY_PROMOTION", "builtin")]), parts).expect("the pass builds")
+}
+
+/// Over each holder, a person's lesson is made from that person's evidence and served to them
+/// alone. A calling server's memory is passed over.
+#[tokio::test]
+async fn a_pass_over_each_holder_keeps_every_persons_lessons_theirs() {
+    let fixture = PassFixture::standalone();
+    fixture.make_candidate("a problem of the server").await;
+    let ada = of_person(&fixture, "ada");
+    ada.make_candidate("a problem of ada").await;
+    let ben = of_person(&fixture, "ben");
+    ben.make_candidate("a problem of ben").await;
+    let model = Arc::new(MockModel::new());
+    for _ in 0..2 {
+        model.push_text("{\"decision\": \"approve\", \"reason\": \"it held\"}");
+    }
+    let report = run(&each_holder(&fixture, &model), &fixture)
+        .await
+        .expect("a clean pass");
+    assert_eq!(report.promoted.len(), 2, "{report:?}");
+    assert_eq!(report.evidence_submitted, 2);
+    assert_eq!(ada.lessons().await, ["a problem of ada"]);
+    assert_eq!(ben.lessons().await, ["a problem of ben"]);
+    assert!(
+        fixture.lessons().await.is_empty(),
+        "the server's is not made"
+    );
+}
+
+/// What two people each saw never adds up: the same problem, half the evidence with each, is
+/// nobody's candidate.
+#[tokio::test]
+async fn two_peoples_evidence_never_adds_up() {
+    let fixture = PassFixture::standalone();
+    for person in ["ada", "ben"] {
+        of_person(&fixture, person)
+            .observe("the same problem", 3)
+            .await;
+    }
+    let model = Arc::new(MockModel::new());
+    let report = run(&each_holder(&fixture, &model), &fixture)
+        .await
+        .expect("a clean pass");
+    assert_eq!(report.evidence_submitted, 2);
+    assert!(report.promoted.is_empty() && model.requests().is_empty());
+}
+
+/// A holder whose judge fails does not stop the next one, and the run still answers the failure,
+/// so the schedule keeps its watermark.
+#[tokio::test]
+async fn a_failed_holder_does_not_stop_the_others() {
+    let fixture = PassFixture::standalone();
+    let ada = of_person(&fixture, "ada");
+    ada.make_candidate("a problem of ada").await;
+    let ben = of_person(&fixture, "ben");
+    ben.make_candidate("a problem of ben").await;
+    let model = Arc::new(MockModel::new());
+    model.push_error(ModelError::Transient {
+        message: "down".to_owned(),
+        source: None,
+    });
+    model.push_text("{\"decision\": \"approve\", \"reason\": \"it held\"}");
+    let error = run(&each_holder(&fixture, &model), &fixture)
+        .await
+        .expect_err("one holder failed");
+    assert!(adam_error::Classify::is_retryable(&error), "{error}");
+    let made = ada.lessons().await.len() + ben.lessons().await.len();
+    assert_eq!(made, 1, "the other holder's pass went on");
 }

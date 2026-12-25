@@ -186,6 +186,10 @@ impl SiMemory for MutantSiMemory {
     async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
         self.inner.forget(scope, root_cause).await
     }
+
+    async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
+        self.inner.scopes().await
+    }
 }
 
 /// An evidence adapter that checks the scope's record bound wrongly ([`Mutation`]).

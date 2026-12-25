@@ -30,8 +30,8 @@ use std::sync::Arc;
 use adam_core::StoreResult;
 use adam_core::time::Timestamp;
 use adam_memory::{
-    Audience, Lesson, LessonDraft, LessonSettings, LessonState, Memory, MemoryError, MemoryResult,
-    MemoryScope, prepare,
+    Audience, DynMemory, Lesson, LessonDraft, LessonSettings, LessonState, Memory, MemoryError,
+    MemoryResult, MemoryScope, MemoryScopes, prepare,
 };
 use adam_postgres::{PgConfig, classify, classify_pool};
 use async_trait::async_trait;
@@ -339,6 +339,18 @@ impl Memory for PgMemory {
         self.scope.validate()?;
         audience.validate()?;
         self.forget_stored(audience.as_str(), root_cause).await
+    }
+}
+
+impl MemoryScopes for PgMemory {
+    /// The same store, connection and settings, for `scope`.
+    fn open(&self, scope: &MemoryScope) -> DynMemory {
+        Arc::new(Self {
+            scope: scope.clone(),
+            pool: self.pool.clone(),
+            sql: self.sql.clone(),
+            settings: self.settings.clone(),
+        })
     }
 }
 

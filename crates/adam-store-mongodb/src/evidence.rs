@@ -30,10 +30,13 @@
 //!
 //! The rules are [`prepare_evidence`]'s, the call every adapter makes.
 
+use std::sync::Arc;
+
 use adam_core::Timestamp;
 use adam_memory::{
-    Audience, Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings, MemoryError, MemoryResult,
-    MemoryScope, PromotionId, prepare_evidence, sort_evidence_freshest_first,
+    Audience, DynEvidence, Evidence, EvidenceDraft, EvidenceRecord, EvidenceScopes,
+    EvidenceSettings, MemoryError, MemoryResult, MemoryScope, PromotionId, prepare_evidence,
+    sort_evidence_freshest_first,
 };
 use async_trait::async_trait;
 use mongodb::bson::{Bson, Document, doc, from_document, to_document};
@@ -285,5 +288,16 @@ impl Evidence for MongoEvidence {
             }
         }
         Err(self.corrupt(&"the scope document cannot be created"))
+    }
+}
+
+impl EvidenceScopes for MongoEvidence {
+    /// The same store, connection and settings, for `scope`.
+    fn open(&self, scope: &MemoryScope) -> DynEvidence {
+        Arc::new(Self {
+            scope: scope.clone(),
+            collection: self.collection.clone(),
+            settings: self.settings.clone(),
+        })
     }
 }

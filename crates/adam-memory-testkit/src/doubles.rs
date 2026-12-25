@@ -81,6 +81,10 @@ impl SiMemory for ScopeBlindSiMemory {
     async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
         self.inner.forget(scope, root_cause).await
     }
+
+    async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
+        self.inner.scopes().await
+    }
 }
 
 /// A memory that writes every attempt twice, the second under a derived id, so one record leaves
@@ -130,6 +134,10 @@ impl SiMemory for DoubleWritingSiMemory {
 
     async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
         self.inner.forget(scope, root_cause).await
+    }
+
+    async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
+        self.inner.scopes().await
     }
 }
 
@@ -275,6 +283,10 @@ impl SiMemory for AttemptBlindSiMemory {
     async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
         self.inner.forget(scope, root_cause).await
     }
+
+    async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
+        self.inner.scopes().await
+    }
 }
 
 /// A memory that stamps an attempt every time it is observed: a second observation overwrites the
@@ -348,6 +360,10 @@ impl SiMemory for RestampingSiMemory {
     async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
         self.inner.forget(scope, root_cause).await
     }
+
+    async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
+        self.inner.scopes().await
+    }
 }
 
 /// An L1 memory whose `forget` is not scoped: it deletes the root cause from every scope it
@@ -408,6 +424,10 @@ impl SiMemory for ForgetAnyScopeSiMemory {
         // The asked scope is among them when it holds anything; one that holds nothing is `false`.
         let _ = scope;
         Ok(any)
+    }
+
+    async fn scopes(&self) -> MemoryResult<Vec<Scope>> {
+        self.inner.scopes().await
     }
 }
 

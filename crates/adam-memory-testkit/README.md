@@ -1,6 +1,6 @@
 # adam-memory-testkit
 
-The conformance suites of [`SiMemory`](../adam-memory/README.md), `Memory` and `Evidence`, as the macros `si_memory_conformance!`, `memory_conformance!` and `evidence_conformance!`. `catalog_conformance!` checks a `MemoryCatalog`, what a person sees and deletes; its harness, `CatalogHarness`, fills the catalog. `person_scope_conformance!` checks a `ScopeResolver` that keeps people apart. Also `promotion_conformance!` (the pure promotion rule), `promotion_pass_conformance!`, `reviewer_conformance!` with the test reviewers, and the doubles the suites must reject. Not published: it is test code.
+The conformance suites of [`SiMemory`](../adam-memory/README.md), `Memory` and `Evidence`, as the macros `si_memory_conformance!`, `memory_conformance!` and `evidence_conformance!`. `catalog_conformance!` checks a `MemoryCatalog`, what a person sees and deletes; its harness, `CatalogHarness`, fills the catalog. `person_scope_conformance!` checks a `ScopeResolver` that keeps people apart, and `scopes_cases` the scopes opened from one store. Also `promotion_conformance!` (the pure promotion rule), `promotion_pass_conformance!`, `reviewer_conformance!` with the test reviewers, and the doubles the suites must reject. Not published: it is test code.
 
 ADR 0081 decisions 4, 5 and 10, slices M1 and M2a. A double that answers another scope, or writes twice for one key, fails the suite. The evidence suite is ADR 0093 slice S2, the promotion suite S3, the reviewer suite S4.
 
