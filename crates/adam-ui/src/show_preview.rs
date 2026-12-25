@@ -76,17 +76,23 @@ impl ShowPreview {
         components(&self.catalog, blocks, title, Root::Column).ok()
     }
 
-    /// The messages that bring the screen to `made`. A component that only grew a little waits for
-    /// more, unless it is the end (`all`): each time it is sent whole.
-    fn change(&mut self, made: Vec<Value>, all: bool) -> Vec<Value> {
+    /// The messages that bring the screen to `made`. A component is sent whole each time, so one of
+    /// the block that is still being written (`writing`, counted from 1) waits when it only grew a
+    /// little. Every other block is over, and is sent as it ended.
+    fn change(&mut self, made: Vec<Value>, writing: Option<usize>) -> Vec<Value> {
+        let writing = writing.map(|n| format!("b{n}"));
+        let grows = |id: &str| {
+            let rest = writing.as_deref().and_then(|block| id.strip_prefix(block));
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        };
         let mut changed = Vec::new();
         for component in made {
             let id = component["id"].as_str().unwrap_or_default().to_owned();
             let size = component.to_string().len();
             if let Some(before) = self.sent.get(&id) {
                 let had = before.to_string().len();
-                let little = id != "root" && size > had && size - had < (had / 8).max(40);
-                if *before == component || (little && !all) {
+                let little = size > had && size - had < (had / 8).max(40);
+                if *before == component || (little && grows(&id)) {
                     continue;
                 }
             }
@@ -132,7 +138,7 @@ impl ReadArguments for ShowPreview {
             }
             if let Some(made) = self.draw(&blocks[..count], title) {
                 self.blocks = count;
-                return self.change(made, false);
+                return self.change(made, (count == all).then_some(count));
             }
         }
         Vec::new()
@@ -149,7 +155,7 @@ impl ReadArguments for ShowPreview {
         if self.bytes >= MAX_BYTES {
             return Some(Vec::new());
         }
-        Some(self.change(made, true))
+        Some(self.change(made, None))
     }
 }
 
@@ -335,5 +341,23 @@ mod tests {
         }
         assert!(preview.bytes < MAX_BYTES * 2, "{}", preview.bytes);
         assert_eq!(preview.end(&call), Some(Vec::new()));
+    }
+
+    /// Its last words may be few: they must not wait for the end of the answer.
+    #[test]
+    fn a_block_is_sent_as_it_ended_once_the_next_one_begins() {
+        let mut preview = ShowPreview::new(catalog(), "s".into());
+        let mut screen = Map::new();
+        let row = |n: usize| format!("{{\"n\": \"House number {n}\"}}");
+        let table = "{\"blocks\": [{\"component\": \"Table\", \"columns\": [{\"key\": \"n\", \"label\": \"Name\"}], \"rows\": [";
+        let one = format!("{table}{}", row(1));
+        apply(&mut screen, &preview.read(&one));
+        let two = format!("{one}, {}", row(2));
+        assert!(preview.read(&two).is_empty(), "it only grew a little");
+        apply(
+            &mut screen,
+            &preview.read(&format!("{two}]}}, {{\"component\": \"Text\"")),
+        );
+        assert_eq!(screen["b1"]["rows"].as_array().unwrap().len(), 2);
     }
 }
