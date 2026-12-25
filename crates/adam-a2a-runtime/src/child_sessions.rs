@@ -65,6 +65,7 @@ use crate::backend::{RuntimeTaskBackend, map_err};
 use crate::convert::{decode_conversation, encode_conversation};
 use crate::ids::task_id_for;
 use crate::task_state;
+use crate::vymalo::integral_numbers;
 /// The most characters of a session's description (the contract's bound).
 pub const MAX_DESCRIPTION_CHARS: usize = 80;
 
@@ -730,6 +731,9 @@ fn parse_config(
     value: &Value,
     helper: &ChildSessionAgent,
 ) -> Result<Option<SessionConfig>, String> {
+    // A2A hands `2` over as `2.0`.
+    let mut value = value.clone();
+    integral_numbers(&mut value);
     let object = value
         .as_object()
         .ok_or("`start.config` is not an object of options")?;
@@ -876,9 +880,12 @@ fn parse_edit(edit: &Value) -> Result<SessionPatch, String> {
             other.chars().take(80).collect::<String>().escape_debug()
         ));
     }
-    let config = object
+    let mut config = object
         .get("config")
-        .ok_or("`edit.config` is missing: it is an object of the options to change")?;
+        .ok_or("`edit.config` is missing: it is an object of the options to change")?
+        .clone();
+    // A2A hands `2` over as `2.0`.
+    integral_numbers(&mut config);
     let members = config
         .as_object()
         .ok_or("`edit.config` is not an object of options")?;
@@ -892,7 +899,7 @@ fn parse_edit(edit: &Value) -> Result<SessionPatch, String> {
             ));
         }
     }
-    let patch = SessionPatch::from_value(config.clone()).map_err(|why| why.message().to_owned())?;
+    let patch = SessionPatch::from_value(config).map_err(|why| why.message().to_owned())?;
     if patch.is_empty() {
         return Err(
             "`edit.config` names no option: name the ones to change, or set a member to null to \
