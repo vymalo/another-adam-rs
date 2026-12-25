@@ -7,6 +7,13 @@ The two memories of adam-rs.
 
 - **What a person sees**, `MemoryCatalog`: one list and one forget over both, for one `Place` (the person, a project, or an agent with that person). `InProcessCatalog` is its only adapter; nothing serves it yet ([`memory/v1`](../../docs/reference/memory-v1.md), a draft).
 
+- **Whose memory a run has**, `ScopeResolver`. Two adapters:
+
+| Adapter | L1 | L2 |
+|---|---|---|
+| `PersonScope` | one per verified person and agent, or per project. No verified person, no memory | the same place |
+| `ConfiguredScope`, the default | one per caller, which is a server and not a person | the scope the deployment configured, for everyone |
+
 ADR 0081 (decisions 2 to 5, 10) and ADR 0093 (`Evidence`, promotion rule, `Reviewer`).
 
 - [Bounds](docs/bounds.md) and [forgetting](docs/forgetting.md): what each store holds, and what deletion means.
@@ -20,7 +27,7 @@ ADR 0081 (decisions 2 to 5, 10) and ADR 0093 (`Evidence`, promotion rule, `Revie
 | Class | Cases |
 |---|---|
 | `Invalid` | a refused text, bound, empty field or address; contradictory evidence; a `Locked` folder; a foreign cursor |
-| `Rejected` | a full scope, problem, audience or evidence scope; a forget the reader may not do |
+| `Rejected` | a full scope, problem, audience or evidence scope; a forget the reader may not do; a run with no verified person |
 | `NotFound` | an unknown problem, attempt or lesson; a place the reader is not in |
 | `Corrupt` | a file that does not parse |
 | `Transient` | a storage failure (decision 12) |

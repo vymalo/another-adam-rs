@@ -120,6 +120,10 @@ pub enum MemoryError {
     /// No problem in the scope holds an attempt with this id.
     #[error("no problem in this scope holds the attempt {0}")]
     AttemptNotFound(String),
+    /// The run has no verified person, and this memory is kept per person: it reads and writes
+    /// nothing.
+    #[error("this run has no verified person, so it has no memory")]
+    NoPerson,
     /// The place does not exist, or the reader is not in it: the two are never told apart.
     #[error("no such place for this reader")]
     PlaceNotFound,
@@ -189,7 +193,8 @@ impl Classify for MemoryError {
             | Self::ProblemFull { .. }
             | Self::AudienceFull { .. }
             | Self::EvidenceFull { .. }
-            | Self::ForgetDenied => ErrorClass::Rejected,
+            | Self::ForgetDenied
+            | Self::NoPerson => ErrorClass::Rejected,
             Self::ProblemNotFound(_)
             | Self::AttemptNotFound(..)
             | Self::LessonNotFound(_)
@@ -290,6 +295,7 @@ mod tests {
                 ErrorClass::NotFound,
             ),
             (MemoryError::PlaceNotFound, ErrorClass::NotFound),
+            (MemoryError::NoPerson, ErrorClass::Rejected),
             (MemoryError::ForgetDenied, ErrorClass::Rejected),
             (MemoryError::BadCursor, ErrorClass::Invalid),
             (

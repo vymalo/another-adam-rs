@@ -8,8 +8,9 @@
 //! **attempts**: the remedy, the rationale, a prediction written before the outcome, the
 //! observation stamped after it, and provenance. A failed attempt is kept.
 //!
-//! L1 is keyed by [`Scope`]: deployment, caller, agent and [`Kind`] (`agent`, or one repository).
-//! No entry crosses a caller. Every text is scrubbed by the injected [`Scrubber`] before it is
+//! L1 is keyed by [`Scope`]: its [`Holder`] (a verified person, one agent with that person, a
+//! project, or the caller where no person is verified) and its [`Kind`] (`agent`, or one repository).
+//! No entry crosses a holder. A [`ScopeResolver`] says which scope a run has, in both tiers. Every text is scrubbed by the injected [`Scrubber`] before it is
 //! written; a text that still holds [`REDACTION_MARKER`] is refused, not stored. Every list is
 //! bounded by [`Limits`], and an agent-scoped entry may not name a repository, a path, a URL, a
 //! host or an e-mail address.
@@ -227,6 +228,7 @@ mod lesson_memory;
 mod memory;
 mod pass;
 mod promotion;
+mod resolver;
 mod reviewer;
 mod scope;
 mod slug;
@@ -259,8 +261,11 @@ pub use promotion::{
     Candidate, PlainRate, PromotionPolicy, SuccessScore, WilsonLowerBound, candidates, evidence,
     wilson_lower_bound,
 };
+pub use resolver::{
+    ConfiguredScope, DynScopeResolver, PersonScope, RunScope, RunSubject, ScopeResolver,
+};
 pub use reviewer::{DynReviewer, MAX_REASON_BYTES, ReviewError, Reviewer, Verdict, lesson_draft};
-pub use scope::{Kind, Repository, Scope};
+pub use scope::{Holder, Kind, Repository, Scope};
 pub use types::{
     Attempt, AttemptDraft, AttemptId, Limits, Observation, Outcome, Problem, Provenance,
     REDACTION_MARKER, Scrubber, Settings,
