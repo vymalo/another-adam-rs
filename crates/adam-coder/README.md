@@ -24,6 +24,7 @@ One process serves A2A and runs workers; replicas share one Postgres. `ROLE` spl
 | Page | Covers |
 |---|---|
 | [Tools](docs/tools.md) | the move to `adam-code-tools` |
+| [The files a run changed](docs/files-changed.md) | the `files_changed` artifact |
 | [Repository environment](docs/environment.md) | lifecycle, restart record |
 | [Audit and images](docs/audit-and-images.md) | the `audit` plugin, pictures |
 | [Exit codes](docs/exit-codes.md) | errors, `sysexits` |

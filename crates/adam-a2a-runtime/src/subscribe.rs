@@ -301,6 +301,8 @@ struct Tracker {
     /// The request activated `steps/v1`: a step goes out with its report, at most one update a
     /// second. Without it a step is a line of text, and every line goes out, as progress always did.
     steps: bool,
+    /// The answer whose sources this subscriber was last told (only with `steps`): its message's id.
+    sources: Option<String>,
     /// The state each open step last reported to this subscriber, and when (only with `steps`).
     reported: HashMap<String, (StepState, Instant)>,
     /// The request activated `text-stream/v1`: the model's words go out as chunks as they are
@@ -371,6 +373,11 @@ impl Tracker {
             seen: Some((view.version, view.claimed)),
             last: status_key(&task.status),
             steps: caller.has_extension(STEPS_EXTENSION),
+            sources: task
+                .artifacts
+                .iter()
+                .flatten()
+                .find_map(crate::cited::message_of),
             reported: HashMap::new(),
             text_stream: caller.has_extension(TEXT_STREAM_EXTENSION),
             usage: caller.has_extension(USAGE_EXTENSION),
@@ -397,6 +404,13 @@ impl Tracker {
         let mut status = status_of(view, &backend.prompt);
         if self.approvals {
             crate::approval::offer(view, &self.context_id, &mut status);
+        }
+        if self.steps
+            && let Some(sources) = crate::cited::artifact(view, &status)
+            && self.sources != crate::cited::message_of(&sources)
+        {
+            self.sources = crate::cited::message_of(&sources);
+            events.push(self.artifact_event(sources));
         }
         let key = status_key(&status);
         if !waits(&status.state) {

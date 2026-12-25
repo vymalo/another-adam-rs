@@ -836,6 +836,11 @@ pub struct Conversation {
     /// writes the bytes it always did; a run that continues another starts with none.
     #[serde(default, skip_serializing_if = "ShorteningUsage::is_empty")]
     pub shortening_usage: ShorteningUsage,
+    /// The links the tools gave in the turns a compaction removed, so that an answer written after it
+    /// can still name its sources ([`OUTPUT_SOURCES`](adam_runtime::OUTPUT_SOURCES)): the newest 200, at most
+    /// 64 KiB. Absent from state written before it existed, and not written while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen_links: Vec<crate::Source>,
     /// The long outputs this run keeps in its own state, by output id, for
     /// [`read_output`](crate::ReadOutput): what a tool handed back in
     /// [`ToolOutput::kept`](crate::ToolOutput::kept) when its agent has no
@@ -1629,6 +1634,7 @@ impl Conversation {
             usage_totals: self.usage_totals.clone(),
             sandbox_usage: self.sandbox_usage.clone(),
             shortening_usage: self.shortening_usage,
+            seen_links: self.seen_links.clone(),
             kept_outputs: self.kept_outputs.clone(),
             images: self.images.clone(),
             pending_images: self.pending_images.clone(),
@@ -2232,6 +2238,8 @@ impl Conversation {
             compactions: crate::compaction::carried(&self.compactions)
                 .into_iter()
                 .collect(),
+            // What a compaction removed of the links the tools gave goes with its marker.
+            seen_links: self.seen_links.clone(),
             pinned_calls: self.pinned_calls.clone(),
             reported_rounds: self.reported_rounds.clone(),
             chain_started: self.chain_started,

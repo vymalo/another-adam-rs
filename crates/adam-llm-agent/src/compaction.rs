@@ -824,6 +824,7 @@ pub(crate) fn apply(
     // system prompt once, too (slice W3b).
     state.fold_added_words();
     let dropped = &state.messages[..cut];
+    crate::cited::remember(&mut state.seen_links, dropped);
     let facts = facts_of(dropped, &state.pinned_calls, output_id_of);
     let sayings = kept_sayings(sayings_of(dropped, marked));
     let dropped_turns = u32::try_from(

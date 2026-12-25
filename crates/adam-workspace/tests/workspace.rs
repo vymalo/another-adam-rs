@@ -1339,6 +1339,93 @@ async fn status_reports_every_kind_of_change() {
 }
 
 #[tokio::test]
+async fn changes_since_the_start_names_each_file_with_its_lines() {
+    let env = Env::new();
+    let wt = env.ws.prepare(&env.repo, "run-chg-00001").await.unwrap();
+    let start = wt.start_commit().await.unwrap().unwrap();
+    assert!(wt.changes_since(&start).await.unwrap().is_empty());
+
+    let body: String = (0..20).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(wt.path().join("old name.txt"), &body).unwrap();
+    std::fs::write(wt.path().join("tab\there.bin"), b"\0\x01\x02").unwrap();
+    wt.commit_all("one", &me()).await.unwrap().unwrap();
+    let middle = wt.head_commit().await.unwrap();
+    std::fs::create_dir(wt.path().join("sub")).unwrap();
+    std::fs::rename(
+        wt.path().join("old name.txt"),
+        wt.path().join("sub/new é.txt"),
+    )
+    .unwrap();
+    std::fs::remove_file(wt.path().join("src/lib.rs")).unwrap();
+    std::fs::write(wt.path().join("README.md"), "a\nb\n").unwrap();
+    wt.commit_all("two", &me()).await.unwrap().unwrap();
+    // What is not committed is not counted.
+    std::fs::write(wt.path().join("later.txt"), "x\n").unwrap();
+
+    let said = |changes: Vec<adam_workspace::FileChange>| -> Vec<String> {
+        changes
+            .into_iter()
+            .map(|c| format!("{} {} {:?} {:?}", c.path, c.status, c.from, c.added))
+            .collect()
+    };
+    assert_eq!(
+        said(wt.changes_since(&start).await.unwrap()),
+        [
+            "README.md modified None Some(2)",
+            "src/lib.rs deleted None Some(0)",
+            "sub/new é.txt added None Some(20)",
+            "tab\there.bin added None None",
+        ]
+    );
+    assert_eq!(
+        said(wt.changes_since(&middle).await.unwrap()),
+        [
+            "README.md modified None Some(2)",
+            "src/lib.rs deleted None Some(0)",
+            "sub/new é.txt renamed Some(\"old name.txt\") Some(0)",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_continues_a_branch_counts_its_own_files_and_not_the_bases() {
+    let env = Env::new();
+    let first = env.ws.prepare(&env.repo, "run-chg-00002").await.unwrap();
+    std::fs::write(first.path().join("first.txt"), "1\n").unwrap();
+    first.commit_all("first", &me()).await.unwrap().unwrap();
+    first.push().await.unwrap();
+
+    env.advance_remote("theirs.txt");
+    let second = env
+        .ws
+        .prepare_continuing(&env.repo, "run-chg-00003", first.branch())
+        .await
+        .unwrap();
+    let start = second.start_commit().await.unwrap().unwrap();
+    // The run takes in the newer base, then does its own work.
+    git(
+        second.path(),
+        &["merge", "--quiet", "--no-edit", "refs/remotes/origin/main"],
+    );
+    std::fs::write(second.path().join("second.txt"), "2\n").unwrap();
+    second.commit_all("second", &me()).await.unwrap().unwrap();
+    assert!(second.path().join("theirs.txt").exists());
+
+    let paths: Vec<String> = second
+        .changes_since(&start)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| c.path)
+        .collect();
+    assert_eq!(paths, ["second.txt"]);
+    // Publishing moves the continued branch; the start that was kept still counts from before.
+    second.push().await.unwrap();
+    second.publish().await.unwrap();
+    assert_eq!(second.changes_since(&start).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn diff_stat_spans_commits_and_uncommitted_changes_without_touching_the_index() {
     let env = Env::new();
     let wt = env.ws.prepare(&env.repo, "run-diff-001").await.unwrap();

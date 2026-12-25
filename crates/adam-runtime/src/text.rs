@@ -11,6 +11,12 @@
 /// on to call tools (the answer that ends the run says its stream in the run's output).
 pub const AGENT_TEXT_KIND: &str = "agent_text";
 
+/// The member of a run's output that lists the sources of its answer, in the order the answer cites
+/// them: `[{"url": .., "title"?: .., "snippet"?: ..}]`, links the answer's `text` holds and a tool
+/// gave the run. Absent when there are none. The A2A server says them as the `sources` artifact of
+/// `steps/v1`.
+pub const OUTPUT_SOURCES: &str = "sources";
+
 /// The longest a stream's id may be, in bytes: the contract's limit.
 pub const MAX_STREAM_ID_BYTES: usize = 128;
 

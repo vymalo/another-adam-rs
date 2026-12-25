@@ -667,6 +667,7 @@ impl LlmAgent {
                             return Ok(Transition::Continue(state));
                         }
                         let mut output = json!({ "text": text, "artifacts": state.artifacts });
+                        self.name_sources(&state, &mut output);
                         self.end_sessions(ctx, &mut state, &mut output).await?;
                         self.forget_chars(ctx.run_id());
                         return Ok(Transition::Done { state, output });
@@ -686,6 +687,7 @@ impl LlmAgent {
                 state,
             },
             Flow::Done(mut output) => {
+                self.name_sources(&state, &mut output);
                 self.end_sessions(ctx, &mut state, &mut output).await?;
                 self.forget_chars(ctx.run_id());
                 Transition::Done { state, output }
@@ -695,5 +697,28 @@ impl LlmAgent {
                 Transition::Fail { state, error }
             }
         })
+    }
+
+    /// Name in `output` the sources of its answer ([`adam_runtime::OUTPUT_SOURCES`]): the links it cites
+    /// that a tool gave the run. Nothing is written when there are none. A page's title and its words
+    /// go through the agent's redactor, and are left out when its steps show no output
+    /// ([`StepIo::off`](crate::StepIo::off)): they are pieces of a tool's result.
+    fn name_sources(&self, state: &Conversation, output: &mut Value) {
+        let Some(answer) = output.get("text").and_then(Value::as_str) else {
+            return;
+        };
+        let mut sources = crate::cited::sources_of(answer, &state.messages, &state.seen_links);
+        if sources.is_empty() {
+            return;
+        }
+        for source in &mut sources {
+            for words in [&mut source.title, &mut source.snippet] {
+                *words = words
+                    .take()
+                    .filter(|_| self.step_io.shows())
+                    .map(|text| self.step_io.scrub(&text));
+            }
+        }
+        output[adam_runtime::OUTPUT_SOURCES] = json!(sources);
     }
 }

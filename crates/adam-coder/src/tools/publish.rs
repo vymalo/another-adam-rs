@@ -152,6 +152,8 @@ pub async fn commit_and_push(
         ));
     };
 
+    super::changed::note_start(&mut notes, &wt).await;
+
     ctx.emit_progress(format!(
         "pushing {} ({})",
         wt.branch(),
@@ -211,13 +213,15 @@ pub async fn commit_and_push(
     // branch that was just pushed. It is the last two lines of the result (see `pushed_in`), after
     // the pull request's text when the same call opened one.
     let trailer = format!("\nrepository: {}\nbranch: {}", wt.repo().url, wt.branch());
-    let out = ToolOutput::text(summary)
+    let mut out = ToolOutput::text(summary)
         .with_artifact(checks)
         .with_artifact(Artifact::new(
             "branch",
             Some("application/json".into()),
             branch_data(wt.repo().url.as_str(), &wt, base, &sha),
         ));
+    out.artifacts
+        .extend(super::changed::files_changed(&env, ctx, &notes).await);
     let mut out = with_pull_request(&env, ctx, slot, Ok(out), pull_request).await?;
     if !out.is_error {
         out.content.push_str(&trailer);

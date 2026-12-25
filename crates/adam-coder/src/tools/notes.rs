@@ -419,6 +419,11 @@ pub struct RunNotes {
     /// The commit that was last pushed.
     #[serde(default)]
     pub pushed_sha: Option<String>,
+    /// The commit this run's work begins at in each repository it pushed to, by slot: what the files
+    /// it changed are counted from ([`changed`](super::changed)). Written by `commit_and_push`
+    /// before its first push there.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub starts: BTreeMap<String, String>,
     /// The pull request, once opened.
     #[serde(default)]
     pub pull_request: Option<PullRequestNote>,

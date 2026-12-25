@@ -142,6 +142,11 @@ impl RuntimeTaskBackend {
         if caller.has_extension(adam_a2a::APPROVALS_EXTENSION) {
             crate::approval::offer(view, &task.context_id, &mut task.status);
         }
+        if caller.has_extension(adam_a2a::STEPS_EXTENSION)
+            && let Some(sources) = crate::cited::artifact(view, &task.status)
+        {
+            task.artifacts.get_or_insert_default().push(sources);
+        }
         task
     }
 }
