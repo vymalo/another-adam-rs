@@ -340,6 +340,15 @@ async fn a_thinking_block_with_its_signature_survives_a_tool_round_trip() {
                     .iter()
                     .any(|d| matches!(d, ModelDelta::Reasoning(r) if r == "I should "))
             );
+            // The argument text is said as it arrives, and an empty piece says nothing.
+            let written: Vec<&str> = deltas
+                .iter()
+                .filter_map(|d| match d {
+                    ModelDelta::ToolCallArguments { text, .. } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(written, ["{\"q\": \"pa", "ris\", \"n\": 2}"]);
             finished
         } else {
             client.complete(request(&["search"])).await.unwrap()

@@ -1256,6 +1256,17 @@ pub enum ModelDelta {
         /// Tool name.
         name: String,
     },
+    /// A piece of the argument text of a tool call that started, as the model writes it: the pieces
+    /// of one `id` concatenate to a prefix of the arguments, which is not JSON until it is whole.
+    /// Only for showing what a call is about to do. Nothing may run on it: a call runs on
+    /// [`ModelDelta::ToolCallComplete`] or [`ModelDelta::Finished`]. A client that cannot say it, or
+    /// that restarted a call's text, says none.
+    ToolCallArguments {
+        /// The id [`ModelDelta::ToolCallStarted`] gave the call.
+        id: String,
+        /// The piece.
+        text: String,
+    },
     /// The arguments of a tool call are complete: the text of them parses as a JSON **object**,
     /// and the call holds exactly what [`ModelDelta::Finished`] will hold for it (same id, same
     /// name, same arguments), so a consumer may start it before the turn ends.

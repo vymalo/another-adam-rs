@@ -160,7 +160,8 @@ struct Chunk {
     append: Option<bool>,
     last: Option<bool>,
     abandoned: Option<bool>,
-    /// The `kind` of the entry: `None` for a reply, `Some("reasoning")` for the model's reasoning.
+    /// The `kind` of the entry: `None` for a reply, `Some("reasoning")` for the model's reasoning,
+    /// `Some("a2ui")` for a drawing.
     kind: Option<String>,
 }
 
@@ -212,7 +213,11 @@ async fn read(rig: &Rig, caller: Caller, text: &str) -> Read {
                     let kind = entry.get("kind").and_then(Value::as_str).map(str::to_owned);
                     assert_eq!(
                         artifact.name.as_deref(),
-                        Some(if kind.is_some() { "reasoning" } else { "reply" })
+                        Some(match kind.as_deref() {
+                            None => "reply",
+                            Some("a2ui") => "drawing",
+                            Some(_) => "reasoning",
+                        })
                     );
                     assert_eq!(
                         artifact.extensions,
@@ -790,4 +795,95 @@ async fn a_client_that_did_not_activate_the_extension_reads_no_reasoning_and_the
     assert_eq!(text_of(message.as_ref().unwrap()), "Fibonacci in Rust.");
     let everything = format!("{:?}", read.statuses);
     assert!(!everything.contains("wants Fibonacci"), "{everything}");
+}
+
+/// An agent whose model writes the call of a tool that draws, slowly, then answers.
+fn draws() -> Rig {
+    use adam_llm_agent::{Preview, ReadArguments, Tool, ToolCtx, ToolError, ToolOutput};
+    struct Draw;
+    struct Reads(bool);
+    impl ReadArguments for Reads {
+        fn read(&mut self, _: &str) -> Vec<Value> {
+            let first = !std::mem::replace(&mut self.0, true);
+            first.then(|| json!({"block": 1})).into_iter().collect()
+        }
+        fn end(&mut self, _: &Value) -> Option<Vec<Value>> {
+            Some(vec![json!({"block": 2})])
+        }
+    }
+    #[async_trait]
+    impl Tool for Draw {
+        fn spec(&self) -> adam_model::ToolSpec {
+            adam_model::ToolSpec {
+                name: "draw".into(),
+                description: "draw".into(),
+                parameters: json!({"type": "object", "properties": {}}),
+            }
+        }
+        async fn call(&self, _: &ToolCtx, _: Value) -> Result<ToolOutput, ToolError> {
+            Ok(ToolOutput::text("drawn"))
+        }
+        fn preview(&self, _: &str, _: &serde_json::Map<String, Value>) -> Option<Preview> {
+            Some(Preview::new(Reads(false)))
+        }
+    }
+    let call = ToolCall {
+        id: "c1".into(),
+        name: "draw".into(),
+        arguments: json!({"a": 1}),
+        ..Default::default()
+    };
+    let said = |text: &str| ModelDelta::ToolCallArguments {
+        id: "c1".into(),
+        text: text.to_owned(),
+    };
+    let first: Script = vec![
+        (
+            PAUSE,
+            Ok(ModelDelta::ToolCallStarted {
+                id: "c1".into(),
+                name: "draw".into(),
+            }),
+        ),
+        (PAUSE, Ok(said("{\"a\""))),
+        (PAUSE * 2, Ok(said(":1}"))),
+        (
+            PAUSE,
+            Ok(ModelDelta::Finished(ModelResponse::tool_calls(vec![call]))),
+        ),
+    ];
+    rig(vec![first, writes(&["Done."])], |b| b.tool(Draw).build())
+}
+
+#[tokio::test]
+async fn an_activated_client_reads_a_call_that_draws_as_chunks_of_a_stream_of_its_own() {
+    let read = read(&draws(), activated(), "draw it").await;
+    let drawn: Vec<&Chunk> = read
+        .chunks
+        .iter()
+        .filter(|c| c.kind.as_deref() == Some("a2ui"))
+        .collect();
+    let text: String = drawn.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(text, "{\"block\":1}\n{\"block\":2}\n");
+    let mut have = 0;
+    for (n, chunk) in drawn.iter().enumerate() {
+        assert_eq!(chunk.id, drawn[0].id);
+        assert_eq!(chunk.offset, json!(have));
+        assert_eq!(chunk.last, Some(n + 1 == drawn.len()));
+        assert_eq!(chunk.abandoned, None);
+        have += chunk.text.len();
+    }
+    // It is over before the answer that follows the call.
+    let last = read.chunks.iter().rposition(|c| c.kind.is_some()).unwrap();
+    let reply = read.chunks.iter().position(|c| c.kind.is_none()).unwrap();
+    assert!(last < reply, "{:?}", read.chunks);
+}
+
+#[tokio::test]
+async fn a_client_that_did_not_activate_the_extension_reads_no_drawing() {
+    let read = read(&draws(), Caller::anonymous(), "draw it").await;
+    assert!(read.chunks.is_empty(), "{:?}", read.chunks);
+    let (state, message) = read.statuses.last().unwrap();
+    assert_eq!(*state, TaskState::Completed);
+    assert_eq!(text_of(message.as_ref().unwrap()), "Done.");
 }

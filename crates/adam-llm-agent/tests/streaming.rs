@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, JournalEntry, MemoryStore, RunId, RunStatus};
 use adam_llm_agent::{
-    LlmAgent, LlmAgentBuilder, Tool, ToolCtx, ToolError, ToolOutput, user_message,
+    LlmAgent, LlmAgentBuilder, Preview, ReadArguments, Tool, ToolCtx, ToolError, ToolOutput,
+    user_message,
 };
 use adam_model::{
     ContentPart, DynModel, FinishReason, Message, MockModel, ModelClient, ModelDelta, ModelError,
@@ -945,4 +946,130 @@ async fn a_streamed_turn_records_its_tokens_and_latency_under_its_alias() {
         vec![vec![("model".to_owned(), ALIAS.to_owned())]],
         "one latency point, labelled by the alias and nothing else"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Drawings
+// ---------------------------------------------------------------------------
+
+/// Draws one message per `;` of its argument text, and refuses a call that says `bad`.
+struct Draws;
+
+struct ReadsDraws(usize);
+
+impl ReadArguments for ReadsDraws {
+    fn read(&mut self, arguments: &str) -> Vec<Value> {
+        let have = arguments.matches(';').count();
+        let new = (self.0..have).map(|n| json!({"n": n})).collect();
+        self.0 = have;
+        new
+    }
+
+    fn end(&mut self, arguments: &Value) -> Option<Vec<Value>> {
+        (arguments["t"] != "bad;").then(|| vec![json!({"end": true})])
+    }
+}
+
+#[async_trait]
+impl Tool for Draws {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "draws".into(),
+            description: "Draws".into(),
+            parameters: json!({"type": "object"}),
+        }
+    }
+
+    async fn call(&self, _: &ToolCtx, _: Value) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::text("drawn"))
+    }
+
+    fn preview(&self, call_id: &str, _: &serde_json::Map<String, Value>) -> Option<Preview> {
+        assert_eq!(call_id, "c1");
+        Some(Preview::new(ReadsDraws(0)))
+    }
+}
+
+fn drawn(events: &[RunEvent]) -> Vec<Piece> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            RunEvent::SurfaceDelta {
+                stream,
+                offset,
+                text,
+                last,
+                abandoned,
+            } => Some((stream.clone(), *offset, text.clone(), *last, *abandoned)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A turn that calls `draws` with `text`, whose arguments arrive in two pieces.
+async fn draw(
+    text: &str,
+    end: impl FnOnce(ToolCall) -> Vec<Result<ModelDelta, ModelError>>,
+) -> Vec<RunEvent> {
+    let h = Harness::new();
+    let call = ToolCall::new("c1", "draws", json!({"t": text}));
+    let whole = call.arguments.to_string();
+    let (first, rest) = whole.split_at(whole.len() - 2);
+    let mut script = vec![Ok(ModelDelta::ToolCallStarted {
+        id: "c1".into(),
+        name: "draws".into(),
+    })];
+    script.extend([first, rest].map(|text| {
+        Ok(ModelDelta::ToolCallArguments {
+            id: "c1".into(),
+            text: text.to_owned(),
+        })
+    }));
+    script.extend(end(call));
+    let model = ScriptedStreams::new(vec![script, texts(&["Done."])]);
+    let (run, _) = h
+        .run(Harness::agent(model).tool(Draws).build(), false, "draw")
+        .await;
+    h.events(run)
+}
+
+fn finished(call: ToolCall) -> Result<ModelDelta, ModelError> {
+    Ok(ModelDelta::Finished(ModelResponse::tool_calls(vec![call])))
+}
+
+#[tokio::test]
+async fn a_call_is_drawn_while_it_is_written_and_its_stream_ends_before_the_call_runs() {
+    let events = draw("ok;", |call| {
+        vec![
+            Ok(ModelDelta::ToolCallComplete(call.clone())),
+            finished(call),
+        ]
+    })
+    .await;
+    let drawn = drawn(&events);
+    assert_eq!(joined(&drawn), "{\"n\":0}\n{\"end\":true}\n");
+    assert!(drawn.iter().all(|p| p.0 == drawn[0].0 && !p.4));
+    assert!(drawn.last().unwrap().3);
+    let position = |f: &dyn Fn(&RunEvent) -> bool| events.iter().position(f).expect("an event");
+    assert!(
+        position(&|e| matches!(e, RunEvent::SurfaceDelta { last: true, .. }))
+            < position(&|e| matches!(e, RunEvent::Step(_)))
+    );
+}
+
+#[tokio::test]
+async fn a_client_that_only_says_the_end_still_ends_the_drawing() {
+    let drawn = drawn(&draw("ok;", |call| vec![finished(call)]).await);
+    assert_eq!(joined(&drawn), "{\"n\":0}\n{\"end\":true}\n");
+    assert!(drawn.last().unwrap().3 && !drawn.last().unwrap().4);
+}
+
+#[tokio::test]
+async fn a_drawing_the_tool_refuses_or_the_model_never_finishes_is_given_up() {
+    let refused = drawn(&draw("bad;", |call| vec![finished(call)]).await);
+    let failed = drawn(&draw("ok;", |_| vec![Err(ModelError::Auth("gone".into()))]).await);
+    for drawn in [refused, failed] {
+        assert_eq!(joined(&drawn), "{\"n\":0}\n");
+        assert!(drawn.last().unwrap().3 && drawn.last().unwrap().4);
+    }
 }

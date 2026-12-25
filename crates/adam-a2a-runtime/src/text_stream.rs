@@ -28,7 +28,7 @@
 use std::collections::HashMap;
 
 use a2a::{Artifact, Message, Part, Role, TaskArtifactUpdateEvent, TaskState};
-use adam_a2a::{TEXT_STREAM_EXTENSION, TEXT_STREAM_KIND_REASONING};
+use adam_a2a::{TEXT_STREAM_EXTENSION, TEXT_STREAM_KIND_A2UI, TEXT_STREAM_KIND_REASONING};
 use adam_runtime::{MAX_STREAM_ID_BYTES, RunView};
 use serde_json::{Map, Value, json};
 
@@ -37,6 +37,9 @@ const ARTIFACT_NAME: &str = "reply";
 
 /// The name of a reasoning stream's artifact.
 const REASONING_ARTIFACT_NAME: &str = "reasoning";
+
+/// The name of a drawing stream's artifact.
+const SURFACE_ARTIFACT_NAME: &str = "drawing";
 
 /// Whether `id` is a stream id the contract takes: 1 to [`MAX_STREAM_ID_BYTES`] bytes, no control
 /// characters.
@@ -66,7 +69,7 @@ pub(crate) fn chunk(
             text,
             last,
             abandoned,
-            reasoning: false,
+            kind: None,
         },
     )
 }
@@ -92,7 +95,32 @@ pub(crate) fn reasoning_chunk(
             text,
             last,
             abandoned,
-            reasoning: true,
+            kind: Some(TEXT_STREAM_KIND_REASONING),
+        },
+    )
+}
+
+/// The chunk of a **drawing** stream: the same as [`chunk`], with `"kind": "a2ui"` beside the
+/// `offset`. No status message states its whole text: the call's own artifact is the drawing.
+pub(crate) fn surface_chunk(
+    task_id: &str,
+    context_id: &str,
+    stream: &str,
+    offset: u64,
+    text: String,
+    last: bool,
+    abandoned: bool,
+) -> Option<TaskArtifactUpdateEvent> {
+    build(
+        task_id,
+        context_id,
+        &Piece {
+            stream,
+            offset,
+            text,
+            last,
+            abandoned,
+            kind: Some(TEXT_STREAM_KIND_A2UI),
         },
     )
 }
@@ -104,7 +132,8 @@ struct Piece<'a> {
     text: String,
     last: bool,
     abandoned: bool,
-    reasoning: bool,
+    /// What the stream is, when it is not a reply.
+    kind: Option<&'static str>,
 }
 
 fn build(task_id: &str, context_id: &str, piece: &Piece<'_>) -> Option<TaskArtifactUpdateEvent> {
@@ -113,8 +142,8 @@ fn build(task_id: &str, context_id: &str, piece: &Piece<'_>) -> Option<TaskArtif
     }
     let mut entry = Map::new();
     entry.insert("offset".into(), json!(piece.offset));
-    if piece.reasoning {
-        entry.insert("kind".into(), json!(TEXT_STREAM_KIND_REASONING));
+    if let Some(kind) = piece.kind {
+        entry.insert("kind".into(), json!(kind));
     }
     if piece.abandoned {
         entry.insert("abandoned".into(), json!(true));
@@ -125,10 +154,10 @@ fn build(task_id: &str, context_id: &str, piece: &Piece<'_>) -> Option<TaskArtif
         artifact: Artifact {
             artifact_id: piece.stream.to_owned(),
             name: Some(
-                if piece.reasoning {
-                    REASONING_ARTIFACT_NAME
-                } else {
-                    ARTIFACT_NAME
+                match piece.kind {
+                    Some(TEXT_STREAM_KIND_REASONING) => REASONING_ARTIFACT_NAME,
+                    Some(_) => SURFACE_ARTIFACT_NAME,
+                    None => ARTIFACT_NAME,
                 }
                 .to_owned(),
             ),
@@ -320,6 +349,19 @@ mod tests {
         assert_eq!(
             failed.artifact.metadata.expect("metadata")[TEXT_STREAM_EXTENSION],
             json!({"offset": 10, "abandoned": true})
+        );
+    }
+
+    #[test]
+    fn a_piece_of_a_drawing_says_its_kind_and_is_transient() {
+        let piece =
+            surface_chunk("t1", "c1", "d-1", 7, "{}\n".into(), false, false).expect("a chunk");
+        assert_eq!(piece.artifact.name.as_deref(), Some("drawing"));
+        assert_eq!(piece.artifact.parts[0], Part::text("{}\n"));
+        assert!(is_chunk(&piece));
+        assert_eq!(
+            piece.artifact.metadata.expect("metadata")[TEXT_STREAM_EXTENSION],
+            json!({"offset": 7, "kind": "a2ui"})
         );
     }
 

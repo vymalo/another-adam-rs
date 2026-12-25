@@ -20,6 +20,7 @@ use futures::StreamExt;
 use tokio::time::{Instant, sleep_until};
 
 use crate::agent::Early;
+use crate::tool::Preview;
 
 /// The longest text waits before it is sent. The contract (`text-stream/v1`) asks agents for a chunk
 /// at most every 100 ms or every 200 bytes, whichever comes first.
@@ -27,6 +28,13 @@ pub(crate) const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The most bytes that gather before a piece is sent.
 pub(crate) const FLUSH_BYTES: usize = 200;
+
+/// The least time between two looks at the arguments of a call that is being written: each look reads
+/// them from the start.
+const PREVIEW_INTERVAL: Duration = Duration::from_millis(200);
+
+/// The most argument text of one call that is read early. A longer one is drawn when it is whole.
+const MAX_PREVIEW_BYTES: usize = 128 * 1024;
 
 /// A piece of the text, ready to send: where it begins (in bytes of the whole text) and what it is.
 #[derive(Debug, PartialEq, Eq)]
@@ -207,6 +215,7 @@ pub(crate) async fn stream_response(
         emitter,
         words: Lane::new(Kind::Words, Box::new(new_stream)),
         reasoning: Lane::new(Kind::Reasoning, Box::new(new_reasoning_stream)),
+        drawings: Vec::new(),
     };
     let mut early = early;
     loop {
@@ -248,11 +257,21 @@ pub(crate) async fn stream_response(
                 sender.reasoning.finish(emitter, None).await;
                 sender.words.push(emitter, &text).await;
             }
-            Wake::Item(Some(Ok(ModelDelta::ToolCallStarted { .. }))) => {
+            Wake::Item(Some(Ok(ModelDelta::ToolCallStarted { id, name }))) => {
                 sender.reasoning.finish(emitter, None).await;
+                if let Some(preview) = early.as_deref().and_then(|e| e.preview(&id, &name)) {
+                    sender.drawings.push(Drawing::new(id, preview));
+                }
+            }
+            Wake::Item(Some(Ok(ModelDelta::ToolCallArguments { id, text }))) => {
+                if let Some(drawing) = sender.drawings.iter_mut().find(|d| d.call == id) {
+                    drawing.push(emitter, &text).await;
+                }
             }
             Wake::Item(Some(Ok(ModelDelta::ToolCallComplete(call)))) => {
                 sender.reasoning.finish(emitter, None).await;
+                // Before the call can start: its artifact is the drawing, and comes after.
+                sender.drawn(&call).await;
                 if let Some(early) = early.as_deref_mut() {
                     early.announce(call).await;
                 }
@@ -269,6 +288,10 @@ pub(crate) async fn stream_response(
                     .words
                     .finish(emitter, Some(&response.message.text()))
                     .await;
+                for call in response.message.tool_calls() {
+                    sender.drawn(call).await;
+                }
+                sender.erase().await;
                 return Ok(Streamed {
                     response,
                     stream: sender.words.stream,
@@ -337,6 +360,8 @@ enum Kind {
     Words,
     /// What it thinks before: [`RunEvent::ReasoningDelta`].
     Reasoning,
+    /// What a call it is writing will draw: [`RunEvent::SurfaceDelta`].
+    Drawing,
 }
 
 type NewStream = Box<dyn FnOnce() -> String + Send>;
@@ -422,6 +447,13 @@ impl Lane {
                 last,
                 abandoned,
             },
+            Kind::Drawing => RunEvent::SurfaceDelta {
+                stream,
+                offset,
+                text,
+                last,
+                abandoned,
+            },
         }
     }
 
@@ -473,11 +505,71 @@ impl Lane {
     }
 }
 
-/// The half of [`stream_response`] that says things: the two lanes of a turn, reasoning and words.
+/// A call of the turn that is drawn while its arguments arrive ([`Tool::preview`](crate::Tool::preview)):
+/// a lane of its own, whose text is lines, each one interface message as JSON.
+struct Drawing {
+    call: String,
+    arguments: String,
+    preview: Preview,
+    lane: Lane,
+    /// When the arguments were last read.
+    read: Option<Instant>,
+}
+
+impl Drawing {
+    fn new(call: String, preview: Preview) -> Self {
+        Self {
+            call,
+            arguments: String::new(),
+            preview,
+            // Not made inside the journal: nothing durable names it, the artifact has its own id.
+            lane: Lane::new(
+                Kind::Drawing,
+                Box::new(|| format!("d-{}", uuid::Uuid::new_v4().simple())),
+            ),
+            read: None,
+        }
+    }
+
+    async fn push(&mut self, emitter: &Emitter, text: &str) {
+        if self.arguments.len() + text.len() > MAX_PREVIEW_BYTES {
+            // The rest would not follow what was read: the call is drawn when it is whole.
+            self.read = None;
+            self.arguments.clear();
+            self.arguments.push('!');
+            return;
+        }
+        self.arguments.push_str(text);
+        let now = Instant::now();
+        if self
+            .read
+            .is_some_and(|at| now.saturating_duration_since(at) < PREVIEW_INTERVAL)
+        {
+            return;
+        }
+        self.read = Some(now);
+        let messages = self.preview.read(&self.arguments);
+        self.lane.push(emitter, &lines(&messages)).await;
+    }
+
+    /// The arguments are whole: the text that is left, or `None` when what was drawn must go.
+    fn rest(&mut self, arguments: &serde_json::Value) -> Option<String> {
+        self.preview.end(arguments).map(|messages| lines(&messages))
+    }
+}
+
+/// `messages` as text: one line of JSON each.
+fn lines(messages: &[serde_json::Value]) -> String {
+    messages.iter().map(|m| format!("{m}\n")).collect()
+}
+
+/// The half of [`stream_response`] that says things: the two lanes of a turn, reasoning and words,
+/// and one for each call that is drawn while it is written.
 struct Sender<'a> {
     emitter: &'a Emitter,
     words: Lane,
     reasoning: Lane,
+    drawings: Vec<Drawing>,
 }
 
 impl Sender<'_> {
@@ -501,6 +593,31 @@ impl Sender<'_> {
     async fn abandon(&mut self) {
         self.reasoning.abandon(self.emitter).await;
         self.words.abandon(self.emitter).await;
+        self.erase().await;
+    }
+
+    /// `call` is whole: the rest of its drawing goes out, or what was drawn of it goes away.
+    async fn drawn(&mut self, call: &adam_model::ToolCall) {
+        let at = self.drawings.iter().position(|d| d.call == call.id);
+        if let Some(at) = at {
+            let mut drawing = self.drawings.remove(at);
+            let rest = drawing.rest(&call.arguments);
+            let mut lane = drawing.lane;
+            match rest {
+                Some(text) => {
+                    lane.push(self.emitter, &text).await;
+                    lane.finish(self.emitter, None).await;
+                }
+                None => lane.abandon(self.emitter).await,
+            }
+        }
+    }
+
+    /// No call will finish the drawings that are left.
+    async fn erase(&mut self) {
+        for mut drawing in self.drawings.drain(..) {
+            drawing.lane.abandon(self.emitter).await;
+        }
     }
 }
 

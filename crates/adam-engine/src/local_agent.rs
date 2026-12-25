@@ -641,6 +641,14 @@ impl Tool for Timed {
         self.inner.read_answer(call_id, args, ui, payload)
     }
 
+    fn preview(
+        &self,
+        call_id: &str,
+        context: &serde_json::Map<String, Value>,
+    ) -> Option<adam_llm_agent::Preview> {
+        self.inner.preview(call_id, context)
+    }
+
     async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
         self.inner.call(ctx, args).await
     }

@@ -802,6 +802,15 @@ async fn a_stream_says_reasoning_text_and_calls_as_they_come() {
         Some(thought.as_str()),
         "the pieces are the whole"
     );
+    // The argument text is said as it arrives: the pieces are the whole.
+    let written: String = seen
+        .iter()
+        .filter_map(|d| match d {
+            ModelDelta::ToolCallArguments { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(written, args);
     let started = seen
         .iter()
         .position(|d| matches!(d, ModelDelta::ToolCallStarted { .. }))

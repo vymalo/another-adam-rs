@@ -75,6 +75,10 @@ pub const TEXT_STREAM_EXTENSION: &str = "https://agents.vymalo.com/a2a/extension
 /// A chunk with no `kind` is a reply. Added to `text-stream/v1` on 2026-10-05, additively (ADR 0020).
 pub const TEXT_STREAM_KIND_REASONING: &str = "reasoning";
 
+/// The `kind` of a `text-stream/v1` chunk of a drawing the model is writing: its text is lines, each
+/// one A2UI message as JSON. A reader that does not know the kind ignores the chunk.
+pub const TEXT_STREAM_KIND_A2UI: &str = "a2ui";
+
 /// The URI of the `mentions/v1` extension: a message carries the agents the person mentioned in it
 /// (`agentId`, label, position in the text), in the metadata under this URI.
 pub const MENTIONS_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/mentions/v1";

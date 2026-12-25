@@ -51,6 +51,7 @@ mod cache;
 mod catalog;
 mod files;
 mod mentions;
+mod partial;
 mod plan;
 mod questions;
 mod resolve;
@@ -58,6 +59,7 @@ mod screen;
 #[cfg(feature = "thread-tools")]
 mod share;
 mod show;
+mod show_preview;
 mod surface;
 #[cfg(feature = "thread-tools")]
 mod thread_tools;

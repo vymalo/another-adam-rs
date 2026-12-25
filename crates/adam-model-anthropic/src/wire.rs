@@ -781,7 +781,18 @@ impl Assembler {
                     Some("signature_delta") => {
                         append(&mut partial.block, "signature", piece("signature"));
                     }
-                    Some("input_json_delta") => partial.json.push_str(piece("partial_json")),
+                    Some("input_json_delta") => {
+                        partial.json.push_str(piece("partial_json"));
+                        let id = partial.block.get("id").and_then(Value::as_str);
+                        if let Some(id) = id.filter(|_| !piece("partial_json").is_empty())
+                            && self.started.contains(id)
+                        {
+                            out.push(ModelDelta::ToolCallArguments {
+                                id: id.to_owned(),
+                                text: piece("partial_json").to_owned(),
+                            });
+                        }
+                    }
                     // `citations_delta` and any delta a later API adds.
                     _ => {}
                 }
