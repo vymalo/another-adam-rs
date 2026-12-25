@@ -120,6 +120,15 @@ pub enum MemoryError {
     /// No problem in the scope holds an attempt with this id.
     #[error("no problem in this scope holds the attempt {0}")]
     AttemptNotFound(String),
+    /// The place does not exist, or the reader is not in it: the two are never told apart.
+    #[error("no such place for this reader")]
+    PlaceNotFound,
+    /// The reader sees the entry and may not delete it.
+    #[error("this reader may not delete the entry")]
+    ForgetDenied,
+    /// A cursor this catalog did not make.
+    #[error("the cursor is not one of this catalog's")]
+    BadCursor,
     /// A file in the memory folder does not parse, or belongs to another scope.
     #[error("corrupt memory file {path}: {reason}")]
     Corrupt {
@@ -174,14 +183,17 @@ impl Classify for MemoryError {
             | Self::TooManySources { .. }
             | Self::TooManyOutcomes { .. }
             | Self::InconsistentEvidence { .. }
+            | Self::BadCursor
             | Self::Locked { .. } => ErrorClass::Invalid,
             Self::ScopeFull { .. }
             | Self::ProblemFull { .. }
             | Self::AudienceFull { .. }
-            | Self::EvidenceFull { .. } => ErrorClass::Rejected,
-            Self::ProblemNotFound(_) | Self::AttemptNotFound(..) | Self::LessonNotFound(_) => {
-                ErrorClass::NotFound
-            }
+            | Self::EvidenceFull { .. }
+            | Self::ForgetDenied => ErrorClass::Rejected,
+            Self::ProblemNotFound(_)
+            | Self::AttemptNotFound(..)
+            | Self::LessonNotFound(_)
+            | Self::PlaceNotFound => ErrorClass::NotFound,
             Self::Corrupt { .. } => ErrorClass::Corrupt,
             Self::Backend { .. } => ErrorClass::Transient,
         }
@@ -277,6 +289,9 @@ mod tests {
                 MemoryError::LessonNotFound("l".to_owned()),
                 ErrorClass::NotFound,
             ),
+            (MemoryError::PlaceNotFound, ErrorClass::NotFound),
+            (MemoryError::ForgetDenied, ErrorClass::Rejected),
+            (MemoryError::BadCursor, ErrorClass::Invalid),
             (
                 MemoryError::Corrupt {
                     path: "p".to_owned(),

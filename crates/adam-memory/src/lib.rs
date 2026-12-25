@@ -37,6 +37,9 @@
 //! [`InProcessEvidence`] is the in-process reference, and the suite is `adam-memory-testkit`'s
 //! `evidence_conformance!`.
 //!
+//! A person sees both tiers through [`MemoryCatalog`]: one list and one forget for one [`Place`]
+//! (the person, a project, or one agent with that person). [`InProcessCatalog`] is the reference.
+//!
 //! ```
 //! use adam_memory::{
 //!     Audience, InProcessMemory, LessonDraft, LessonProvenance, LessonSettings, Memory,
@@ -213,6 +216,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod catalog;
+mod catalog_memory;
 mod error;
 mod evidence;
 mod evidence_memory;
@@ -228,6 +233,11 @@ mod slug;
 mod types;
 mod validate;
 
+pub use catalog::{
+    CatalogEntry, CatalogPage, CatalogQuery, DEFAULT_PAGE, DynMemoryCatalog, MAX_PAGE,
+    MAX_QUERY_BYTES, MemoryCatalog, Place, ProjectRole, Reader, Source, Tier,
+};
+pub use catalog_memory::InProcessCatalog;
 pub use error::{MemoryError, MemoryResult};
 pub use evidence::{
     EvidenceDraft, EvidenceLimits, EvidenceRecord, EvidenceSettings, PromotionId, prepare_evidence,

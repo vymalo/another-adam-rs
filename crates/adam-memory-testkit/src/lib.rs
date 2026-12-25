@@ -100,6 +100,8 @@
 #![warn(missing_docs)]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test kit asserts by unwrapping
 
+mod catalog;
+pub use catalog::{CatalogHarness, catalog_cases, catalog_entry};
 pub mod doubles;
 mod load;
 mod pass;
