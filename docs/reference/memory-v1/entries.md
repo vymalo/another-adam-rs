@@ -35,5 +35,8 @@ Rules:
 - `forgetAll` does the same to every entry of one place that the caller may delete. In a project a member's call leaves the
   rest, and `forgotten` does not count it.
 
-`catalog_conformance!` in `adam-memory-testkit` checks these rules on any `MemoryCatalog`, except the last one's evidence: the
-in-process catalog keeps none.
+- A lesson and the problem an agent learned it from are one entry, with one `id` before and after the promotion.
+- `list` holds what an agent would recall. A retired lesson is not listed.
+
+`catalog_conformance!` in `adam-memory-testkit` checks these rules on any `MemoryCatalog`, and `store_catalog_conformance!`
+checks the forget on the real stores.

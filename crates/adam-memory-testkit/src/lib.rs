@@ -102,6 +102,8 @@
 
 mod catalog;
 pub use catalog::{CatalogHarness, catalog_cases, catalog_entry};
+mod catalog_stores;
+pub use catalog_stores::{StoreHarness, store_catalog_cases};
 mod copies;
 pub use copies::{Copies, copy_cases};
 pub mod doubles;
@@ -139,9 +141,10 @@ use adam_core::{RunId, Timestamp};
 use adam_error::{Classify, ErrorClass};
 use adam_memory::{
     AttemptDraft, AttemptId, Evidence, EvidenceDraft, EvidenceLimits, EvidenceRecord,
-    EvidenceSettings, Lesson, LessonDraft, LessonLimits, LessonProvenance, LessonSettings,
-    LessonState, Limits, Memory, MemoryError, Observation, Outcome, Place, Problem, PromotionId,
-    Provenance, REDACTION_MARKER, Reader, Repository, Scope, Scrubber, Settings, SiMemory,
+    EvidenceSettings, EvidenceSource, Lesson, LessonDraft, LessonLimits, LessonProvenance,
+    LessonSettings, LessonState, Limits, Memory, MemoryError, Observation, Outcome, Place, Problem,
+    PromotionId, Provenance, REDACTION_MARKER, Reader, Repository, Scope, Scrubber, Settings,
+    SiMemory,
 };
 
 pub use adam_memory::{Audience, DynEvidence, DynMemory, DynSiMemory, MemoryScope};
@@ -2356,11 +2359,16 @@ pub mod evidence_cases {
     /// When a field of the stored record differs from the draft's, or `gather` does not return it.
     pub async fn submit_then_gather_round_trips(evidence: DynEvidence, _plan: EvidencePlan) {
         let audience = audience("round-trip");
+        let sources = [
+            EvidenceSource::new("caller:chat-2", None, at(1_900)),
+            EvidenceSource::new("caller:chat-1", Some("writer".to_owned()), at(1_000)),
+        ];
         let written = submit(
             &evidence,
             evidence_draft(&audience, "scope-a", "the lockfile is stale")
                 .counts(7, 2, 6, 4)
-                .last_outcomes([Outcome::Failure, Outcome::Success, Outcome::Success]),
+                .last_outcomes([Outcome::Failure, Outcome::Success, Outcome::Success])
+                .sources(sources.clone()),
         )
         .await;
         assert_eq!(
@@ -2385,6 +2393,7 @@ pub mod evidence_cases {
             [Outcome::Failure, Outcome::Success, Outcome::Success],
             "the last outcomes keep their order, newest first"
         );
+        assert_eq!(written.sources, sources, "ids as given, newest first");
         assert_eq!(written.first_observed, at(1_000));
         assert_eq!(written.last_observed, at(2_000));
         let gathered = evidence.gather(at(0)).await.unwrap();

@@ -981,13 +981,25 @@ pub mod promotion_cases {
             )
             .into_iter()
             .find(|draft| draft.root_cause == root)
-            .map(|draft| draft.conversations)
+            .map(|draft| {
+                let named = draft.sources.into_iter().map(|from| from.conversation);
+                (draft.conversations, named.collect::<Vec<_>>())
+            })
         };
-        assert_eq!(count(Sources::Conversations, ROOT), Some(2), "c1 and c2");
-        assert_eq!(count(Sources::L1Scopes, ROOT), Some(3), "c1, c2 and c3");
+        let named = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            count(Sources::Conversations, ROOT),
+            Some((2, named(&["c2", "c1"]))),
+            "c1 and c2, the newest first"
+        );
+        assert_eq!(
+            count(Sources::L1Scopes, ROOT),
+            Some((3, named(&[]))),
+            "c1, c2 and c3, and nobody is told which: they may be several people's"
+        );
         assert_eq!(
             count(Sources::Conversations, nameless),
-            Some(1),
+            Some((1, named(&[]))),
             "the least a draft may say, and never enough by itself"
         );
     }

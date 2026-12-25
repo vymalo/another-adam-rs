@@ -7,4 +7,6 @@
 - `Evidence::forget(audience, root_cause)` deletes the problem's records from every L1 scope and leaves a permanent **tombstone** for its promotion id. `gather` never returns it again, and a `submit` for it is accepted and dropped, so the problem is never a candidate again.
 - `forget_lesson(memory, evidence, audience, root_cause)` does both, tombstone first. A pass already judging the problem may still record the lesson once. Forget again and the tombstone holds.
 
+A person's forget takes all of it, L1 included: [the catalog](catalog.md).
+
 All three are **new required methods**: every implementer must add one.

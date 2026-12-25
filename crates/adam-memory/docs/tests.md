@@ -19,6 +19,7 @@ Other suites, each over one shared in-process store so two scopes are two scopes
 | `--test promotion --test promotion_wrapped` | `promotion_conformance!`, directly and through a `Rule` |
 | `--test reviewer` | `reviewer_conformance!` |
 | `--test catalog` | `catalog_conformance!` on `InProcessCatalog`, and a catalog that mixes people, which it must reject |
+| `--test catalog_store` | `store_catalog_conformance!` on `StoreCatalog`, over the in-process stores and over a folder: the same suite, and a forget that leaves no part of a lesson. PostgreSQL, MongoDB and Redis run it as their `--test catalog` |
 | `--test resolver` | `person_scope_conformance!` on `PersonScope`, and `ConfiguredScope`, which it must reject |
 | `--test scopes` | `scopes_cases` on both in-process stores, and an opener that ignores the scope, which it must reject. The database adapters run the same cases |
 | `--test pass` | `promotion_pass_conformance!` on `BuiltinPass` |

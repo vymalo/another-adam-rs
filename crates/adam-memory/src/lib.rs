@@ -40,7 +40,8 @@
 //! `evidence_conformance!`.
 //!
 //! A person sees both tiers through [`MemoryCatalog`]: one list and one forget for one [`Place`]
-//! (the person, a project, or one agent with that person). [`InProcessCatalog`] is the reference.
+//! (the person, a project, or one agent with that person). [`StoreCatalog`] reads the real stores,
+//! and [`InProcessCatalog`] is the fake a client is built against.
 //!
 //! ```
 //! use adam_memory::{
@@ -220,6 +221,7 @@
 
 mod catalog;
 mod catalog_memory;
+mod catalog_store;
 mod copies;
 mod error;
 mod evidence;
@@ -244,11 +246,12 @@ pub use catalog::{
     Tier,
 };
 pub use catalog_memory::InProcessCatalog;
+pub use catalog_store::{DynProjectMembers, NoProjects, ProjectMembers, ProjectName, StoreCatalog};
 pub use copies::{Change, Changes, Cursor, Forgotten, Origin, Pulled, pull};
 pub use error::{MemoryError, MemoryResult};
 pub use evidence::{
-    EvidenceDraft, EvidenceLimits, EvidenceRecord, EvidenceSettings, PromotionId, prepare_evidence,
-    sort_evidence_freshest_first,
+    EvidenceDraft, EvidenceLimits, EvidenceRecord, EvidenceSettings, EvidenceSource, PromotionId,
+    prepare_evidence, sort_evidence_freshest_first,
 };
 pub use evidence_memory::{InProcessEvidence, InProcessEvidenceStore};
 pub use folder::FolderSiMemory;

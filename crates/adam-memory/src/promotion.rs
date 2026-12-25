@@ -25,8 +25,8 @@ use adam_core::time::span_of;
 
 use crate::validate::names_address;
 use crate::{
-    Attempt, Audience, EvidenceDraft, EvidenceLimits, EvidenceRecord, Lesson, LessonState, Outcome,
-    Problem, PromotionId, Provenance, REDACTION_MARKER,
+    Attempt, Audience, EvidenceDraft, EvidenceLimits, EvidenceRecord, EvidenceSource, Lesson,
+    LessonState, Outcome, Problem, PromotionId, Provenance, REDACTION_MARKER,
 };
 
 /// The z value of a two-sided 95% confidence interval, the default of [`WilsonLowerBound`].
@@ -365,6 +365,8 @@ pub struct Candidate {
 ///   chats are the sources;
 /// * `last_outcomes` are the newest observed attempts' outcomes, newest first (by `observed_at`,
 ///   then `recorded`, then the attempt id), at most [`EvidenceLimits::last_outcomes`];
+/// * where chats are the sources, `sources` names the chats that saw a success, newest first, at
+///   most [`EvidenceLimits::sources`]; elsewhere it is empty;
 /// * `first_observed` and `last_observed` are the earliest and latest `observed_at`;
 /// * the root cause is the problem's; the remedy is the **latest successful** attempt's, and the
 ///   latest attempt's when none succeeded (a remedy that failed is still what was tried), cut to
@@ -499,8 +501,40 @@ fn draft_of(
             // `submit` refuses a draft with none.
             saturating(conversations.len()).max(1),
         )
-        .last_outcomes(last_outcomes),
+        .last_outcomes(last_outcomes)
+        .sources(sources_of(&seen, sources, limits)),
     )
+}
+
+/// The chats that taught it, once each, the newest first: those whose remedy worked. None where
+/// callers are the sources: several people may share such a memory, and none of them may open the
+/// others' chats.
+fn sources_of(seen: &[Seen<'_>], sources: Sources, limits: &EvidenceLimits) -> Vec<EvidenceSource> {
+    let mut found: Vec<EvidenceSource> = Vec::new();
+    if sources == Sources::L1Scopes {
+        return found;
+    }
+    // `seen` is oldest first.
+    for one in seen.iter().rev().filter(|s| s.outcome == Outcome::Success) {
+        let from = provenance(one);
+        let known = found
+            .iter()
+            .any(|s| s.conversation == from.conversation && s.agent == from.agent);
+        let usable = |id: &str| key_is_usable(id, limits) && !id.contains(REDACTION_MARKER);
+        if !known
+            && from.conversation != Provenance::UNNAMED
+            && usable(&from.conversation)
+            && from.agent.as_deref().is_none_or(usable)
+        {
+            found.push(EvidenceSource::new(
+                &from.conversation,
+                from.agent.clone(),
+                one.attempt.recorded,
+            ));
+        }
+    }
+    found.truncate(limits.sources);
+    found
 }
 
 fn provenance<'a>(seen: &Seen<'a>) -> &'a Provenance {
