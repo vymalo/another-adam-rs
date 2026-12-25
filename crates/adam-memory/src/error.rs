@@ -145,6 +145,14 @@ pub enum MemoryError {
     /// A cursor this catalog did not make.
     #[error("the cursor is not one of this catalog's")]
     BadCursor,
+    /// A call named more agents than one may.
+    #[error("{agents} agents named, over the {limit} one call may name")]
+    TooManyAgents {
+        /// How many it named.
+        agents: usize,
+        /// The bound.
+        limit: usize,
+    },
     /// A file in the memory folder does not parse, or belongs to another scope.
     #[error("corrupt memory file {path}: {reason}")]
     Corrupt {
@@ -200,6 +208,7 @@ impl Classify for MemoryError {
             | Self::TooManyOutcomes { .. }
             | Self::InconsistentEvidence { .. }
             | Self::BadCursor
+            | Self::TooManyAgents { .. }
             | Self::BadChange { .. }
             | Self::Locked { .. } => ErrorClass::Invalid,
             Self::ScopeFull { .. }
@@ -312,6 +321,13 @@ mod tests {
             (MemoryError::NoPerson, ErrorClass::Rejected),
             (MemoryError::ForgetDenied, ErrorClass::Rejected),
             (MemoryError::BadCursor, ErrorClass::Invalid),
+            (
+                MemoryError::TooManyAgents {
+                    agents: 2,
+                    limit: 1,
+                },
+                ErrorClass::Invalid,
+            ),
             (MemoryError::BadChange { reason: "r" }, ErrorClass::Invalid),
             (
                 MemoryError::TooManyCopies { limit: 1 },

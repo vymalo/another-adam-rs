@@ -239,8 +239,9 @@ mod types;
 mod validate;
 
 pub use catalog::{
-    CatalogEntry, CatalogPage, CatalogQuery, DEFAULT_PAGE, DynMemoryCatalog, MAX_PAGE,
-    MAX_QUERY_BYTES, MemoryCatalog, Place, ProjectRole, Reader, Source, Tier,
+    CatalogEntry, CatalogPage, CatalogQuery, DEFAULT_PAGE, DynMemoryCatalog, MAX_AGENTS, MAX_PAGE,
+    MAX_QUERY_BYTES, MemoryCatalog, Place, PlaceSummary, ProjectRole, Reader, SeenDevice, Source,
+    Tier,
 };
 pub use catalog_memory::InProcessCatalog;
 pub use copies::{Change, Changes, Cursor, Forgotten, Origin, Pulled, pull};

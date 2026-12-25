@@ -7,10 +7,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::RwLock;
 
-use crate::catalog::bounded;
+use crate::catalog::{bounded, check_agents, page_of};
 use crate::{
     CatalogEntry, CatalogPage, CatalogQuery, MemoryCatalog, MemoryError, MemoryResult, Place,
-    ProjectRole, Reader,
+    PlaceSummary, ProjectRole, Reader, SeenDevice,
 };
 
 /// An entry, and who started the run that made it.
@@ -19,10 +19,16 @@ struct Stored {
     started_by: String,
 }
 
+/// A person's own places carry the person, a project's does not.
+type Key = (Option<String>, Place);
+
 #[derive(Default)]
 struct State {
     /// The entries of each owner: a person's own places are apart, a project's is shared.
-    entries: BTreeMap<(Option<String>, Place), Vec<Stored>>,
+    entries: BTreeMap<Key, Vec<Stored>>,
+    /// The devices of each person that keep a copy of a place.
+    devices: BTreeMap<(String, Place), Vec<SeenDevice>>,
+    names: BTreeMap<Place, String>,
     /// The members of each project.
     members: BTreeMap<String, BTreeMap<String, ProjectRole>>,
 }
@@ -43,8 +49,7 @@ impl State {
     }
 }
 
-/// The key of a place's entries: a person's own places carry the person, a project's does not.
-fn key(reader: &Reader, place: &Place) -> (Option<String>, Place) {
+fn key(reader: &Reader, place: &Place) -> Key {
     let owner = match place {
         Place::Person | Place::Agent(_) => Some(reader.as_str().to_owned()),
         Place::Project(_) => None,
@@ -54,20 +59,6 @@ fn key(reader: &Reader, place: &Place) -> (Option<String>, Place) {
 
 fn may_forget(role: Option<ProjectRole>, stored: &Stored, reader: &Reader) -> bool {
     role.is_none_or(|role| role.may_forget(stored.entry.tier, stored.started_by == reader.as_str()))
-}
-
-/// Where an entry stands in the list: the last changed first, then by id.
-fn position(entry: &CatalogEntry) -> (std::cmp::Reverse<i64>, &str) {
-    (
-        std::cmp::Reverse(entry.updated.0.as_microsecond()),
-        &entry.id,
-    )
-}
-
-fn holds(entry: &CatalogEntry, needle: &str) -> bool {
-    [&entry.root_cause, &entry.remedy, &entry.rationale]
-        .iter()
-        .any(|text| text.to_lowercase().contains(needle))
 }
 
 /// The in-process [`MemoryCatalog`]. Clones share one store.
@@ -96,6 +87,18 @@ impl InProcessCatalog {
         });
     }
 
+    /// Say which devices of `person` keep a copy of `place`.
+    pub async fn set_devices(&self, person: &Reader, place: &Place, devices: Vec<SeenDevice>) {
+        let mut state = self.state.write().await;
+        let whose = (person.as_str().to_owned(), place.clone());
+        state.devices.insert(whose, devices);
+    }
+
+    /// Call `place` something. A place nobody named has no name.
+    pub async fn set_name(&self, place: Place, name: impl Into<String>) {
+        self.state.write().await.names.insert(place, name.into());
+    }
+
     /// Make `person` a member of `project` with `role`, or take them out with `None`.
     pub async fn set_member(&self, project: &str, person: &Reader, role: Option<ProjectRole>) {
         let mut state = self.state.write().await;
@@ -109,6 +112,32 @@ impl InProcessCatalog {
 
 #[async_trait]
 impl MemoryCatalog for InProcessCatalog {
+    async fn places(&self, reader: &Reader, agents: &[String]) -> MemoryResult<Vec<PlaceSummary>> {
+        reader.validate()?;
+        check_agents(agents)?;
+        let state = self.state.read().await;
+        // The store knows every place of its own, so `agents` adds nothing here.
+        Ok(state
+            .entries
+            .iter()
+            .filter(|((owner, place), entries)| {
+                owner
+                    .as_deref()
+                    .is_none_or(|owner| owner == reader.as_str())
+                    && !entries.is_empty()
+                    && state.role(reader, place).is_ok()
+            })
+            .map(|((_, place), entries)| (place.clone(), entries.len()))
+            .collect::<BTreeMap<_, _>>()
+            .into_iter()
+            .map(|(place, count)| PlaceSummary {
+                name: state.names.get(&place).cloned(),
+                place,
+                count: count as u64,
+            })
+            .collect())
+    }
+
     async fn list(
         &self,
         reader: &Reader,
@@ -120,40 +149,23 @@ impl MemoryCatalog for InProcessCatalog {
         query.validate()?;
         let state = self.state.read().await;
         let role = state.role(reader, place)?;
-        let after = query.cursor.as_deref().map(parse_cursor).transpose()?;
-        let needle = query.search.as_deref().unwrap_or_default().to_lowercase();
-        let mut found: Vec<&Stored> = state
+        let entries = state
             .entries
             .get(&key(reader, place))
             .into_iter()
             .flatten()
-            .filter(|stored| query.tier.is_none_or(|tier| stored.entry.tier == tier))
-            .filter(|stored| holds(&stored.entry, &needle))
-            .filter(|stored| {
-                query.conversation.as_ref().is_none_or(|wanted| {
-                    let sources = &stored.entry.sources;
-                    sources.iter().any(|source| &source.conversation == wanted)
-                })
-            })
-            .filter(|stored| {
-                after.is_none_or(|(at, id)| position(&stored.entry) > (std::cmp::Reverse(at), id))
-            })
-            .collect();
-        found.sort_by(|a, b| position(&a.entry).cmp(&position(&b.entry)));
-        let more = found.len() > query.page_size();
-        found.truncate(query.page_size());
-        let next = found
-            .last()
-            .filter(|_| more)
-            .map(|last| cursor(&last.entry));
-        let entries = found
-            .into_iter()
             .map(|stored| CatalogEntry {
                 can_forget: may_forget(role, stored, reader),
                 ..stored.entry.clone()
             })
             .collect();
-        Ok(CatalogPage { entries, next })
+        let devices = state
+            .devices
+            .get(&(reader.as_str().to_owned(), place.clone()));
+        Ok(CatalogPage {
+            devices: devices.cloned().unwrap_or_default(),
+            ..page_of(entries, query)?
+        })
     }
 
     async fn forget(&self, reader: &Reader, place: &Place, id: &str) -> MemoryResult<bool> {
@@ -174,17 +186,17 @@ impl MemoryCatalog for InProcessCatalog {
         entries.remove(at);
         Ok(true)
     }
-}
 
-/// The cursor after `entry`. It names a position, not an entry, so a page that follows one whose
-/// last entry was just deleted still starts at the right place.
-fn cursor(entry: &CatalogEntry) -> String {
-    format!("{}.{}", entry.updated.0.as_microsecond(), entry.id)
-}
-
-fn parse_cursor(cursor: &str) -> MemoryResult<(i64, &str)> {
-    cursor
-        .split_once('.')
-        .and_then(|(at, id)| Some((at.parse().ok()?, id)))
-        .ok_or(MemoryError::BadCursor)
+    async fn forget_all(&self, reader: &Reader, place: &Place) -> MemoryResult<u64> {
+        reader.validate()?;
+        place.validate()?;
+        let mut state = self.state.write().await;
+        let role = state.role(reader, place)?;
+        let Some(entries) = state.entries.get_mut(&key(reader, place)) else {
+            return Ok(0);
+        };
+        let held = entries.len();
+        entries.retain(|stored| !may_forget(role, stored, reader));
+        Ok((held - entries.len()) as u64)
+    }
 }
