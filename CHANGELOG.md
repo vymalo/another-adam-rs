@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.45.0](https://github.com/vymalo/another-adam-rs/compare/v0.44.0...v0.45.0) (2026-12-25)
+
+
+### Features
+
+* **adam-ui:** let show hold blocks inside tabs, folds and stacks ([#1094](https://github.com/vymalo/another-adam-rs/issues/1094)) ([1574ca3](https://github.com/vymalo/another-adam-rs/commit/1574ca33a43ea687a1154b4802f017ec30ed1239))
+* **llm-agent:** a helper its parent waits for can ask the person ([#1096](https://github.com/vymalo/another-adam-rs/issues/1096)) ([987327e](https://github.com/vymalo/another-adam-rs/commit/987327eae53248b5e0e0b5a48fab0f5f27b329ec))
+* **questions:** code in a question's option ([#1095](https://github.com/vymalo/another-adam-rs/issues/1095)) ([5adb85c](https://github.com/vymalo/another-adam-rs/commit/5adb85c18c0b92df6e173ed8d76353a617919edc))
+* **steps:** name an answer's sources and the files a run changed ([#1093](https://github.com/vymalo/another-adam-rs/issues/1093)) ([d668b0e](https://github.com/vymalo/another-adam-rs/commit/d668b0ea954875d0dd275e230e398efa42f1a99b))
+
+
+### Bug Fixes
+
+* **a2a:** take a person's session options and answer a delete ([#1092](https://github.com/vymalo/another-adam-rs/issues/1092)) ([b4eabac](https://github.com/vymalo/another-adam-rs/commit/b4eabac3ed6001d025b24c0e64efbfc237c37087))
+
+
+### Documentation
+
+* **roadmap:** the list of tools that wait for a person's yes is built ([#1090](https://github.com/vymalo/another-adam-rs/issues/1090)) ([4085f4c](https://github.com/vymalo/another-adam-rs/commit/4085f4cde3448bb371206fabbe15c99c7b1a33ec))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-8878214 ([90ee8aa](https://github.com/vymalo/another-adam-rs/commit/90ee8aa77be44098ba4f033130b367ba92055d79))
+* **deploy:** bump coder to sha-b4eabac ([e51ad3f](https://github.com/vymalo/another-adam-rs/commit/e51ad3f20a543ceb94b32777a0858bf192e42f42))
+
 ## [0.44.0](https://github.com/vymalo/another-adam-rs/compare/v0.43.2...v0.44.0) (2026-12-25)
 
 
