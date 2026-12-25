@@ -25,7 +25,7 @@
       },
       "title": {
         "type": "string",
-        "description": "A heading drawn above the blocks"
+        "description": "A heading drawn above the blocks. Write it before `blocks`: the person sees the call as you write it"
       }
     },
     "required": [
