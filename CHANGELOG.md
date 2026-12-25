@@ -1,5 +1,58 @@
 # Changelog
 
+## [0.44.0](https://github.com/vymalo/another-adam-rs/compare/v0.43.2...v0.44.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **agent:** `adam_runtime::Transition` gains `Wait`, and `adam_llm_agent::Approval` gains `expires_at`. Update every worker before an agent waits with a limit: an older one drops it.
+* **store:** StoreActivity::open_runs is gone, and /internal/activity no longer holds openRuns. GET /internal/activity/revision still does.
+* **agent-fs:** a subagent called `compaction` is no longer offered to its parent. `AgentManifest` and `EmbeddedAgent` gain the public field `compaction`, and `AgentInfo` gains `compaction_prompt`.
+
+### Features
+
+* **a2a:** a call that waits for the person is data, answered by its id (approvals/v1) ([#1081](https://github.com/vymalo/another-adam-rs/issues/1081)) ([4cbb457](https://github.com/vymalo/another-adam-rs/commit/4cbb457006654deeeda52fdd63a5776f540c4d5a))
+* **a2a:** say as a code that the CPU guard stopped a run ([#1080](https://github.com/vymalo/another-adam-rs/issues/1080)) ([b0f3719](https://github.com/vymalo/another-adam-rs/commit/b0f37198038bc22df2d8f0d5dd501d0804dddc90))
+* **agent-fs:** let a folder say how its history is summarised ([#1082](https://github.com/vymalo/another-adam-rs/issues/1082)) ([135b8b8](https://github.com/vymalo/another-adam-rs/commit/135b8b8d0e81d81dfeff09547e828d558af85fd3))
+* **agent:** APPROVAL_TOOLS names the tools that wait for the person's yes ([#1087](https://github.com/vymalo/another-adam-rs/issues/1087)) ([6339360](https://github.com/vymalo/another-adam-rs/commit/63393608729494e00b8c4c8737a3f0f781670fb7))
+* **agent:** refuse a held call after 24 hours, and let the run go on ([#1088](https://github.com/vymalo/another-adam-rs/issues/1088)) ([43fe210](https://github.com/vymalo/another-adam-rs/commit/43fe21000c515a35bcf29cccb180beb9708c0074))
+* **confine:** limit and sandbox commands on macOS ([#1077](https://github.com/vymalo/another-adam-rs/issues/1077)) ([24d6ea1](https://github.com/vymalo/another-adam-rs/commit/24d6ea1fcbd6a2c3a724772731e21e6d9faafe03))
+
+
+### Bug Fixes
+
+* **model:** the gateway's own-key sentence is read on the signed path ([#1085](https://github.com/vymalo/another-adam-rs/issues/1085)) ([0364366](https://github.com/vymalo/another-adam-rs/commit/03643661c8790409f232f4c30092383c7fa6f28b))
+
+
+### Performance
+
+* **store:** answer the sleep poll without the epoch counts ([#1078](https://github.com/vymalo/another-adam-rs/issues/1078)) ([e037f98](https://github.com/vymalo/another-adam-rs/commit/e037f982987769c28edd0914ebec7de0a255408b)), closes [#1076](https://github.com/vymalo/another-adam-rs/issues/1076)
+
+
+### Refactoring
+
+* **xtask:** move the chart, image and cluster scripts to cargo xtask ([#1083](https://github.com/vymalo/another-adam-rs/issues/1083)) ([589ed95](https://github.com/vymalo/another-adam-rs/commit/589ed95d66c6d264fbf54986b8a444669104fc15))
+* **xtask:** move the dev and bench scripts to cargo xtask ([#1089](https://github.com/vymalo/another-adam-rs/issues/1089)) ([4025302](https://github.com/vymalo/another-adam-rs/commit/4025302e5ca99e3ebbda9f1cfd035d31c3008eb4))
+
+
+### Documentation
+
+* **roadmap:** bring the roadmap up to date with main on 2026-12-24 ([#1079](https://github.com/vymalo/another-adam-rs/issues/1079)) ([0cf5e84](https://github.com/vymalo/another-adam-rs/commit/0cf5e84115422467a051dcd18e0b669f4381c169))
+
+
+### Tests
+
+* **store:** add a load test that names what limits the PostgreSQL store ([#1084](https://github.com/vymalo/another-adam-rs/issues/1084)) ([9657b32](https://github.com/vymalo/another-adam-rs/commit/9657b32744687e13588dba32dd271e0409cae853))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-135b8b8 ([8b89497](https://github.com/vymalo/another-adam-rs/commit/8b8949712d182a0a9628c0fd6dc53257e65251af))
+* **deploy:** bump coder to sha-139455d ([e0a0a2c](https://github.com/vymalo/another-adam-rs/commit/e0a0a2cd5f276158eab3ffaf162106abeb07f686))
+* **deploy:** bump coder to sha-589ed95 ([c6a6bb6](https://github.com/vymalo/another-adam-rs/commit/c6a6bb6d0cfd23e0558fc264d12f56705220d61a))
+* **deploy:** bump coder to sha-b0f3719 ([6abca4d](https://github.com/vymalo/another-adam-rs/commit/6abca4da0d5e2c2ea5a43d43c9069138253e9b98))
+* **deploy:** bump coder to sha-e037f98 ([c7cd872](https://github.com/vymalo/another-adam-rs/commit/c7cd872c18c94ab787d173608a080ae7239a6877))
+
 ## [0.43.2](https://github.com/vymalo/another-adam-rs/compare/v0.43.1...v0.43.2) (2026-12-23)
 
 
