@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 
 use a2a::{Message, Part, Role, Task, TaskState};
 use adam_a2a::{
-    ACCESS_TIER_EXTENSION, AccessTier, AccessTiers, BackendError, CHILD_SESSIONS_EXTENSION, Caller,
-    STEER_EXTENSION, TaskBackend, TaskEvent, TaskQuery,
+    A2aServer, ACCESS_TIER_EXTENSION, AccessTier, AccessTiers, AgentCardConfig, AuthConfig,
+    BackendError, CHILD_SESSIONS_EXTENSION, Caller, ExtensionConfig, STEER_EXTENSION, TaskBackend,
+    TaskEvent, TaskQuery,
 };
 use adam_a2a_runtime::{ChildSessionAgent, ChildSessions, RuntimeTaskBackend};
 use adam_core::{DynStore, MemoryStore, NewRun, RunId, RunStatus, RunUpdate, Timestamp};
@@ -399,9 +400,12 @@ impl Rig {
     async fn submit(
         &self,
         caller: &Caller,
-        message: Message,
+        mut message: Message,
         task_id: Option<&str>,
     ) -> Result<Task, BackendError> {
+        if let Some(metadata) = &mut message.metadata {
+            metadata.values_mut().for_each(as_doubles);
+        }
         let context = message.context_id.clone();
         self.backend
             .submit(caller.clone(), message, task_id.map(str::to_owned), context)
@@ -446,6 +450,17 @@ impl Rig {
             );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+}
+
+/// Every number of `value` as a double, which is how A2A hands a message's metadata over whatever
+/// the client wrote: `2` arrives as `2.0`.
+fn as_doubles(value: &mut Value) {
+    match value {
+        Value::Number(number) => *value = json!(number.as_f64().expect("a double")),
+        Value::Array(items) => items.iter_mut().for_each(as_doubles),
+        Value::Object(members) => members.values_mut().for_each(as_doubles),
+        Value::Null | Value::Bool(_) | Value::String(_) => {}
     }
 }
 
@@ -1405,6 +1420,122 @@ async fn a_message_to_an_idle_session_starts_the_next_round_and_a_closed_one_ref
         rig.stop().await;
         rig2.stop().await;
     }
+}
+
+/// Over HTTP, as a client sends it: a `delete` answers with the closed task it made, waited for or
+/// streamed, of an idle session and of a working one. The round is gone by the time the server
+/// follows it, and that is no reason to answer a delete that worked with "task not found".
+#[tokio::test]
+async fn a_delete_over_http_answers_with_the_closed_session() {
+    let who = Caller::new("token-0").with_extensions([CHILD_SESSIONS_EXTENSION]);
+    for (working, method) in [
+        (false, "SendMessage"),
+        (false, "SendStreamingMessage"),
+        (true, "SendMessage"),
+        (true, "SendStreamingMessage"),
+    ] {
+        let store: DynStore = Arc::new(MemoryStore::new());
+        let rig = Rig::with(
+            &store,
+            Options {
+                hold_helper_on: working.then_some(0),
+                ..Options::new()
+            },
+        );
+        rig.helper_mock.push_text("answer");
+        let one = rig.start(&who, None, "work", true).await;
+        if working {
+            rig.gate.reached.notified().await;
+        } else {
+            rig.until(&who, &one.id, TaskState::Completed).await;
+        }
+
+        let (addr, server) = serve(&rig).await;
+        let message = json!({
+            "messageId": "delete-it",
+            "role": "ROLE_USER",
+            "parts": [{"text": "close"}],
+            "contextId": one.context_id,
+            "extensions": [CHILD_SESSIONS_EXTENSION],
+            "metadata": {CHILD_SESSIONS_EXTENSION: {"close": {"delete": true}}},
+        });
+        let body = raw_send(addr, method, message).await;
+        assert!(
+            body.get("error").is_none(),
+            "{method}, working {working}: {body}"
+        );
+        let task = &body["result"]["task"];
+        assert_eq!(task["contextId"], one.context_id, "{body}");
+        let session = &task["metadata"][CHILD_SESSIONS_EXTENSION];
+        assert_eq!(session["state"], "closed", "{body}");
+        assert_eq!(session["deleted"], true, "{body}");
+        assert!(
+            rig.backend
+                .get(&who, task["id"].as_str().expect("an id"))
+                .await
+                .expect("get")
+                .is_none(),
+            "a deleted session's rounds are gone"
+        );
+        server.abort();
+        rig.gate.release.notify_one();
+        rig.stop().await;
+    }
+}
+
+/// The rig's backend behind the standard bindings, with one bearer token (`t0`).
+async fn serve(
+    rig: &Rig,
+) -> (
+    std::net::SocketAddr,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let card = AgentCardConfig::new(
+        "parent",
+        "Starts sessions",
+        format!("http://{addr}/").parse().unwrap(),
+        "0.1.0",
+    )
+    .with_extension(ExtensionConfig::new(CHILD_SESSIONS_EXTENSION));
+    let app = A2aServer::standard_router(
+        card,
+        Arc::new(rig.backend.clone()),
+        AuthConfig::BearerTokens(vec![secrecy::SecretString::from("t0")]),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    (addr, server)
+}
+
+/// `method` over a socket with the bearer token: the JSON-RPC response, or the first one of a
+/// stream.
+async fn raw_send(addr: std::net::SocketAddr, method: &str, message: Value) -> Value {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let body = json!({
+        "jsonrpc": "2.0", "id": "1", "method": method, "params": {"message": message},
+    })
+    .to_string();
+    let request = format!(
+        "POST / HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Type: application/json\r\nAuthorization: Bearer t0\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut bytes = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut bytes))
+        .await
+        .expect("timed out reading the response")
+        .unwrap();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    text.lines()
+        .map(|line| line.strip_prefix("data:").unwrap_or(line))
+        .find_map(|line| {
+            serde_json::from_str(line.trim())
+                .ok()
+                .filter(Value::is_object)
+        })
+        .unwrap_or_else(|| panic!("no JSON-RPC response in {text}"))
 }
 
 /// A message to a working session is delivered into its round (the answer is that round's task); a

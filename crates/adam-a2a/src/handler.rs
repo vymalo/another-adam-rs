@@ -18,7 +18,7 @@ use a2a::{
 use a2a_server::{RequestHandler, ServiceParams};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use futures::{StreamExt, future};
+use futures::{StreamExt, future, stream};
 
 use adam_error::{Classify, ErrorClass};
 
@@ -122,6 +122,14 @@ fn a2a_stream(
         };
         future::ready(Some(mapped))
     }))
+}
+
+/// Whether the first item of a subscription says that the task a message was just accepted for is
+/// gone. A message can remove its own task: closing a child session with `delete` answers with a
+/// round nothing may read afterwards. `submit`'s answer is then the whole answer to that message;
+/// an error would tell the caller that a request that worked had failed.
+fn is_gone(first: &Result<TaskEvent, BackendError>) -> bool {
+    matches!(first, Err(BackendError::TaskNotFound(_)))
 }
 
 /// The extensions the message of a send request names.
@@ -434,7 +442,15 @@ impl RequestHandler for BackendHandler {
 
         // Block until the task is terminal or waiting on the caller. Dropping
         // this future (client went away) drops only the subscription.
-        let mut events = a2a_stream(self.backend.subscribe(&caller, &task.id));
+        let mut events = self.backend.subscribe(&caller, &task.id);
+        let first = events.next().await;
+        if first.as_ref().is_some_and(is_gone) {
+            return Ok(SendMessageResponse::Task(trim_history(
+                task,
+                history_length,
+            )));
+        }
+        let mut events = a2a_stream(Box::pin(stream::iter(first).chain(events)));
         while let Some(item) = events.next().await {
             item?;
         }
@@ -459,7 +475,15 @@ impl RequestHandler for BackendHandler {
         let task = self.submit(caller.clone(), req).await?;
         // The subscription opens with an atomic snapshot, so events between
         // `submit` returning and this call are folded into it, never lost.
-        Ok(a2a_stream(self.backend.subscribe(&caller, &task.id)))
+        let events = self.backend.subscribe(&caller, &task.id);
+        let mut submitted = Some(task);
+        Ok(a2a_stream(Box::pin(events.map(move |item| {
+            // Only the first item can answer with what `submit` returned.
+            match submitted.take() {
+                Some(task) if is_gone(&item) => Ok(TaskEvent::Snapshot(task)),
+                _ => item,
+            }
+        }))))
     }
 
     #[tracing::instrument(skip_all, fields(method = "GetTask", task_id = %req.id))]
