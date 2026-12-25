@@ -7,6 +7,7 @@
 //! person. [`InProcessCatalog`](crate::InProcessCatalog) is the reference and the fake a client is
 //! built against.
 
+use std::cmp::Reverse;
 use std::sync::Arc;
 
 use adam_core::Timestamp;
@@ -20,6 +21,9 @@ pub const DEFAULT_PAGE: usize = 50;
 
 /// The most entries one page holds; a larger limit is this one.
 pub const MAX_PAGE: usize = 100;
+
+/// The most agents a [`places`](MemoryCatalog::places) call names.
+pub const MAX_AGENTS: usize = 100;
 
 /// The most bytes a search text, a place's id, an entry's id or a cursor may hold.
 pub const MAX_QUERY_BYTES: usize = 128;
@@ -209,12 +213,39 @@ impl CatalogQuery {
     }
 }
 
+/// A device of the reader's that keeps a copy of the place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeenDevice {
+    /// The device's id, never its name: the caller looks that up.
+    pub device: String,
+    /// When its copy was last heard from.
+    pub seen_at: Timestamp,
+}
+
+/// One place that holds something the reader may read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceSummary {
+    /// The place.
+    pub place: Place,
+    /// What it is called. Absent when the catalog knows the id alone, which the caller then looks up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// How many entries a [`list`](MemoryCatalog::list) with no filter holds, over all its pages.
+    pub count: u64,
+}
+
 /// A page of entries, the last changed first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogPage {
     /// The entries.
     pub entries: Vec<CatalogEntry>,
+    /// The reader's own devices that keep a copy of this place, on every page. Empty when the
+    /// catalog hears from none; another member's device is never one of them.
+    #[serde(default)]
+    pub devices: Vec<SeenDevice>,
     /// Where the next page starts; absent on the last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
@@ -223,6 +254,21 @@ pub struct CatalogPage {
 /// What a person sees of the memories, and may delete.
 #[async_trait]
 pub trait MemoryCatalog: Send + Sync + 'static {
+    /// The places that hold something `reader` may read, each with how much: the reader's own first,
+    /// then projects, then agents, by id. A place that holds nothing is left out.
+    ///
+    /// `agents` names agents to look at besides those the catalog knows of itself: whoever shows the
+    /// list knows which agents the reader has. It never shows more than the reader may read, because
+    /// what an agent learned with somebody else is not the reader's place.
+    ///
+    /// New required method (CLAUDE.md rule 2): every implementer must add it.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::TooManyAgents`] over [`MAX_AGENTS`], a refusal of an agent's id, or a backend
+    /// failure.
+    async fn places(&self, reader: &Reader, agents: &[String]) -> MemoryResult<Vec<PlaceSummary>>;
+
     /// A page of the entries of `place` that `reader` may read.
     ///
     /// Membership is read at each call: a person who left a project reads nothing of it from the
@@ -250,10 +296,86 @@ pub trait MemoryCatalog: Send + Sync + 'static {
     /// [`MemoryError::PlaceNotFound`] as in [`list`](Self::list), [`MemoryError::ForgetDenied`] for
     /// an entry the reader sees and may not delete, or a backend failure.
     async fn forget(&self, reader: &Reader, place: &Place, id: &str) -> MemoryResult<bool>;
+
+    /// Delete every entry of `place` the reader may delete, each as [`forget`](Self::forget) does,
+    /// and say how many went. What a member may not delete in a project stays, and is not counted.
+    ///
+    /// New required method (CLAUDE.md rule 2): every implementer must add it.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::PlaceNotFound`] as in [`list`](Self::list), or a backend failure. What went
+    /// before a failure is gone, and calling again deletes the rest.
+    async fn forget_all(&self, reader: &Reader, place: &Place) -> MemoryResult<u64>;
 }
 
 /// A [`MemoryCatalog`] held behind an `Arc`.
 pub type DynMemoryCatalog = Arc<dyn MemoryCatalog>;
+
+/// Refuse a [`places`](MemoryCatalog::places) call that names too many agents, or a bad id.
+pub(crate) fn check_agents(agents: &[String]) -> MemoryResult<()> {
+    if agents.len() > MAX_AGENTS {
+        return Err(MemoryError::TooManyAgents {
+            agents: agents.len(),
+            limit: MAX_AGENTS,
+        });
+    }
+    agents
+        .iter()
+        .try_for_each(|agent| Place::Agent(agent.clone()).validate())
+}
+
+/// The page of `entries` that `query` asks for: the filters, the order and the cursor, which are
+/// the same whatever stores the entries. `devices` is the caller's.
+pub(crate) fn page_of(
+    mut entries: Vec<CatalogEntry>,
+    query: &CatalogQuery,
+) -> MemoryResult<CatalogPage> {
+    let after = query.cursor.as_deref().map(parse_cursor).transpose()?;
+    let needle = query.search.as_deref().unwrap_or_default().to_lowercase();
+    entries.retain(|entry| {
+        query.tier.is_none_or(|tier| entry.tier == tier)
+            && holds(entry, &needle)
+            && query
+                .conversation
+                .as_ref()
+                .is_none_or(|wanted| entry.sources.iter().any(|s| &s.conversation == wanted))
+            && after.is_none_or(|(at, id)| position(entry) > (Reverse(at), id))
+    });
+    entries.sort_by(|a, b| position(a).cmp(&position(b)));
+    let more = entries.len() > query.page_size();
+    entries.truncate(query.page_size());
+    let next = entries.last().filter(|_| more).map(cursor);
+    Ok(CatalogPage {
+        entries,
+        devices: Vec::new(),
+        next,
+    })
+}
+
+/// Where an entry stands in the list: the last changed first, then by id.
+fn position(entry: &CatalogEntry) -> (Reverse<i64>, &str) {
+    (Reverse(entry.updated.0.as_microsecond()), &entry.id)
+}
+
+fn holds(entry: &CatalogEntry, needle: &str) -> bool {
+    [&entry.root_cause, &entry.remedy, &entry.rationale]
+        .iter()
+        .any(|text| text.to_lowercase().contains(needle))
+}
+
+/// The cursor after `entry`. It names a position, not an entry, so a page that follows one whose
+/// last entry was just deleted still starts at the right place.
+fn cursor(entry: &CatalogEntry) -> String {
+    format!("{}.{}", entry.updated.0.as_microsecond(), entry.id)
+}
+
+fn parse_cursor(cursor: &str) -> MemoryResult<(i64, &str)> {
+    cursor
+        .split_once('.')
+        .and_then(|(at, id)| Some((at.parse().ok()?, id)))
+        .ok_or(MemoryError::BadCursor)
+}
 
 /// Refuse a text over [`MAX_QUERY_BYTES`].
 pub(crate) fn bounded(field: &'static str, text: &str) -> MemoryResult<()> {
