@@ -130,6 +130,12 @@ impl MemoryCatalog for InProcessCatalog {
             .filter(|stored| query.tier.is_none_or(|tier| stored.entry.tier == tier))
             .filter(|stored| holds(&stored.entry, &needle))
             .filter(|stored| {
+                query.conversation.as_ref().is_none_or(|wanted| {
+                    let sources = &stored.entry.sources;
+                    sources.iter().any(|source| &source.conversation == wanted)
+                })
+            })
+            .filter(|stored| {
                 after.is_none_or(|(at, id)| position(&stored.entry) > (std::cmp::Reverse(at), id))
             })
             .collect();

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use adam_core::Timestamp;
 use adam_memory::{
-    CatalogEntry, DynMemoryCatalog, InProcessCatalog, Place, ProjectRole, Reader, Tier,
+    CatalogEntry, DynMemoryCatalog, InProcessCatalog, Place, ProjectRole, Reader, Source, Tier,
 };
 use async_trait::async_trait;
 
@@ -14,7 +14,7 @@ pub trait CatalogHarness: Send + Sync {
     /// The catalog.
     fn catalog(&self) -> DynMemoryCatalog;
     /// Store `entry` in `place`, from a run `person` started. The adapter keeps the entry's id,
-    /// tier, texts and `updated`.
+    /// tier, texts, `sources` and `updated`.
     async fn put(&self, person: &Reader, place: &Place, entry: CatalogEntry);
     /// Make `person` a member of `project`, or take them out with `None`.
     async fn set_member(&self, project: &str, person: &Reader, role: Option<ProjectRole>);
@@ -239,6 +239,36 @@ pub mod catalog_cases {
         }
     }
 
+    /// A conversation narrows the list to what came from it, whoever else taught the same.
+    pub async fn a_conversation_narrows_the_list(harness: &dyn CatalogHarness) {
+        for (id, conversations) in [("a", vec!["c-1"]), ("b", vec!["c-2", "c-1"]), ("c", vec![])] {
+            let mut entry = catalog_entry(id, Tier::Local, id, 1);
+            entry.sources = conversations
+                .into_iter()
+                .map(|conversation| Source {
+                    conversation: conversation.to_owned(),
+                    agent: "writer".to_owned(),
+                    at: entry.updated,
+                })
+                .collect();
+            harness.put(&ada(), &agent(), entry).await;
+        }
+        for (conversation, expected) in
+            [("c-1", vec!["a", "b"]), ("c-2", vec!["b"]), ("c-3", vec![])]
+        {
+            let query = CatalogQuery {
+                conversation: Some(conversation.to_owned()),
+                ..CatalogQuery::default()
+            };
+            let page = harness
+                .catalog()
+                .list(&ada(), &agent(), &query)
+                .await
+                .unwrap();
+            assert_eq!(ids(&page), expected, "{conversation}");
+        }
+    }
+
     /// A blank reader, a blank or long id, a long search and a foreign cursor are refused.
     pub async fn a_bad_request_is_refused(harness: &dyn CatalogHarness) {
         let catalog = harness.catalog();
@@ -288,6 +318,7 @@ macro_rules! catalog_conformance {
             forget_deletes_one_entry_once,
             pages_are_newest_first_and_whole,
             a_query_narrows_the_list,
+            a_conversation_narrows_the_list,
             a_bad_request_is_refused,
         );
     };

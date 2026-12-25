@@ -176,6 +176,9 @@ pub struct CatalogQuery {
     /// A text the root cause, the remedy or the rationale holds, whatever its case.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<String>,
+    /// Only what came from this conversation. One the reader may not open answers no entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
     /// The `next` of the page before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
@@ -192,6 +195,10 @@ impl CatalogQuery {
     /// [`MemoryError::TooManyBytes`].
     pub fn validate(&self) -> MemoryResult<()> {
         bounded("search", self.search.as_deref().unwrap_or_default())?;
+        bounded(
+            "conversation",
+            self.conversation.as_deref().unwrap_or_default(),
+        )?;
         bounded("cursor", self.cursor.as_deref().unwrap_or_default())
     }
 

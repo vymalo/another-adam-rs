@@ -15,8 +15,9 @@
 
 Rules:
 
-- The last changed entry comes first. A page holds 50 entries, or `limit` up to 100. `search` ignores case.
-- An id, a search or a cursor over 128 bytes is refused.
+- The last changed entry comes first. A page holds 50 entries, or `limit` up to 100. `search` ignores case; `conversation`
+  keeps what came from that one.
+- An id, a search, a conversation or a cursor over 128 bytes is refused.
 - A project the caller is not in answers like one that does not exist.
 - A project's owner and managers delete any entry. A member deletes a `local` one that came from a run they started.
 - A forget removes the lesson, its evidence and the entries it came from. A second one answers `false`.

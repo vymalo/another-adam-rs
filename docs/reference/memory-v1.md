@@ -8,7 +8,7 @@ person is refused.
 
 | `op` | Takes | Data part of the answer |
 |---|---|---|
-| `list` | `place`; `tier`, `search`, `cursor`, `limit` | `{"entries": [..], "next": "<cursor>"}` |
+| `list` | `place`; `tier`, `search`, `conversation`, `cursor`, `limit` | `{"entries": [..], "next": "<cursor>"}` |
 | `forget` | `place`, `id` | `{"forgotten": true}`, or `false` when there was none |
 
 | `place` | Whose memory |
