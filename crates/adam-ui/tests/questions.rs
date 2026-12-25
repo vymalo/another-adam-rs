@@ -374,3 +374,70 @@ async fn a_file_answer_is_checked_against_the_files_of_the_message() {
     ) else { panic!() };
     assert_eq!(none.rule, "file_not_in_thread");
 }
+
+/// The set the tool asks for `questions` when the person's client said `reads` about sets.
+async fn asked(questions: Value, reads: Value) -> Result<ToolOutput, ToolError> {
+    let context = json!({adam_a2a_runtime::CONTEXT_QUESTIONS: reads});
+    let ctx = ToolCtx::detached("questions", "c1", Arc::new(NoopSink))
+        .with_context(context.as_object().unwrap().clone());
+    tool().call(&ctx, json!({"questions": questions})).await
+}
+
+fn two_fixes(code: &str) -> Value {
+    json!([{"kind": "single", "prompt": "Which fix?", "description": "Both pass.", "options": [
+        {"label": "Return early", "code": code}, {"label": "Leave it"}]}])
+}
+
+#[tokio::test]
+async fn an_options_code_is_in_the_set_for_a_client_that_reads_it() {
+    let code = "if a {\n    return;\n}\n";
+    let Err(ToolError::NeedsInput {
+        question,
+        ui: Some(set),
+    }) = asked(two_fixes(code), json!({"optionCode": true})).await
+    else {
+        panic!("expected a set");
+    };
+    assert_eq!(set["questions"][0]["options"][0]["code"], code);
+    assert_eq!(set["questions"][0]["description"], "Both pass.");
+    assert_eq!(
+        question,
+        "Which fix?: Return early, Leave it, or your own answer\n\
+         Return early:\n    if a {\n        return;\n    }"
+    );
+}
+
+#[tokio::test]
+async fn an_options_code_is_in_the_questions_words_for_any_other_client() {
+    let code = "let s = \"```\";";
+    let Err(ToolError::NeedsInput { ui: Some(set), .. }) =
+        asked(two_fixes(code), Value::Null).await
+    else {
+        panic!("expected a set");
+    };
+    assert!(set["questions"][0]["options"][0].get("code").is_none());
+    assert_eq!(
+        set["questions"][0]["description"],
+        "Both pass.\n\nReturn early:\n\n````\nlet s = \"```\";\n````"
+    );
+    let out = asked(two_fixes(&"c".repeat(2048)), Value::Null)
+        .await
+        .unwrap();
+    assert!(
+        out.is_error && out.content.contains("Shorten the code"),
+        "{}",
+        out.content
+    );
+}
+
+#[tokio::test]
+async fn an_options_code_that_breaks_a_rule_is_refused_with_its_code() {
+    let out = asked(two_fixes(" "), json!({"optionCode": true}))
+        .await
+        .unwrap();
+    assert!(
+        out.is_error && out.content.contains("bad_code"),
+        "{}",
+        out.content
+    );
+}

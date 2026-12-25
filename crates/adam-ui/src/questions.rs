@@ -14,6 +14,10 @@
 //! "Not now" ends the call with a sentence and the run carries on. Words typed instead of using the
 //! set reach the model as they are.
 //!
+//! An option's `code` is a member that came after the first version of the contract, and a reader that
+//! does not know it refuses the set. So it goes out only when the person's message said that its client
+//! reads it ([`CONTEXT_QUESTIONS`]); else the code is moved into the question's `description`.
+//!
 //! `explore` (a helper on an option) is not offered: the agent's card lists no `child-sessions/v1`
 //! helper for it, and the contract drops an explore that the card does not list.
 
@@ -21,7 +25,7 @@ pub(crate) mod summary;
 
 use std::sync::Arc;
 
-use adam_a2a_runtime::ASK_ID_PREFIX;
+use adam_a2a_runtime::{ASK_ID_PREFIX, CONTEXT_QUESTIONS};
 use adam_llm_agent::{
     AnswerCheck, Refusal, StepIcon, StepStyle, Tool, ToolAccess, ToolCtx, ToolError, ToolOutput,
     parse_args,
@@ -81,7 +85,7 @@ struct Args {
     questions: Vec<Value>,
 }
 
-const DESCRIPTION: &str = "Ask the person one or more questions and wait for the answers. Use it only when you cannot go on without them, or to get explicit consent before something that cannot be undone. Ask everything you need in ONE call: the person answers the set a step at a time and sends it once. Never write the options in your reply text. Keep each `prompt` short (one line); put the detail, why you ask or what an option means, in `description`. When there is a sensible default, mark that one option `recommended: true`. A question's `kind` is `single` (pick one option; the person can always write their own answer), `multiple` (pick several; `min`, `max`), `text` (a typed answer; `multiline`, `maxLength`), `number` (`min`, `max`, `step`, `unit`, as decimal strings like \"12.5\"), `date` (YYYY-MM-DD; `min`, `max`) or `file` (the person attaches files; `mediaTypes`, `maxFiles`). `single` and `multiple` take 2 to 20 `options`, each with a `label` (a few words), an optional `description` and `recommended`, and `attachments` (1 to 4 files you uploaded, each `{sha256, caption?}`, never a URL). A limit goes in its member (`max: 2` for \"pick up to 2\", `min: \"0\"` for a number that cannot be negative): a limit written only in a `prompt` or a `description` is not enforced, and the person can answer past it. A question is required unless you say `required: false`. At most 8 questions. Ids are optional (q1, q2, ... and o1, o2, ...). The answers come back as a short summary: each question, what was chosen or written, the person's notes, and what was skipped. If the person chooses Not now, you get no answers and carry on without them. A set that breaks a rule is refused with its error code: fix it and call again.";
+const DESCRIPTION: &str = "Ask the person one or more questions and wait for the answers. Use it only when you cannot go on without them, or to get explicit consent before something that cannot be undone. Ask everything you need in ONE call: the person answers the set a step at a time and sends it once. Never write the options in your reply text. Keep each `prompt` short (one line); put the detail, why you ask or what an option means, in `description`. When there is a sensible default, mark that one option `recommended: true`. A question's `kind` is `single` (pick one option; the person can always write their own answer), `multiple` (pick several; `min`, `max`), `text` (a typed answer; `multiline`, `maxLength`), `number` (`min`, `max`, `step`, `unit`, as decimal strings like \"12.5\"), `date` (YYYY-MM-DD; `min`, `max`) or `file` (the person attaches files; `mediaTypes`, `maxFiles`). `single` and `multiple` take 2 to 20 `options`, each with a `label` (a few words), an optional `description` and `recommended`, an optional `code` (the lines it stands for, plain text), and `attachments` (1 to 4 files you uploaded, each `{sha256, caption?}`, never a URL). A limit goes in its member (`max: 2` for \"pick up to 2\", `min: \"0\"` for a number that cannot be negative): a limit written only in a `prompt` or a `description` is not enforced, and the person can answer past it. A question is required unless you say `required: false`. At most 8 questions. Ids are optional (q1, q2, ... and o1, o2, ...). The answers come back as a short summary: each question, what was chosen or written, the person's notes, and what was skipped. If the person chooses Not now, you get no answers and carry on without them. A set that breaks a rule is refused with its error code: fix it and call again.";
 
 fn parameters() -> Value {
     let id = json!({"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$"});
@@ -91,6 +95,7 @@ fn parameters() -> Value {
             "id": id,
             "label": {"type": "string", "minLength": 1, "maxLength": limits::MAX_LABEL_CHARS, "description": "The option's title: a few words, one line"},
             "description": {"type": "string", "maxLength": limits::MAX_OPTION_DESCRIPTION_CHARS, "description": "What the option means or costs, in a short sentence"},
+            "code": {"type": "string", "minLength": 1, "maxLength": limits::MAX_CODE_BYTES},
             "recommended": {"type": "boolean", "description": "The default you suggest (at most one option of a single question)"},
             "attachments": {
                 "type": "array", "minItems": 1, "maxItems": limits::MAX_ATTACHMENTS_PER_OPTION,
@@ -178,6 +183,48 @@ fn build(ask_id: &str, args: Args, files: &FileIndex) -> Result<Value, String> {
     }
     set.insert("questions".into(), Value::Array(questions));
     Ok(Value::Object(set))
+}
+
+/// Move the `code` of the options into the question's `description` (Markdown), for a client that did
+/// not say it reads the member: it would refuse the whole set. The person still sees the code before
+/// the options, each piece under its option's label.
+fn code_in_words(set: &mut QuestionSet) -> Result<(), String> {
+    use adam_questions::Spec;
+    for question in &mut set.questions {
+        let (Spec::Single { options } | Spec::Multiple { options, .. }) = &mut question.spec else {
+            continue;
+        };
+        let mut words = question.description.clone().unwrap_or_default();
+        let mut moved = false;
+        for option in options {
+            let Some(code) = option.code.take() else {
+                continue;
+            };
+            moved = true;
+            // Longer than any run of backticks inside, so that the code cannot end its own block.
+            let inside = code.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+            let fence = "`".repeat(3.max(inside + 1));
+            if !words.is_empty() {
+                words.push_str("\n\n");
+            }
+            words.push_str(&format!(
+                "{}:\n\n{fence}\n{}\n{fence}",
+                option.label,
+                code.trim_end()
+            ));
+        }
+        if words.len() > limits::MAX_MARKDOWN_BYTES {
+            return Err(format!(
+                "this person's app shows an option's `code` only inside the question's `description`, and with it \
+                 the description of `{}` is over 2 KiB. Shorten the code and call `questions` again.",
+                question.id
+            ));
+        }
+        if moved {
+            question.description = Some(words);
+        }
+    }
+    Ok(())
 }
 
 /// The bounds of a question in the type its kind takes, when the model wrote them in the other one that `parameters` allows
@@ -274,6 +321,14 @@ pub(crate) fn readable(set: &QuestionSet) -> String {
                     })
                     .collect();
                 out.push_str(&format!(": {}, or your own answer", list.join(", ")));
+                for option in options {
+                    if let Some(code) = &option.code {
+                        out.push_str(&format!("\n{}:", option.label));
+                        for line in code.lines() {
+                            out.push_str(&format!("\n    {line}"));
+                        }
+                    }
+                }
             }
             Spec::Date { .. } => out.push_str(" (a day, YYYY-MM-DD)"),
             Spec::Number {
@@ -446,7 +501,7 @@ impl Tool for Questions {
             Ok(json) => json,
             Err(problem) => return Ok(ToolOutput::error(problem)),
         };
-        let set: QuestionSet = match serde_json::from_value(json) {
+        let mut set: QuestionSet = match serde_json::from_value(json) {
             Ok(set) => set,
             Err(problem) => {
                 return Ok(ToolOutput::error(format!(
@@ -462,6 +517,12 @@ impl Tool for Questions {
             )));
         }
         let text = readable(&set);
+        let reads_code = ctx
+            .context(CONTEXT_QUESTIONS)
+            .is_some_and(|reads| reads["optionCode"] == Value::Bool(true));
+        if !reads_code && let Err(problem) = code_in_words(&mut set) {
+            return Ok(ToolOutput::error(problem));
+        }
         let ui = serde_json::to_value(&set)
             .map_err(|e| ToolError::Permanent(format!("the set cannot be written: {e}")))?;
         Err(ToolError::needs_input_with_ui(text, ui))

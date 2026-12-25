@@ -1470,6 +1470,87 @@
   "question": "week"
  },
  {
+  "name": "option-code-empty",
+  "code": "bad_code",
+  "question": "q",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "single",
+     "prompt": "Which fix?",
+     "options": [
+      {
+       "id": "a",
+       "label": "A",
+       "code": " \n"
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "option-code-2049",
+  "code": "bad_code",
+  "question": "q",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "single",
+     "prompt": "Which fix?",
+     "options": [
+      {
+       "id": "a",
+       "label": "A",
+       "code": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "option-code-control",
+  "code": "bad_code",
+  "question": "q",
+  "set": {
+   "v": 1,
+   "askId": "a",
+   "questions": [
+    {
+     "id": "q",
+     "kind": "single",
+     "prompt": "Which fix?",
+     "options": [
+      {
+       "id": "a",
+       "label": "A",
+       "code": "a\u0007b"
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
   "name": "two-recommended",
   "code": "many_recommended",
   "set": {

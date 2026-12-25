@@ -20,6 +20,8 @@ pub const MAX_MARKDOWN_BYTES: usize = 2048;
 pub const MAX_LABEL_CHARS: usize = 120;
 /// Characters of an option `description`.
 pub const MAX_OPTION_DESCRIPTION_CHARS: usize = 300;
+/// Bytes of an option's `code` (2 KiB).
+pub const MAX_CODE_BYTES: usize = 2048;
 /// Attachments an option.
 pub const MAX_ATTACHMENTS_PER_OPTION: usize = 4;
 /// Attachments a set.

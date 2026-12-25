@@ -9,6 +9,9 @@ What the tool does with a call:
 - Fills left-out ids (`q1`, `o1`).
 - Maps an option's `attachments: [{sha256, caption?}]` to file references. Only files this process uploaded by
   reference have an id; any other is refused to the model.
+- Sends an option's `code` only to a client that said it reads it (`metadata[questions/v1].optionCode` of the
+  person's message). For any other client the code moves into the question's `description`, as a Markdown block, because
+  an older reader refuses a set with a member it does not know.
 - Drops an `explore`, since no `child-sessions/v1` helper is offered.
 - Writes a bound in the type its kind takes: `"max": "2"` of a `multiple` question becomes `2`, `"min": 0` of a
   `number` question becomes `"0"`.

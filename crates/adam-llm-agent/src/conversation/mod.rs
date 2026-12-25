@@ -265,11 +265,16 @@ pub const PROTECTED_CONTEXT_KEYS: &[&str] = &[
 /// `a2uiRendererCapabilities`): `{"catalogIds": [...]}`.
 pub const RENDERER_OFFER_CONTEXT_KEY: &str = "vymalo.a2ui.renderer";
 
+/// The context key under which a message says what its client reads of a question set beyond the first
+/// version of `questions/v1`: `{"optionCode": true}`.
+pub const QUESTIONS_OFFER_CONTEXT_KEY: &str = "vymalo.questions";
+
 /// The context keys that speak for **one message only**: a message sets them or, by saying nothing,
 /// clears them. When a message's context is over [`MAX_CONTEXT_BYTES`] and dropped, these are
 /// **deleted** (neither the earlier value nor the update stays), so a run never acts on what an
 /// earlier message offered: a turn whose offer was lost draws nothing.
-pub const PER_MESSAGE_CONTEXT_KEYS: &[&str] = &[RENDERER_OFFER_CONTEXT_KEY];
+pub const PER_MESSAGE_CONTEXT_KEYS: &[&str] =
+    &[RENDERER_OFFER_CONTEXT_KEY, QUESTIONS_OFFER_CONTEXT_KEY];
 
 /// The most serialized JSON, in bytes, that the value of a [`PROTECTED_CONTEXT_KEYS`] key may hold.
 pub const MAX_PROTECTED_VALUE_BYTES: usize = 1024;

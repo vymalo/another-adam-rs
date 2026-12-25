@@ -208,6 +208,10 @@ pub struct QuestionOption {
     /// Plain text, at most 300 characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// A few lines of code the option stands for, as they are: plain text of 1 byte to 2 KiB, with no control
+    /// character but a tab and a line end. An agent sends it only to a client that said it reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     /// A client should choose it at first. At most one option of a `single` question.
     #[serde(default, skip_serializing_if = "is_false")]
     pub recommended: bool,
@@ -400,6 +404,14 @@ fn chars(s: &str) -> usize {
 
 fn one_line(s: &str) -> bool {
     !s.contains(['\n', '\r'])
+}
+
+fn is_code(s: &str) -> bool {
+    !s.trim().is_empty()
+        && s.len() <= MAX_CODE_BYTES
+        && !s
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
 }
 
 fn is_id(s: &str) -> bool {
@@ -652,6 +664,12 @@ fn check_options(
             return err(
                 SetCode::OptionDescriptionTooLong,
                 "an option `description` is at most 300 characters",
+            );
+        }
+        if o.code.as_ref().is_some_and(|c| !is_code(c)) {
+            return err(
+                SetCode::BadCode,
+                "an option's `code` is 1 byte to 2 KiB of text with no control character but tab and line end",
             );
         }
         if let Some(list) = &o.attachments {

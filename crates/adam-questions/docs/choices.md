@@ -9,4 +9,5 @@
   by entry; a missing required entry is not an error.
 - `explored` is a list of child-session ids. The contract does not give its shape: *unverified*.
 - A `step` must be above 0, and a `Number` bound is a decimal string (`bad_bounds`).
+- An option's `code` that is empty, over 2 KiB or holds a control character other than a tab or a line end is `bad_code`.
 - A file reference's `size` may arrive as a whole float (`2048.0`), as `file-refs/v1` says a data part carries it.
