@@ -502,7 +502,7 @@ jobs:
             full=true
           fi
           if gh api --paginate "repos/${{ github.repository }}/pulls/${{ github.event.number }}/files" \
-              --jq '.[].filename' | grep -Eq '^(dev/|docker/coder/|compose\.yaml$|tools/xtask/src/(dev|afterwards))'; then
+              --jq '.[].filename' | grep -E '^(dev/|docker/coder/|compose\.yaml$|tools/xtask/src/(dev|afterwards))' >/dev/null; then
             full=true
           fi
           echo "full=$full" >> "$GITHUB_OUTPUT"
