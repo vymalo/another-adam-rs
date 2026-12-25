@@ -2358,7 +2358,7 @@ async fn a_refused_check_run_emits_no_checks_artifact() {
 /// The two artifacts of a `commit_and_push` result: the bound `checks` and `branch`.
 fn commit_artifacts(out: &ToolOutput) -> (Value, Value) {
     let names: Vec<_> = out.artifacts.iter().map(|a| a.name.as_str()).collect();
-    assert_eq!(names, ["checks", "branch"], "{out:?}");
+    assert_eq!(names, ["checks", "branch", "files_changed"], "{out:?}");
     (out.artifacts[0].data.clone(), out.artifacts[1].data.clone())
 }
 
@@ -2550,7 +2550,17 @@ async fn commit_and_push_is_idempotent_and_refuses_an_empty_branch() {
     assert!(!first.is_error, "{}", first.content);
     assert!(first.content.starts_with("Committed "));
     let names: Vec<_> = first.artifacts.iter().map(|a| a.name.as_str()).collect();
-    assert_eq!(names, ["checks", "branch"], "the verdict comes first");
+    assert_eq!(
+        names,
+        ["checks", "branch", "files_changed"],
+        "the verdict comes first"
+    );
+    // The whole list of the run, under one id, so the next push replaces it.
+    assert_eq!(first.artifacts[2].id.as_deref(), Some("files_changed"));
+    assert_eq!(
+        first.artifacts[2].data,
+        json!({"files": [{"path": "a.txt", "status": "added", "added": 1, "removed": 0}]})
+    );
     let branch = first.artifacts[1].data["branch"]
         .as_str()
         .unwrap()
@@ -2581,6 +2591,31 @@ async fn commit_and_push_is_idempotent_and_refuses_an_empty_branch() {
 
     let empty = tool.call(&rig.ctx, json!({"message": "  "})).await;
     assert!(is_error(&empty));
+}
+
+/// The second push says every file of the run again, not only its own.
+#[tokio::test]
+async fn each_push_lists_all_the_files_the_run_changed() {
+    let rig = Rig::new().await;
+    rig.prepare().await;
+    std::fs::write(rig.worktree().join("a.txt"), "a\n").unwrap();
+    CommitAndPush
+        .call(&rig.ctx, json!({"message": "feat: add a"}))
+        .await
+        .unwrap();
+    std::fs::write(rig.worktree().join("a.txt"), "a\nb\n").unwrap();
+    std::fs::write(rig.worktree().join("b.txt"), "b\n").unwrap();
+    let out = CommitAndPush
+        .call(&rig.ctx, json!({"message": "feat: add b"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        out.artifacts[2].data,
+        json!({"files": [
+            {"path": "a.txt", "status": "added", "added": 2, "removed": 0},
+            {"path": "b.txt", "status": "added", "added": 1, "removed": 0},
+        ]})
+    );
 }
 
 /// The pull requests the exporter reads from `out`'s artifacts (ADR 0087, slice E4): the coder's
@@ -2698,20 +2733,20 @@ async fn commit_and_push_opens_the_pull_request_in_the_same_call() {
     let names: Vec<_> = out.artifacts.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(
         names,
-        ["checks", "branch", "pull_request"],
-        "the verdict bound to the pushed commit, the branch, then the pull request"
+        ["checks", "branch", "files_changed", "pull_request"],
+        "the verdict bound to the pushed commit, the branch, its files, then the pull request"
     );
     assert_eq!(out.artifacts[0].data["passed"], true, "{out:?}");
     assert_eq!(
         out.artifacts[0].data["commit"],
         out.artifacts[1].data["commit"]
     );
-    assert_eq!(out.artifacts[2].data["url"], PR_URL);
+    assert_eq!(out.artifacts[3].data["url"], PR_URL);
     assert_eq!(
-        out.artifacts[2].data["commit"], out.artifacts[1].data["commit"],
+        out.artifacts[3].data["commit"], out.artifacts[1].data["commit"],
         "the pull request's head is the pushed commit"
     );
-    assert_eq!(out.artifacts[2].data["verified"], true);
+    assert_eq!(out.artifacts[3].data["verified"], true);
     assert!(out.content.starts_with("Committed "), "{}", out.content);
     assert!(out.content.contains(PR_URL), "{}", out.content);
     let branch = out.artifacts[1].data["branch"].as_str().unwrap().to_owned();
@@ -2795,7 +2830,7 @@ async fn a_commit_and_push_with_pull_request_refuses_red_or_stale_checks() {
         .collect();
     assert_eq!(
         names,
-        ["checks", "branch"],
+        ["checks", "branch", "files_changed"],
         "the commit and the push stand whatever the pull request says"
     );
     let branch = unchecked.artifacts[1].data["branch"]
@@ -2893,9 +2928,9 @@ async fn a_commit_and_push_with_pull_request_refuses_red_or_stale_checks() {
         .await
         .unwrap();
     assert!(!accepted.is_error, "{}", accepted.content);
-    assert_eq!(accepted.artifacts[2].data["url"], PR_URL);
+    assert_eq!(accepted.artifacts[3].data["url"], PR_URL);
     // Red checks a person accepted are not verified work: the outcome says so.
-    assert_eq!(accepted.artifacts[2].data["verified"], false);
+    assert_eq!(accepted.artifacts[3].data["verified"], false);
     assert!(!exported_pull_requests(&accepted)[0].verified);
     let pulls = rig.fx.created_pulls().await;
     assert_eq!(pulls.len(), 1, "{pulls:?}");
@@ -3993,7 +4028,7 @@ async fn a_commit_and_push_with_pull_request_continues_the_branch_only_after_the
         1,
         "the same pull request"
     );
-    assert_eq!(done.artifacts[2].data["url"], PR_URL);
+    assert_eq!(done.artifacts[3].data["url"], PR_URL);
 }
 
 /// A second task on a continued branch, in a fixture where the first task's pull request is open:

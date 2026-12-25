@@ -1,5 +1,6 @@
 //! A run's worktree (one repository of its workspace): inspect, commit, push.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -126,6 +127,81 @@ pub struct ChangedFile {
     pub path: String,
     /// The change.
     pub status: FileStatus,
+}
+
+/// One file that differs between two commits ([`Worktree::changes_since`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileChange {
+    /// Where the file is now (where it was, for a deleted one), relative to the worktree root.
+    pub path: String,
+    /// The change: added, modified, deleted, renamed or type changed.
+    pub status: FileStatus,
+    /// Where a renamed file was.
+    pub from: Option<String>,
+    /// Lines added; `None` for a file git holds as binary.
+    pub added: Option<u32>,
+    /// Lines removed; `None` for a file git holds as binary.
+    pub removed: Option<u32>,
+}
+
+/// Read `git diff --raw --numstat -z`: every file's change, then every file's line counts, each path
+/// ended by a NUL (so no path is quoted). A renamed file has two paths, the old one first.
+fn parse_changes(out: &[u8]) -> Vec<FileChange> {
+    let mut fields = out.split(|b| *b == 0).map(String::from_utf8_lossy);
+    let mut changes: Vec<FileChange> = Vec::new();
+    let mut counts: HashMap<String, (Option<u32>, Option<u32>)> = HashMap::new();
+    while let Some(head) = fields.next() {
+        if head.starts_with(':') {
+            let letter = head.rsplit(' ').next().and_then(|s| s.chars().next());
+            let status = match letter {
+                Some('A' | 'C') => FileStatus::Added,
+                Some('D') => FileStatus::Deleted,
+                Some('R') => FileStatus::Renamed,
+                Some('T') => FileStatus::TypeChanged,
+                _ => FileStatus::Modified,
+            };
+            let Some(first) = fields.next() else { break };
+            // A copy names two paths as well; copies are not looked for, so none is expected.
+            let second = matches!(letter, Some('R' | 'C'))
+                .then(|| fields.next())
+                .flatten();
+            let (path, from) = match second {
+                Some(now) => (
+                    now,
+                    (status == FileStatus::Renamed).then(|| first.into_owned()),
+                ),
+                None => (first, None),
+            };
+            changes.push(FileChange {
+                path: path.into_owned(),
+                status,
+                from,
+                added: None,
+                removed: None,
+            });
+        } else {
+            let mut parts = head.splitn(3, '\t');
+            let (Some(added), Some(removed), Some(path)) =
+                (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            let lines = (added.parse().ok(), removed.parse().ok());
+            let path = if path.is_empty() {
+                fields.next();
+                fields.next().unwrap_or_default().into_owned()
+            } else {
+                path.to_owned()
+            };
+            counts.insert(path, lines);
+        }
+    }
+    for change in &mut changes {
+        if let Some((added, removed)) = counts.remove(&change.path) {
+            (change.added, change.removed) = (added, removed);
+        }
+    }
+    changes
 }
 
 impl Worktree {
@@ -404,6 +480,83 @@ impl Worktree {
             .run()
             .await
             .map(|out| out.stdout_text())
+    }
+
+    /// The commit this run's work begins at: where `HEAD` left the branch the run continues
+    /// ([`continues`](Self::continues)), as last fetched, else `origin/<base_branch>`. `None` when
+    /// the histories share no commit or the branch is not there.
+    ///
+    /// The branch a run continues moves to the run's commits when they are published
+    /// ([`publish`](Self::publish)), so a caller that asks again later asks before that and keeps the
+    /// answer.
+    ///
+    /// # Errors
+    ///
+    /// A git failure to start.
+    pub async fn start_commit(&self) -> WorkspaceResult<Option<String>> {
+        self.fork_point("HEAD", self.continues().unwrap_or(&self.repo.base_branch))
+            .await
+    }
+
+    async fn fork_point(&self, rev: &str, branch: &str) -> WorkspaceResult<Option<String>> {
+        let out = self
+            .git()
+            .args(["merge-base", rev])
+            .arg(format!("{REMOTE_TRACKING_PREFIX}{branch}"))
+            .run_status()
+            .await?;
+        let sha = out.stdout_text();
+        Ok((out.success && !sha.is_empty()).then_some(sha))
+    }
+
+    /// The files that differ between `start` and `HEAD`, by path, with their line counts. Only what
+    /// is committed counts.
+    ///
+    /// When the work since `start` took in newer commits of `origin/<base_branch>`, the files only
+    /// they changed are left out: they are not this run's.
+    ///
+    /// # Errors
+    ///
+    /// A git failure, for one a `start` that is not a commit of the repository.
+    #[tracing::instrument(skip(self), fields(run = %self.run))]
+    pub async fn changes_since(&self, start: &str) -> WorkspaceResult<Vec<FileChange>> {
+        let mut changes = self.changes_from(start).await?;
+        let base = &self.repo.base_branch;
+        let now = self.fork_point("HEAD", base).await?;
+        if let Some(now) = now.filter(|now| now != start)
+            && self.fork_point(start, base).await?.as_ref() != Some(&now)
+        {
+            let own: HashSet<String> = self
+                .changes_from(&now)
+                .await?
+                .into_iter()
+                .map(|change| change.path)
+                .collect();
+            changes.retain(|change| own.contains(&change.path));
+        }
+        Ok(changes)
+    }
+
+    async fn changes_from(&self, start: &str) -> WorkspaceResult<Vec<FileChange>> {
+        let out = self
+            .git()
+            .args([
+                "diff",
+                "--raw",
+                "--numstat",
+                "-z",
+                "--find-renames",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--end-of-options",
+                start,
+                "HEAD",
+                "--",
+            ])
+            .run()
+            .await?;
+        Ok(parse_changes(&out.stdout))
     }
 
     /// Stage everything (`git add -A`) and commit as `author`. Returns the new

@@ -26,5 +26,6 @@ No default feature; `test-util` adds `MemoryCodeHost`. It shells out to the `git
 - [A mirror for each person](docs/mirrors.md)
 - [A slot's directory per platform](docs/slot-dir.md) · [disk and cache](docs/slot-disk.md) ·
   [the rest of the platform differences](docs/platform.md)
+- [What a run changed](docs/changes.md)
 - [Errors](docs/errors.md)
 

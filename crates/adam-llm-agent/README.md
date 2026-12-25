@@ -9,6 +9,7 @@ An `adam_runtime::Agent` over [`adam-model`](../adam-model/README.md) (`DynModel
 ## Pages
 
 - [Steps](docs/steps.md) and [step style](docs/step-style.md): how a tool call is reported and drawn.
+- [Sources](docs/sources.md): the pages an answer rests on.
 - [Metrics](docs/metrics.md): tool and model instruments.
 - [Model jobs](docs/model-jobs.md) and [escalation](docs/job-escalation.md): a run parked on a provider's job.
 - [Urgency](docs/urgency.md) and [off-peak hours](docs/off-peak.md): how long a call may wait.

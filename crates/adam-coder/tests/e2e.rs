@@ -310,7 +310,8 @@ async fn add_hello_txt_streams_working_progress_checks_artifact_completed(store:
     );
     assert!(seen.saw_message("checks passed"), "{:#?}", seen.messages);
     assert!(seen.saw_message("pushing agent/"), "{:#?}", seen.messages);
-    // checks (of HEAD, from run_checks), checks (bound to the pushed commit), branch, pull request
+    // checks (of HEAD, from run_checks), checks (bound to the pushed commit), branch, the files,
+    // pull request
     let artifact_labels: Vec<_> = seen
         .labels
         .iter()
@@ -323,6 +324,7 @@ async fn add_hello_txt_streams_working_progress_checks_artifact_completed(store:
             "artifact:checks",
             "artifact:checks",
             "artifact:branch",
+            "artifact:files_changed",
             "artifact:pull_request"
         ],
         "{:?}",
@@ -455,7 +457,16 @@ async fn add_hello_txt_streams_working_progress_checks_artifact_completed(store:
         .iter()
         .filter_map(|a| a.name.clone())
         .collect();
-    assert_eq!(names, ["checks", "checks", "branch", "pull_request"]);
+    assert_eq!(
+        names,
+        [
+            "checks",
+            "checks",
+            "branch",
+            "files_changed",
+            "pull_request"
+        ]
+    );
 
     // The model saw the checks output as a tool result, and the instructions.
     let requests = mock.requests();
@@ -3211,7 +3222,16 @@ async fn crash_at(point: CrashPoint, store: DynStore) {
         .iter()
         .filter_map(|a| a.name.clone())
         .collect();
-    assert_eq!(names, ["checks", "checks", "branch", "pull_request"]);
+    assert_eq!(
+        names,
+        [
+            "checks",
+            "checks",
+            "branch",
+            "files_changed",
+            "pull_request"
+        ]
+    );
     let conversation: Conversation = serde_json::from_value(view.state).unwrap();
     assert!(
         conversation

@@ -153,6 +153,11 @@ impl StepIo {
         self.scrub(text)
     }
 
+    /// Whether a call's step carries what it was given and what it answered.
+    pub(crate) fn shows(&self) -> bool {
+        self.on
+    }
+
     /// `text` scrubbed with the agent's scrubber, if it has one (ADR 0050: what an observer reads).
     pub(crate) fn scrub(&self, text: &str) -> String {
         match &self.redact {

@@ -168,7 +168,9 @@ pub use step::{
     STEP_INPUT_STRING_MAX_CHARS, STEP_OUTPUT_MAX_BYTES, StepEvent, StepIcon, StepKind, StepOutput,
     StepState,
 };
-pub use text::{AGENT_TEXT_KIND, MAX_STREAM_ID_BYTES, MAX_TEXT_DELTA_BYTES, floor_boundary};
+pub use text::{
+    AGENT_TEXT_KIND, MAX_STREAM_ID_BYTES, MAX_TEXT_DELTA_BYTES, OUTPUT_SOURCES, floor_boundary,
+};
 pub use usage::{
     CallUrgency, MAX_SANDBOX_ENTRIES, MAX_USAGE_CALL_BYTES, MAX_USAGE_LABEL_BYTES,
     MAX_USAGE_TOTALS, SandboxEntry, SandboxEnvironment, SandboxUsage, ShorteningUsage, UsageEvent,

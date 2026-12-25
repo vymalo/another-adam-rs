@@ -116,4 +116,6 @@ pub use variables::{
     MAX_NAME_BYTES, MAX_VARIABLE_BYTES, MAX_VARIABLES, RepositoryVariables, ReservedVariables,
 };
 pub use workspace::{MirrorSweep, Workspaces};
-pub use worktree::{BaseCheckout, ChangedFile, FileStatus, GitIdentity, MirrorLock, Worktree};
+pub use worktree::{
+    BaseCheckout, ChangedFile, FileChange, FileStatus, GitIdentity, MirrorLock, Worktree,
+};
