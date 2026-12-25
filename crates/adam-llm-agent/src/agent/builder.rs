@@ -28,6 +28,7 @@ pub struct LlmAgentBuilder {
     pub(super) tool_retry: BTreeMap<String, RetryPolicy>,
     pub(super) reasoning_effort: Option<ReasoningEffort>,
     pub(super) model_parking: ModelParking,
+    pub(super) approval_limit: Option<Duration>,
     pub(super) urgency: Option<Urgency>,
     pub(super) folder_urgency: Option<Urgency>,
     pub(super) urgency_policy: UrgencyPolicy,
@@ -463,6 +464,15 @@ impl LlmAgentBuilder {
         self
     }
 
+    /// How long a call that a hook asked the person about waits for the answer. Past it the call is
+    /// refused, the model is told that nobody answered, and the run goes on. Without it, the
+    /// default, the run waits as long as it takes.
+    #[must_use]
+    pub fn approval_limit(mut self, limit: Duration) -> Self {
+        self.approval_limit = Some(limit);
+        self
+    }
+
     /// Build the agent, or say what is wrong with how it was put together:
     /// a tool whose [`Tool::required_state`] was not registered with
     /// [`state`](Self::state), or two tools with one name.
@@ -619,6 +629,7 @@ impl LlmAgentBuilder {
             tool_retry: self.tool_retry,
             reasoning_effort: self.reasoning_effort,
             model_parking: self.model_parking,
+            approval_limit: self.approval_limit,
             urgency: self.urgency,
             folder_urgency: self.folder_urgency,
             urgency_policy: self.urgency_policy,

@@ -23,5 +23,5 @@ engine.approve(run, &request.call_id, Decision::Approve).await?;
 ![An approval, from the hook's ask to the answer](approval.svg)
 
 The ask is recorded in the call's step: a restart or replay does not ask again, and an approved call never runs
-twice. A run nobody can answer (a firing, a child run) reads the ask as a refusal. An A2A client
+twice. The wait has no limit here (`LlmAgentBuilder::approval_limit` sets one). A run nobody can answer (a firing, a child run) reads the ask as a refusal. An A2A client
 answers with [`approvals/v1`](../../reference/extensions/approvals.md).

@@ -622,6 +622,32 @@ fn child_parked_on_a_timer(name: &str, minutes: i64) -> FnAgent {
     )
 }
 
+/// Waits for a message for at most ten minutes, then ends with how many it was given.
+fn waits_ten_minutes(name: &str, steps: &Arc<AtomicUsize>) -> FnAgent {
+    let steps = steps.clone();
+    fn_agent(
+        name,
+        step_fn(move |ctx, state| {
+            let steps = steps.clone();
+            async move {
+                steps.fetch_add(1, SeqCst);
+                if phase(&state) == 0 {
+                    return Ok(Transition::Wait {
+                        state: json!({"phase": 1}),
+                        until: ctx.now() + jiff::SignedDuration::from_mins(10),
+                    });
+                }
+                let got = ctx.take_inbox().len();
+                Ok(Transition::Done {
+                    state,
+                    output: json!(got),
+                })
+            }
+            .boxed()
+        }),
+    )
+}
+
 /// One runtime that holds a parent and its child, on a manual clock.
 fn family(
     store: &DynStore,
@@ -1529,6 +1555,78 @@ mod cases {
         assert_eq!(count(&steps), 1);
         clock.advance(Duration::from_secs(2 * 3600));
         wait_done(&rt, run).await;
+        worker.stop().await;
+        assert_eq!(count(&steps), 2);
+    }
+
+    /// `Transition::Wait`: the run waits for the person, not on a timer, until the limit steps it
+    /// with an empty inbox; a message ends the wait before that.
+    pub async fn a_wait_reads_as_waiting_and_ends_at_its_limit(store: DynStore) {
+        for answered in [false, true] {
+            let name = uniq("wait");
+            let steps = Arc::new(AtomicUsize::new(0));
+            let agent = waits_ten_minutes(&name, &steps);
+            let probe = probe_agent();
+            let clock = FrozenClock::new();
+            let rt = builder(&store, &uniq("w"), &agent)
+                .agent(probe.clone())
+                .clock(clock.clone())
+                .build();
+            let run = rt.start(&name, inbound(), None).await.expect("start");
+            let worker = spawn_worker(&rt);
+            let parked = wait_for(&rt, run, "waiting", |v| v.waiting).await;
+            assert_eq!(parked.wake_at, None, "the limit is no timer of the agent");
+
+            clock.advance(Duration::from_secs(599));
+            claim_pass(&rt, &probe).await;
+            assert_eq!(count(&steps), 1, "not stepped before the limit");
+            if answered {
+                rt.deliver(run, inbound()).await.expect("deliver");
+            } else {
+                clock.advance(Duration::from_secs(1));
+            }
+            let done = wait_done(&rt, run).await;
+            worker.stop().await;
+            assert_eq!(done.output, Some(json!(usize::from(answered))));
+            assert_eq!(count(&steps), 2);
+        }
+    }
+
+    /// A child is looked at every minute for its parent: those looks neither end its wait nor lose
+    /// the limit, which still steps it.
+    pub async fn a_childs_wait_outlives_the_looks_at_its_parent(store: DynStore) {
+        let (name, child_name) = (uniq("parent"), uniq("waits"));
+        let (cell, watch) = (RtCell::default(), Arc::new(Watch::default()));
+        let steps = Arc::new(AtomicUsize::new(0));
+        let clock = ManualClock::new();
+        let rt = family(
+            &store,
+            &parent_of(&name, &child_name, &cell, &watch),
+            &waits_ten_minutes(&child_name, &steps),
+            &cell,
+            &clock,
+        );
+        let parent = rt.start(&name, inbound(), None).await.expect("start");
+        let worker = spawn_worker(&rt);
+        let child = child_run_id(parent, "call-1");
+        wait_for(&rt, parent, "the parent parked", |v| {
+            v.status == RunStatus::Parked
+        })
+        .await;
+        let mut version = wait_for(&rt, child, "the child waiting", |v| v.waiting)
+            .await
+            .version;
+        for _ in 0..3 {
+            clock.advance(Duration::from_secs(61));
+            let looked =
+                wait_for(&rt, child, "a look at the parent", |v| v.version > version).await;
+            assert!(looked.waiting && looked.wake_at.is_none(), "{looked:?}");
+            assert_eq!(count(&steps), 1, "a look does not step the child");
+            version = looked.version;
+        }
+        clock.advance(Duration::from_secs(600));
+        wait_done(&rt, child).await;
+        wait_done(&rt, parent).await;
         worker.stop().await;
         assert_eq!(count(&steps), 2);
     }
@@ -8737,6 +8835,8 @@ macro_rules! runtime_suite {
                 a_message_beside_a_copy_still_reopens_the_run,
                 timers,
                 timers_with_manual_clock,
+                a_wait_reads_as_waiting_and_ends_at_its_limit,
+                a_childs_wait_outlives_the_looks_at_its_parent,
                 retries_back_off_then_fail,
                 retry_recovers_and_resets_attempt,
                 a_step_retries_under_its_own_policy,

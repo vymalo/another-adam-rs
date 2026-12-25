@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
 use adam_llm_agent::{
-    Conversation, Decision, HookResult, HookedCall, LlmAgent, Plugin, Tool, ToolAccess, ToolCtx,
-    ToolError, ToolOutput, approval_step, user_message,
+    Conversation, Decision, HookResult, HookedCall, LlmAgent, LlmAgentBuilder, Plugin, Tool,
+    ToolAccess, ToolCtx, ToolError, ToolOutput, approval_step, user_message,
 };
 use adam_model::{Message, MockModel, ToolCall, ToolSpec};
 use adam_runtime::{RunView, Runtime, RuntimeBuilder};
@@ -128,6 +128,10 @@ impl Rig {
     }
 
     fn agent(&self) -> LlmAgent {
+        self.builder().build()
+    }
+
+    fn builder(&self) -> LlmAgentBuilder {
         LlmAgent::builder("llm", self.mock.clone(), "test-model")
             .max_parallel(4)
             .tool(Write {
@@ -139,7 +143,6 @@ impl Rig {
             .plugin(AsksForWrite {
                 asked: self.asked.clone(),
             })
-            .build()
     }
 
     fn written(&self) -> Vec<String> {
@@ -586,4 +589,89 @@ async fn a_stop_between_the_asks_ends_the_rest_and_the_next_message_answers_ever
         "every call has its answer"
     );
     assert!(matches!(sent.last(), Some(Message::User { .. })));
+}
+
+// ---------------------------------------------------------------------------
+// 6. Nobody answers
+// ---------------------------------------------------------------------------
+
+/// With `approval_limit`, a call nobody answers in time is refused, each with its own limit, and the
+/// run goes on: nothing is written, and the model reads why.
+#[tokio::test]
+async fn a_call_nobody_answers_in_time_is_refused_and_the_run_goes_on() {
+    let store: DynStore = Arc::new(MemoryStore::new());
+    let rig = Rig::new();
+    let agent = rig
+        .builder()
+        .approval_limit(Duration::from_millis(300))
+        .build();
+    rig.three_writes();
+    let rt = runtime(&store, &agent, "w");
+    let run = rt
+        .start("llm", user_message("write them"), None)
+        .await
+        .expect("start");
+    let worker = spawn_worker(&rt);
+    let asking = wait_asking(&rt, run, "w1").await;
+    assert_eq!(
+        asking.wake_at, None,
+        "it waits for the person, not on a timer"
+    );
+    let view = wait_done(&rt, run).await;
+    worker.stop().await;
+    assert!(rig.written().is_empty());
+    assert_eq!(rig.asked.load(SeqCst), 3);
+    let state = conversation(&rt, &view).await;
+    assert_eq!(result_order(&state.messages), ["w1", "w2", "w3"]);
+    for id in ["w1", "w2", "w3"] {
+        let result = tool_of(&state.messages, id);
+        assert!(is_error(result), "{result:?}");
+        assert!(
+            format!("{result:?}").contains("nobody approved"),
+            "{result:?}"
+        );
+    }
+    assert!(state.approval.is_none() && state.pending_wait.is_none());
+}
+
+/// What counts is when the answer was sent. A yes that arrived in time runs the call though the
+/// worker read it after the limit; words that arrived after it are a message to the model and never
+/// a yes.
+#[tokio::test]
+async fn an_answer_counts_by_when_it_was_sent() {
+    for in_time in [true, false] {
+        let store: DynStore = Arc::new(MemoryStore::new());
+        let rig = Rig::new();
+        let limit = Duration::from_millis(1500);
+        let agent = rig.builder().approval_limit(limit).build();
+        rig.mock
+            .push_tool_calls(vec![call("w1", "write", json!({"path": "a.txt"}))])
+            .push_text("done");
+        let rt = runtime(&store, &agent, "w");
+        let run = rt
+            .start("llm", user_message("write it"), None)
+            .await
+            .expect("start");
+        let worker = spawn_worker(&rt);
+        wait_asking(&rt, run, "w1").await;
+        worker.stop().await;
+        if in_time {
+            rt.deliver(run, user_message("yes")).await.expect("deliver");
+        }
+        tokio::time::sleep(limit + Duration::from_millis(100)).await;
+        if !in_time {
+            rt.deliver(run, user_message("yes")).await.expect("deliver");
+        }
+        let rt = runtime(&store, &agent, "w2");
+        let worker = spawn_worker(&rt);
+        let view = wait_done(&rt, run).await;
+        worker.stop().await;
+        assert_eq!(rig.written().len(), usize::from(in_time), "{in_time}");
+        let state = conversation(&rt, &view).await;
+        let late = state
+            .messages
+            .iter()
+            .any(|m| matches!(m, Message::User { .. }) && format!("{m:?}").contains("yes"));
+        assert_eq!(late, !in_time, "late words are a message");
+    }
 }

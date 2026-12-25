@@ -54,6 +54,7 @@ pub struct BoundDef {
     wait_poll: Option<Duration>,
     max_parallel: Option<usize>,
     model_parking: Option<ModelParking>,
+    approval_limit: Option<Duration>,
     switch_confirm: Option<adam_model::SwitchConfirm>,
     urgency_policy: Option<adam_model::UrgencyPolicy>,
     admission: Option<DynAdmission>,
@@ -132,6 +133,7 @@ impl BoundDef {
             wait_poll: None,
             max_parallel: None,
             model_parking: None,
+            approval_limit: None,
             switch_confirm: None,
             urgency_policy: None,
             admission: None,
@@ -275,6 +277,14 @@ impl BoundDef {
     #[must_use]
     pub fn model_parking(mut self, parking: ModelParking) -> Self {
         self.model_parking = Some(parking);
+        self
+    }
+
+    /// How long a call a hook asked the person about waits for the answer
+    /// ([`LlmAgentBuilder::approval_limit`]). Without it the run waits as long as it takes.
+    #[must_use]
+    pub fn approval_limit(mut self, limit: Duration) -> Self {
+        self.approval_limit = Some(limit);
         self
     }
 
@@ -1097,6 +1107,9 @@ impl BoundDef {
         }
         if let Some(parking) = self.model_parking {
             builder = builder.model_parking(parking);
+        }
+        if let Some(limit) = self.approval_limit {
+            builder = builder.approval_limit(limit);
         }
         if let Some(confirm) = self.switch_confirm {
             builder = builder.model_switch_confirm(confirm);

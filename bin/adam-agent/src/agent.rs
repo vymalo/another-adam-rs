@@ -12,7 +12,7 @@ use adam_service::{Agents, RuntimeOptions};
 use adam_ui::Ui;
 use url::Url;
 
-use crate::approvals::ApprovalTools;
+use crate::approvals::{APPROVAL_LIMIT, ApprovalTools};
 use crate::error::AgentError;
 
 /// This crate's version, the base of the version a card advertises ([`build_version`]).
@@ -306,6 +306,7 @@ async fn assemble_parked(
         .attached_tools(ui.source())
         .max_parallel(max_parallel)
         .model_parking(parking)
+        .approval_limit(APPROVAL_LIMIT)
         .model_switch_confirm(switch_confirm)
         .urgency_policy(urgency)
         // The access tier of the message (`access-tier/v1`): a call to a tool above it is refused.

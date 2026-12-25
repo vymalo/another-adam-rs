@@ -128,6 +128,9 @@ pub(crate) struct Head {
     /// When the agent itself asked to be woken.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_wake: Option<Timestamp>,
+    /// Until when a parked run waits for a message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_until: Option<Timestamp>,
     /// The runtime set the wake of this parked run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hb: bool,
@@ -180,6 +183,7 @@ impl Head {
             limit_secs: env.limit_secs,
             remaining_secs: env.remaining_secs,
             agent_wake: env.agent_wake,
+            wait_until: env.wait_until,
             hb: env.hb,
             body: BodyRef {
                 generation: None,
@@ -246,6 +250,7 @@ impl Head {
             limit_secs,
             remaining_secs,
             agent_wake,
+            wait_until,
             hb,
             body,
             seal,
@@ -272,6 +277,7 @@ impl Head {
             limit_secs,
             remaining_secs,
             agent_wake,
+            wait_until,
             hb,
             signature: None,
         };
@@ -341,6 +347,7 @@ impl HeadParts {
             limit_secs: env.limit_secs,
             remaining_secs: env.remaining_secs,
             agent_wake: env.agent_wake,
+            wait_until: env.wait_until,
             hb: env.hb,
             body: self.body,
             // A commit signs what it writes (`worker::seal_update`); the base's are not carried.

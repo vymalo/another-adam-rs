@@ -550,6 +550,8 @@ async fn advance(inner: Arc<Inner>, lease: Lease, guard: InFlightGuard) {
 struct Next {
     status: RunStatus,
     wake_at: Option<Timestamp>,
+    /// The limit of a [`Transition::Wait`]; `wake_at` is `None` beside it.
+    wait_until: Option<Timestamp>,
     /// The agent's state to store.
     agent: Value,
     output: Value,
@@ -740,7 +742,7 @@ async fn transition_inner(
         cancel_for_deadline(inner, run, env.limit_secs).await;
         return true;
     }
-    // A watched run (it works for a parent or has a deadline) that is parked carries a wake the
+    // A watched run (it works for a parent, has a deadline or waits up to a limit) that is parked carries a wake the
     // runtime set, no later than a minute away. When that wake, and not the agent's own, is what
     // claimed it, the parent and the deadline have just been looked at: the run parks again, and the
     // agent is not stepped, nothing is journaled and no model is called.
@@ -748,6 +750,7 @@ async fn transition_inner(
         && env.hb
         && env.inbox.is_empty()
         && !env.agent_wake.is_some_and(|wake| wake <= now)
+        && !env.wait_until.is_some_and(|until| until <= now)
     {
         // `rec` is not read again on this path.
         park_again(inner, rec, &env, now).await;
@@ -1171,6 +1174,7 @@ fn plan(
         Next {
             status,
             wake_at,
+            wait_until: None,
             agent,
             output,
             error,
@@ -1198,6 +1202,7 @@ fn plan(
     let failed = |error: String| Next {
         status: RunStatus::Failed,
         wake_at: None,
+        wait_until: None,
         agent: base_agent.cloned().unwrap_or(Value::Null),
         output: Value::Null,
         error: Some(bound_text(&error)),
@@ -1271,6 +1276,7 @@ fn plan(
                 Next {
                     status: RunStatus::Runnable,
                     wake_at: Some(wake_at),
+                    wait_until: None,
                     agent: base_agent.cloned().unwrap_or(Value::Null),
                     output: Value::Null,
                     error: None,
@@ -1313,6 +1319,13 @@ fn plan(
             transition: Transition::Park { state, wake_at },
             split,
         }) => progressed(RunStatus::Parked, wake_at, state, Value::Null, None, split),
+        Ok(Stepped {
+            transition: Transition::Wait { state, until },
+            split,
+        }) => Next {
+            wait_until: Some(until),
+            ..progressed(RunStatus::Parked, None, state, Value::Null, None, split)
+        },
         Ok(Stepped {
             transition: Transition::Done { state, output },
             split,
@@ -1432,6 +1445,9 @@ async fn park_again(inner: &Inner, rec: RunRecord, env: &Envelope, now: Timestam
     if let Some(agent) = env.agent_wake {
         wake = wake.min(agent);
     }
+    if let Some(until) = env.wait_until {
+        wake = wake.min(until);
+    }
     if let Some(deadline) = env.deadline {
         wake = wake.min(deadline + span_of(DEADLINE_SKEW));
     }
@@ -1488,12 +1504,21 @@ fn build_update(
     // the latest, so that a parked one, which may wait for a message that never comes, is looked at
     // (its parent, its deadline) and not left for ever. The agent's own wake is kept in the envelope.
     let agent_wake = (status == RunStatus::Parked).then_some(wake_at).flatten();
-    let heartbeat = status == RunStatus::Parked && (parent || next.deadline.is_some());
+    // The limit of a wait is the runtime's wake too, so the run reads as waiting and not as on a timer.
+    let wait_until = (status == RunStatus::Parked)
+        .then_some(next.wait_until)
+        .flatten();
+    let watched = parent || next.deadline.is_some();
+    let heartbeat = status == RunStatus::Parked && (watched || wait_until.is_some());
     let wake_at = match status {
+        RunStatus::Parked if !watched && wait_until.is_some() => wait_until,
         RunStatus::Parked if heartbeat => {
             let mut wake = wake_at.map_or(now + span_of(CHILD_WAIT_POLL), |w| {
                 w.min(now + span_of(CHILD_WAIT_POLL))
             });
+            if let Some(until) = wait_until {
+                wake = wake.min(until);
+            }
             if let Some(deadline) = next.deadline {
                 wake = wake.min(deadline);
             }
@@ -1534,6 +1559,7 @@ fn build_update(
         limit_secs: cur.limit_secs,
         remaining_secs: next.remaining_secs,
         agent_wake,
+        wait_until,
         hb: heartbeat,
         signature: None,
     };
@@ -2274,6 +2300,7 @@ mod claim_tests {
         Next {
             status: RunStatus::Parked,
             wake_at: None,
+            wait_until: None,
             agent: Value::Null,
             output: Value::Null,
             error: None,

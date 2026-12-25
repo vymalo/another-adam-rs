@@ -85,6 +85,11 @@ pub(crate) struct Envelope {
     /// parent and deadline in between.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_wake: Option<Timestamp>,
+    /// Until when a parked run waits for a message ([`Transition::Wait`](crate::Transition::Wait)):
+    /// past it the agent is stepped with none. The run still reads as waiting, so it is not an
+    /// `agent_wake`. Absent from state written before it existed, and not written while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_until: Option<Timestamp>,
     /// The runtime set the wake of this parked run (it works for a parent or has a deadline): a claim
     /// that is not the agent's own wake only looks at the parent and the deadline, and parks again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -120,6 +125,7 @@ impl Envelope {
             limit_secs: None,
             remaining_secs: None,
             agent_wake: None,
+            wait_until: None,
             hb: false,
             signature: None,
         }
@@ -292,6 +298,7 @@ mod tests {
         ));
         env.remaining_secs = Some(60);
         env.agent_wake = Some(now);
+        env.wait_until = Some(now);
         env.hb = true;
         let state = env.encode().expect("encodes");
         let bytes = serde_json::to_string(&state).expect("serialises");
@@ -318,6 +325,7 @@ mod tests {
             (decoded.remaining_secs, decoded.agent_wake, decoded.hb),
             (env.remaining_secs, env.agent_wake, env.hb)
         );
+        assert_eq!(decoded.wait_until, env.wait_until);
     }
 
     /// The retry record is stored plainly (ADR 0061, decision 7), and one that does not decode is

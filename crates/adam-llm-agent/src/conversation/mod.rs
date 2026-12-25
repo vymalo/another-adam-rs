@@ -334,6 +334,11 @@ pub struct Approval {
     /// can only be asked about in words, and in state written before it existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<crate::ApprovalShown>,
+    /// When the call is refused if nobody has answered
+    /// ([`LlmAgentBuilder::approval_limit`](crate::LlmAgentBuilder::approval_limit)). `None`: the run
+    /// waits as long as it takes, and state written before it existed does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<Timestamp>,
 }
 
 /// A tool call that waits for a child run to finish.
