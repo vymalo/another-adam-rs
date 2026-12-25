@@ -67,6 +67,34 @@ impl fmt::Display for PromotionId {
     }
 }
 
+/// A conversation that taught a problem: what lets a person see where a lesson came from.
+///
+/// A lesson names only opaque labels, so this link is kept beside it, in the evidence, and a
+/// forget takes both. No agent and no reviewer is ever shown it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct EvidenceSource {
+    /// The conversation's id, as the host knows it.
+    pub conversation: String,
+    /// The agent that learned it there, where several agents share the memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// When.
+    pub at: Timestamp,
+}
+
+impl EvidenceSource {
+    /// The conversation `conversation`, at `at`.
+    #[must_use]
+    pub fn new(conversation: impl Into<String>, agent: Option<String>, at: Timestamp) -> Self {
+        Self {
+            conversation: conversation.into(),
+            agent,
+            at,
+        }
+    }
+}
+
 /// The evidence a caller submits, before the adapter stamps it.
 ///
 /// It is one L1 scope's current view of one problem: totals over the window the promotion pass
@@ -99,6 +127,9 @@ pub struct EvidenceDraft {
     pub first_observed: Timestamp,
     /// When the last attempt of the window was observed.
     pub last_observed: Timestamp,
+    /// The conversations it came from, newest first, at most [`EvidenceLimits::sources`]. Empty
+    /// where the memory is not one holder's: its chats are then nobody's to be shown.
+    pub sources: Vec<EvidenceSource>,
 }
 
 impl EvidenceDraft {
@@ -124,7 +155,15 @@ impl EvidenceDraft {
             last_outcomes: Vec::new(),
             first_observed,
             last_observed,
+            sources: Vec::new(),
         }
+    }
+
+    /// The conversations it came from, newest first.
+    #[must_use]
+    pub fn sources(mut self, sources: impl IntoIterator<Item = EvidenceSource>) -> Self {
+        self.sources = sources.into_iter().collect();
+        self
     }
 
     /// What was tried.
@@ -188,6 +227,9 @@ pub struct EvidenceRecord {
     pub last_observed: Timestamp,
     /// When the adapter stored this submission.
     pub submitted: Timestamp,
+    /// The conversations it came from, newest first. A record from before they were kept has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<EvidenceSource>,
 }
 
 /// The bounds an evidence adapter keeps.
@@ -210,6 +252,8 @@ pub struct EvidenceLimits {
     pub root_cause_chars: usize,
     /// Last outcomes a record keeps at most.
     pub last_outcomes: usize,
+    /// Source conversations a record keeps at most.
+    pub sources: usize,
 }
 
 impl Default for EvidenceLimits {
@@ -219,6 +263,7 @@ impl Default for EvidenceLimits {
             field_bytes: 1024,
             root_cause_chars: 200,
             last_outcomes: 3,
+            sources: 16,
         }
     }
 }
@@ -327,6 +372,22 @@ pub fn prepare_evidence(
             reason: "the last observation is before the first",
         });
     }
+    if draft.sources.len() > limits.sources {
+        return Err(MemoryError::TooManySources {
+            sources: draft.sources.len(),
+            limit: limits.sources,
+        });
+    }
+    for source in &draft.sources {
+        // Ids, so never scrubbed: a scrubbed one would open no conversation.
+        for id in std::iter::once(&source.conversation).chain(&source.agent) {
+            if key_text("evidence source", id, limits.field_bytes)?.contains(REDACTION_MARKER) {
+                return Err(MemoryError::Redacted {
+                    field: "evidence source",
+                });
+            }
+        }
+    }
     Ok(EvidenceRecord {
         promotion_id: PromotionId::of(&root_cause, &audience),
         l1_scope,
@@ -341,6 +402,7 @@ pub fn prepare_evidence(
         first_observed: draft.first_observed,
         last_observed: draft.last_observed,
         submitted: now,
+        sources: draft.sources,
     })
 }
 

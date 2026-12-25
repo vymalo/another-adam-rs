@@ -5,7 +5,7 @@ The two memories of adam-rs.
 - **L1**: the self-improvement memory beside the agent (problems, attempts, observations). Its only adapter is a folder of plain files.
 - **L2**, `Memory`: lessons that held across L1 scopes, shared over the network, keyed by audience within a configured scope.
 
-- **What a person sees**, `MemoryCatalog`: the places a person has, and one list and one forget over both for one `Place` (the person, a project, or an agent with that person). `InProcessCatalog` is its only adapter; nothing serves it yet ([`memory/v1`](../../docs/reference/memory-v1.md), a draft).
+- **What a person sees**, `MemoryCatalog`: the places a person has, and one list and one forget over both for one `Place` (the person, a project, or an agent with that person). `StoreCatalog` reads the real stores ([how](docs/catalog.md)), and `InProcessCatalog` is the fake a client is built against. Nothing serves it yet ([`memory/v1`](../../docs/reference/memory-v1.md), a draft).
 
 - **Whose memory a run has**, `ScopeResolver`. Two adapters:
 
