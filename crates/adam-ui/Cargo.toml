@@ -48,6 +48,10 @@ tokio = { workspace = true }
 
 # These tests need the thread-tools client: an embedded build (no default features) leaves them out.
 [[test]]
+name = "nesting"
+required-features = ["thread-tools"]
+
+[[test]]
 name = "uploads"
 required-features = ["thread-tools"]
 
