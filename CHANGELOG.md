@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.47.0](https://github.com/vymalo/another-adam-rs/compare/v0.46.0...v0.47.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **agent-fs:** `AgentFrontmatter`, `AgentInfo`, `RecordedRequest` and `RequestShape` gain a public field.
+* **person:** Claims and VerifiedPerson have the field memory.
+* **a2a:** ExtensionConfig::memory takes the agent's name.
+* **memory:** `RunSubject::project` takes what the run may do with the memory; `RunScope`, `PassOver::EachHolder`, `Claims` and `VerifiedPerson` have new members.
+
+### Features
+
+* **a2a:** say on the card which memory is the agent's own ([#1114](https://github.com/vymalo/another-adam-rs/issues/1114)) ([371b022](https://github.com/vymalo/another-adam-rs/commit/371b022179e8583b3dcc72dd114d3387c07dbe8e))
+* **a2a:** say which limit of a shared project stopped a run ([#1117](https://github.com/vymalo/another-adam-rs/issues/1117)) ([d693b71](https://github.com/vymalo/another-adam-rs/commit/d693b71ce323f7fcd022f61c32603e8b90a80ee8))
+* **agent-fs:** let a folder name today's date to its model ([#1119](https://github.com/vymalo/another-adam-rs/issues/1119)) ([fe7244c](https://github.com/vymalo/another-adam-rs/commit/fe7244c341f4d486f482153a08bb1968c56789d4))
+* **memory:** an agent may keep its own memory in its database ([#1116](https://github.com/vymalo/another-adam-rs/issues/1116)) ([4a0bfa6](https://github.com/vymalo/another-adam-rs/commit/4a0bfa6b9560eb42a34d2c659aa642f5db0011a0))
+* **memory:** keep a project's memory apart ([#1112](https://github.com/vymalo/another-adam-rs/issues/1112)) ([c5f9275](https://github.com/vymalo/another-adam-rs/commit/c5f927567bca2745ffd30c9b21e7c023f8ecda73))
+* **person:** a message says what a run may do with the memory of the person ([#1115](https://github.com/vymalo/another-adam-rs/issues/1115)) ([602dae8](https://github.com/vymalo/another-adam-rs/commit/602dae87ec0b9f1ff01da103d81359fa2e28bf3c))
+
+
+### Bug Fixes
+
+* **assembly:** the loader of attached tools says that it is no web search ([#1118](https://github.com/vymalo/another-adam-rs/issues/1118)) ([b440a55](https://github.com/vymalo/another-adam-rs/commit/b440a55efa942a056d2956701c7fc89a7d291220))
+
+
+### Documentation
+
+* **llm-agent:** link the time tool from current_date_turn ([#1120](https://github.com/vymalo/another-adam-rs/issues/1120)) ([b634be7](https://github.com/vymalo/another-adam-rs/commit/b634be7e408bcb22fa3fd602caad0fc39f70e553))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-602dae8 ([6b85516](https://github.com/vymalo/another-adam-rs/commit/6b855168a9071b92306adb7eddc5c06b1cd16246))
+* **deploy:** bump coder to sha-63e9862 ([4750514](https://github.com/vymalo/another-adam-rs/commit/47505144576bd1e34d58771d149dd5512199487e))
+* **deploy:** bump coder to sha-9c9a16d ([4809ab6](https://github.com/vymalo/another-adam-rs/commit/4809ab66446636fb4f50454f336486e9e5a8136e))
+* **deploy:** bump coder to sha-c5f9275 ([1e15ed2](https://github.com/vymalo/another-adam-rs/commit/1e15ed2acb72e84c79a6bd083d2288475eba0b81))
+* **deploy:** bump coder to sha-d693b71 ([d0cdce7](https://github.com/vymalo/another-adam-rs/commit/d0cdce71b94fbc344463542ea2cd5ee1558a7d59))
+
 ## [0.46.0](https://github.com/vymalo/another-adam-rs/compare/v0.45.0...v0.46.0) (2026-12-26)
 
 
