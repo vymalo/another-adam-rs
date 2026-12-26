@@ -44,7 +44,8 @@ stateDiagram-v2
 - **All of the memory or none.** A process that can't reach the L2 lessons or their evidence does not list the extension. A
   forget there would leave a lesson behind and say it was gone.
 - **One process.** A process with `ROLE=control-plane` holds no L1, so it does not serve it. Run `ROLE=all`.
-- `params.ops` on the card names what may be called.
+- `params.ops` on the card names what may be called. `params.agent` is the id of the agent's own `agent` place: a client knows
+  the agent by an id of its own.
 - Refused with `invalid params`: an unknown member, one that names a person included, a place the person can't see, and what the
   [rules](../memory-v1/entries.md) bound. Refused with `unsupported operation`: an entry the person sees and may not delete. A
   store that fails is an internal error to try again; its own words stay in the process.

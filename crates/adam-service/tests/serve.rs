@@ -1446,8 +1446,12 @@ async fn the_card_lists_memory_exactly_when_it_is_on_and_held_here() {
             .await
             .unwrap();
         let listed = public.capabilities.extensions.unwrap_or_default();
-        let listed = listed.iter().any(|e| e.uri == MEMORY_EXTENSION);
-        assert_eq!(listed, on && held, "on: {on}, held: {held}");
+        let listed = listed.iter().find(|e| e.uri == MEMORY_EXTENSION);
+        assert_eq!(listed.is_some(), on && held, "on: {on}, held: {held}");
+        if let Some(memory) = listed {
+            let own = &memory.params.as_ref().unwrap()["agent"];
+            assert_eq!(own, &name, "the place that is the agent's own");
+        }
         running.finish().await;
     }
 }
