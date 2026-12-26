@@ -1,7 +1,8 @@
 # `memory/v1`: places, list and forget
 
-**Draft.** No agent serves it yet, and no card declares it. The types and the port are in
-[`adam-memory`](https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-memory/README.md); build a client against `InProcessCatalog`.
+**Draft.** An agent serves it with `A2A_MEMORY=true`, off by default: [how, and what it refuses](extensions/memory.md). The types and the
+port are in [`adam-memory`](https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-memory/README.md); build a client against
+`InProcessCatalog`.
 
 A person sees and deletes what agents learned. The agent takes the person from the statement it verified. A request that names a
 person is refused.

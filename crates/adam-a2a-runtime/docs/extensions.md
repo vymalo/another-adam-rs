@@ -20,6 +20,15 @@ is `InvalidParams`. Register `adam_schedule::SchedulerAgent::new(agent)`. The pe
 to a message, and `create` records the facts in `Owner.person`
 ([details](../../../docs/reference/schedules-v1.md)). Tests: `tests/schedules.rs`.
 
+## Memory (`memory/v1`)
+
+`with_memory(MemoryPages::new(catalog))` serves an `adam_memory::MemoryCatalog`; the card lists `ExtensionConfig::memory`. A
+message with `metadata[URI] = {"op": "places"|"list"|"forget"|"forgetAll", ..}` starts no run: the answer is a `completed` task
+with a `memory` artifact. The reader is the person the gate verified for that message, so without `with_person_gate` every
+call is refused. `context_of_conversation` turns a stored conversation id into the client's context id, for
+`StoreCatalog::open_as`. The calls and refusals: [the entry](../../../docs/reference/extensions/memory.md). Tests:
+`tests/memory.rs`, which runs `catalog_conformance!` over the wire.
+
 ## Model and effort (`model-pick/v1`, `reasoning/v1`)
 
 An effort is read against the levels the card lists for the **picked** model. A pick whose model lists

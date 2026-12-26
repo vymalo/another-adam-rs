@@ -29,6 +29,7 @@ A2A_CARD_SIGNING_KEY_FILE a2a.card_signing.key_file s
 A2A_CARD_SIGNING_KEY_ID a2a.card_signing.key_id s
 A2A_CATALOG a2a.catalog j
 A2A_DOCS a2a.docs b
+A2A_MEMORY a2a.memory b
 A2A_PUSH_ALLOWED_URLS a2a.push.allowed_urls l
 A2A_PUSH_ALLOW_PRIVATE a2a.push.allow_private b
 A2A_PUSH_GIVE_UP_AFTER_SECS a2a.push.give_up_after_secs i

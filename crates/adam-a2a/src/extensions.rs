@@ -27,6 +27,7 @@
 //! | `prompt-statement/v1` | [`PROMPT_STATEMENT_EXTENSION`] | a message carries the person's envelope and its binding; every model call of the run carries them as headers to the gateway in front of the model (ADR 0104) |
 //! | `identity/v1` | [`IDENTITY_EXTENSION`] | a message carries a short-lived signed assertion of who the person is (a pseudonym, and the state of their GitHub link when the card asks for it); the agent checks it against the orchestrator's published keys and keeps the facts, not the assertion (ADR 0064 of the orchestration layer, ADR 0072) |
 //! | `model-pick/v1` | [`MODEL_PICK_EXTENSION`] | the card lists the model aliases the deployment offers, and an activated message names one (`model`) for its run; an alias outside the list is refused as `model_not_offered` (ADR 0064, amended 2026-11-23) |
+//! | `memory/v1` | [`MEMORY_EXTENSION`] | the card lists the operations; a client that activates it, for a verified person, lists and deletes what agents learned with that person |
 //! | `schedules/v1` | [`SCHEDULES_EXTENSION`] | the card lists the timetable kinds and limits; a client that activates it creates, lists and deletes schedules owned by the caller, and each firing is a task of the caller's |
 //! | `agent-mode/v1` | [`AGENT_MODE_EXTENSION`] | the card lists the primary modes the folder declares (`build`, `plan`) and the default; an activated message names one (`mode`) and it holds until another is picked; a mode outside the list is refused, and a mode only narrows (ADR 0039, decision 3) |
 //! | `resources/v1` | [`RESOURCES_EXTENSION`] | the agent reports its pools (`limit`, `inUse`, `waiting`) in the metadata of `working` status updates, at the start of work and at most every 2 s, only to a caller whose token the deployment named (ADR 0117) |
@@ -167,6 +168,12 @@ pub const CHILD_SESSIONS_EXTENSION: &str =
 /// task in a context of the caller's. Optional, and off unless the deployment turns it on
 /// (`A2A_SCHEDULES`); the contract is this repository's (`docs/reference/extensions.md`).
 pub const SCHEDULES_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/schedules/v1";
+
+/// The URI of the `memory/v1` extension: a client that activates it, for a person the agent verified
+/// (`identity/v1`), sends `{"op": "places" | "list" | "forget" | "forgetAll", ..}` in a message's
+/// metadata under this URI to see and delete what agents learned with **that person**. Off unless the
+/// deployment turns it on (`A2A_MEMORY`); the contract is `docs/reference/memory-v1.md`.
+pub const MEMORY_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/memory/v1";
 
 /// The limits the card of `schedules/v1` announces ([`ExtensionConfig::schedules`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -789,6 +796,19 @@ impl ExtensionConfig {
         Some(extension)
     }
 
+    /// The `memory/v1` extension: `params` are `{"ops": ["places", "list", "forget", "forgetAll"]}`,
+    /// what a client may call on this agent. A client calls no other one.
+    pub fn memory() -> Self {
+        let mut extension = Self::new(MEMORY_EXTENSION);
+        extension.description =
+            Some("Shows a person what agents learned with them, and forgets it on request.".into());
+        extension.params.insert(
+            "ops".into(),
+            json!(["places", "list", "forget", "forgetAll"]),
+        );
+        extension
+    }
+
     /// The `schedules/v1` extension: `params` are `{"kinds": ["cron", "at", "after"],
     /// "maxPerCaller", "minIntervalSecs", "maxPromptBytes", "pause": true}` (`pause`: the agent takes
     /// the `pause` and `resume` operations). `None` when `max_per_caller` is 0
@@ -1177,6 +1197,17 @@ mod tests {
         assert_eq!(e.uri, PROMOTION_EXTENSION);
         assert!(e.params.is_empty());
         assert!(!e.required);
+    }
+
+    #[test]
+    fn the_memory_entry_lists_what_may_be_called() {
+        let e = ExtensionConfig::memory();
+        assert_eq!(e.uri, MEMORY_EXTENSION);
+        assert!(!e.required);
+        assert_eq!(
+            e.params["ops"],
+            json!(["places", "list", "forget", "forgetAll"])
+        );
     }
 
     #[test]

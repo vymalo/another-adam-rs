@@ -169,6 +169,8 @@ dependencies = [
  "adam-core",
  "adam-error",
  "adam-llm-agent",
+ "adam-memory",
+ "adam-memory-testkit",
  "adam-model",
  "adam-model-responses",
  "adam-person",

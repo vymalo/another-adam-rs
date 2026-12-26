@@ -175,20 +175,48 @@ pub async fn serve(
         None => card,
     });
 
+    // The evidence of the L2 lessons, opened once: the promotion pass files it, and a person's forget
+    // (`memory/v1`) must remove it from the same store.
+    let evidence = match (&config.worker, &memories) {
+        (Some(worker), Some(memories))
+            if worker.promotion.is_some() || config.service.a2a.memory =>
+        {
+            adam_service::promotion_evidence(
+                worker.memory.as_ref(),
+                adam_memory::MemoryScope::new(&agent_name),
+                adam_memory::EvidenceSettings::new(memories.lesson_settings.scrubber.clone()),
+            )
+            .await
+        }
+        _ => None,
+    };
+    let catalog = match (&config.worker, &memories) {
+        (Some(worker), Some(memories)) if config.service.a2a.memory => {
+            adam_service::memory_catalog(
+                &agent_name,
+                adam_service::MemoryStores {
+                    l1: Some(memories.l1.clone()),
+                    l2_named: worker.memory.is_some(),
+                    l2: memories.l2.clone(),
+                    evidence: evidence.clone(),
+                },
+            )
+        }
+        _ => None,
+    };
+
     // The promotion pass, when the deployment switched it on (ADR 0096): built from this process's
     // L1 and L2 and the model its reviewer asks, before `parts` is spent by the assembly.
     let promotion = match (&config.worker, &parts, memories) {
-        (Some(worker), Some(parts), Some(memories)) => {
-            promotion_of(
-                worker,
-                &agent_name,
-                config.service.person.is_on(),
-                memories,
-                &parts.model,
-                parts.alias,
-            )
-            .await?
-        }
+        (Some(worker), Some(parts), Some(memories)) => promotion_of(
+            worker,
+            &agent_name,
+            config.service.person.is_on(),
+            memories,
+            evidence,
+            &parts.model,
+            parts.alias,
+        )?,
         (Some(worker), _, None) if worker.promotion.is_some() => {
             tracing::error!(
                 "MEMORY_PROMOTION is on but this process holds no L1, so the promotion pass is not scheduled"
@@ -206,7 +234,8 @@ pub async fn serve(
             config.max_access_tier,
             crate::config::DEFAULT_ACCESS_TIER,
         ))
-        .signing(signing);
+        .signing(signing)
+        .memory(catalog);
     let agents = match promotion {
         Some(run) => adam_service::with_promotion(agents, run),
         None => agents,
@@ -218,12 +247,15 @@ pub async fn serve(
 /// The promotion pass `worker.promotion` asks for, over this process's stores and the model its
 /// reviewer asks (ADR 0096). `None` when the deployment did not switch it on, and, with one error
 /// line, when it did and the L2 could not be reached at start (a restart schedules it).
-/// `per_person`: over each verified person's memory by itself.
-async fn promotion_of(
+/// `per_person`: over each verified person's memory by itself. `evidence` is the store `MEMORY_URL`
+/// names, so the evidence of several processes can agree on a candidate; with none that is reachable
+/// it stays in this process.
+fn promotion_of(
     worker: &crate::config::WorkerConfig,
     name: &str,
     per_person: bool,
     memories: Memories,
+    evidence: Option<adam_memory::DynEvidenceScopes>,
     model: &adam_model::DynModel,
     alias: &str,
 ) -> Result<Option<adam_service::PromotionRun>, AgentError> {
@@ -240,14 +272,6 @@ async fn promotion_of(
     let (model, alias) =
         adam_service::reviewer_model(worker.promotion_reviewer.as_ref(), model, alias)
             .map_err(AgentError::Model)?;
-    // The evidence goes in the store `MEMORY_URL` names, so the evidence of several processes can
-    // agree on a candidate; with none that is reachable it stays in this process.
-    let evidence = adam_service::promotion_evidence(
-        worker.memory.as_ref(),
-        adam_memory::MemoryScope::new(name),
-        adam_memory::EvidenceSettings::new(memories.lesson_settings.scrubber.clone()),
-    )
-    .await;
     let held_by = if evidence.is_some() {
         "the L2 store"
     } else {

@@ -31,7 +31,7 @@ had not counted; use `GetTask` for the record ([why](docs/usage-and-push.md#task
 | [Approvals](docs/approvals.md) | `approvals/v1` |
 | [Identity](docs/identity.md) | `identity/v1` person gate |
 | [Parked runs](docs/parked-runs.md) | a run waiting on the model, resume |
-| [Extensions](docs/extensions.md) | schedules, resources, model and effort picks, prompt statement |
+| [Extensions](docs/extensions.md) | schedules, memory, resources, model and effort picks, prompt statement |
 | [Sources](docs/sources.md) | the `sources` artifact of a completed task |
 | [Usage and push](docs/usage-and-push.md) | `usage/v1` members, push storage |
 

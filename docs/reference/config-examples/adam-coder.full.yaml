@@ -28,6 +28,8 @@ a2a:
   schedules_max_prompt_bytes: 16384
   # lists the `resources/v1` extension and sends the process's pools (`limit`, `inUse`, `waiting`) to the callers of `A2A_RESOURCES_BEARER_TOKENS` while a task works, at its start and then at most every 2 seconds; nothing is listed or sent with no recipient ([the extension](../extensions.md))
   resources: true
+  # lists the `memory/v1` extension and lets a verified person see and delete what the agent learned with them; needs `person.mode`, or the process exits 78
+  memory: true
   # comma-separated tokens that receive the report; each must also be in `A2A_BEARER_TOKENS`, or the process exits 78. A caller not in it may activate the extension and gets no report and no error. Empty or unset: no recipient, which is not an error
   resources_bearer_tokens: ["${A2A_RESOURCES_BEARER_TOKENS}"]
   # the A2A server, or a worker's `/healthz`; also `GET /internal/activity` (behind the A2A tokens) while `ACTIVITY_LISTEN_ADDR` is unset, a form that is **deprecated**.

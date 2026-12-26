@@ -39,7 +39,7 @@ use uuid::Uuid;
 
 use crate::backend::map_err;
 
-/// The context of an answer to a message that names none.
+/// The context of an answer to a message that names none, and the name of its artifact.
 const ANSWER_CONTEXT: &str = "schedules";
 
 /// What a deployment that turned `schedules/v1` on serves: the caller-made schedules of one agent.
@@ -151,7 +151,12 @@ impl Schedules {
                 ));
             }
         };
-        Ok(answer(context_id.unwrap_or(ANSWER_CONTEXT), &summary, data))
+        Ok(answer(
+            context_id.unwrap_or(ANSWER_CONTEXT),
+            ANSWER_CONTEXT,
+            &summary,
+            data,
+        ))
     }
 }
 
@@ -178,7 +183,8 @@ fn refuse(error: OwnedError) -> BackendError {
     }
 }
 
-fn answer(context: &str, summary: &str, data: Value) -> Task {
+/// The completed task that answers a call which started no run: `data` in one artifact, `name`.
+pub(crate) fn answer(context: &str, name: &str, summary: &str, data: Value) -> Task {
     let id = Uuid::new_v4().to_string();
     let mut message = Message::new(Role::Agent, vec![Part::text(summary.to_owned())]);
     message.message_id = Uuid::new_v4().to_string();
@@ -192,7 +198,7 @@ fn answer(context: &str, summary: &str, data: Value) -> Task {
         },
         artifacts: Some(vec![Artifact {
             artifact_id: Uuid::new_v4().to_string(),
-            name: Some("schedules".into()),
+            name: Some(name.to_owned()),
             description: None,
             parts: vec![Part::data(data)],
             metadata: None::<HashMap<String, Value>>,

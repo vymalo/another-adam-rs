@@ -22,6 +22,7 @@ adam-a2a = { workspace = true }
 adam-agent-fs.workspace = true
 adam-budget.workspace = true
 adam-core.workspace = true
+adam-memory.workspace = true
 adam-runtime.workspace = true
 adam-schedule.workspace = true
 async-trait.workspace = true
@@ -46,6 +47,7 @@ adam-person = { workspace = true, features = ["testkit"] }
 adam-cell.workspace = true
 proptest.workspace = true
 adam-llm-agent.workspace = true
+adam-memory-testkit.workspace = true
 adam-model.workspace = true
 # The client the `reasoning/v1` test drives the whole chain through (`tests/reasoning.rs`).
 adam-model-responses = { workspace = true, features = ["aws-lc"] }
