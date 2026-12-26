@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use adam_model::{
     AfterRejection, CredentialHeaders, CredentialRequest, DynCredentials, MODEL_LOCKED_SLUG,
-    ModelError, OVER_LIMIT_SLUG, Park, PromptStatement, Refusal, Rejection,
+    ModelError, OVER_LIMIT_SLUG, PROJECT_STOP_SLUGS, Park, PromptStatement, Refusal, Rejection,
 };
 use bytes::Bytes;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
@@ -454,11 +454,17 @@ impl HttpEndpoint {
             // A `402` is the person's usage limit reached for the model the call named, whatever the
             // gateway called it (`over_limit`, `model_locked`, or no problem document): a run with
             // another model tries it, and parks until it is woken when none is left (ADR 0067
-            // decision 3, amended 2026-11-25).
+            // decision 3, amended 2026-11-25). A project's stops keep their name: they are not the writer's limit.
             if refusal.status == 402 && park != Park::No {
                 return Err(ModelError::Refused {
                     status: 402,
-                    slug: Some(OVER_LIMIT_SLUG.to_owned()),
+                    slug: Some(
+                        refusal
+                            .slug()
+                            .filter(|slug| PROJECT_STOP_SLUGS.contains(slug))
+                            .unwrap_or(OVER_LIMIT_SLUG)
+                            .to_owned(),
+                    ),
                     retry_after: refusal.retry_after,
                     park,
                 });

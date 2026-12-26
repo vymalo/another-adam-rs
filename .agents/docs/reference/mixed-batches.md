@@ -12,6 +12,8 @@ implements. This page is what to check when you change the collector, the manife
   A change to the line shape changes the contract: bump `MANIFEST_VERSION` and the page for people.
 * **A proof is the run's own pair**, got from `HttpEndpoint::signature_headers_at` with the endpoint as the target:
   adam signs nothing. Only `Prompt-User-Signature` and `Prompt-Binding` are carried; a token never is.
+  A run with a pledge is not mixed (`crates/adam-model-responses/tests/mixed.rs`
+  `a_run_the_projects_owner_pays_for_is_not_mixed`).
 * **The upload carries the first line's run's pair.**
 * **Cancel is per line.** `Collector::cancel_line` says `Batch` only when this process holds every line of the batch
   and all are cancelled; anything else abandons. A restart never cancels a mixed batch.

@@ -8,6 +8,10 @@
 //! The agent checks the shape and size of each value and nothing more: whoever verifies a
 //! signature sits in front of the model.
 //!
+//! In a project whose owner pays, the entry also has [`PROMPT_PLEDGE_MEMBER`]: the statement the owner's
+//! device signed, which goes with the pair as the header `Project-Pledge`. The card says that the agent
+//! carries it ([`crate::ExtensionConfig::prompt_statement`]).
+//!
 //! * **Only an activated extension is read** ([`statement_of_request`]): a message whose request did
 //!   not name the extension carries nothing, whatever its metadata says.
 //! * **A malformed entry refuses the message**, and so does an entry of the old shape (one with a
@@ -42,6 +46,10 @@ pub const PROMPT_FORWARDED_PROPS_MEMBER: &str = "forwardedProps";
 /// `/rpc` writes it. Part of the wire.
 pub const PROMPT_THREAD_MEMBER: &str = "thread";
 
+/// The member of the entry that carries the pledge of the project's owner, exactly as their device signed it:
+/// `{"pledge": "<COSE envelope>"}`. Only a message of a project whose owner pays has it. Part of the wire.
+pub const PROMPT_PLEDGE_MEMBER: &str = "pledge";
+
 /// The pair `metadata` carries under [`PROMPT_STATEMENT_EXTENSION`].
 ///
 /// `Ok(None)` for no entry under the URI. Activation is the caller's to check, as for every
@@ -75,6 +83,7 @@ pub fn statement_of(metadata: &HashMap<String, Value>) -> Result<Option<PromptSt
             PROMPT_CONTENT_MEMBER,
             PROMPT_FORWARDED_PROPS_MEMBER,
             PROMPT_THREAD_MEMBER,
+            PROMPT_PLEDGE_MEMBER,
         ]
         .contains(&k.as_str())
     }) {
@@ -86,8 +95,15 @@ pub fn statement_of(metadata: &HashMap<String, Value>) -> Result<Option<PromptSt
         Some(_) => Err(format!("prompt-statement/v1: `{member}` is not a string")),
     };
     let (user, binding) = (text(PROMPT_USER_MEMBER)?, text(PROMPT_BINDING_MEMBER)?);
-    let pair =
+    let mut pair =
         PromptStatement::new(user, binding).map_err(|why| format!("prompt-statement/v1: {why}"))?;
+    // A present member that is no pledge refuses the message, null too: read as "none", the work would be
+    // charged to the sender.
+    if entry.contains_key(PROMPT_PLEDGE_MEMBER) {
+        pair = pair
+            .with_pledge(text(PROMPT_PLEDGE_MEMBER)?)
+            .map_err(|why| format!("prompt-statement/v1: {why}"))?;
+    }
     // What the binding covers, when the call carried it: `forwardedProps` only beside `content`.
     match (
         entry.get(PROMPT_CONTENT_MEMBER),
@@ -221,6 +237,28 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("over") && !err.contains("xxxx"), "{err}");
+    }
+
+    #[test]
+    fn the_owners_pledge_is_read_with_the_pair_and_a_broken_one_refuses_the_message() {
+        let pledge = adam_core::turn::testkit::prompt_signature([9; 8], Some(b"pledge"));
+        let read = statement_of_request(
+            &activated(),
+            &with(json!({"user": user(), "binding": B, "pledge": pledge})),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(read.pledge(), Some(pledge.as_str()));
+        for bad in [json!(null), json!(7), json!(""), json!("leaky pledge")] {
+            let err = statement_of_request(
+                &activated(),
+                &with(json!({"user": user(), "binding": B, "pledge": bad})),
+            )
+            .unwrap_err();
+            assert!(err.contains("pledge") && !err.contains("leaky"), "{err}");
+        }
+        // The pledge alone is no entry: it pays for a person's message, and there is none.
+        assert!(statement_of_request(&activated(), &with(json!({"pledge": pledge}))).is_err());
     }
 
     #[test]

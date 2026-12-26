@@ -186,7 +186,9 @@ impl ResponsesClient {
     /// The entry of `req` for a mixed batch, or `None` when it takes the one-run path: a call that
     /// names no run, or whose credentials sign nothing (an unsigned line cannot be bound to its
     /// run), or whose signer **refuses** its line (the one-run path meets the same signer and the
-    /// call fails with its refusal; it is never dropped or sent under another run's name).
+    /// call fails with its refusal; it is never dropped or sent under another run's name). A call that a
+    /// project's owner pays for is not mixed either: a line's proof has no member for the pledge, and
+    /// without it the line would be charged to the sender.
     async fn mixable(
         &self,
         key: &JobKey,
@@ -196,6 +198,13 @@ impl ResponsesClient {
         let Some(run) = req.run.clone().filter(|run| !run.is_empty()) else {
             return Ok(None);
         };
+        if req
+            .prompt_statement
+            .as_ref()
+            .is_some_and(|pair| pair.pledge().is_some())
+        {
+            return Ok(None);
+        }
         let body = wire::build_request(req, false, self.options_with(None))?;
         let body: Value = serde_json::from_slice(&body).map_err(|e| {
             ModelError::invalid_request("request is not serializable").with_source(e)

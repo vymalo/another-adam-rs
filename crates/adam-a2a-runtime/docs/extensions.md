@@ -43,4 +43,5 @@ unchanged, which decides whether it is the caller's. The loop calls it as named 
 
 Metadata `{"user": <envelope>, "binding": <preimage>}` (both required; the old `statement` shape is
 refused, ADR 0104). The run keeps the pair, a newer one replaces it, and each model call sends
-`Prompt-User-Signature` and `Prompt-Binding`. Tests: `tests/prompt_statement.rs`.
+`Prompt-User-Signature` and `Prompt-Binding`. An optional `pledge`, the statement of a project's owner who pays,
+belongs to its pair and goes as `Project-Pledge`. Tests: `tests/prompt_statement.rs`.

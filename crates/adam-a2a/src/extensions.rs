@@ -239,7 +239,8 @@ pub const REVISION_ACTIVITY_EXTENSION: &str =
 /// `statement` member of the first version is gone (the owner's decision of 2026-12-03): an entry
 /// that has it is refused. The agent keeps the pair with the run and every model call of the run
 /// carries it as the headers `Prompt-User-Signature` and `Prompt-Binding`, byte for byte
-/// ([`crate::statement_of_request`]). The card's entry has no `params`. ADR 0104 is this
+/// ([`crate::statement_of_request`]). The card's entry has `params.pledge: true`: the entry may also
+/// have `pledge`, the statement of a project's owner, sent as `Project-Pledge`. ADR 0104 is this
 /// repository's side.
 pub const PROMPT_STATEMENT_EXTENSION: &str =
     "https://agents.vymalo.com/a2a/extensions/prompt-statement/v1";
@@ -978,13 +979,17 @@ impl ExtensionConfig {
     }
 
     /// The `prompt-statement/v1` extension: the agent carries a message's person envelope and
-    /// binding on every model call of its run. Optional, no parameters. Listed only by a process
+    /// binding on every model call of its run, and the pledge of a project's owner when the message has
+    /// one (`params.pledge: true`: a caller sends no project message to a card without it). Optional. Listed only by a process
     /// that forwards them (`MODEL_AUTH=injector`, ADR 0104): a card that lists it promises the
     /// headers.
     pub fn prompt_statement() -> Self {
         let mut extension = Self::new(PROMPT_STATEMENT_EXTENSION);
         extension.description =
             Some("Carries the message's person envelope and its binding to the model.".into());
+        extension
+            .params
+            .insert(crate::PROMPT_PLEDGE_MEMBER.into(), json!(true));
         extension
     }
 
@@ -1470,12 +1475,15 @@ mod tests {
             ExtensionConfig::steer(),
             ExtensionConfig::usage(),
             ExtensionConfig::resources(),
-            ExtensionConfig::prompt_statement(),
         ] {
             assert!(!e.required, "{}", e.uri);
             assert!(e.params.is_empty(), "{}", e.uri);
             assert!(e.description.is_some(), "{}", e.uri);
         }
+        let statement = ExtensionConfig::prompt_statement();
+        assert!(!statement.required && statement.description.is_some());
+        assert_eq!(statement.params.get("pledge"), Some(&json!(true)));
+        assert_eq!(statement.params.len(), 1);
         assert_eq!(ExtensionConfig::ui_catalog().uri, UI_CATALOG_EXTENSION);
         assert_eq!(ExtensionConfig::thread_tools().uri, THREAD_TOOLS_EXTENSION);
         assert_eq!(ExtensionConfig::steps().uri, STEPS_EXTENSION);

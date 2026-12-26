@@ -3,6 +3,7 @@
 | Header | Content |
 |---|---|
 | `Prompt-Binding` | the base64url CBOR preimage of the envelope's payload, from the `binding` member (at most 1,368 characters, 1 KiB decoded) |
+| `Project-Pledge` | only in a project whose owner pays: the statement the owner's device signed, from the `pledge` member (at most 1,024 characters) |
 
 The agent checks only their shape. The gateway recomputes the payload from the binding, checks its age and verifies the
 signature. A newer message of the run brings a new pair that replaces the old one. A run with no pair sends neither

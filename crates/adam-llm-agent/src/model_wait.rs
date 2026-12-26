@@ -206,6 +206,12 @@ pub(crate) fn reason_of(status: Option<u16>, slug: Option<&str>) -> &'static str
         Some("run_not_bound") => "the model gateway has not bound this run yet",
         Some("lease_expired") => "the model gateway's lease for this run has ended",
         Some("over_limit") => "the model gateway's limit is reached",
+        Some("project_limit_reached") => "the project's limit for this month is reached",
+        Some("project_person_limit_reached") => {
+            "this person's share of the project's limit for this month is used"
+        }
+        Some("project_owner_exhausted") => "the project's owner has no credit left",
+        Some("project_pledge_required") => "the project's owner has to sign its limit again",
         Some("rate_limited") => "the model gateway's rate limit is reached",
         Some("unavailable") => "the model gateway is busy",
         _ => match status {
@@ -275,6 +281,10 @@ mod tests {
             reason_of(Some(402), Some("over_limit")),
             "the model gateway's limit is reached"
         );
+        for slug in adam_model::PROJECT_STOP_SLUGS {
+            let reason = reason_of(Some(402), Some(slug));
+            assert!(reason.contains("project"), "{slug}: {reason}");
+        }
         assert_eq!(
             reason_of(Some(503), Some("other")),
             "the model gateway is busy"
