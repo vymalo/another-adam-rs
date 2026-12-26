@@ -276,3 +276,52 @@ async fn the_model_endpoint_is_reached_only_with_model_ca_file() {
     assert_eq!(answer.message.text(), "over tls");
     assert_eq!(served.load(Ordering::SeqCst), 1);
 }
+
+/// The orchestrator's keys behind the same private CA: they are read only with `PERSON_CA_FILE`, from the variable to the
+/// connection. What the server answers is no key set, which says that it was reached.
+#[tokio::test]
+async fn the_keys_of_the_person_are_reached_only_with_person_ca_file() {
+    use adam_person::{KeySource as _, KeySourceError};
+    use adam_service::{HttpKeys, PersonSettings};
+
+    let (port, served) = tls_server();
+    let jwks = format!("https://localhost:{port}/identity/v1/jwks.json");
+    let settings = |ca: Option<&str>| {
+        let mut vars = HashMap::from([
+            ("PERSON_MODE", "optional".to_owned()),
+            ("PERSON_ISSUER", format!("https://localhost:{port}")),
+            (
+                "PERSON_AUDIENCE",
+                "http://kim.agents.svc:8080/card".to_owned(),
+            ),
+            ("PERSON_JWKS_URL", jwks.clone()),
+        ]);
+        if let Some(name) = ca {
+            vars.insert("PERSON_CA_FILE", fixture(name).display().to_string());
+        }
+        let mut problems = Vec::new();
+        let read = PersonSettings::parse(&|name| vars.get(name).cloned(), &mut problems);
+        (read, problems)
+    };
+    let fetched = |settings: PersonSettings| async move {
+        let url = settings.jwks_url.clone().unwrap();
+        let keys = HttpKeys::trusting(url, settings.ca.as_ref()).unwrap();
+        keys.fetch().await.unwrap_err()
+    };
+
+    let (without, problems) = settings(None);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(fetched(without).await, KeySourceError::Unreachable);
+    assert_eq!(served.load(Ordering::SeqCst), 0);
+
+    let (with, problems) = settings(Some("test-ca.pem"));
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(fetched(with).await, KeySourceError::NotAKeySet);
+    assert_eq!(served.load(Ordering::SeqCst), 1);
+
+    let (_, problems) = settings(Some("missing.pem"));
+    assert!(
+        problems.iter().any(|p| p.starts_with("PERSON_CA_FILE \"")),
+        "{problems:?}"
+    );
+}

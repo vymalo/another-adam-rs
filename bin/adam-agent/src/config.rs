@@ -38,6 +38,7 @@ use adam_cell::Lazy;
 use adam_config::{Key, Kind, Settings};
 pub use adam_service::{ConfigError, McpSettings};
 use adam_service::{ModelConfig, ServiceConfig};
+use secrecy::ExposeSecret as _;
 
 use crate::approvals::{APPROVAL_TOOLS_ENV, ApprovalTools};
 
@@ -82,6 +83,8 @@ pub struct WorkerConfig {
     /// process), an existing directory. `None` when unset: `serve` then uses the default, a `memory`
     /// folder of the state directory ([`adam_service::default_si_memory_dir`]).
     pub si_memory_dir: Option<PathBuf>,
+    /// `SI_MEMORY_STORE`: where L1 lives.
+    pub si_memory_store: SiMemoryStore,
     /// `MEMORY_URL`: the deployment's L2, named by the scheme its adapter takes (`mongodb://`,
     /// `mongodb+srv://`). `None`: no L2, and L1 alone works (ADR 0081 decision 11).
     pub memory: Option<MemoryStore>,
@@ -104,6 +107,50 @@ pub use adam_service::{MEMORY_URL_ENV, MemoryStore};
 /// The variable that is the deployment's ceiling on the self-improvement memory.
 pub const SI_MEMORY_ENV: &str = "SI_MEMORY";
 
+/// The variable that says where L1 lives.
+pub const SI_MEMORY_STORE_ENV: &str = "SI_MEMORY_STORE";
+
+/// Where the agent keeps its L1.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SiMemoryStore {
+    /// `folder`, the default: the folder of `SI_MEMORY_DIR`, or of the state directory.
+    #[default]
+    Folder,
+    /// `database`: the PostgreSQL of `DATABASE_URL`, for an agent whose disk does not outlive it.
+    /// Its replicas share one L1.
+    Database,
+}
+
+/// `SI_MEMORY_STORE`. Only a PostgreSQL run store can hold L1, and a folder is not read beside it.
+fn parse_si_memory_store(
+    get: &impl Fn(&str) -> Option<String>,
+    database_url: &str,
+    problems: &mut Vec<String>,
+) -> SiMemoryStore {
+    let store = match get(SI_MEMORY_STORE_ENV).as_deref().map(str::trim) {
+        None | Some("folder") => return SiMemoryStore::Folder,
+        Some("database") => SiMemoryStore::Database,
+        Some(_) => {
+            problems.push(format!("{SI_MEMORY_STORE_ENV} must be folder or database"));
+            return SiMemoryStore::Folder;
+        }
+    };
+    if !["postgres://", "postgresql://"]
+        .iter()
+        .any(|scheme| database_url.starts_with(scheme))
+    {
+        problems.push(format!(
+            "{SI_MEMORY_STORE_ENV}=database needs a postgres:// DATABASE_URL"
+        ));
+    }
+    if get(SI_MEMORY_DIR_ENV).is_some() {
+        problems.push(format!(
+            "{SI_MEMORY_STORE_ENV}=database keeps no folder: unset {SI_MEMORY_DIR_ENV}"
+        ));
+    }
+    store
+}
+
 /// The variable that names the folder L1 keeps its problems in.
 pub const SI_MEMORY_DIR_ENV: &str = "SI_MEMORY_DIR";
 
@@ -121,6 +168,7 @@ const AGENT_KEYS: &[Key] = &[
     .default_value("false"),
     Key::new("a2a.max_access_tier", MAX_ACCESS_TIER_ENV, Kind::String).default_value("auto"),
     Key::new("approvals.tools", APPROVAL_TOOLS_ENV, Kind::List),
+    Key::new("memory.si_store", SI_MEMORY_STORE_ENV, Kind::String).default_value("folder"),
 ];
 
 /// The variable that is the highest access tier a message may name.
@@ -162,6 +210,7 @@ impl std::fmt::Debug for WorkerConfig {
             .field("approval_tools", &self.approval_tools)
             .field("si_memory", &self.si_memory)
             .field("si_memory_dir", &self.si_memory_dir)
+            .field("si_memory_store", &self.si_memory_store)
             .field("memory", &self.memory)
             .field("promotion", &self.promotion)
             .field("promotion_reviewer", &self.promotion_reviewer)
@@ -214,6 +263,8 @@ impl Config {
             let memory = adam_service::parse_memory_url(&get, &mut problems);
             let si_memory_dir = adam_service::parse_dir(&get, SI_MEMORY_DIR_ENV, &mut problems);
             let si_memory = parse_si_memory(&get, &mut problems);
+            let si_memory_store =
+                parse_si_memory_store(&get, service.database_url.expose_secret(), &mut problems);
             // The pass needs both halves it moves between (ADR 0096 decision 7). L1 is on by
             // default, so it has a folder unless the deployment switched it off.
             let promotion = adam_schedule::parse_promotion(
@@ -241,6 +292,7 @@ impl Config {
                 si_memory,
                 memory,
                 si_memory_dir,
+                si_memory_store,
                 promotion,
                 promotion_reviewer,
             }
@@ -312,7 +364,6 @@ mod tests {
     use std::collections::HashMap;
 
     use adam_host::Role;
-    use secrecy::ExposeSecret as _;
 
     use super::*;
 
@@ -585,6 +636,29 @@ mod tests {
         // A control plane binds no agent and does not read it.
         vars.insert("ROLE".into(), "control-plane".into());
         assert!(parse(&vars).unwrap().worker.is_none());
+    }
+
+    #[test]
+    fn the_memory_goes_into_the_database_only_where_that_can_hold_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vars = full(dir.path());
+        let store = |vars: &_| parse(vars).map(|it| it.worker.unwrap().si_memory_store);
+        assert_eq!(store(&vars).unwrap(), SiMemoryStore::Folder);
+        vars.insert(SI_MEMORY_STORE_ENV.into(), "database".into());
+        assert_eq!(store(&vars).unwrap(), SiMemoryStore::Database);
+        let refused = |name: &str, value: &str, says: &str| {
+            let mut vars = vars.clone();
+            vars.insert(name.into(), value.into());
+            let error = parse(&vars).unwrap_err();
+            assert!(error.problems.iter().any(|p| p.contains(says)), "{error}");
+        };
+        refused(SI_MEMORY_STORE_ENV, "redis", "folder or database");
+        refused("DATABASE_URL", "mongodb://db/adam", "needs a postgres://");
+        refused(
+            SI_MEMORY_DIR_ENV,
+            &dir.path().display().to_string(),
+            "keeps no folder",
+        );
     }
 
     /// `MEMORY_URL` names the L2 store by the scheme its adapter takes (ADR 0081 decisions 4 and

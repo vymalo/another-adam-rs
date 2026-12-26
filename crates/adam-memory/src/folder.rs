@@ -1,5 +1,4 @@
-//! [`FolderSiMemory`]: L1's only adapter, plain JSON files in a directory the deployment gives the
-//! agent.
+//! [`FolderSiMemory`]: L1 as plain JSON files in a directory the deployment gives the agent.
 
 use adam_cell::Cell;
 use std::collections::BTreeMap;
@@ -31,18 +30,18 @@ static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 ///
 /// The stamps have defaults: a file from before the copies has none, and is this copy's first write.
 #[derive(Debug, Serialize, Deserialize)]
-struct StoredProblem {
-    scope: Scope,
+pub(crate) struct StoredProblem {
+    pub scope: Scope,
     /// The copy that wrote the attempts, when it is another one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    origin: Option<Origin>,
+    pub origin: Option<Origin>,
     #[serde(default)]
-    epoch: u64,
+    pub epoch: u64,
     #[serde(default = "first")]
-    version: u64,
+    pub version: u64,
     #[serde(default = "first")]
-    seq: u64,
-    problem: Problem,
+    pub seq: u64,
+    pub problem: Problem,
 }
 
 fn first() -> u64 {
@@ -52,11 +51,11 @@ fn first() -> u64 {
 /// A tombstone's file, named after the digest it holds. It is no `.json`, so a build from before
 /// the copies does not take it for a problem.
 #[derive(Debug, Serialize, Deserialize)]
-struct StoredGone {
-    scope: Scope,
-    root_cause: Forgotten,
-    epoch: u64,
-    seq: u64,
+pub(crate) struct StoredGone {
+    pub scope: Scope,
+    pub root_cause: Forgotten,
+    pub epoch: u64,
+    pub seq: u64,
 }
 
 /// What a scope's directory holds.

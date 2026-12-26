@@ -66,9 +66,13 @@ mod evidence;
 mod memory;
 
 #[cfg(feature = "memory")]
+mod si_memory;
+#[cfg(feature = "memory")]
 pub use evidence::PgEvidence;
 #[cfg(feature = "memory")]
 pub use memory::PgMemory;
+#[cfg(feature = "memory")]
+pub use si_memory::PgShelfRows;
 
 use adam_cell::Cell;
 use std::sync::Arc;

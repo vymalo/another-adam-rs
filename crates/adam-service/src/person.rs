@@ -8,6 +8,7 @@
 //! | `PERSON_ISSUER` | `iss` of the assertions, exactly as the orchestrator writes it: an http(s) URL with no trailing slash |
 //! | `PERSON_AUDIENCE` | `aud` of the assertions: this agent's card URL, exactly as the orchestrator calls it |
 //! | `PERSON_JWKS_URL` | where the orchestrator's keys are: its `/identity/v1/jwks.json` |
+//! | `PERSON_CA_FILE` | a PEM file of certificates trusted for `PERSON_JWKS_URL` and for the leases at `PERSON_ISSUER`, beside the default roots: for an orchestrator behind a private CA |
 //! | `PERSON_LEASE_KEY_FILE` or `PERSON_LEASE_KEY` | the agent's lease key (a secret, at least 32 bytes): the bearer it redeems a lease of the person's GitHub token with. Exactly one of the two, a file being the way. With it the coder checks what the person may do on GitHub before it clones or pushes; without it that check is off |
 //!
 //! A malformed value, or a mode other than `off` with no issuer, audience or key URL, is a startup
@@ -18,6 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adam_core::turn::KeySet;
+use adam_model_http::ExtraRoots;
 use adam_person::{
     KeySource, KeySourceError, Lease, LeaseError, LeaseSource, PersonGate, PersonMode,
 };
@@ -92,6 +94,46 @@ impl PartialEq for LeaseKey {
 
 impl Eq for LeaseKey {}
 
+/// The certificates of `PERSON_CA_FILE`. Two are equal when they come from the same file.
+#[derive(Clone, Debug)]
+pub struct PersonCa {
+    path: std::path::PathBuf,
+    roots: ExtraRoots,
+}
+
+impl PersonCa {
+    /// The certificates of the PEM file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// As [`ExtraRoots::read`].
+    pub fn read(path: &std::path::Path) -> Result<Self, adam_model_http::HttpConfigError> {
+        Ok(Self {
+            path: path.to_owned(),
+            roots: ExtraRoots::read(path)?,
+        })
+    }
+}
+
+impl PartialEq for PersonCa {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+}
+
+impl Eq for PersonCa {}
+
+/// A client of the orchestrator: no redirect, at most `timeout`, and `ca` trusted beside the default roots.
+fn client(timeout: Duration, ca: Option<&PersonCa>) -> Option<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout);
+    if let Some(ca) = ca {
+        builder = builder.tls_certs_merge(ca.roots.certificates());
+    }
+    builder.build().ok()
+}
+
 /// `PERSON_*`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PersonSettings {
@@ -105,6 +147,8 @@ pub struct PersonSettings {
     pub audience: Option<String>,
     /// `PERSON_JWKS_URL`. `Some` when the mode is not `off`.
     pub jwks_url: Option<Url>,
+    /// `PERSON_CA_FILE`.
+    pub ca: Option<PersonCa>,
     /// `PERSON_LEASE_KEY_FILE` or `PERSON_LEASE_KEY`. `Some` turns the check of the person's
     /// access to a repository on (the coder). Only read when the mode is not `off`.
     pub lease_key: Option<LeaseKey>,
@@ -127,6 +171,17 @@ impl PersonSettings {
         let issuer = get("PERSON_ISSUER").and_then(|raw| issuer(raw.trim(), problems));
         let audience = get("PERSON_AUDIENCE").and_then(|raw| audience(raw.trim(), problems));
         let jwks_url = get("PERSON_JWKS_URL").and_then(|raw| keys_url(raw.trim(), problems));
+        let ca = get("PERSON_CA_FILE").and_then(|raw| {
+            let path = std::path::Path::new(raw.trim());
+            PersonCa::read(path)
+                .map_err(|e| {
+                    problems.push(format!(
+                        "PERSON_CA_FILE {:?}: {e}",
+                        path.display().to_string()
+                    ));
+                })
+                .ok()
+        });
         let lease_key = lease_key(&get, problems);
         if lease_key.is_some() && mode == PersonMode::Off {
             problems.push(
@@ -147,6 +202,7 @@ impl PersonSettings {
                 issuer,
                 audience,
                 jwks_url,
+                ca,
                 lease_key: None,
             };
         }
@@ -168,6 +224,7 @@ impl PersonSettings {
             issuer,
             audience,
             jwks_url,
+            ca,
             lease_key,
         }
     }
@@ -194,7 +251,7 @@ impl PersonSettings {
     /// The gate over the orchestrator's published keys, fetched over HTTP.
     pub fn http_gate(&self) -> Option<PersonGate> {
         let url = self.jwks_url.clone()?;
-        let source = HttpKeys::new(url)?;
+        let source = HttpKeys::trusting(url, self.ca.as_ref())?;
         self.gate(Arc::new(source))
     }
 }
@@ -301,12 +358,15 @@ impl std::fmt::Debug for HttpKeys {
 impl HttpKeys {
     /// A source of `url`'s keys. `None` when no HTTP client can be built.
     pub fn new(url: Url) -> Option<Self> {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(KEYS_TIMEOUT)
-            .build()
-            .ok()?;
-        Some(Self { client, url })
+        Self::trusting(url, None)
+    }
+
+    /// [`new`](Self::new), with `ca` trusted beside the default roots.
+    pub fn trusting(url: Url, ca: Option<&PersonCa>) -> Option<Self> {
+        Some(Self {
+            client: client(KEYS_TIMEOUT, ca)?,
+            url,
+        })
     }
 }
 
@@ -388,6 +448,11 @@ impl HttpLeases {
     /// A source that leases from the orchestrator at `issuer` with `key`. `None` when `issuer` is
     /// not an `http(s)` URL that can take a path, or no HTTP client can be built.
     pub fn new(issuer: &str, key: &LeaseKey) -> Option<Self> {
+        Self::trusting(issuer, key, None)
+    }
+
+    /// [`new`](Self::new), with `ca` trusted beside the default roots.
+    pub fn trusting(issuer: &str, key: &LeaseKey, ca: Option<&PersonCa>) -> Option<Self> {
         let issuer = Url::parse(issuer).ok().filter(|u| {
             matches!(u.scheme(), "http" | "https")
                 && u.host_str().is_some()
@@ -397,13 +462,8 @@ impl HttpLeases {
                 && u.query().is_none()
                 && u.fragment().is_none()
         })?;
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(LEASE_TIMEOUT)
-            .build()
-            .ok()?;
         Some(Self {
-            client,
+            client: client(LEASE_TIMEOUT, ca)?,
             issuer,
             key: key.0.clone(),
         })

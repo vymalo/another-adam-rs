@@ -7,3 +7,4 @@
 | `PERSON_ISSUER` | the assertions' `iss`, exactly as the orchestrator writes it: an http(s) URL with no query, fragment or trailing slash. Needed when the mode is not `off` | unset |
 | `PERSON_AUDIENCE` | the assertions' `aud`: this agent's card URL, exactly as the orchestrator calls it. An assertion made for another card is refused. Needed when the mode is not `off` | unset |
 | `PERSON_JWKS_URL` | where the orchestrator's keys are, its `/identity/v1/jwks.json`. They are fetched with a 5-second limit, no redirect and at most 16 KiB, kept 5 minutes and fetched again at most once every 10 seconds. Needed when the mode is not `off` | unset |
+| `PERSON_CA_FILE` | a PEM file of certificates trusted for `PERSON_JWKS_URL` and for the GitHub leases at `PERSON_ISSUER`, beside the default roots. Needed when the orchestrator has a private CA: `MCP_CA_FILE` does not cover it. A file that cannot be read or holds no certificate is exit 78 | unset |

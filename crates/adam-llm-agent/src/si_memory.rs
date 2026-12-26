@@ -350,6 +350,15 @@ impl Tool for SiRecord {
 /// failure worth retrying (ADR 0081 decision 12: an unreachable memory never stops a run, but the
 /// step may be retried).
 fn refuse(error: MemoryError) -> ToolError {
+    if matches!(
+        error,
+        MemoryError::NoPerson | MemoryError::NoMemoryHere | MemoryError::ReadOnly
+    ) {
+        // A model told only that the call failed still promises the person to remember.
+        return ToolError::Permanent(format!(
+            "{error}. Nothing was kept, and trying again changes nothing. If the person asked you to remember it, tell them that you can't here."
+        ));
+    }
     match adam_error::Classify::class(&error) {
         adam_error::ErrorClass::Invalid | adam_error::ErrorClass::Rejected => {
             ToolError::Permanent(error.to_string())
@@ -832,5 +841,24 @@ mod tests {
         let names: Vec<String> = tools.names();
         assert_eq!(names, vec![SI_RECALL.to_owned(), SI_RECORD.to_owned()]);
         assert_eq!(SI_MEMORY_GROUP, "memory");
+    }
+
+    #[test]
+    fn a_run_that_keeps_nothing_is_told_to_say_so() {
+        for error in [
+            MemoryError::NoPerson,
+            MemoryError::NoMemoryHere,
+            MemoryError::ReadOnly,
+        ] {
+            let ToolError::Permanent(text) = refuse(error) else {
+                panic!("a refusal is permanent");
+            };
+            assert!(text.contains("tell them that you can't here"), "{text}");
+        }
+        let ToolError::Permanent(other) = refuse(MemoryError::ProblemNotFound("x".to_owned()))
+        else {
+            panic!("a refusal is permanent");
+        };
+        assert!(!other.contains("tell them"), "{other}");
     }
 }

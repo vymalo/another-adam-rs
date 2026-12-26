@@ -1446,6 +1446,7 @@ dependencies = [
  "adam-memory-redis",
  "adam-model",
  "adam-model-anthropic",
+ "adam-model-http",
  "adam-model-oauth",
  "adam-model-openai",
  "adam-model-responses",

@@ -794,6 +794,12 @@
           "type": "string",
           "x-adam-env": "SI_MEMORY_DIR"
         },
+        "si_store": {
+          "default": "folder",
+          "description": "where L1 lives (`adam-agent` alone): `folder`, the one of `SI_MEMORY_DIR`, or `database`, the PostgreSQL of `DATABASE_URL`",
+          "type": "string",
+          "x-adam-env": "SI_MEMORY_STORE"
+        },
         "url": {
           "description": "the deployment's L2 store (ADR 0081 decisions 4 and 11), named by the scheme its adapter takes: `mongodb://`/`mongodb+srv://` selects the MongoDB adapter, `redis://`/`rediss://` (TLS) the Redis one (`adam-memory-redis`: the server needs ... A URL; a password in it must be a reference, `${VAR}` or `${file:/path}`.",
           "type": "string",
@@ -1159,6 +1165,11 @@
           "description": "the assertions' `aud`: this agent's card URL, exactly as the orchestrator calls it.",
           "type": "string",
           "x-adam-env": "PERSON_AUDIENCE"
+        },
+        "ca_file": {
+          "description": "a PEM file of certificates trusted for `PERSON_JWKS_URL` and for the GitHub leases at `PERSON_ISSUER`, beside the default roots.",
+          "type": "string",
+          "x-adam-env": "PERSON_CA_FILE"
         },
         "issuer": {
           "description": "the assertions' `iss`, exactly as the orchestrator writes it: an http(s) URL with no query, fragment or trailing slash.",

@@ -190,6 +190,8 @@ memory:
   si: "on"
   # the folder L1 keeps its problems in (ADR 0081 decision 2), one folder per process: `adam-agent` opens it with the folder adapter and offers `si_recall`/`si_record` to a run whose `si_memory:` key and `SI_MEMORY` both allow one.
   si_dir: "example"
+  # where L1 is kept, `folder` or `database`: with `database` its rows are in the store's own PostgreSQL database (`DATABASE_URL`), for an agent whose disk does not last; anything else is exit 78.
+  si_store: "folder"
   # the deployment's L2 store (ADR 0081 decisions 4 and 11), named by the scheme its adapter takes: `mongodb://`/`mongodb+srv://` selects the MongoDB adapter, `redis://`/`rediss://` (TLS) the Redis one (`adam-memory-redis`: the server needs ... A URL; a password in it must be a reference, `${VAR}` or `${file:/path}`.
   url: "${MEMORY_URL}"
 
@@ -295,6 +297,7 @@ person:
   issuer: "https://orchestrator.example"
   # where the orchestrator's keys are, its `/identity/v1/jwks.json`
   jwks_url: "https://orchestrator.example/identity/v1/jwks.json"
+  ca_file: /etc/adam/orchestrator-ca.pem
   # this agent's lease key itself, from the environment. Use the file in a deployment: a variable is shown by tools that list a process's environment
   lease_key: "${PERSON_LEASE_KEY}"
   # the file that holds this agent's lease key, a secret of 32 to 512 printable ASCII bytes (a trailing newline is cut). The orchestrator's `person.agents.<id>.leaseKey` is the same key. The coder sends it as the bearer of `POST {PERSON_ISSUER}/thread-tools/{thread}/person/lease`. Set this or `PERSON_LEASE_KEY`, not both

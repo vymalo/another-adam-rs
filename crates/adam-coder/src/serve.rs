@@ -714,7 +714,7 @@ fn person_access_of(config: &Config) -> anyhow::Result<Option<Arc<adam_person::P
     else {
         return Ok(None);
     };
-    let leases = adam_service::HttpLeases::new(issuer, key)
+    let leases = adam_service::HttpLeases::trusting(issuer, key, person.ca.as_ref())
         .context("building the client that leases the person's GitHub token")?;
     let host = adam_code_host_github::GitHubRepoAccess::new(Some(worker.github_api_url.as_str()))
         .context("building the client that asks GitHub what the person may do")?;

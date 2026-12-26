@@ -1,6 +1,6 @@
 # Who the person is (`identity/v1`)
 
-The chart has no value for it yet. Set these in `config.extraEnv`: `PERSON_MODE` (`off` default, `optional`, `required`), `PERSON_ISSUER`, `PERSON_AUDIENCE`, `PERSON_JWKS_URL`, and `PERSON_REQUIRED` for `required: true` on the card. Leave the mode off until the orchestrator signs for this agent. They are not the `identity.*` values of [the `/rpc` check](rpc-check.md). Settings: [environment reference](../../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications-03.md#who-the-person-is-identityv1-roles-that-serve-a2a).
+The chart has no value for it yet. Set these in `config.extraEnv`: `PERSON_MODE` (`off` default, `optional`, `required`), `PERSON_ISSUER`, `PERSON_AUDIENCE`, `PERSON_JWKS_URL`, `PERSON_CA_FILE` for an orchestrator behind a private CA, and `PERSON_REQUIRED` for `required: true` on the card. Leave the mode off until the orchestrator signs for this agent. They are not the `identity.*` values of [the `/rpc` check](rpc-check.md). Settings: [environment reference](../../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications-03.md#who-the-person-is-identityv1-roles-that-serve-a2a).
 
 **What the person may do.** Set `PERSON_LEASE_KEY_FILE` to a mounted secret, in `config.extraEnv`. Not with `topology: split`.
 
