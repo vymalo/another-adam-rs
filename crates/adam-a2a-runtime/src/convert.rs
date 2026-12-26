@@ -272,6 +272,14 @@ pub(crate) fn status_of(view: &RunView, prompt: &PromptFn) -> TaskStatus {
                 (adam_a2a::RETRY_AFTER_METADATA_KEY.to_owned(), json!(secs)),
             ]));
         }
+        // A run a shared project's limit stopped says which one, so a host can wake it when the
+        // project may go on.
+        if let Some(stop) = crate::model_park::project_stop(view) {
+            message
+                .metadata
+                .get_or_insert_default()
+                .insert(adam_a2a::WAIT_METADATA_KEY.to_owned(), json!(stop));
+        }
         // A run a safety check stopped says which one, as a code a host can act on.
         if let Some(code) = stop_code(view, &state) {
             message
@@ -882,6 +890,37 @@ mod tests {
                 .metadata
                 .is_none()
         );
+    }
+
+    /// A run a shared project's limit stopped is `input-required` and says which limit, through a
+    /// parent too. The person's own limit has no such word, and a woken run says nothing.
+    #[test]
+    fn a_run_a_projects_limit_stopped_says_which_as_a_code() {
+        let silent: PromptFn = Arc::new(|_| None);
+        let parked = |state: serde_json::Value| {
+            let mut v = view(RunStatus::Parked);
+            v.state = state;
+            v
+        };
+        let wait = |slug: &str| json!({"reason": "why", "status": 402, "slug": slug, "park": "until_woken"});
+        for stop in adam_a2a::PROJECT_WAITS {
+            for state in [
+                json!({"model_wait": wait(stop)}),
+                json!({"pending_wait": {"model_wait": wait(stop)}}),
+            ] {
+                let mut v = parked(state);
+                let message = status_of(&v, &silent).message.expect("a message");
+                assert_eq!(
+                    message.metadata.expect("metadata"),
+                    HashMap::from([("adam.wait".to_owned(), json!(stop))])
+                );
+                v.status = RunStatus::Runnable;
+                assert!(status_of(&v, &silent).message.is_none());
+            }
+        }
+        let own = parked(json!({"model_wait": wait("over_limit")}));
+        let message = status_of(&own, &silent).message.expect("a message");
+        assert!(message.metadata.is_none());
     }
 
     /// A run the CPU guard stopped is `canceled` and carries `adam.stop: "cpu_guard"`; no other

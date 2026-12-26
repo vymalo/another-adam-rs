@@ -84,6 +84,16 @@ pub(crate) fn busy_retry_after_secs(view: &RunView) -> Option<u64> {
         .as_u64()
 }
 
+/// The refusal of a shared project's call the run is parked on, its own or its child's: one of
+/// [`PROJECT_WAITS`](adam_a2a::PROJECT_WAITS), what its task says as `adam.wait`. `None` for every
+/// other park.
+pub(crate) fn project_stop(view: &RunView) -> Option<&'static str> {
+    let slug = parked_now(view)?.get("slug")?.as_str()?;
+    adam_a2a::PROJECT_WAITS
+        .into_iter()
+        .find(|known| *known == slug)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,6 +101,11 @@ mod tests {
     #[test]
     fn the_kind_is_the_one_the_agent_loop_reads() {
         assert_eq!(RESUME_KIND, adam_llm_agent::MODEL_RESUME_KIND);
+    }
+
+    #[test]
+    fn the_waits_of_a_project_are_the_gateways_slugs() {
+        assert_eq!(adam_a2a::PROJECT_WAITS, adam_model::PROJECT_STOP_SLUGS);
     }
 
     #[test]
