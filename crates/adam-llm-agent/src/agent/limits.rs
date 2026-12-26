@@ -21,7 +21,7 @@ write in another language. Never translate code, paths or command output."
 /// What the model is told about today (`current_date:` of the agent's folder, `date` as
 /// `2026-12-26`, UTC). Sent after the history on every call, as a user message that is not kept in
 /// it, and never in `system`, like [`interface_language_turn`]. It names the day and no time, so the
-/// calls of a day are told the same; [`CURRENT_TIME_TOOL`] answers the time.
+/// calls of a day are told the same; [`CURRENT_TIME_TOOL`](crate::CURRENT_TIME_TOOL) answers the time.
 pub fn current_date_turn(date: &str) -> String {
     format!(
         "Today is {date} (UTC). Your training ended before that, so the newest product, version or \
