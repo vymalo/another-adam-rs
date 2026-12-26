@@ -32,7 +32,7 @@ pub use access::{
 };
 pub use assertion::{
     AssertionError, Claims, Expect, GithubLink, Links, MAX_ASSERTION_BYTES, MAX_CLAIM_BYTES,
-    Project, ProjectMemory, ProjectRole, SKEW_SECS, TYP, verify,
+    PersonMemory, Project, ProjectMemory, ProjectRole, SKEW_SECS, TYP, verify,
 };
 pub use gate::{PersonGate, PersonMode, Presented, Refusal, VerifiedPerson};
 pub use keys::{

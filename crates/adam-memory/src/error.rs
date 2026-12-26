@@ -124,11 +124,11 @@ pub enum MemoryError {
     /// nothing.
     #[error("this run has no verified person, so it has no memory")]
     NoPerson,
-    /// The run works in a project that keeps no memory for it.
+    /// The run works in a chat, or a project, that keeps no memory for it.
     #[error("this chat has no memory")]
     NoMemoryHere,
-    /// The run may recall and not record: what it learned would be read by people who may not read
-    /// its chat.
+    /// The run may recall and not record: the person switched learning off, or what it learned would be
+    /// read by people who may not read its chat.
     #[error("this chat may read the memory and adds nothing to it")]
     ReadOnly,
     /// The place does not exist, or the reader is not in it: the two are never told apart.

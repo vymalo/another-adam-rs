@@ -6,8 +6,8 @@ use std::sync::Arc;
 use adam_core::turn::KeySet;
 use adam_person::testkit::{ManualClock, Minter, StaticKeys, claims};
 use adam_person::{
-    AssertionError, GithubLink, KEY_TTL, MIN_REFRESH, PersonGate, PersonMode, Presented, Project,
-    ProjectMemory, ProjectRole, Refusal, VerifiedPerson,
+    AssertionError, GithubLink, KEY_TTL, MIN_REFRESH, PersonGate, PersonMemory, PersonMode,
+    Presented, Project, ProjectMemory, ProjectRole, Refusal, VerifiedPerson,
 };
 
 const ISS: &str = "https://orchestrator.example.test";
@@ -266,6 +266,7 @@ fn the_facts_round_trip_and_hold_no_more_than_the_assertion_said() {
             login: "octocat".into(),
         }),
         project: None,
+        memory: None,
     };
     let facts = person.facts();
     assert_eq!(
@@ -277,6 +278,7 @@ fn the_facts_round_trip_and_hold_no_more_than_the_assertion_said() {
         sub: SUB.to_owned(),
         github: Some(GithubLink::NeedsRelink),
         project: None,
+        memory: None,
     };
     assert_eq!(VerifiedPerson::from_facts(&relink.facts()), Some(relink));
     assert_eq!(VerifiedPerson::from_facts(&serde_json::json!({})), None);
@@ -297,6 +299,7 @@ fn the_debug_of_a_person_names_no_pseudonym_and_no_account() {
             login: "octocat".into(),
         }),
         project: None,
+        memory: None,
     };
     let text = format!("{person:?}");
     assert!(!text.contains(SUB) && !text.contains("octocat") && !text.contains("583231"));
@@ -313,6 +316,7 @@ fn the_project_is_a_fact_and_work_that_starts_later_keeps_it_without_its_memory(
         sub: SUB.to_owned(),
         github: None,
         project: Some(project),
+        memory: None,
     };
     let facts = person.facts();
     assert_eq!(
@@ -326,5 +330,30 @@ fn the_project_is_a_fact_and_work_that_starts_later_keeps_it_without_its_memory(
     );
     // A project nobody can read is no person at all, never a person outside a project.
     let unreadable = serde_json::json!({"sub": SUB, "project": {"id": "p-1", "role": "guest"}});
+    assert_eq!(VerifiedPerson::from_facts(&unreadable), None);
+}
+
+#[test]
+fn what_a_run_may_do_with_the_persons_memory_is_a_fact_and_work_that_starts_later_only_reads() {
+    let person = |memory| VerifiedPerson {
+        sub: SUB.to_owned(),
+        github: None,
+        project: None,
+        memory,
+    };
+    for (right, word, later) in [
+        (PersonMemory::Write, "write", "read"),
+        (PersonMemory::Read, "read", "read"),
+        (PersonMemory::None, "none", "none"),
+    ] {
+        let person = person(Some(right));
+        let facts = person.facts();
+        assert_eq!(facts, serde_json::json!({"sub": SUB, "memory": word}));
+        assert_eq!(VerifiedPerson::from_facts(&facts), Some(person.clone()));
+        assert_eq!(person.for_later().facts()["memory"], later);
+    }
+    assert_eq!(person(None).for_later(), person(None));
+    // A word nobody knows is no person, never one whose agent may learn.
+    let unreadable = serde_json::json!({"sub": SUB, "memory": "all"});
     assert_eq!(VerifiedPerson::from_facts(&unreadable), None);
 }
