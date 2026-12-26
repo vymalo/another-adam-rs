@@ -13,6 +13,10 @@
 //! printed: `Debug` says only that a value is there, and no error quotes one. A newer message's pair
 //! replaces the old one for the later calls of the run.
 //!
+//! A message of a project whose owner pays also brings the owner's **pledge**
+//! ([`PromptStatement::pledge`], [`PROJECT_PLEDGE_HEADER`]): the statement the owner's device signed,
+//! of the envelope's form. It belongs to its pair: a newer pair without one leaves the run without one,
+//! so no call is charged to an owner whose project the message was not in.
 
 use std::fmt;
 
@@ -24,6 +28,9 @@ pub const PROMPT_USER_SIGNATURE_HEADER: &str = "Prompt-User-Signature";
 /// The header that carries the binding: the base64url CBOR preimage of the envelope's payload `p`,
 /// as it came.
 pub const PROMPT_BINDING_HEADER: &str = "Prompt-Binding";
+
+/// The header that carries the pledge of the project's owner, as it came.
+pub const PROJECT_PLEDGE_HEADER: &str = "Project-Pledge";
 
 /// The longest envelope kept, in characters of its base64url text. A longer one is refused, never
 /// cut: a gateway that checks envelopes reads none longer, and a real one is about 200.
@@ -45,9 +52,12 @@ pub struct PromptStatement {
     user: String,
     binding: String,
     /// What the binding covers, kept so that the run can pass the person's envelope on (ADR 0110, decision 3): only when the call that
-    /// brought the pair carried it.
+    /// brought the pair carried it. Boxed: a run's nested futures each hold this value, and it is absent from most.
     #[serde(skip_serializing_if = "Option::is_none")]
-    source: Option<PromptSource>,
+    source: Option<Box<PromptSource>>,
+    /// The statement of the project's owner, who pays for the run: only in a project's chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pledge: Option<String>,
 }
 
 /// The longest source kept: the message's `content` and the run's `forwardedProps` together, serialized. A larger one is refused,
@@ -149,19 +159,39 @@ impl PromptStatement {
             user,
             binding,
             source: None,
+            pledge: None,
         })
     }
 
     /// The same pair with what its binding covers, for the run to pass the person's envelope on.
     #[must_use]
     pub fn with_source(mut self, source: PromptSource) -> Self {
-        self.source = Some(source);
+        self.source = Some(Box::new(source));
         self
     }
 
     /// What the binding covers, when the call that brought the pair carried it.
     pub fn source(&self) -> Option<&PromptSource> {
-        self.source.as_ref()
+        self.source.as_deref()
+    }
+
+    /// The same pair with the pledge of the project's owner: every model call that carries the pair carries it.
+    ///
+    /// # Errors
+    ///
+    /// [`NotAPromptStatement::Pledge`] when it is not of the envelope's form and size. It is not quoted.
+    pub fn with_pledge(mut self, pledge: impl Into<String>) -> Result<Self, NotAPromptStatement> {
+        let pledge = pledge.into();
+        if !is_envelope(&pledge) {
+            return Err(NotAPromptStatement::Pledge);
+        }
+        self.pledge = Some(pledge);
+        Ok(self)
+    }
+
+    /// The pledge of the project's owner, byte for byte as it came; `None` outside a project.
+    pub fn pledge(&self) -> Option<&str> {
+        self.pledge.as_deref()
     }
 
     /// The person's envelope, byte for byte as it came.
@@ -181,6 +211,7 @@ impl fmt::Debug for PromptStatement {
             .field("user", &"[REDACTED]")
             .field("binding", &"[REDACTED]")
             .field("source", &self.source.as_ref().map(|_| "[REDACTED]"))
+            .field("pledge", &self.pledge.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
 }
@@ -194,9 +225,14 @@ impl<'de> Deserialize<'de> for PromptStatement {
             binding: String,
             #[serde(default)]
             source: Option<PromptSource>,
+            #[serde(default)]
+            pledge: Option<String>,
         }
         let raw = Raw::deserialize(deserializer)?;
-        let pair = Self::new(raw.user, raw.binding).map_err(serde::de::Error::custom)?;
+        let mut pair = Self::new(raw.user, raw.binding).map_err(serde::de::Error::custom)?;
+        if let Some(pledge) = raw.pledge {
+            pair = pair.with_pledge(pledge).map_err(serde::de::Error::custom)?;
+        }
         // the source is checked as it is built, and a stored one is checked again
         match raw.source {
             Some(source) => PromptSource::new(source.content, source.forwarded_props)
@@ -231,6 +267,12 @@ pub enum NotAPromptStatement {
         "what the binding covers (content and forwardedProps) is over {MAX_PROMPT_SOURCE_BYTES} bytes"
     )]
     Source,
+    /// The pledge of the project's owner.
+    #[error(
+        "the project owner's pledge is not a COSE_Sign1 (base64url) of at most \
+         {MAX_PROMPT_SIGNATURE_BYTES} characters"
+    )]
+    Pledge,
 }
 
 /// Whether `value` is an envelope adam keeps: a `COSE_Sign1` of the form
@@ -299,6 +341,33 @@ mod tests {
             NotAPromptStatement::Source
         );
         assert!(PromptSource::new(serde_json::json!("ok"), None).is_ok());
+    }
+
+    #[test]
+    fn the_pledge_rides_with_its_pair_and_is_checked_and_never_printed() {
+        let pledge = prompt_signature([9; 8], Some(b"pledge"));
+        let bare = PromptStatement::new(envelope(), BINDING).unwrap();
+        assert_eq!(bare.pledge(), None);
+        let pair = bare.clone().with_pledge(pledge.clone()).unwrap();
+        assert_eq!(pair.pledge(), Some(pledge.as_str()));
+        assert_ne!(pair, bare);
+        let stored = serde_json::to_value(&pair).unwrap();
+        assert_eq!(stored["pledge"], pledge.as_str());
+        let back: PromptStatement = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(back, pair);
+        assert!(!format!("{pair:?}").contains(&pledge));
+        for bad in [
+            "",
+            "leaky pledge",
+            &"A".repeat(MAX_PROMPT_SIGNATURE_BYTES + 4),
+        ] {
+            let err = bare.clone().with_pledge(bad).unwrap_err();
+            assert_eq!(err, NotAPromptStatement::Pledge);
+            assert!(!err.to_string().contains("leaky"), "{err}");
+            let mut stored = stored.clone();
+            stored["pledge"] = bad.into();
+            assert!(serde_json::from_value::<PromptStatement>(stored).is_err());
+        }
     }
 
     #[test]

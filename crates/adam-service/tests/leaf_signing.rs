@@ -474,7 +474,12 @@ async fn a_small_body_reaches_the_gateway_as_a_signed_message() {
     let (client, signing) = leaf_client(&server, dir.path()).await;
     until_ready(&signing).await;
 
-    client.complete(request_of("hello")).await.unwrap();
+    let mut request = request_of("hello");
+    let pledge = adam_core::turn::testkit::prompt_signature([9; 8], Some(b"pledge"));
+    request.prompt_statement = request
+        .prompt_statement
+        .map(|pair| pair.with_pledge(pledge.clone()).unwrap());
+    client.complete(request).await.unwrap();
 
     let received = server.received_requests().await.unwrap();
     assert_eq!(received.len(), 1);
@@ -490,6 +495,7 @@ async fn a_small_body_reaches_the_gateway_as_a_signed_message() {
     assert_eq!(header(sent, "x-run-id").as_deref(), Some("run-root-1"));
     assert!(header(sent, "prompt-user-signature").is_some());
     assert_eq!(header(sent, "prompt-binding").as_deref(), Some("hGFhYWJj"));
+    assert_eq!(header(sent, "project-pledge"), Some(pledge));
     assert!(sent.body.len() < MESSAGE_MAX + 512);
 
     let incoming = Incoming::parse(&sent.body).unwrap();

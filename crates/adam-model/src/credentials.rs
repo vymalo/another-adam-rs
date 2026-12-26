@@ -15,7 +15,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::{ModelError, PROMPT_BINDING_HEADER, PROMPT_USER_SIGNATURE_HEADER, PromptStatement};
+use crate::{
+    ModelError, PROJECT_PLEDGE_HEADER, PROMPT_BINDING_HEADER, PROMPT_USER_SIGNATURE_HEADER,
+    PromptStatement,
+};
 
 /// The call a provider is asked to authorise. Its `Debug` shows the body's length, never the body.
 #[derive(Clone, Copy)]
@@ -185,6 +188,16 @@ pub const OWN_KEY_CAP_REACHED_SLUG: &str = "own_key_cap_reached";
 /// person's usage limit is reached for the model the call named, so a run tries another model and
 /// parks until it is woken when none is left (ADR 0067 decision 3, amended 2026-11-25).
 pub const OVER_LIMIT_SLUG: &str = "over_limit";
+
+/// The slugs of the `402`s of a shared project's chat, which its owner pays for. They keep their name, because the limit
+/// that was reached is not the writer's: the project's month, one person's share of it, the owner's own credit, and a
+/// project whose owner signed no pledge that holds.
+pub const PROJECT_STOP_SLUGS: [&str; 4] = [
+    "project_limit_reached",
+    "project_person_limit_reached",
+    "project_owner_exhausted",
+    "project_pledge_required",
+];
 
 /// The gateway's code for a model whose output cannot be used (tool-call arguments that are not valid
 /// JSON): [`ModelError::OutputInvalid`], never a park and never sent again unchanged.
@@ -450,12 +463,12 @@ impl ModelCredentials for StaticKeyHeader {
 }
 
 /// `headers` and the pair of `prompt`: [`PROMPT_USER_SIGNATURE_HEADER`] and
-/// [`PROMPT_BINDING_HEADER`], each byte for byte.
-pub(crate) fn with_prompt(
-    headers: CredentialHeaders,
-    prompt: &PromptStatement,
-) -> CredentialHeaders {
-    headers
+/// [`PROMPT_BINDING_HEADER`], and [`PROJECT_PLEDGE_HEADER`] when the pair has the pledge of a project's
+/// owner, each byte for byte. Every provider that sends the pair adds it with this, so none sends the
+/// pair and leaves out who pays.
+#[must_use]
+pub fn with_prompt(headers: CredentialHeaders, prompt: &PromptStatement) -> CredentialHeaders {
+    let headers = headers
         .with(
             PROMPT_USER_SIGNATURE_HEADER,
             SecretString::from(prompt.user().to_owned()),
@@ -463,7 +476,11 @@ pub(crate) fn with_prompt(
         .with(
             PROMPT_BINDING_HEADER,
             SecretString::from(prompt.binding().to_owned()),
-        )
+        );
+    match prompt.pledge() {
+        Some(pledge) => headers.with(PROJECT_PLEDGE_HEADER, SecretString::from(pledge.to_owned())),
+        None => headers,
+    }
 }
 
 /// The name of the header [`InjectedRun`] sends.
@@ -478,7 +495,8 @@ pub const RUN_HEADER: &str = "X-Run-Id";
 /// carries [`PROMPT_USER_SIGNATURE_HEADER`] (the envelope) and [`PROMPT_BINDING_HEADER`] (its
 /// binding, at most 1 KiB decoded), each byte for byte, on **every** call; a run without a pair sends
 /// neither, and the gateway refuses the call. A newer message's pair replaces the old one for the
-/// later calls of the run. Of the providers here only this one sends them: a key or a device grant
+/// later calls of the run. In a project's chat the call also carries [`PROJECT_PLEDGE_HEADER`], the
+/// statement of the owner who pays. Of the providers here only this one sends them: a key or a device grant
 /// alone talks to the model's own endpoint, which has no use for the person's signature.
 ///
 /// A call that names no run is refused with [`ModelError::InvalidRequest`] before anything is sent:
@@ -492,7 +510,7 @@ pub const RUN_HEADER: &str = "X-Run-Id";
 /// | `prompt_expired` (the envelope is older than the gateway allows) | [`Park::UntilWoken`]: the person's next signed message brings a fresh one |
 /// | `prompt_signature_invalid`, `prompt_signature_required` | [`Park::No`]: waiting does not cure a bad or missing pair |
 /// | any `402` ([`OVER_LIMIT_SLUG`], `model_locked`, or no problem document) | [`Park::UntilWoken`] |
-/// | `rate_limited`, `unavailable` | [`Park::OnTimer`] of `Retry-After`, at least [`FIRST_PARK`] and at most [`MAX_PARK`] |
+/// | `rate_limited`, `unavailable`, `project_too_many_in_flight`, `project_unavailable`, `budget_unavailable` | [`Park::OnTimer`] of `Retry-After`, at least [`FIRST_PARK`] and at most [`MAX_PARK`] |
 /// | none ([`ProblemType::Absent`]), on a `401` or `403` | [`Park::OnTimer`]`(`[`FIRST_PARK`]`)`, as `unauthenticated` (an edge's own denial may carry no problem body, *unverified*) |
 /// | `model_locked` on another status, any other slug, a `type` that cannot be read ([`ProblemType::Unreadable`]), none on any other status | [`Park::No`] |
 ///
@@ -550,7 +568,13 @@ impl ModelCredentials for InjectedRun {
                 | "signature_refused" => Park::OnTimer(FIRST_PARK),
                 "over_limit" | "prompt_expired" => Park::UntilWoken,
                 "prompt_signature_invalid" | "prompt_signature_required" => Park::No,
-                "rate_limited" | "unavailable" => after_retry_after(),
+                // The `project_*` ones and `budget_unavailable` are a project's: its owner's limit is
+                // being counted, or cannot be read now. A reached limit is a `402`, above.
+                "rate_limited"
+                | "unavailable"
+                | "project_too_many_in_flight"
+                | "project_unavailable"
+                | "budget_unavailable" => after_retry_after(),
                 // `model_locked` is no park (the client makes it `ModelLocked`), nor a slug it does
                 // not know.
                 _ => Park::No,
@@ -724,6 +748,52 @@ mod tests {
             header_pairs(&headers),
             vec![("authorization".to_owned(), "Bearer k".to_owned())]
         );
+    }
+
+    #[tokio::test]
+    async fn a_projects_call_carries_the_owners_pledge_and_a_later_pair_does_not_inherit_it() {
+        let user = adam_core::turn::testkit::prompt_signature([1; 8], Some(b"p"));
+        let pledge = adam_core::turn::testkit::prompt_signature([9; 8], Some(b"pledge"));
+        let bare = PromptStatement::new(user, "hGFhYWJj").unwrap();
+        let paid = bare.clone().with_pledge(pledge.clone()).unwrap();
+        for (pair, wanted) in [(&paid, Some(pledge.clone())), (&bare, None)] {
+            let headers = InjectedRun::new()
+                .headers(CredentialRequest {
+                    run: Some("run-root-1"),
+                    prompt_statement: Some(pair),
+                    ..call()
+                })
+                .await
+                .unwrap();
+            let sent = header_pairs(&headers)
+                .into_iter()
+                .find(|(name, _)| name == "Project-Pledge")
+                .map(|(_, value)| value);
+            assert_eq!(sent, wanted);
+            assert!(!format!("{headers:?}").contains(&pledge));
+        }
+    }
+
+    #[test]
+    fn a_projects_refusals_park_until_its_limit_or_the_ledger_allows_it() {
+        let parked =
+            |status, slug: &str| InjectedRun::new().parks(&Refusal::new(status).with_slug(slug));
+        for slug in [
+            "project_limit_reached",
+            "project_person_limit_reached",
+            "project_owner_exhausted",
+            "project_pledge_required",
+        ] {
+            assert_eq!(parked(402, slug), Park::UntilWoken, "{slug}");
+        }
+        for (status, slug) in [
+            (429, "project_too_many_in_flight"),
+            (503, "project_unavailable"),
+            (503, "budget_unavailable"),
+        ] {
+            assert_eq!(parked(status, slug), Park::OnTimer(FIRST_PARK), "{slug}");
+        }
+        assert_eq!(parked(403, "project_refused"), Park::No);
     }
 
     #[tokio::test]

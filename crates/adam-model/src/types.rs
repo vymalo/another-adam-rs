@@ -91,11 +91,11 @@ fn is_interactive(urgency: &crate::Urgency) -> bool {
 pub const RESERVED_BODY_KEYS: [&str; 5] = ["model", "messages", "tools", "tool_choice", "stream"];
 
 /// Whether a header name looks like it carries a credential (`authorization`, an API key, a cookie,
-/// a token, a secret, a password, a signature and the like), so a hook can never set the model's key.
+/// a token, a secret, a password, a signature, a pledge and the like), so a hook can never set the model's key.
 /// Case and `_` against `-` do not matter.
 pub fn is_credential_header(name: &str) -> bool {
     let name = name.trim().to_ascii_lowercase().replace('_', "-");
-    const PARTS: [&str; 10] = [
+    const PARTS: [&str; 11] = [
         "authorization",
         "authentication",
         "api-key",
@@ -106,6 +106,7 @@ pub fn is_credential_header(name: &str) -> bool {
         "password",
         "credential",
         "signature",
+        "pledge",
     ];
     name == "auth" || name.starts_with("x-auth") || PARTS.iter().any(|part| name.contains(part))
 }
@@ -2143,6 +2144,7 @@ mod credential_header_tests {
     fn names_that_look_like_credentials_are_found_and_plain_ones_are_not() {
         for name in [
             "Authorization",
+            "Project-Pledge",
             "proxy-authorization",
             "x-api-key",
             "X_API_KEY",

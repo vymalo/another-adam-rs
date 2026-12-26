@@ -11,8 +11,11 @@
 //! The extensions of a call (`ServiceParams`, `A2A-Extensions` on the other wires) are the input's `extensions`. No bearer is sent: the
 //! signature is the credential.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
+use crate::extensions::PROMPT_STATEMENT_EXTENSION;
+use crate::prompt_statement::PROMPT_PLEDGE_MEMBER;
 use crate::rpc::client::schema::{self, procedures};
 use crate::rpc::convert;
 use crate::signed::{SigningTransport, client};
@@ -46,7 +49,8 @@ pub struct Caller {
 }
 
 /// The person's own signed prompt as the input's `envelope`: `user` and `binding`, byte for byte, and what the agent recomputes `p` from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Its `Debug` says what it has and shows none of it.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Envelope {
     /// The COSE envelope, as the prompt statement carries it.
     pub user: String,
@@ -56,6 +60,16 @@ pub struct Envelope {
     pub content: Value,
     /// The run's `forwardedProps`, verbatim.
     pub forwarded_props: Option<Value>,
+    /// The pledge of the project's owner, when the run has one: it goes in the metadata of each message sent, not in the envelope.
+    pub pledge: Option<String>,
+}
+
+impl std::fmt::Debug for Envelope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Envelope")
+            .field("pledge", &self.pledge.as_ref().map(|_| "[REDACTED]"))
+            .finish_non_exhaustive()
+    }
 }
 
 /// The transport of one call, or of the calls of one operation, made for one person.
@@ -127,6 +141,23 @@ impl CompactTransport {
             .unwrap_or_default();
         call.insert("extensions".to_owned(), json!(extensions));
         call
+    }
+
+    /// `request` with the pledge of the call's envelope in its message, where the agent reads it.
+    fn with_pledge<'a>(&self, request: &'a SendMessageRequest) -> Cow<'a, SendMessageRequest> {
+        let Some(pledge) = self.envelope.as_ref().and_then(|e| e.pledge.as_ref()) else {
+            return Cow::Borrowed(request);
+        };
+        let mut request = request.clone();
+        request
+            .message
+            .metadata
+            .get_or_insert_with(Default::default)
+            .insert(
+                PROMPT_STATEMENT_EXTENSION.to_owned(),
+                json!({ PROMPT_PLEDGE_MEMBER: pledge }),
+            );
+        Cow::Owned(request)
     }
 
     /// The input of a procedure: the A2A request with the call's members in it.
@@ -232,7 +263,7 @@ impl Transport for CompactTransport {
         params: &ServiceParams,
         req: &SendMessageRequest,
     ) -> Result<SendMessageResponse, A2AError> {
-        let input: schema::SendMessageInput = self.input(params, req)?;
+        let input: schema::SendMessageInput = self.input(params, self.with_pledge(req).as_ref())?;
         let args: procedures::send_message::Args = args_of(&input)?;
         let result = self
             .client
@@ -248,7 +279,7 @@ impl Transport for CompactTransport {
         params: &ServiceParams,
         req: &SendMessageRequest,
     ) -> Result<BoxStream<'static, Result<StreamResponse, A2AError>>, A2AError> {
-        let input: schema::SendMessageInput = self.input(params, req)?;
+        let input: schema::SendMessageInput = self.input(params, self.with_pledge(req).as_ref())?;
         let args: procedures::send_streaming_message::Args = args_of(&input)?;
         let rx = self
             .client

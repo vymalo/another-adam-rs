@@ -13,7 +13,7 @@ gateway's refusals park the run as they do for the injector (`missing_identity` 
 ### The person's signature
 
 The person's device signs each prompt; the agent passes that signature to the model gateway on every model call of the
-run, byte for byte, as two headers beside `X-Run-Id`:
+run, byte for byte, as headers beside `X-Run-Id`:
 
 | Header | Content |
 |---|---|

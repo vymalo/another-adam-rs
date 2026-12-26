@@ -21,8 +21,8 @@ use std::time::Duration;
 use adam_cose_stream::{Params, StreamConfig, encode_stream_with};
 use adam_leaf::{Backoff, DEFAULT_TOKEN_PATH, Files, Issuer, LeafHolder};
 use adam_model::{
-    CredentialHeaders, CredentialRequest, InjectedRun, ModelCredentials, ModelError,
-    PROMPT_BINDING_HEADER, PROMPT_USER_SIGNATURE_HEADER, Park, RUN_HEADER, Refusal, SignedBody,
+    CredentialHeaders, CredentialRequest, InjectedRun, ModelCredentials, ModelError, Park,
+    RUN_HEADER, Refusal, SignedBody,
 };
 use async_trait::async_trait;
 use axum::Router;
@@ -362,15 +362,7 @@ impl ModelCredentials for LeafSigned {
             headers = headers.with(RUN_HEADER, SecretString::from(run.to_owned()));
         }
         if let Some(prompt) = call.prompt_statement {
-            headers = headers
-                .with(
-                    PROMPT_USER_SIGNATURE_HEADER,
-                    SecretString::from(prompt.user().to_owned()),
-                )
-                .with(
-                    PROMPT_BINDING_HEADER,
-                    SecretString::from(prompt.binding().to_owned()),
-                );
+            headers = adam_model::with_prompt(headers, prompt);
         }
         Ok(headers)
     }

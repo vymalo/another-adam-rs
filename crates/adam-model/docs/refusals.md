@@ -14,10 +14,10 @@ A gateway's `own_key_refused` (403) and `own_key_cap_reached` (429), the refusal
 | any `402` | `UntilWoken` |
 | `prompt_expired` | `UntilWoken` (the person's next signed message) |
 | `prompt_signature_invalid`, `prompt_signature_required` | `No` |
-| `rate_limited`, `unavailable` | `OnTimer` of `Retry-After`, within `FIRST_PARK ..= MAX_PARK` |
+| `rate_limited`, `unavailable`, `project_too_many_in_flight`, `project_unavailable`, `budget_unavailable` | `OnTimer` of `Retry-After`, within `FIRST_PARK ..= MAX_PARK` |
 | no slug on a `401` or `403` | `OnTimer(FIRST_PARK)` (*unverified*) |
 | anything else | `No` |
 
 ## The person's signature
 
-adam signs no model call (owner, 2026-12-03). `PromptStatement { user, binding }` holds the person's COSE envelope and base64url CBOR preimage. `Debug` hides both. `InjectedRun` sends them unchanged on every call as `Prompt-User-Signature` (at most 1,024 characters) and `Prompt-Binding` (at most 1,368), beside `X-Run-Id`. A newer message's pair replaces them. The gateway verifies. This crate checks shape and size only.
+adam signs no model call (owner, 2026-12-03). `PromptStatement { user, binding }` holds the person's COSE envelope and base64url CBOR preimage. `Debug` hides both. `InjectedRun` sends them unchanged on every call as `Prompt-User-Signature` (at most 1,024 characters) and `Prompt-Binding` (at most 1,368), beside `X-Run-Id`. A newer message's pair replaces them. In a project whose owner pays, `with_pledge` adds the owner's signed statement, sent as `Project-Pledge` (at most 1,024 characters) with its pair and never with another; `with_prompt` puts all of them on a call. The gateway verifies. This crate checks shape and size only.

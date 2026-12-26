@@ -188,6 +188,7 @@ async fn a_forwarded_envelope_is_accepted_whole_and_refused_when_anything_in_it_
         now(),
     );
     let holder = idp.leaf("agent", "agent-a", "pod-1").await;
+    let pledge = adam_core::turn::testkit::prompt_signature([9; 8], Some(b"pledge"));
     let via = |thread: &str, content: serde_json::Value, props: Option<serde_json::Value>| {
         CompactTransport::new(
             &server.base(),
@@ -204,6 +205,7 @@ async fn a_forwarded_envelope_is_accepted_whole_and_refused_when_anything_in_it_
                 binding: binding.clone(),
                 content,
                 forwarded_props: props,
+                pledge: Some(pledge.clone()),
             }),
         )
         .unwrap()
@@ -211,10 +213,17 @@ async fn a_forwarded_envelope_is_accepted_whole_and_refused_when_anything_in_it_
     let params = ServiceParams::default();
 
     let whole = via("thread-7", content.clone(), None);
-    let SendMessageResponse::Task(_) = whole.send_message(&params, &message("m1")).await.unwrap()
+    let SendMessageResponse::Task(task) =
+        whole.send_message(&params, &message("m1")).await.unwrap()
     else {
         panic!("the backend answers a task");
     };
+    // The pledge of the project's owner arrives beside the pair, which is the input's envelope.
+    let history = task.history.expect("the message is in the history");
+    let entry =
+        &history[0].metadata.as_ref().expect("metadata")[adam_a2a::PROMPT_STATEMENT_EXTENSION];
+    assert_eq!(entry["pledge"], pledge.as_str());
+    assert_eq!(entry["user"], user.as_str());
     assert_eq!(server.backend.task_ids().len(), 1);
 
     for (what, transport) in [
