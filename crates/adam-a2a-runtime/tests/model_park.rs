@@ -372,6 +372,35 @@ async fn a_textless_resume_wakes_the_task_and_adds_nothing() {
     rig.stop().await;
 }
 
+/// A run a shared project's limit stopped says which limit as `adam.wait`, goes on after a resume, and
+/// says nothing of it any more.
+#[tokio::test]
+async fn a_run_a_projects_limit_stopped_says_which_and_a_resume_wakes_it() {
+    for stop in adam_a2a::PROJECT_WAITS {
+        let rig = Rig::new();
+        let who = caller();
+        rig.mock
+            .push_error(refused(402, stop, Park::UntilWoken))
+            .push_text("answered");
+        let task = rig.start(&who, "c").await;
+        let parked = rig
+            .wait(&who, &task.id, TaskState::InputRequired, None)
+            .await;
+        let says = parked.status.message.unwrap().metadata.unwrap();
+        assert_eq!(says.get("adam.wait"), Some(&json!(stop)));
+        rig.backend
+            .submit(who.clone(), resume("r-1"), Some(task.id.clone()), None)
+            .await
+            .expect("a resume");
+        let done = rig
+            .wait(&who, &task.id, TaskState::Completed, Some("answered"))
+            .await;
+        let says = done.status.message.and_then(|m| m.metadata);
+        assert!(says.is_none_or(|m| !m.contains_key("adam.wait")));
+        rig.stop().await;
+    }
+}
+
 /// Over HTTP, as the orchestration layer sends it: a `SendMessage` with no part and the resume key.
 #[tokio::test]
 async fn a_textless_resume_goes_through_the_server() {
