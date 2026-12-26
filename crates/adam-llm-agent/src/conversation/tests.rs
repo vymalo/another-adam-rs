@@ -34,6 +34,7 @@ fn a_request_is_listed_once_per_change_and_the_list_is_bounded() {
         turn,
         system: Some(blob_id(b"system")),
         tools: blob_id(tools),
+        date: None,
     };
     let mut state = Conversation::default();
     state.note_request(Some(recorded(0, b"[]")));

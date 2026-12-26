@@ -37,6 +37,10 @@ pub struct RecordedRequest {
     /// The tools the request carried, as [`RecordedRequest::tools_bytes`] encodes them (an empty
     /// list is `[]`): decode with `serde_json::from_slice::<Vec<ToolSpec>>`.
     pub tools: BlobId,
+    /// The date the request told the model ([`current_date_turn`](crate::current_date_turn)): the
+    /// history does not keep that message. `None` when the agent is not told the date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
 }
 
 /// What a [`RecordedRequest`] names, read back from the store.
@@ -105,12 +109,18 @@ pub(crate) struct Pending {
     turn: u32,
     system: Option<(BlobId, Vec<u8>)>,
     tools: (BlobId, Vec<u8>),
+    date: Option<String>,
 }
 
 impl Pending {
     /// The system prompt and tools of `request` (never its images: they are not in either).
     /// `None` when the store keeps no blobs: nothing is hashed for a request that cannot be stored.
-    pub(crate) fn of(writer: &BlobWriter, turn: u32, request: &ModelRequest) -> Option<Self> {
+    pub(crate) fn of(
+        writer: &BlobWriter,
+        turn: u32,
+        request: &ModelRequest,
+        date: Option<String>,
+    ) -> Option<Self> {
         if !writer.keeps_blobs() {
             once(&NO_BLOBS, || {
                 tracing::debug!(
@@ -133,6 +143,7 @@ impl Pending {
                 .as_ref()
                 .map(|system| (blob_id(system.as_bytes()), system.as_bytes().to_vec())),
             tools: (blob_id(&tools), tools),
+            date,
         })
     }
 
@@ -156,6 +167,7 @@ impl Pending {
             turn: self.turn,
             system,
             tools,
+            date: self.date,
         })
     }
 }
@@ -239,6 +251,7 @@ mod tests {
             turn: 2,
             system: None,
             tools: blob_id(b"[]"),
+            date: None,
         };
         let value = serde_json::to_value(&record).expect("json");
         assert_eq!(

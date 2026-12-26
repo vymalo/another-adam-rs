@@ -12,6 +12,7 @@ EXPORT_PSEUDONYM_KEY=... ADAM_PROFILE=coder adam-agent export --samples turn --m
 |---|---|
 | a run compacted mid-task | kept: its samples are the turns since its **last** compaction, each starting with the summary as the model saw it. Earlier turns are counted lost, never rebuilt |
 | a turn whose tools changed | the tools recorded for that turn |
+| a turn that was told the date (`current_date:`) | the date line, as it was sent, after the history |
 | a sample over `--max-tokens` | left out whole and counted: cutting would part a tool call from its result |
 | a sample the store cannot rebuild exactly | `sample.exact: false` (a result shortened later, tools not recorded, a turn not placed for sure). Keep `exact: true` for a strict dataset |
 

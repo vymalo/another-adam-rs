@@ -360,6 +360,8 @@ pub struct LlmAgent {
     /// The urgency the agent's folder asks for, for a run nobody waits on
     /// ([`LlmAgentBuilder::folder_urgency`]).
     folder_urgency: Option<Urgency>,
+    /// Whether every request names today's date ([`LlmAgentBuilder::current_date`]).
+    current_date: bool,
     /// What the deployment allows of an urgency ([`LlmAgentBuilder::urgency_policy`]).
     urgency_policy: UrgencyPolicy,
     /// The floor between two polls of a job ([`LlmAgentBuilder::job_poll`]).
@@ -538,6 +540,7 @@ impl LlmAgent {
             approval_limit: None,
             urgency: None,
             folder_urgency: None,
+            current_date: false,
             urgency_policy: UrgencyPolicy::default(),
             job_poll: DEFAULT_JOB_POLL,
             switch_confirm: adam_model::SwitchConfirm::default(),

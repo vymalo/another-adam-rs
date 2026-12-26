@@ -13,11 +13,11 @@ use adam_llm_agent::{
     ACCESS_TIER_CONTEXT_KEY, CALLER_CONTEXT_KEY, Conversation, LOCALE_CONTEXT_KEY, LlmAgent,
     LlmAgentBuilder, MAX_CONTEXT_BYTES, MAX_INTERFACE_LANGUAGE_BYTES, MAX_PROTECTED_VALUE_BYTES,
     MAX_SOURCE_TOOLS, PendingQuestion, PendingWait, REASONING_EFFORT_CONTEXT_KEY, SourceCtx, Tool,
-    ToolAccess, ToolCtx, ToolError, ToolOutput, ToolSource, interface_language,
+    ToolAccess, ToolCtx, ToolError, ToolOutput, ToolSource, current_date_turn, interface_language,
     interface_language_turn, user_message,
 };
 use adam_model::{DynModel, Message, MockModel, ReasoningEffort, ToolCall, ToolSpec};
-use adam_runtime::{Inbound, ManualClock, RetryPolicy, RunView, Runtime};
+use adam_runtime::{Clock, Inbound, ManualClock, RetryPolicy, RunView, Runtime};
 use adam_store_testkit::fault::{FaultyStore, Method};
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
@@ -1450,6 +1450,64 @@ async fn the_interface_language_is_sent_as_a_per_turn_turn_and_never_in_the_syst
         1,
         "sent once, at the end, and not kept in the history"
     );
+}
+
+/// An agent told the date hears it with every call, after the history and before the language: the
+/// stable prefix keeps its bytes from one day to the next, the history does not keep the line, and
+/// the run records what was sent.
+#[tokio::test]
+async fn the_date_is_sent_with_every_call_and_kept_nowhere_but_in_the_record() {
+    let h = Harness::new();
+    let agent = h
+        .agent()
+        .instructions("Be kind.")
+        .current_date(true)
+        .build();
+    h.mock
+        .push_tool_calls(vec![call("c1", "current_time", json!({}))]);
+    h.mock.push_text("done");
+    let clock = ManualClock::new();
+    let today = clock.now().strftime("%Y-%m-%d").to_string();
+    let rt = Runtime::builder(h.store.clone())
+        .agent(agent.clone())
+        .clock(clock)
+        .worker_id("w")
+        .poll_interval(Duration::from_millis(20))
+        .lease_ttl(Duration::from_secs(10))
+        .build();
+    let run = rt
+        .start(
+            "llm",
+            message_with("the newest phones?", json!({LOCALE_CONTEXT_KEY: "fr-FR"})),
+            None,
+        )
+        .await
+        .expect("start");
+    let worker = spawn_worker(&rt);
+    let view = wait_done(&rt, run).await;
+    worker.stop().await;
+
+    let line = Message::user_text(current_date_turn(&today));
+    let requests = h.mock.requests();
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        let [.., date, language] = request.messages.as_slice() else {
+            panic!("messages: {:?}", request.messages);
+        };
+        assert_eq!(date, &line);
+        assert_eq!(
+            language,
+            &Message::user_text(interface_language_turn("fr-FR"))
+        );
+        assert_eq!(request.messages.iter().filter(|m| **m == line).count(), 1);
+        let system = request.system.as_deref().unwrap_or_default();
+        assert!(!system.contains(&today), "not in the prefix: {system}");
+    }
+    assert_eq!(requests[0].system, requests[1].system);
+    let state = conversation(&rt, &view).await;
+    assert!(state.messages.iter().all(|m| *m != line), "not kept");
+    let recorded = state.request.expect("a recorded request");
+    assert_eq!(recorded.date.as_deref(), Some(today.as_str()));
 }
 
 /// A context value that is not a language tag is ignored, whatever it holds: nothing a tool wrote

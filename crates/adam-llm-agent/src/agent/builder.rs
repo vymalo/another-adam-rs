@@ -31,6 +31,7 @@ pub struct LlmAgentBuilder {
     pub(super) approval_limit: Option<Duration>,
     pub(super) urgency: Option<Urgency>,
     pub(super) folder_urgency: Option<Urgency>,
+    pub(super) current_date: bool,
     pub(super) urgency_policy: UrgencyPolicy,
     pub(super) job_poll: Duration,
     pub(super) switch_confirm: adam_model::SwitchConfirm,
@@ -427,6 +428,16 @@ impl LlmAgentBuilder {
         self
     }
 
+    /// Tell the model today's date with every call ([`current_date_turn`]; `current_date:` of an
+    /// agent's folder). A model does not know that time went by since its training, and a small one
+    /// answers with what it remembers instead of calling
+    /// [`CURRENT_TIME_TOOL`](crate::CURRENT_TIME_TOOL). Off by default.
+    #[must_use]
+    pub fn current_date(mut self, on: bool) -> Self {
+        self.current_date = on;
+        self
+    }
+
     /// What the deployment allows of an urgency: a ceiling, the fallback, and whether a mechanism
     /// that keeps data at the provider may be used ([`UrgencyPolicy`]). The default asks nothing.
     #[must_use]
@@ -632,6 +643,7 @@ impl LlmAgentBuilder {
             approval_limit: self.approval_limit,
             urgency: self.urgency,
             folder_urgency: self.folder_urgency,
+            current_date: self.current_date,
             urgency_policy: self.urgency_policy,
             job_poll: self.job_poll,
             switch_confirm: self.switch_confirm,

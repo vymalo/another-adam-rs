@@ -696,6 +696,10 @@ pub struct AgentFrontmatter {
     /// subagent follows its own file's value; none is inherited.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_fallback: Option<String>,
+    /// Whether every model call names today's date (UTC), as a message after the history that the
+    /// history does not keep. Absent: a subagent takes its parent's, and the root says no date.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_date: Option<bool>,
     /// The skills the catalog offers: `all` or a list. Default: every skill of the agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skills: Option<SkillSelection>,

@@ -21,4 +21,7 @@ summarised with ([its page](../../docs/reference/agent-files/compaction.md), `te
 the key's line and warns that a remote subagent ignores it. The assembly never defers a person's turn. A literal
 `AgentFrontmatter` needs `urgency: None` or `..Default::default()`.
 
+**`current_date:`** is `true` or `false`. Absent, a subagent takes its parent's and the root names no date
+([built-ins](../adam-llm-agent/docs/built-ins.md)). A folder without the key keeps its digest.
+
 Embedding at build time: [the build script](docs/build-script.md), [the generated file](docs/generated-file.md).

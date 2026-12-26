@@ -1718,6 +1718,27 @@ fn an_unknown_tools_loading_value_is_refused_by_name() {
 }
 
 #[test]
+fn current_date_is_read_and_says_nothing_when_absent() {
+    let read = |key: &str| {
+        let dir = write(&[(
+            "agent/instructions.md",
+            &format!("---\nname: root\n{key}---\nHi.\n"),
+        )]);
+        let report = load(dir.path());
+        assert!(report.is_ok(), "{:?}", report.diagnostics);
+        assert_eq!(report.warnings().count(), 0, "{:?}", report.diagnostics);
+        report.package.agents[0].frontmatter.clone()
+    };
+    assert_eq!(read("current_date: true\n").current_date, Some(true));
+    assert_eq!(read("current_date: false\n").current_date, Some(false));
+    let absent = read("");
+    assert_eq!(absent.current_date, None);
+    // Not in the JSON, so a folder without the key keeps its digest.
+    let json = serde_json::to_string(&absent).unwrap();
+    assert!(!json.contains("current_date"), "{json}");
+}
+
+#[test]
 fn model_fallback_is_a_known_key() {
     let dir = write(&[(
         "agent/instructions.md",

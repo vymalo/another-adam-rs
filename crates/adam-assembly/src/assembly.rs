@@ -475,6 +475,7 @@ impl BoundDef {
                 model_choices,
                 reasoning_effort: effort,
                 urgency,
+                current_date: node.current_date,
                 prompt: adam_llm_agent::system_prompt(
                     Some(&node.prompt),
                     node.catalog
@@ -1117,6 +1118,7 @@ impl BoundDef {
         // The folder's urgency never reaches a person's turn: `LlmAgent` applies it to a run
         // nobody waits on only (ADR 0098 decision 2).
         builder = builder.folder_urgency(urgency);
+        builder = builder.current_date(node.current_date);
         if let Some(policy) = self.urgency_policy {
             builder = builder.urgency_policy(policy);
         }
@@ -1212,6 +1214,9 @@ pub struct AgentInfo {
     /// The urgency its folder asks for (`urgency:`, its parent's when it says none), which applies
     /// to a run nobody waits on and never to a person's turn (ADR 0098), or `None`.
     pub urgency: Option<Urgency>,
+    /// Whether its model calls name today's date (`current_date:` of its folder, its parent's when it
+    /// says none).
+    pub current_date: bool,
     /// The system prompt the model sees: the instructions with the vars substituted, then the
     /// instructions of its **eager** MCP servers, then the skills catalog and the preloaded skills.
     /// A server with a `when` adds its section to a run, when the run loads it.

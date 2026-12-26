@@ -915,6 +915,7 @@ fn remote_spec(
         ("model_preset", fm.model_preset.is_some()),
         ("urgency", fm.urgency.is_some()),
         ("model_fallback", fm.model_fallback.is_some()),
+        ("current_date", fm.current_date.is_some()),
         ("skills", fm.skills.is_some()),
         ("preload_skills", fm.preload_skills.is_some()),
         ("limits", fm.limits.is_some()),

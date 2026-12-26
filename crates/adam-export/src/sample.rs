@@ -18,7 +18,8 @@
 //! seen: when the count does not add up, every sample of the run is marked not exact.
 
 use adam_llm_agent::{
-    CLOSING_TURN, Conversation, SUBAGENT_READ, THINKING_CUT_TURN, interface_language,
+    CLOSING_TURN, Conversation, SUBAGENT_READ, THINKING_CUT_TURN, current_date_turn,
+    interface_language,
 };
 use adam_model::{ContentPart, Message};
 
@@ -256,13 +257,20 @@ pub fn samples_of(
                 && !language
                 && wait.is_none()
                 && closing_sure;
-            let mut messages = Vec::with_capacity(target.at + 3);
+            let mut messages = Vec::with_capacity(target.at + 4);
             if let Some(system) = shape.and_then(|shape| shape.system.as_deref()) {
                 messages.push(ChatMessage::System {
                     content: options.clean(system),
                 });
             }
             messages.extend_from_slice(&history[..target.at]);
+            // The date is a turn of the request that the history does not keep; what was sent is
+            // recorded.
+            if let Some(date) = shape.and_then(|shape| shape.date.as_deref()) {
+                messages.push(ChatMessage::User {
+                    content: current_date_turn(date),
+                });
+            }
             if closing_turn {
                 messages.push(ChatMessage::User {
                     content: CLOSING_TURN.to_owned(),
@@ -375,6 +383,7 @@ mod tests {
                     parameters: json!({"type": "object"}),
                 })
                 .collect(),
+            date: None,
         }
     }
 
@@ -395,6 +404,7 @@ mod tests {
                 turn: 2,
                 system: None,
                 tools: adam_runtime::blob_id(b"[]"),
+                date: None,
             }),
             ..Conversation::default()
         }
@@ -495,6 +505,24 @@ mod tests {
             &samples[0].messages[0],
             ChatMessage::System { content } if content == "be brief"
         ));
+    }
+
+    #[test]
+    fn a_recorded_date_is_the_turn_the_model_was_told_it_with() {
+        let mut recorded = recorded();
+        recorded[1].shape.date = Some("2026-12-26".to_owned());
+        let samples = samples_of(&meta(), &three_turns(), &recorded, &options());
+        let told = |record: &Record| {
+            record.messages[..record.messages.len() - 1].last()
+                == Some(&ChatMessage::User {
+                    content: current_date_turn("2026-12-26"),
+                })
+        };
+        assert_eq!(
+            samples.iter().map(told).collect::<Vec<_>>(),
+            [false, false, true]
+        );
+        assert!(samples.iter().all(|s| s.sample.expect("a sample").exact));
     }
 
     #[test]

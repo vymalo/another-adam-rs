@@ -18,6 +18,18 @@ write in another language. Never translate code, paths or command output."
     )
 }
 
+/// What the model is told about today (`current_date:` of the agent's folder, `date` as
+/// `2026-12-26`, UTC). Sent after the history on every call, as a user message that is not kept in
+/// it, and never in `system`, like [`interface_language_turn`]. It names the day and no time, so the
+/// calls of a day are told the same; [`CURRENT_TIME_TOOL`] answers the time.
+pub fn current_date_turn(date: &str) -> String {
+    format!(
+        "Today is {date} (UTC). Your training ended before that, so the newest product, version or \
+event you remember may be out of date: look up what is current, and search for it without a year or \
+with this one."
+    )
+}
+
 /// The most bytes of a tag this module prints: `adam_a2a::Locale`'s bound, restated here because
 /// this crate does not depend on the A2A layer.
 pub const MAX_INTERFACE_LANGUAGE_BYTES: usize = 64;
