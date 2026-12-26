@@ -263,6 +263,23 @@ async fn a_402_is_the_over_limit_refusal_for_the_injector() {
     }
 }
 
+/// A shared project's 402 is no limit of the writer's: it parks the same way and keeps its own name.
+#[tokio::test]
+async fn a_projects_402_keeps_its_name() {
+    for stop in adam_model::PROJECT_STOP_SLUGS {
+        let (err, _) = refused_with(injected(), problem(402, stop, None), false).await;
+        match &err {
+            ModelError::Refused {
+                status: 402,
+                slug,
+                park: Park::UntilWoken,
+                ..
+            } => assert_eq!(slug.as_deref(), Some(stop)),
+            other => panic!("{stop}: {other:?}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn what_the_injector_does_not_park_is_todays_error() {
     // An unknown slug, an invalid-token slug and a slugless 500. (A 402 parks whatever its problem

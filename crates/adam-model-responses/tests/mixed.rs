@@ -382,6 +382,35 @@ async fn a_run_with_no_signer_is_not_mixed() {
     }
 }
 
+/// A run a project's owner pays for is not mixed: a line's proof has no member for the pledge, so the line would be charged to the
+/// person who wrote. Its call is its own one-run batch, and carries the pledge.
+#[tokio::test]
+async fn a_run_the_projects_owner_pays_for_is_not_mixed() {
+    let (server, provider) = provider().await;
+    let client = client(
+        &server,
+        Some(Arc::new(InjectedRun::new())),
+        Duration::from_millis(200),
+        100,
+    );
+    let jobs = client.jobs().unwrap();
+    let pledge = adam_core::turn::testkit::prompt_signature([9; 8], Some(b"pledge"));
+    let (user, binding) = pair_of("run-a");
+    let mut req = bulk("run-a");
+    req.prompt_statement = Some(
+        adam_model::PromptStatement::new(user, binding)
+            .unwrap()
+            .with_pledge(pledge.clone())
+            .unwrap(),
+    );
+    let id = jobs.submit(&key("run-a"), req).await.unwrap();
+    assert!(!id.as_str().contains('#'), "{id}");
+    assert!(!String::from_utf8_lossy(&provider.files.get()[0]).contains(MANIFEST_PART));
+    for request in server.received_requests().await.unwrap() {
+        assert_eq!(header(&request, "project-pledge"), Some(pledge.clone()));
+    }
+}
+
 /// A provider that serves every run but one, which it refuses.
 struct Gate {
     inner: Paired,

@@ -35,6 +35,7 @@ use crate::call::{Signer, VerifiedCall};
 use crate::extensions::PROMPT_STATEMENT_EXTENSION;
 use crate::handler::BackendHandler;
 use crate::identity::{Call, EnvelopeRef, IdentityPolicy, IdentityRefused};
+use crate::prompt_statement::PROMPT_PLEDGE_MEMBER;
 use schema::procedures::{self, ProcedureRegistry};
 
 /// Answers the procedures of `a2a.cstack` from a handler.
@@ -128,26 +129,34 @@ fn call_of<'a>(
 }
 
 /// The person's pair, in the message's metadata under `prompt-statement/v1`, activated: the agent keeps it with the run and
-/// every model call carries it, byte for byte (ADR 0104). The envelope of the input replaces what the message held.
+/// every model call carries it, byte for byte (ADR 0104). The envelope of the input replaces what the message held, but for the pledge
+/// of a project's owner: the envelope has no member for it, so it stays in the message's entry, under the same signature of the call.
 fn attach(request: &mut a2a::SendMessageRequest, envelope: &schema::Envelope, thread: &str) {
-    request
+    let metadata = request
         .message
         .metadata
-        .get_or_insert_with(Default::default)
-        .insert(PROMPT_STATEMENT_EXTENSION.to_owned(), {
-            // The person's pair, and what its binding covers (`content`, `forwardedProps`): kept with the run, so that an agent
-            // that calls another passes the person's envelope on whole (ADR 0110, decision 3). Never logged.
-            let mut entry = serde_json::json!({
-                "user": envelope.user,
-                "binding": envelope.binding,
-                "content": envelope.content.0.to_plain_json(),
-                "thread": thread,
-            });
-            if let (Some(props), Some(map)) = (&envelope.forwardedProps, entry.as_object_mut()) {
-                map.insert("forwardedProps".to_owned(), props.0.to_plain_json());
-            }
-            entry
+        .get_or_insert_with(Default::default);
+    let pledge = metadata
+        .get(PROMPT_STATEMENT_EXTENSION)
+        .and_then(|entry| entry.get(PROMPT_PLEDGE_MEMBER))
+        .cloned();
+    metadata.insert(PROMPT_STATEMENT_EXTENSION.to_owned(), {
+        // The person's pair, and what its binding covers (`content`, `forwardedProps`): kept with the run, so that an agent
+        // that calls another passes the person's envelope on whole (ADR 0110, decision 3). Never logged.
+        let mut entry = serde_json::json!({
+            "user": envelope.user,
+            "binding": envelope.binding,
+            "content": envelope.content.0.to_plain_json(),
+            "thread": thread,
         });
+        if let (Some(props), Some(map)) = (&envelope.forwardedProps, entry.as_object_mut()) {
+            map.insert("forwardedProps".to_owned(), props.0.to_plain_json());
+        }
+        if let (Some(pledge), Some(map)) = (pledge, entry.as_object_mut()) {
+            map.insert(PROMPT_PLEDGE_MEMBER.to_owned(), pledge);
+        }
+        entry
+    });
     let extensions = request.message.extensions.get_or_insert_with(Vec::new);
     if !extensions.iter().any(|e| e == PROMPT_STATEMENT_EXTENSION) {
         extensions.push(PROMPT_STATEMENT_EXTENSION.to_owned());

@@ -1569,9 +1569,10 @@ async fn the_card_lists_prompt_statement_exactly_behind_the_injector() {
             .collect();
         if auth == Some("injector") {
             assert_eq!(entries.len(), 1, "listed once");
-            assert!(
-                entries[0].params.as_ref().is_none_or(|p| p.is_empty()),
-                "no params"
+            assert_eq!(
+                serde_json::to_value(&entries[0].params).unwrap(),
+                serde_json::json!({"pledge": true}),
+                "it says that it carries the pledge of a project's owner"
             );
         } else {
             assert!(entries.is_empty(), "{auth:?}: not listed");

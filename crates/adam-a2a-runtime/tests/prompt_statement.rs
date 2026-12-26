@@ -9,6 +9,8 @@
 //!   included); one that brings none keeps it; a malformed entry, or one of the old shape (a
 //!   `statement` member, no `binding`), is refused and writes nothing.
 //! * A message whose request did not activate it, or that forges the payload key, sends neither.
+//! * The pledge of a project's owner goes with its pair as `Project-Pledge` on the same calls, and a
+//!   steer whose pair has none ends it: no later call is charged to that owner.
 //! * Neither value is in any log line of the run, at any level, nor in an error's text.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
@@ -102,6 +104,7 @@ fn assert_no_value_logged() {
         assert!(!text.contains(&user), "an envelope is in the logs");
         assert!(!text.contains(&binding), "a binding is in the logs");
     }
+    assert!(!text.contains(&pledge()), "a pledge is in the logs");
 }
 
 // ---------------------------------------------------------------------------
@@ -137,6 +140,27 @@ fn text(words: &str) -> Value {
 fn calls(id: &str, name: &str, args: Value) -> Value {
     json!({"type": "function_call", "id": format!("fc_{id}"), "call_id": id, "name": name,
         "arguments": args.to_string(), "status": "completed"})
+}
+
+/// The statement of a project's owner.
+fn pledge() -> String {
+    adam_core::turn::testkit::prompt_signature([0xc3; 8], Some(b"pledge"))
+}
+
+/// The `Project-Pledge` of each call to `prefix`, in order.
+async fn pledges(server: &MockServer, prefix: &str) -> Vec<Option<String>> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().starts_with(&format!("/{prefix}/")))
+        .map(|r| {
+            r.headers
+                .get("project-pledge")
+                .map(|v| v.to_str().unwrap().to_owned())
+        })
+        .collect()
 }
 
 async fn script(server: &MockServer, prefix: &str, answers: Vec<Value>) {
@@ -351,6 +375,14 @@ fn a() -> Option<Value> {
     Some(json!({"user": user, "binding": binding}))
 }
 
+/// The first pair in a project whose owner pays.
+fn a_paid() -> Option<Value> {
+    a().map(|mut entry| {
+        entry["pledge"] = json!(pledge());
+        entry
+    })
+}
+
 fn b() -> Option<Value> {
     let (user, binding) = pair_b();
     Some(json!({"user": user, "binding": binding}))
@@ -395,7 +427,7 @@ async fn every_model_call_of_the_run_carries_the_values_and_a_steer_replaces_the
     let who = signing(&token);
     let task = rig
         .backend
-        .submit(who.clone(), message("go", "m-1", a()), None, None)
+        .submit(who.clone(), message("go", "m-1", a_paid()), None, None)
         .await
         .unwrap();
     assert_eq!(task.id, root_run.to_string());
@@ -445,6 +477,15 @@ async fn every_model_call_of_the_run_carries_the_values_and_a_steer_replaces_the
         vec![with_b],
         "the session's round, opened after the steer"
     );
+    // The owner pays for the calls of the pair that brought the pledge, the subagent's included, and for
+    // none after a pair without one.
+    let paid = Some(pledge());
+    assert_eq!(
+        pledges(&rig.server, "root").await,
+        vec![paid.clone(), paid.clone(), None, None, None]
+    );
+    assert_eq!(pledges(&rig.server, "child").await, vec![paid]);
+    assert_eq!(pledges(&rig.server, "helper").await, vec![None]);
     // The run keeps the values in its state, never in its context.
     let state = rig.state(root_run).await;
     let kept = state.prompt_statement.expect("kept");
@@ -498,6 +539,7 @@ async fn a_steer_without_values_keeps_them_and_a_malformed_one_is_refused() {
         json!({"user": "not a cose", "binding": binding_b}),
         json!({"user": user_b, "binding": "leaky value!"}),
         json!({"user": null, "binding": null}),
+        json!({"user": user_b, "binding": binding_b, "pledge": "leaky value!"}),
     ] {
         let err = rig
             .backend

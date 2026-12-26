@@ -106,8 +106,9 @@ pub use client::{DynModel, ModelClient};
 pub use credentials::{
     AfterRejection, CredentialHeaders, CredentialRequest, DynCredentials, FIRST_PARK, InjectedRun,
     MAX_PARK, MODEL_LOCKED_SLUG, MODEL_OUTPUT_INVALID_SLUG, ModelCredentials, OVER_LIMIT_SLUG,
-    OWN_KEY_CAP_REACHED_SLUG, OWN_KEY_REFUSED_SLUG, Park, ProblemType, RUN_HEADER, Refusal,
-    Rejection, RenewingCredentials, SignedBody, StaticBearer, StaticKeyHeader,
+    OWN_KEY_CAP_REACHED_SLUG, OWN_KEY_REFUSED_SLUG, PROJECT_STOP_SLUGS, Park, ProblemType,
+    RUN_HEADER, Refusal, Rejection, RenewingCredentials, SignedBody, StaticBearer, StaticKeyHeader,
+    with_prompt,
 };
 pub use error::ModelError;
 pub use jobs::{JobId, JobKey, JobPoll, JobScope, ModelJobs};
@@ -122,8 +123,8 @@ pub use profiles::{
 };
 pub use prompt::{
     MAX_PROMPT_BINDING_BYTES, MAX_PROMPT_SIGNATURE_BYTES, MAX_PROMPT_SOURCE_BYTES,
-    NotAPromptStatement, PROMPT_BINDING_HEADER, PROMPT_USER_SIGNATURE_HEADER, PromptSource,
-    PromptStatement,
+    NotAPromptStatement, PROJECT_PLEDGE_HEADER, PROMPT_BINDING_HEADER,
+    PROMPT_USER_SIGNATURE_HEADER, PromptSource, PromptStatement,
 };
 pub use provider::{
     Api, DEEPINFRA, OPENROUTER, Offer, Provider, ProviderClient, ProviderOffers, Source, TOGETHER,

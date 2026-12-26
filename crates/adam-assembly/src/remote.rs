@@ -114,6 +114,9 @@ pub(crate) struct RemoteEndpoint {
     dialing: tokio::sync::Mutex<()>,
     /// The card, at the last dial, lists the compact signed wire: every call goes on it, or is refused.
     compact_listed: std::sync::atomic::AtomicBool,
+    /// The card, at the last dial, says the agent carries the pledge of a project's owner to its model.
+    #[cfg(feature = "compact")]
+    pledge_listed: std::sync::atomic::AtomicBool,
     /// The process's own leaf, when the deployment gave one.
     #[cfg(feature = "compact")]
     leaf: Option<Arc<adam_leaf::LeafHolder>>,
@@ -194,6 +197,8 @@ impl RemoteEndpoint {
             dialing: tokio::sync::Mutex::new(()),
             compact_listed: std::sync::atomic::AtomicBool::new(false),
             #[cfg(feature = "compact")]
+            pledge_listed: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(feature = "compact")]
             leaf: settings.leaf.clone(),
             #[cfg(feature = "compact")]
             compact: RwLock::new(None),
@@ -231,6 +236,18 @@ impl RemoteEndpoint {
             .load(std::sync::atomic::Ordering::Relaxed)
         {
             #[cfg(feature = "compact")]
+            if person.is_some_and(|person| person.pledge().is_some())
+                && !self
+                    .pledge_listed
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                return Err(ToolError::Permanent(format!(
+                    "the project's owner pays for this chat, and the card of the remote agent `{}` does not say that it carries the \
+                     owner's pledge to its model: the call is refused, or its work would be charged to the person who wrote",
+                    self.name()
+                )));
+            }
+            #[cfg(feature = "compact")]
             if let Some(client) = self.compact_client(person).await {
                 return Ok(client);
             }
@@ -260,6 +277,7 @@ impl RemoteEndpoint {
             binding: person.binding().to_owned(),
             content: source.content().clone(),
             forwarded_props: source.forwarded_props().cloned(),
+            pledge: person.pledge().map(str::to_owned),
         };
         // The person is the envelope's; the stamp names nobody (only the orchestrator stamps).
         let caller = adam_a2a::compact::Caller {
@@ -312,6 +330,9 @@ impl RemoteEndpoint {
             .any(|i| i.protocol_binding.as_str() == COMPACT_BINDING);
         self.compact_listed
             .store(listed, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(feature = "compact")]
+        self.pledge_listed
+            .store(lists_pledge(&card), std::sync::atomic::Ordering::Relaxed);
         #[cfg(feature = "compact")]
         let compact = self.take_compact(&mut card, &http);
         if listed {
@@ -585,6 +606,19 @@ fn lists_steer(card: &AgentCard) -> bool {
         .iter()
         .flatten()
         .any(|extension| extension.uri == STEER_EXTENSION_URI)
+}
+
+/// Whether the card says the agent carries the pledge of a project's owner (`prompt-statement/v1` with
+/// `params.pledge: true`).
+#[cfg(feature = "compact")]
+fn lists_pledge(card: &AgentCard) -> bool {
+    card.capabilities
+        .extensions
+        .iter()
+        .flatten()
+        .filter(|extension| extension.uri == adam_a2a::PROMPT_STATEMENT_EXTENSION)
+        .filter_map(|extension| extension.params.as_ref())
+        .any(|params| params.get(adam_a2a::PROMPT_PLEDGE_MEMBER) == Some(&serde_json::json!(true)))
 }
 
 /// A task's state, as a round reads it.
@@ -1186,5 +1220,58 @@ mod tests {
             .client_for(None)
             .await
             .expect("a standard-only card is called as before");
+    }
+
+    /// The owner of a project pays only through an agent that passes their pledge on: a card that does not say so is not called for a
+    /// project's chat, and is called as before for any other.
+    #[cfg(feature = "compact")]
+    #[test]
+    fn only_a_card_that_says_so_carries_the_pledge() {
+        let card = |params: serde_json::Value| -> AgentCard {
+            let mut card = card_listing("http://127.0.0.1:1/card", &["COMPACT-COSE"]);
+            card["capabilities"] = serde_json::json!({"extensions": [
+                {"uri": adam_a2a::PROMPT_STATEMENT_EXTENSION, "params": params}
+            ]});
+            serde_json::from_value(card).unwrap()
+        };
+        assert!(lists_pledge(&card(serde_json::json!({"pledge": true}))));
+        assert!(!lists_pledge(&card(serde_json::json!({"pledge": "true"}))));
+        assert!(!lists_pledge(&card(serde_json::json!({}))));
+    }
+
+    #[cfg(feature = "compact")]
+    #[tokio::test]
+    async fn a_projects_chat_is_refused_by_an_agent_that_does_not_carry_the_pledge() {
+        let url = serve_card(card_listing("http://127.0.0.1:1/card", &["COMPACT-COSE"])).await;
+        let endpoint = RemoteEndpoint::bind(
+            &origin(),
+            &agent(&url, None),
+            &RemoteSettings {
+                allow_insecure: true,
+                leaf: Some(adam_leaf::LeafHolder::new()),
+                ..RemoteSettings::default()
+            },
+            &Secrets::default(),
+        )
+        .unwrap();
+        let signed = |n| adam_core::turn::testkit::prompt_signature([n; 8], Some(b"p"));
+        let bare = adam_model::PromptStatement::new(signed(1), "hGFhYWJj")
+            .unwrap()
+            .with_source(
+                adam_model::PromptSource::new(serde_json::json!("hi"), None)
+                    .unwrap()
+                    .with_thread("t-1"),
+            );
+        endpoint
+            .client_for(Some(&bare))
+            .await
+            .expect("outside a project it is called as before");
+        let paid = bare.with_pledge(signed(9)).unwrap();
+        let error = endpoint
+            .client_for(Some(&paid))
+            .await
+            .err()
+            .expect("refused");
+        assert!(error.to_string().contains("owner pays"), "{error}");
     }
 }
