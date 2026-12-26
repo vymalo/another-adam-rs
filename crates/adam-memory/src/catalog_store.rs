@@ -65,6 +65,26 @@ impl ProjectMembers for NoProjects {
     }
 }
 
+/// The project the reader's own statement names ([`Reader::member_of`]), and no other: for a host
+/// that is told who is in a project with every call, by the one that knows it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StatedMembers;
+
+#[async_trait]
+impl ProjectMembers for StatedMembers {
+    async fn role(&self, reader: &Reader, project: &str) -> MemoryResult<Option<ProjectRole>> {
+        let stated = reader.membership();
+        Ok(stated.and_then(|(id, role)| (id == project).then_some(role)))
+    }
+    async fn projects(&self, reader: &Reader) -> MemoryResult<Vec<ProjectName>> {
+        let stated = reader.membership().map(|(id, _)| ProjectName {
+            id: id.to_owned(),
+            name: None,
+        });
+        Ok(stated.into_iter().collect())
+    }
+}
+
 /// The id a person opens a conversation with, from the one the host stored; `None` for one nobody
 /// can open.
 type OpenAs = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -190,8 +210,21 @@ impl StoreCatalog {
     fn entry(&self, id: &PromotionId, held: &Held, whose: &Whose<'_>) -> Option<CatalogEntry> {
         let is_theirs =
             |attempt: &Attempt| attempt.provenance.person.as_deref() == Some(whose.reader.as_str());
-        // One attempt of somebody else is enough to make it more than the reader's.
-        let started_by_reader = held.attempts().next().is_some() && held.attempts().all(is_theirs);
+        // One attempt of somebody else is enough to make it more than the reader's, and so is a chat
+        // that only the evidence names: another agent met the problem there, or L1 swept it.
+        let here: BTreeSet<&String> = held
+            .attempts()
+            .map(|attempt| &attempt.provenance.conversation)
+            .collect();
+        let started_by_reader = !here.is_empty()
+            && held.attempts().all(is_theirs)
+            && held.evidence.iter().all(|record| {
+                record.conversations as usize <= here.len()
+                    && record
+                        .sources
+                        .iter()
+                        .all(|s| here.contains(&s.conversation))
+            });
         let tier = if held.lesson.is_some() {
             Tier::Shared
         } else {

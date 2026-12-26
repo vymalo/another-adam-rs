@@ -1858,10 +1858,11 @@ async fn a_person_sees_and_forgets_what_the_agent_learned_with_them() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap();
     let now = i64::try_from(now.as_secs()).unwrap();
-    let send = async |person: &str, context: &str, call: Option<Value>| {
+    let send_in = async |person: &str, project: Value, context: &str, call: Option<Value>| {
         let mut message = Message::new(Role::User, vec![Part::text("Fix the build.")]);
         message.context_id = Some(context.to_owned());
-        let claims = claims(ISS, AUD, person, "thread-1", &message.message_id, now, 300);
+        let mut claims = claims(ISS, AUD, person, "thread-1", &message.message_id, now, 300);
+        claims.project = serde_json::from_value(project).unwrap();
         let mut metadata = std::collections::HashMap::from([(
             IDENTITY_EXTENSION.to_owned(),
             json!({"assertion": minter.mint(&claims)}),
@@ -1878,6 +1879,13 @@ async fn a_person_sees_and_forgets_what_the_agent_learned_with_them() {
             Ok(SendMessageResponse::Task(task)) => task,
             other => panic!("a task was expected: {other:?}\n{}", p.logs()),
         }
+    };
+    let send = async |person: &str, context: &str, call: Option<Value>| {
+        send_in(person, Value::Null, context, call).await
+    };
+    let ask_in = async |person: &str, project: Value, call: Value| {
+        let task = send_in(person, project, "the-memory-page", Some(call)).await;
+        serde_json::to_value(&task.artifacts.unwrap()[0].parts[0]).unwrap()["data"].clone()
     };
     let ask = async |person: &str, call: Value| {
         let task = send(person, "the-memory-page", Some(call)).await;
@@ -1919,7 +1927,46 @@ async fn a_person_sees_and_forgets_what_the_agent_learned_with_them() {
     assert_eq!(ask("ben", forget.clone()).await["forgotten"], false);
     assert_eq!(ask("ada", forget.clone()).await["forgotten"], true);
     assert_eq!(ask("ada", forget).await["forgotten"], false);
+    assert_eq!(ask("ada", places.clone()).await["places"], json!([]));
+
+    // In a project the agent learns for everybody in it, and nothing of it is ada's own. A chat only
+    // she reads teaches the project nothing.
+    let project = |id: &str, role: &str| json!({"id": id, "role": role});
+    let chat = |memory: &str| json!({"id": "p-1", "role": "member", "memory": memory});
+    let shared = json!({"kind": "project", "id": "p-1"});
+    let list = json!({"op": "list", "place": shared});
+    let private = send_in("ada", chat("read"), "ctx-private", None).await;
+    let shown = send_in("ada", chat("write"), "ctx-shared", None).await;
+    for task in [private, shown] {
+        loop {
+            let request = a2a::GetTaskRequest {
+                id: task.id.clone(),
+                history_length: None,
+                tenant: None,
+            };
+            let got = client.get_task(&request).await.unwrap();
+            if got.status.state.is_terminal() {
+                assert_eq!(got.status.state, a2a::TaskState::Completed, "{}", p.logs());
+                break;
+            }
+            assert!(Instant::now() < deadline, "{}", p.logs());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    let page = ask_in("ben", project("p-1", "member"), list.clone()).await;
+    let entry = &page["entries"][0];
+    assert_eq!(entry["rootCause"], "the lockfile was stale", "{page}");
+    assert_eq!(entry["conversations"], 1.0, "{page}");
+    assert_eq!(entry["sources"][0]["conversation"], "ctx-shared", "{page}");
+    assert_eq!(entry["sources"][0]["agent"], "scribe", "{page}");
+    assert_eq!(entry["canForget"], false, "it is ada's to take back");
     assert_eq!(ask("ada", places).await["places"], json!([]));
+    // Deleting the project: its owner forgets all of it.
+    let all = json!({"op": "forgetAll", "place": shared});
+    let gone = ask_in("owner", project("p-1", "owner"), all).await;
+    assert_eq!(gone["forgotten"], 1.0, "{gone}");
+    let page = ask_in("ben", project("p-1", "member"), list).await;
+    assert_eq!(page["entries"], json!([]), "{page}");
 
     // Nor is it left in the folder, or in a log.
     assert!(!kept_in_the_folder(), "it is still there");

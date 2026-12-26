@@ -52,6 +52,43 @@ pub struct Links {
     pub github: GithubLink,
 }
 
+/// What a person is in a project, as the orchestrator says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectRole {
+    /// Owns the project.
+    Owner,
+    /// Runs it with the owner.
+    Manager,
+    /// Works in it.
+    Member,
+}
+
+/// What the run of a message may do with the project's memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectMemory {
+    /// It recalls and records: every member may read the chat.
+    Write,
+    /// It recalls only: the chat is one person's.
+    Read,
+}
+
+/// The `project` claim: the message belongs to a project the person is in now. Present only for an
+/// agent whose card says it reads it (`params.project`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Project {
+    /// The project's id.
+    pub id: String,
+    /// What the person is in it.
+    pub role: ProjectRole,
+    /// What the run may do with the project's memory. Absent: the run has no memory at all, never
+    /// the person's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<ProjectMemory>,
+}
+
 /// What an assertion says. The wire names are the field names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,14 +116,17 @@ pub struct Claims {
     /// The person's linked accounts, when the agent may be told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub links: Option<Links>,
+    /// The project the message belongs to, when it belongs to one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<Project>,
 }
 
 impl Claims {
     /// Whether the claims agree with each other and with the contract: a job from 1, `depth` 0
     /// exactly for `main` and 1 or more for `ask:<n>` (n from 1), bounded and non-empty `iss`,
     /// `aud` and `jti`, a `sub` of at most 128 bytes, a `thr` of at most 64, and `exp` not before
-    /// `iat`, and a GitHub login of at most 64 bytes (GitHub's own limit is 39), so that the facts a
-    /// run keeps stay small.
+    /// `iat`, and a GitHub login of at most 64 bytes (GitHub's own limit is 39) and
+    /// a project id of 1 to 64, so that the facts a run keeps stay small.
     pub fn is_well_formed(&self) -> bool {
         let bounded = |s: &str| !s.is_empty() && s.len() <= MAX_CLAIM_BYTES;
         let caller_agrees = match self.caller.as_str() {
@@ -105,8 +145,13 @@ impl Claims {
             Some(GithubLink::Linked { login, .. }) => !login.is_empty() && login.len() <= 64,
             _ => true,
         };
+        let project_fits = self
+            .project
+            .as_ref()
+            .is_none_or(|project| !project.id.trim().is_empty() && project.id.len() <= 64);
         self.job >= 1
             && login_fits
+            && project_fits
             && caller_agrees
             && bounded(&self.iss)
             && bounded(&self.aud)

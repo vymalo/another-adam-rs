@@ -124,6 +124,13 @@ pub enum MemoryError {
     /// nothing.
     #[error("this run has no verified person, so it has no memory")]
     NoPerson,
+    /// The run works in a project that keeps no memory for it.
+    #[error("this chat has no memory")]
+    NoMemoryHere,
+    /// The run may recall and not record: what it learned would be read by people who may not read
+    /// its chat.
+    #[error("this chat may read the memory and adds nothing to it")]
+    ReadOnly,
     /// The place does not exist, or the reader is not in it: the two are never told apart.
     #[error("no such place for this reader")]
     PlaceNotFound,
@@ -217,7 +224,9 @@ impl Classify for MemoryError {
             | Self::EvidenceFull { .. }
             | Self::TooManyCopies { .. }
             | Self::ForgetDenied
-            | Self::NoPerson => ErrorClass::Rejected,
+            | Self::NoPerson
+            | Self::NoMemoryHere
+            | Self::ReadOnly => ErrorClass::Rejected,
             Self::ProblemNotFound(_)
             | Self::AttemptNotFound(..)
             | Self::LessonNotFound(_)
@@ -319,6 +328,8 @@ mod tests {
             ),
             (MemoryError::PlaceNotFound, ErrorClass::NotFound),
             (MemoryError::NoPerson, ErrorClass::Rejected),
+            (MemoryError::NoMemoryHere, ErrorClass::Rejected),
+            (MemoryError::ReadOnly, ErrorClass::Rejected),
             (MemoryError::ForgetDenied, ErrorClass::Rejected),
             (MemoryError::BadCursor, ErrorClass::Invalid),
             (

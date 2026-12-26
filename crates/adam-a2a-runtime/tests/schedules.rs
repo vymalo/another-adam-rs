@@ -554,6 +554,32 @@ async fn a_fired_run_carries_the_person_recorded_at_schedule_time() {
     let _ = handle.await;
 }
 
+/// A firing in a project stays the project's, and has no memory: nobody checks then that the person is
+/// still in it.
+#[tokio::test]
+async fn a_fired_run_of_a_project_keeps_the_project_and_no_memory() {
+    let rig = Rig::with_person(true, Some(PersonMode::Required));
+    let (stop, handle) = rig.worker();
+    let mut claims = claims(ISS, AUD, ADA, THR, "m-1", IAT, 300);
+    claims.project = Some(adam_person::Project {
+        id: "p-1".to_owned(),
+        role: adam_person::ProjectRole::Owner,
+        memory: Some(adam_person::ProjectMemory::Write),
+    });
+    let entry = json!({"op": "create", "after": "1s", "prompt": "Say hello."});
+    let token = Some(minter().mint(&claims));
+    rig.call_token(&orchestrator(), entry, "m-1", token)
+        .await
+        .unwrap();
+    let context = fired_context(&rig, &orchestrator()).await;
+    assert_eq!(
+        context[CONTEXT_VERIFIED_PERSON],
+        json!({"sub": ADA, "project": {"id": "p-1", "role": "owner"}})
+    );
+    let _ = stop.send(());
+    let _ = handle.await;
+}
+
 #[tokio::test]
 async fn a_fired_run_of_a_call_with_no_person_acts_as_no_person() {
     let rig = Rig::with_person(true, Some(PersonMode::Optional));

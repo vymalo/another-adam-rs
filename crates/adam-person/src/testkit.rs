@@ -187,6 +187,7 @@ pub fn claims(iss: &str, aud: &str, sub: &str, thr: &str, jti: &str, iat: i64, t
         iat,
         exp: iat + ttl,
         links: None,
+        project: None,
     }
 }
 

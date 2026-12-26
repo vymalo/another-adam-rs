@@ -49,5 +49,6 @@ stateDiagram-v2
   [rules](../memory-v1/entries.md) bound. Refused with `unsupported operation`: an entry the person sees and may not delete. A
   store that fails is an internal error to try again; its own words stay in the process.
 - `sources[].conversation` is the context id the client used. A conversation that no A2A client started is counted, not named.
-- **Projects** are not served yet: no agent is told who is in one, so each answers like one that does not exist.
+- **A project** is served to who the call's own assertion says is in it, with their role ([how](../memory-v1/projects.md)). Without
+  that claim, or for another project, the answer is the one for a project that does not exist.
 - The id of an `agent` place is the agent's own `name`, from its folder.

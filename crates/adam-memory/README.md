@@ -5,16 +5,16 @@ The two memories of adam-rs.
 - **L1**: the self-improvement memory beside the agent (problems, attempts, observations). Its only adapter is a folder of plain files.
 - **L2**, `Memory`: lessons that held across L1 scopes, shared over the network, keyed by audience within a configured scope.
 
-- **What a person sees**, `MemoryCatalog`: the places a person has, and one list and one forget over both for one `Place` (the person, a project, or an agent with that person). `StoreCatalog` reads the real stores ([how](docs/catalog.md)), and `InProcessCatalog` is the fake a client is built against. Nothing serves it yet ([`memory/v1`](../../docs/reference/memory-v1.md), a draft).
+- **What a person sees**, `MemoryCatalog`: the places a person has, and one list and one forget over both for one `Place` (the person, a project, or an agent with that person). `StoreCatalog` reads the real stores ([how](docs/catalog.md)), and `InProcessCatalog` is the fake a client is built against. An agent serves it with `A2A_MEMORY=true` ([`memory/v1`](../../docs/reference/memory-v1.md), a draft).
 
 - **Whose memory a run has**, `ScopeResolver`. Two adapters:
 
 | Adapter | L1 | L2 |
 |---|---|---|
-| `PersonScope`, where people are verified | one per verified person and agent, or per project. No verified person, no memory | the same place |
+| `PersonScope`, where people are verified | one per verified person and agent, or per project. No verified person, no memory; in a project, never the person's own | the same place |
 | `ConfiguredScope`, elsewhere | one per caller, which is a server and not a person | the scope the deployment configured, for everyone |
 
-`MemoryScopes` and `EvidenceScopes` open the lessons and the evidence of any scope over one store. Every L2 adapter implements the one of its port. `SiMemory::scopes` lists the L1 scopes that hold something, for the promotion pass. `PromotionPolicy::sources` says what must agree: two L1 scopes, or two chats of one memory (`Sources::Conversations`).
+`MemoryScopes` and `EvidenceScopes` open the lessons and the evidence of any scope over one store. Every L2 adapter implements the one of its port. A run in a project may read and record, only read, or have no memory (`RunProject::memory`, `Access`); `RunScope` says which, and names the agent where several share the scope. `SiMemory::scopes` lists the L1 scopes that hold something, for the promotion pass. `PromotionPolicy::sources` says what must agree: two L1 scopes, or two chats of one memory (`Sources::Conversations`).
 
 ADR 0081 (decisions 2 to 5, 10) and ADR 0093 (`Evidence`, promotion rule, `Reviewer`).
 
@@ -30,7 +30,7 @@ ADR 0081 (decisions 2 to 5, 10) and ADR 0093 (`Evidence`, promotion rule, `Revie
 | Class | Cases |
 |---|---|
 | `Invalid` | a refused text, bound, empty field or address; contradictory evidence; a `Locked` folder; a foreign cursor; a change no copy makes |
-| `Rejected` | a full scope, problem, audience or evidence scope; too many copies; a forget the reader may not do; a run with no verified person |
+| `Rejected` | a full scope, problem, audience or evidence scope; too many copies; a forget the reader may not do; a run with no verified person, or in a project with no memory for it; a record by a run that may only read |
 | `NotFound` | an unknown problem, attempt or lesson; a place the reader is not in |
 | `Corrupt` | a file that does not parse |
 | `Transient` | a storage failure (decision 12) |

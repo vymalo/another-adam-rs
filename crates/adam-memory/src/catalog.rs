@@ -100,19 +100,40 @@ impl ProjectRole {
 
 /// The person who reads. The host builds it from the statement it verified.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Reader(String);
+pub struct Reader {
+    subject: String,
+    member: Option<(String, ProjectRole)>,
+}
 
 impl Reader {
     /// The verified person `subject`.
     #[must_use]
     pub fn new(subject: impl Into<String>) -> Self {
-        Self(subject.into())
+        Self {
+            subject: subject.into(),
+            member: None,
+        }
+    }
+
+    /// The same person as a member of `project`, where the statement the host verified says so. It
+    /// is good for the one call the statement came with: [`StatedMembers`](crate::StatedMembers).
+    #[must_use]
+    pub fn member_of(mut self, project: impl Into<String>, role: ProjectRole) -> Self {
+        self.member = Some((project.into(), role));
+        self
+    }
+
+    /// The project the statement named, and what the person is in it.
+    #[must_use]
+    pub fn membership(&self) -> Option<(&str, ProjectRole)> {
+        let (project, role) = self.member.as_ref()?;
+        Some((project, *role))
     }
 
     /// The person's subject.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.subject
     }
 
     /// Refuse an empty subject, before anything is read.
@@ -121,7 +142,7 @@ impl Reader {
     ///
     /// [`MemoryError::EmptyField`].
     pub fn validate(&self) -> MemoryResult<()> {
-        if self.0.trim().is_empty() {
+        if self.subject.trim().is_empty() {
             return Err(MemoryError::EmptyField { field: "reader" });
         }
         Ok(())

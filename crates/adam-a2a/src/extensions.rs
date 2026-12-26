@@ -960,7 +960,8 @@ impl ExtensionConfig {
 
     /// The `identity/v1` extension: the agent reads the person's signed assertion from a message
     /// that activates it (`adam-person`). The entry carries `params.claims`, `["github"]`: the agent
-    /// asks to be told the state of the person's GitHub link beside the pseudonym. `required`
+    /// asks to be told the state of the person's GitHub link beside the pseudonym, and
+    /// `params.project: true`: it reads the project a message belongs to. `required`
     /// puts `params.required: true`, which tells the orchestrator not to send a message it cannot
     /// give an assertion to. Optional on the card itself (`required` of the entry stays `false`: a
     /// client that does not know the extension is refused by the agent, by its own rule, not by the
@@ -971,6 +972,8 @@ impl ExtensionConfig {
             "Reads the signed assertion of who the person is that the message carries.".into(),
         );
         extension.params.insert("claims".into(), json!(["github"]));
+        // Not a word in `claims`: a client that does not know the word would read none of the entry.
+        extension.params.insert("project".into(), json!(true));
         if required {
             extension.params.insert("required".into(), json!(true));
         }
@@ -1177,13 +1180,13 @@ mod tests {
         assert!(!optional.required);
         assert_eq!(
             serde_json::Value::Object(optional.params),
-            json!({"claims": ["github"]})
+            json!({"claims": ["github"], "project": true})
         );
         let required = ExtensionConfig::identity(true);
         assert!(!required.required);
         assert_eq!(
             serde_json::Value::Object(required.params),
-            json!({"claims": ["github"], "required": true})
+            json!({"claims": ["github"], "project": true, "required": true})
         );
     }
 

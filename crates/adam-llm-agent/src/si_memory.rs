@@ -14,8 +14,9 @@
 use std::sync::Arc;
 
 use adam_memory::{
-    AttemptDraft, AttemptId, DynMemoryScopes, DynScopeResolver, Lesson, MemoryError, MemoryResult,
-    MemoryScope, Problem, Provenance, Reader, RunScope, RunSubject, Scope, ScopeResolver, SiMemory,
+    Access, AttemptDraft, AttemptId, DynMemoryScopes, DynScopeResolver, Lesson, MemoryError,
+    MemoryResult, MemoryScope, Problem, Provenance, Reader, RunScope, RunSubject, Scope,
+    ScopeResolver, SiMemory,
 };
 use adam_model::ToolSpec;
 use async_trait::async_trait;
@@ -68,13 +69,23 @@ pub fn run_subject(ctx: &ToolCtx) -> RunSubject {
         .filter(|caller| !caller.is_empty())
         .unwrap_or("-");
     let subject = RunSubject::new(caller);
-    match ctx
-        .context(VERIFIED_PERSON_CONTEXT_KEY)
-        .and_then(|person| person.get("sub"))
-        .and_then(Value::as_str)
-    {
-        Some(person) => subject.person(Reader::new(person)),
+    let facts = ctx.context(VERIFIED_PERSON_CONTEXT_KEY);
+    let Some(person) = facts.and_then(|facts| facts.get("sub")?.as_str()) else {
+        return subject;
+    };
+    let subject = subject.person(Reader::new(person));
+    match facts.and_then(|facts| facts.get("project")) {
         None => subject,
+        Some(project) => {
+            // What can't be read is a project with no memory, never the person's own.
+            let memory = match project.get("memory").and_then(Value::as_str) {
+                Some("write") => Some(Access::Write),
+                Some("read") => Some(Access::Read),
+                _ => None,
+            };
+            let id = project.get("id").and_then(Value::as_str);
+            subject.project(id.unwrap_or_default(), memory)
+        }
     }
 }
 
@@ -145,7 +156,16 @@ impl SiMemoryHandle {
         let l2 = l1
             .memory_scope()
             .unwrap_or_else(|| MemoryScope::new(audience.as_str()));
-        Self::new(memory, Arc::new(OneScope(RunScope { l1, l2, audience })))
+        Self::new(
+            memory,
+            Arc::new(OneScope(RunScope {
+                l1,
+                l2,
+                audience,
+                access: Access::Write,
+                shared_as: None,
+            })),
+        )
     }
 
     /// Where the run of `subject` keeps its memory, or why it has none.
@@ -263,6 +283,11 @@ impl Tool for SiRecord {
             Err(why) => return Ok(ToolOutput::error(why)),
         };
         let subject = run_subject(ctx);
+        let run = self.handle.scope_for(&subject).await?;
+        if run.access == Access::Read {
+            return Err(refuse(MemoryError::ReadOnly));
+        }
+        let scope = run.l1;
         let attempt = AttemptId::for_call(ctx.run_id(), ctx.call_id());
         // The chat a person can open, also for a helper's run: its rounds are the same proof.
         let conversation = ctx
@@ -272,9 +297,9 @@ impl Tool for SiRecord {
             ctx.run_id(),
             conversation.as_deref().unwrap_or(Provenance::UNNAMED),
         );
-        // A project's members share one scope, so an attempt says whose run made it.
-        if let (Some(person), Some(_)) = (&subject.person, &subject.project) {
-            provenance = provenance.person(person.as_str());
+        // Several people and agents share a project's memory, so an attempt says whose run made it.
+        if let (Some(person), Some(agent)) = (&subject.person, &run.shared_as) {
+            provenance = provenance.person(person.as_str()).agent(agent);
         }
         let draft = AttemptDraft::new(root_cause, attempt.clone(), provenance);
         let draft = match optional_text(&args, "remedy") {
@@ -292,7 +317,6 @@ impl Tool for SiRecord {
             Ok(None) => draft,
             Err(why) => return Ok(ToolOutput::error(why)),
         };
-        let scope = self.handle.scope_for(&subject).await?.l1;
         match self.handle.memory.record(&scope, draft).await {
             Ok(problem) => {
                 if self.handle.outcomes {
@@ -665,6 +689,80 @@ mod tests {
                 assert!(!read.contains(&format!("a {kind} of {other}")), "{read}");
             }
         }
+    }
+
+    /// A call of a run of `person` in the project `p-1`, whose claim says `memory` of it.
+    fn run_in_project(call: &str, person: &str, memory: Option<&str>) -> ToolCtx {
+        let mut project = json!({ "id": "p-1", "role": "member" });
+        if let Some(memory) = memory {
+            project["memory"] = json!(memory);
+        }
+        let facts = json!({ "sub": person, "project": project });
+        ctx(call).with_context(
+            [(VERIFIED_PERSON_CONTEXT_KEY.to_owned(), facts)]
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    /// A project's chats share one memory and never touch a person's own; a chat that may only read
+    /// adds nothing, and one with no memory gets none, the person's own included.
+    #[tokio::test]
+    async fn a_projects_chats_have_the_projects_memory_and_no_other() {
+        let l1 = memory();
+        let scopes = Arc::new(PersonScope::new("adam-coder"));
+        let handle = SiMemoryHandle::new(l1.clone(), scopes.clone());
+        let recall = async |run: ToolCtx| {
+            let tool = SiRecall {
+                handle: handle.clone(),
+            };
+            tool.call(&run, json!({})).await.map(|read| read.content)
+        };
+        let record = |run: ToolCtx, root: &str| {
+            let (handle, args) = (handle.clone(), json!({ "root_cause": root }));
+            async move { record_in(&handle, &run, args).await }
+        };
+        let write = |person| run_in_project("call-1", person, Some("write"));
+        record(run_of("call-1", Some("ada")), "a secret of ada")
+            .await
+            .expect("her own");
+        record(write("ada"), "a lesson of the project")
+            .await
+            .expect("the project's");
+
+        // Only this one says whose and which agent's it is.
+        let subject = run_subject(&write("ada"));
+        let shared = scopes.resolve(&subject).await.expect("the project");
+        let held = l1.recall(&shared.l1).await.expect("readable");
+        assert_eq!(held.len(), 1);
+        let from = &held[0].attempts[0].provenance;
+        assert_eq!(from.person.as_deref(), Some("ada"));
+        assert_eq!(from.agent.as_deref(), Some("adam-coder"));
+
+        for memory in ["write", "read"] {
+            let run = run_in_project("call-2", "ben", Some(memory));
+            let read = recall(run).await.expect("a member reads");
+            assert!(read.contains("a lesson of the project"), "{read}");
+            assert!(!read.contains("a secret of ada"), "{read}");
+        }
+        let own = recall(run_of("call-2", Some("ada"))).await.expect("hers");
+        assert!(own.contains("a secret of ada"), "{own}");
+        assert!(!own.contains("a lesson of the project"), "{own}");
+
+        // Only the person who started it reads this chat, so the project learns nothing from it.
+        let private = record(run_in_project("call-3", "ada", Some("read")), "private").await;
+        assert!(matches!(private, Err(ToolError::Permanent(_))));
+        for memory in [None, Some("a word of tomorrow")] {
+            let run = || run_in_project("call-4", "ada", memory);
+            assert!(matches!(recall(run()).await, Err(ToolError::Permanent(_))));
+            let written = record(run(), "nowhere").await;
+            assert!(matches!(written, Err(ToolError::Permanent(_))));
+        }
+        let mut kept = 0;
+        for scope in l1.scopes().await.expect("readable") {
+            kept += l1.recall(&scope).await.expect("readable").len();
+        }
+        assert_eq!(kept, 2, "nothing else was kept");
     }
 
     /// Where memory is per person, a run with no verified person reads and writes nothing, and the

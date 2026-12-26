@@ -30,7 +30,7 @@ Rules:
   keeps what came from that one.
 - An id, a search, a conversation or a cursor over 128 bytes is refused.
 - A project the caller is not in answers like one that does not exist.
-- A project's owner and managers delete any entry. A member deletes a `local` one that came from a run they started.
+- A project's owner and managers delete any entry. A member deletes a `local` one that only their own runs made.
 - A forget removes the lesson, its evidence and the entries it came from. A second one answers `false`.
 - `forgetAll` does the same to every entry of one place that the caller may delete. In a project a member's call leaves the
   rest, and `forgotten` does not count it.

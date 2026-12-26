@@ -13,13 +13,15 @@ use adam_a2a_runtime::{MemoryPages, RuntimeTaskBackend, context_of_conversation}
 use adam_core::{DynStore, MemoryStore, RunId, RunQuery};
 use adam_llm_agent::LlmAgent;
 use adam_memory::{
-    CatalogEntry, CatalogPage, CatalogQuery, DynMemoryCatalog, InProcessCatalog, MemoryCatalog,
-    MemoryError, MemoryResult, Place, PlaceSummary, ProjectRole, Reader, Tier,
+    AttemptDraft, AttemptId, CatalogEntry, CatalogPage, CatalogQuery, DynMemoryCatalog,
+    InProcessCatalog, InProcessSiMemory, MemoryCatalog, MemoryError, MemoryResult, Place,
+    PlaceSummary, ProjectRole, Provenance, Reader, Scope, Scrubber, Settings, SiMemory as _,
+    StatedMembers, StoreCatalog, Tier,
 };
 use adam_memory_testkit::{CatalogHarness, catalog_entry};
 use adam_model::{DynModel, MockModel};
 use adam_person::testkit::{ManualClock, Minter, StaticKeys, claims};
-use adam_person::{PersonGate, PersonMode};
+use adam_person::{PersonGate, PersonMode, Project};
 use adam_runtime::{BroadcastSink, Runtime};
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -214,6 +216,61 @@ async fn a_call_with_no_verified_person_is_refused_in_every_mode() {
     let checked = rig(&catalog, Some(PersonMode::Required));
     let answer = checked.call("ada", call).await.unwrap();
     assert_eq!(answer["places"][0]["count"], 1);
+}
+
+/// A project is open to who the assertion of the call says is in it, with that role, and to nobody
+/// for another project or without it.
+#[tokio::test]
+async fn a_project_is_open_to_who_the_assertion_says_is_in_it() {
+    let l1 = InProcessSiMemory::new(Settings::new(Scrubber::new(str::to_owned)));
+    let place = Place::Project("p-1".to_owned());
+    for root in ["one", "two"] {
+        let run = RunId::new();
+        let from = Provenance::new(run, "token-0:c-1")
+            .person("ada")
+            .agent("scribe");
+        let draft = AttemptDraft::new(root, AttemptId::for_call(run, "call"), from);
+        let scope = Scope::of(&Reader::new("ada"), &place);
+        l1.record(&scope, draft).await.unwrap();
+    }
+    let catalog = StoreCatalog::new()
+        .l1(Arc::new(l1))
+        .members(Arc::new(StatedMembers));
+    let rig = Rig::new(Some(Arc::new(catalog)), Some(PersonMode::Required));
+    let call = async |person: &str, project: Option<(&str, adam_person::ProjectRole)>, op: &str| {
+        let call = json!({"op": op, "place": place});
+        let mut message = message(call, Some(person));
+        let mut claims = claims(ISS, AUD, person, "thread-1", &message.message_id, IAT, 300);
+        claims.project = project.map(|(id, role)| Project {
+            id: id.to_owned(),
+            role,
+            memory: None,
+        });
+        let assertion = json!({ "assertion": minter().mint(&claims) });
+        let metadata = message.metadata.as_mut().unwrap();
+        metadata.insert(IDENTITY_EXTENSION.to_owned(), assertion);
+        rig.send(server(), message).await
+    };
+    let role = adam_person::ProjectRole::Member;
+    for (person, project) in [("ada", None), ("ada", Some(("p-2", role)))] {
+        for op in ["list", "forgetAll"] {
+            invalid(
+                call(person, project, op).await.unwrap_err(),
+                "no such place",
+            );
+        }
+    }
+    let member = Some(("p-1", role));
+    let page = call("ben", member, "list").await.unwrap();
+    assert_eq!(page["entries"].as_array().unwrap().len(), 2, "{page}");
+    assert_eq!(page["entries"][0]["canForget"], false);
+    let page = call("ada", member, "list").await.unwrap();
+    assert_eq!(page["entries"][0]["canForget"], true);
+    let gone = call("ben", member, "forgetAll").await.unwrap();
+    assert_eq!(gone["forgotten"], 0);
+    let owner = Some(("p-1", adam_person::ProjectRole::Owner));
+    let gone = call("eve", owner, "forgetAll").await.unwrap();
+    assert_eq!(gone["forgotten"], 2);
 }
 
 /// An assertion is for one message: the same one on another message is refused, and so is one that

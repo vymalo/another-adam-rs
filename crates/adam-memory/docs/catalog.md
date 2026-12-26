@@ -49,8 +49,8 @@ stateDiagram-v2
 - **L1 goes last**, so a forget that failed half way is still listed and can be repeated. A pass that is judging the
   problem at that moment can still record the lesson once: forget again, and the tombstone holds.
 - `forget_all` also takes evidence that never became a lesson, which no list shows and the count leaves out.
-- A source's `agent` is empty where several agents share the place and the attempt does not say which one ran: `si_record`
-  does not write it yet.
+- **In a project** each attempt says whose run made it and which agent's. A member may forget an entry that only their own
+  attempts made, in chats this L1 holds: evidence of any other chat makes it more than theirs.
 - **What it can't see**: a retired lesson, and an agent that nobody names. L2 can't be asked which agents a person has a
   memory with, so `StoreCatalog::agent` names the server's own, and `places` takes more.
 
@@ -58,6 +58,6 @@ stateDiagram-v2
 |---|---|---|
 | `l1` | none | the L1 of this process |
 | `l2` | none | the lessons and the evidence, always together |
-| `members` | `NoProjects` | who is in which project. With the default every project is a place that does not exist |
+| `members` | `NoProjects` | who is in which project. With the default every project is a place that does not exist. `StatedMembers` takes the project the reader's own statement names (`Reader::member_of`), for a host that is told with every call |
 | `agent` | none | an agent `places` always looks at |
 | `open_as` | the id as it is | how a stored conversation id becomes the one a person opens; `None` counts it and names nothing |
