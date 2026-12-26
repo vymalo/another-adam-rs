@@ -1281,7 +1281,9 @@ async fn run(
     let service = match (config.a2a.memory && role.runs_control_plane(), memory) {
         (true, Some(catalog)) => {
             if let Some(card) = card.as_mut() {
-                card.extensions.push(adam_a2a::ExtensionConfig::memory());
+                let agent = service.backend.agent();
+                card.extensions
+                    .push(adam_a2a::ExtensionConfig::memory(agent));
             }
             service.with_memory(adam_a2a_runtime::MemoryPages::new(catalog))
         }

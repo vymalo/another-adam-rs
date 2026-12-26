@@ -797,9 +797,10 @@ impl ExtensionConfig {
         Some(extension)
     }
 
-    /// The `memory/v1` extension: `params` are `{"ops": ["places", "list", "forget", "forgetAll"]}`,
-    /// what a client may call on this agent. A client calls no other one.
-    pub fn memory() -> Self {
+    /// The `memory/v1` extension: `params` are `{"ops": ["places", "list", "forget", "forgetAll"],
+    /// "agent": "<name>"}`: what a client may call on this agent, and the id of the `agent` place that
+    /// is its own. A client knows the agent by another id, so it could not name that place otherwise.
+    pub fn memory(agent: &str) -> Self {
         let mut extension = Self::new(MEMORY_EXTENSION);
         extension.description =
             Some("Shows a person what agents learned with them, and forgets it on request.".into());
@@ -807,6 +808,7 @@ impl ExtensionConfig {
             "ops".into(),
             json!(["places", "list", "forget", "forgetAll"]),
         );
+        extension.params.insert("agent".into(), json!(agent));
         extension
     }
 
@@ -1209,13 +1211,14 @@ mod tests {
 
     #[test]
     fn the_memory_entry_lists_what_may_be_called() {
-        let e = ExtensionConfig::memory();
+        let e = ExtensionConfig::memory("scribe");
         assert_eq!(e.uri, MEMORY_EXTENSION);
         assert!(!e.required);
         assert_eq!(
             e.params["ops"],
             json!(["places", "list", "forget", "forgetAll"])
         );
+        assert_eq!(e.params["agent"], "scribe");
     }
 
     #[test]
