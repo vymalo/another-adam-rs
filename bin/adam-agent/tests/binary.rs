@@ -1774,3 +1774,156 @@ async fn a_run_on_the_anthropic_wire_talks_messages_to_the_gateway() {
     p.stop_cleanly().await;
     db.finish().await;
 }
+
+/// A model that records one problem in the memory: it loads the tools, calls `si_record`, and answers.
+struct Learner;
+
+impl Respond for Learner {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+        let answered = body["input"].as_array().map_or(0, |items| {
+            let output = |item: &&Value| item["type"] == "function_call_output";
+            items.iter().filter(output).count()
+        });
+        let reply = match answered {
+            0 => tool_reply("c1", "load__group__memory", json!({})),
+            1 => tool_reply(
+                "c2",
+                "si_record",
+                json!({
+                    "root_cause": "the lockfile was stale",
+                    "remedy": "regenerate it",
+                    "predicted": "the build passes",
+                }),
+            ),
+            _ => text_reply("Noted."),
+        };
+        model_response(request, &reply)
+    }
+}
+
+/// `A2A_MEMORY`, end to end (`memory/v1`): what a run learned with a person is listed to that person,
+/// with the conversation they had, and to nobody else; and it is gone once they forget it. The memory
+/// is a real folder and a real PostgreSQL L2 with its evidence.
+#[tokio::test]
+async fn a_person_sees_and_forgets_what_the_agent_learned_with_them() {
+    use a2a::SendMessageResponse;
+    use adam_a2a::{IDENTITY_EXTENSION, MEMORY_EXTENSION};
+    use adam_person::testkit::{Minter, claims};
+    const ISS: &str = "https://orchestrator.example.test";
+    const AUD: &str = "https://scribe.example.test";
+
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let minter = Minter::new("k1", [7; 32]);
+    let services = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/jwks.json"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(minter.key_set().to_jwks().to_string()),
+        )
+        .mount(&services)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(Learner)
+        .mount(&services)
+        .await;
+
+    let agent = common::folder_with(
+        "---\nname: scribe\ndescription: Writes things down.\n---\nYou write things down.\n",
+    );
+    let memory = tempfile::tempdir().unwrap();
+    let mut env = valid_env(&db.url(), agent.path());
+    env.retain(|(k, _)| k != "MODEL_BASE_URL");
+    env.extend([
+        pair("MODEL_BASE_URL", services.uri()),
+        pair("SI_MEMORY_DIR", memory.path().to_string_lossy()),
+        pair("MEMORY_URL", db.url()),
+        pair("PERSON_MODE", "required"),
+        pair("PERSON_ISSUER", ISS),
+        pair("PERSON_AUDIENCE", AUD),
+        pair("PERSON_JWKS_URL", format!("{}/jwks.json", services.uri())),
+        pair("A2A_MEMORY", "true"),
+    ]);
+    let mut p = Proc::spawn(&env);
+    let addr = p.ready().await;
+    let (_, card) = common::raw(addr, "GET", "/.well-known/agent-card.json", None).await;
+    assert!(card.contains(MEMORY_EXTENSION), "{card}");
+
+    let both = format!("{MEMORY_EXTENSION}, {IDENTITY_EXTENSION}");
+    let client = common::a2a_client_activating(addr, A2A_TOKEN, &both).await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let now = i64::try_from(now.as_secs()).unwrap();
+    let send = async |person: &str, context: &str, call: Option<Value>| {
+        let mut message = Message::new(Role::User, vec![Part::text("Fix the build.")]);
+        message.context_id = Some(context.to_owned());
+        let claims = claims(ISS, AUD, person, "thread-1", &message.message_id, now, 300);
+        let mut metadata = std::collections::HashMap::from([(
+            IDENTITY_EXTENSION.to_owned(),
+            json!({"assertion": minter.mint(&claims)}),
+        )]);
+        metadata.extend(call.map(|call| (MEMORY_EXTENSION.to_owned(), call)));
+        message.metadata = Some(metadata);
+        let request = SendMessageRequest {
+            message,
+            configuration: None,
+            metadata: None,
+            tenant: None,
+        };
+        match client.send_message(&request).await {
+            Ok(SendMessageResponse::Task(task)) => task,
+            other => panic!("a task was expected: {other:?}\n{}", p.logs()),
+        }
+    };
+    let ask = async |person: &str, call: Value| {
+        let task = send(person, "the-memory-page", Some(call)).await;
+        serde_json::to_value(&task.artifacts.unwrap()[0].parts[0]).unwrap()["data"].clone()
+    };
+    let places = json!({"op": "places"});
+    let place = json!({"kind": "agent", "id": "scribe"});
+
+    send("ada", "ctx-1", None).await;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while ask("ada", places.clone()).await["places"] == json!([]) {
+        assert!(
+            Instant::now() < deadline,
+            "nothing was learned\n{}",
+            p.logs()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let found = ask("ada", places.clone()).await;
+    assert_eq!(found["places"][0]["place"], place, "{found}");
+    let page = ask("ada", json!({"op": "list", "place": place})).await;
+    let entry = &page["entries"][0];
+    assert_eq!(entry["rootCause"], "the lockfile was stale", "{page}");
+    assert_eq!(entry["tier"], "local");
+    assert_eq!(entry["sources"][0]["conversation"], "ctx-1", "{page}");
+    let kept_in_the_folder = || {
+        let found = std::process::Command::new("grep")
+            .args(["-rq", "the lockfile was stale"])
+            .arg(memory.path())
+            .status();
+        found.unwrap().success()
+    };
+    assert!(kept_in_the_folder(), "the test looks in the right folder");
+    // What one agent learned with ada is nothing of ben's, and his forget touches nothing of hers.
+    let forget = json!({"op": "forget", "place": place, "id": entry["id"]});
+    let bens = ask("ben", json!({"op": "list", "place": place})).await;
+    assert_eq!(bens["entries"], json!([]), "{bens}");
+    assert_eq!(ask("ben", forget.clone()).await["forgotten"], false);
+    assert_eq!(ask("ada", forget.clone()).await["forgotten"], true);
+    assert_eq!(ask("ada", forget).await["forgotten"], false);
+    assert_eq!(ask("ada", places).await["places"], json!([]));
+
+    // Nor is it left in the folder, or in a log.
+    assert!(!kept_in_the_folder(), "it is still there");
+    assert!(!p.logs().contains("the lockfile was stale"), "{}", p.logs());
+    p.stop_cleanly().await;
+    db.finish().await;
+}

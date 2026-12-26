@@ -261,6 +261,10 @@ pub struct Agents {
     /// `None`: every pool is reported with no ceiling and nothing held, as an engine with no admission does. Only the
     /// roles that serve A2A use it.
     pub resources: Option<adam_a2a_runtime::UsageSource>,
+    /// What `memory/v1` lists and forgets ([`memory_catalog`](crate::memory_catalog())), when this process holds the
+    /// agent's memory. Served only with `A2A_MEMORY` on, by the roles that serve A2A. `None` with it on: one error line,
+    /// and the card lists nothing.
+    pub memory: Option<adam_memory::DynMemoryCatalog>,
     /// The components the binary adds to the worker tier ([`Agents::worker_component`]).
     components: Vec<(String, StartComponent)>,
 }
@@ -287,6 +291,7 @@ impl Agents {
             signing: None,
             person_access: None,
             resources: None,
+            memory: None,
             components: Vec::new(),
         }
     }
@@ -305,6 +310,13 @@ impl Agents {
     #[must_use]
     pub fn person_access(mut self, access: Option<Arc<adam_person::PersonAccess>>) -> Self {
         self.person_access = access;
+        self
+    }
+
+    /// `memory/v1` shows and forgets what `catalog` holds. See [`Agents::memory`](struct@Agents#structfield.memory).
+    #[must_use]
+    pub fn memory(mut self, catalog: Option<adam_memory::DynMemoryCatalog>) -> Self {
+        self.memory = catalog;
         self
     }
 
@@ -1061,6 +1073,7 @@ async fn run(
         signing,
         person_access,
         resources,
+        memory,
         components,
     } = agents;
     if role.runs_control_plane() && card.is_none() {
@@ -1261,6 +1274,24 @@ async fn run(
             service.with_schedules(schedules)
         }
         _ => service,
+    };
+
+    // `memory/v1`, only when the deployment turned it on, this process serves A2A and it holds the agent's
+    // memory: the card lists it and the backend honours it, or neither does.
+    let service = match (config.a2a.memory && role.runs_control_plane(), memory) {
+        (true, Some(catalog)) => {
+            if let Some(card) = card.as_mut() {
+                card.extensions.push(adam_a2a::ExtensionConfig::memory());
+            }
+            service.with_memory(adam_a2a_runtime::MemoryPages::new(catalog))
+        }
+        (true, None) => {
+            tracing::error!(
+                "A2A_MEMORY is on but this process does not hold the whole of the agent's memory, so memory/v1 is not served"
+            );
+            service
+        }
+        (false, _) => service,
     };
 
     // `resources/v1` (ADR 0117), when the deployment has it on (the default), this process serves A2A

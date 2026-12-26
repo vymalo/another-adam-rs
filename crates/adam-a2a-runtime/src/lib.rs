@@ -41,6 +41,7 @@ mod convert;
 mod files_in;
 mod ids;
 mod list;
+mod memory;
 mod mode;
 mod model_park;
 mod model_pick;
@@ -85,6 +86,7 @@ pub use files_in::{
 };
 pub use ids::task_id_for;
 pub use list::MAX_SCAN;
+pub use memory::{MemoryPages, context_of_conversation};
 pub use mode::CONTEXT_MODE;
 pub use model_park::NOT_PARKED;
 pub use model_pick::CONTEXT_MODEL;

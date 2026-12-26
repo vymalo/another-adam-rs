@@ -5,7 +5,7 @@ check): [Extensions: the evidence](../../.agents/docs/reference/extensions.md).
 
 Extensions are optional: a client activates only listed URIs and ignores unknown ones. Activation: [The A2A server](a2a-server.md). Decision: ADR 0006.
 
-Twenty-four URIs, one row each, in five tables. **Listed** says when the card carries the URI, on the coder
+Twenty-five URIs, one row each, in five tables. **Listed** says when the card carries the URI, on the coder
 (`adam-coder`) and on a folder agent (`adam-agent`). **Served** says whether adam acts on it once a client activates it.
 **Contract** is a page on [the system's site](https://vymalo.github.io/another-agentic-system/api/extensions) (*verified*
 2026-11-26).
@@ -16,7 +16,7 @@ Twenty-four URIs, one row each, in five tables. **Listed** says when the card ca
 
 **Entries:** [questions](extensions/questions.md), [approvals](extensions/approvals.md), [identity](extensions/identity.md),
 [prompt statement](extensions/prompt-statement.md), [schedules](extensions/schedules.md) (with
-[pause and resume](schedules-v1.md)), [what to read from it](extensions/notes.md), [and more](extensions/notes-2.md).
+[pause and resume](schedules-v1.md)), [memory](extensions/memory.md), [what to read from it](extensions/notes.md), [and more](extensions/notes-2.md).
 
 A check in `tools/docs-check` reads every URI the card builder defines in `crates/adam-a2a/src/extensions.rs` and fails
 when these tables lack one, naming it. A new extension adds its row in the same change

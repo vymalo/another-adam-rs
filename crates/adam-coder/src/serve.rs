@@ -77,12 +77,14 @@ async fn build_agent(
     agent_dir: Option<&std::path::Path>,
     signing: Option<adam_service::Signing>,
     per_person: bool,
+    serve_memory: bool,
     person_access: Option<Arc<adam_person::PersonAccess>>,
 ) -> anyhow::Result<(
     CoderAgent,
     Janitor,
     CommandsSweep,
     Option<adam_service::PromotionRun>,
+    Option<adam_memory::DynMemoryCatalog>,
     Option<adam_env_kubernetes::KubeEnvironment>,
     SandboxDeclaration,
 )> {
@@ -246,6 +248,38 @@ async fn build_agent(
         &memory_scopes,
         settings.memory.as_ref(),
     )?;
+    let scrub = {
+        let redactor = redactor.clone();
+        adam_memory::Scrubber::new(move |text: &str| redactor.scrub(text).into_owned())
+    };
+    // The evidence of the L2 lessons, opened once: the promotion pass files it, and a person's forget
+    // (`memory/v1`) must remove it from the same store.
+    let evidence = if worker.promotion.is_some() || serve_memory {
+        adam_service::promotion_evidence(
+            worker.memory.as_ref(),
+            adam_memory::MemoryScope::new(AGENT_NAME),
+            adam_memory::EvidenceSettings::new(scrub.clone()),
+        )
+        .await
+    } else {
+        None
+    };
+    let catalog = if serve_memory {
+        adam_service::memory_catalog(
+            AGENT_NAME,
+            adam_service::MemoryStores {
+                l1: l1.clone(),
+                l2_named: worker.memory.is_some(),
+                l2: settings
+                    .memory
+                    .as_ref()
+                    .map(crate::tools::LessonMemory::store),
+                evidence: evidence.clone(),
+            },
+        )
+    } else {
+        None
+    };
     // The promotion pass (ADR 0096), when the deployment switched it on: over this L1 and the L2
     // the coder already built, judged by the model the coder itself uses.
     let promotion = promotion_of(
@@ -253,10 +287,10 @@ async fn build_agent(
         per_person,
         l1,
         settings.memory.as_ref(),
-        &redactor,
+        evidence,
+        scrub,
         &model,
-    )
-    .await?;
+    )?;
     let protected = crate::mcp_secrets::protect(&def.mcp_env_references(), &redactor, |name| {
         std::env::var(name).ok()
     });
@@ -383,7 +417,7 @@ async fn build_agent(
     )
     .map_err(|e| *e)
     .context("assembling the coder agent")?;
-    Ok((agent, janitor, sweep, promotion, guarded, sandbox))
+    Ok((agent, janitor, sweep, promotion, catalog, guarded, sandbox))
 }
 
 /// The database `MEMORY_URL` selects when its path names none, as in `bin/adam-agent`.
@@ -392,13 +426,15 @@ const MEMORY_DATABASE: &str = "adam_memory";
 /// The promotion pass `worker.promotion` asks for (ADR 0096), over this process's L1 and the L2 the
 /// coder holds. `None` when the deployment did not switch it on, and, with one error line, when it
 /// did and this process has no L1 or no reachable L2 (a restart schedules it). `per_person`: over each
-/// verified person's memory by itself.
-async fn promotion_of(
+/// verified person's memory by itself. `evidence` is the store `MEMORY_URL` names, so the evidence of
+/// several processes can agree on a candidate; with none that is reachable it stays in this process.
+fn promotion_of(
     worker: &WorkerConfig,
     per_person: bool,
     l1: Option<adam_memory::DynSiMemory>,
     l2: Option<&crate::tools::LessonMemory>,
-    redactor: &Redactor,
+    evidence: Option<adam_memory::DynEvidenceScopes>,
+    scrub: adam_memory::Scrubber,
     model: &DynModel,
 ) -> anyhow::Result<Option<adam_service::PromotionRun>> {
     let Some(settings) = &worker.promotion else {
@@ -410,19 +446,7 @@ async fn promotion_of(
         );
         return Ok(None);
     };
-    let scrub = {
-        let redactor = redactor.clone();
-        adam_memory::Scrubber::new(move |text: &str| redactor.scrub(text).into_owned())
-    };
-    // The evidence goes in the store `MEMORY_URL` names, so the evidence of several processes can
-    // agree on a candidate; with none that is reachable it stays in this process.
     let lesson_settings = adam_memory::LessonSettings::new(scrub);
-    let evidence = adam_service::promotion_evidence(
-        worker.memory.as_ref(),
-        adam_memory::MemoryScope::new(AGENT_NAME),
-        adam_memory::EvidenceSettings::new(lesson_settings.scrubber.clone()),
-    )
-    .await;
     let held_by = if evidence.is_some() {
         "the L2 store"
     } else {
@@ -769,7 +793,7 @@ pub async fn serve(
     // environment, so it declares nothing.
     let (agents, prompts, session_bounds, sandbox) = match &config.worker {
         Some(worker) => {
-            let (agent, janitor, sweep, promotion, guarded, sandbox) = build_agent(
+            let (agent, janitor, sweep, promotion, catalog, guarded, sandbox) = build_agent(
                 worker,
                 config.max_access_tier,
                 Redactor::from_config(&config),
@@ -783,6 +807,7 @@ pub async fn serve(
                 config.agent_dir.as_deref(),
                 signing.clone(),
                 config.service.person.is_on(),
+                config.service.a2a.memory,
                 person_access.clone(),
             )
             .await?;
@@ -815,6 +840,7 @@ pub async fn serve(
                 }
                 .options(options_of(worker))
                 .resources_of(pools)
+                .memory(catalog)
                 .model_choices(choices)
                 .reasoning_efforts(efforts)
                 // Beside the runtime's worker: the sweep of the workspaces of finished runs.

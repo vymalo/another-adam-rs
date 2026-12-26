@@ -83,6 +83,19 @@
           "type": "string",
           "x-adam-env": "LISTEN_ADDR"
         },
+        "memory": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "lists the `memory/v1` extension and lets a verified person see and delete what the agent learned with them (the extension)",
+          "x-adam-env": "A2A_MEMORY"
+        },
         "public_url": {
           "description": "where clients reach the JSON-RPC endpoint (goes in the agent card)",
           "type": "string",

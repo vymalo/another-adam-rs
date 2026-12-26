@@ -44,6 +44,24 @@ fn schedules_are_off_unless_asked_for_and_their_limits_are_checked() {
     assert!(mentions(&problems_of(&vars), "A2A_SCHEDULES"));
 }
 
+/// The memory of a person is shown to that person alone, so a deployment that verifies nobody cannot
+/// turn it on.
+#[test]
+fn the_memory_is_off_unless_asked_for_and_needs_verified_people() {
+    assert!(!parse(&full()).unwrap().a2a.memory, "off by default");
+    let mut vars = full();
+    vars.insert("A2A_MEMORY", "true");
+    assert!(mentions(
+        &problems_of(&vars),
+        "A2A_MEMORY needs PERSON_MODE"
+    ));
+    vars.insert("PERSON_MODE", "optional");
+    vars.insert("PERSON_ISSUER", "https://orchestrator.example.test");
+    vars.insert("PERSON_AUDIENCE", "https://agent.example.test");
+    vars.insert("PERSON_JWKS_URL", "https://orchestrator.example.test/keys");
+    assert!(parse(&vars).unwrap().a2a.memory);
+}
+
 #[test]
 fn the_docs_and_the_bindings_are_off_unless_asked_for() {
     let config = parse(&full()).unwrap();

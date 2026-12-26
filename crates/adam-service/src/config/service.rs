@@ -238,6 +238,13 @@ impl ServiceConfig {
                         .into(),
                 );
             }
+            // With nobody verified every call would be refused: a mistake to say, not to serve.
+            if config.a2a.memory && !config.person.is_on() {
+                problems.push(
+                    "A2A_MEMORY needs PERSON_MODE optional or required: a person sees their own memory, and with the mode off nobody is verified"
+                        .into(),
+                );
+            }
             if verified && !config.a2a.signed {
                 problems.push(
                     "VERIFY_REDIS_URL is set but A2A_BINDINGS does not name `signed`: add it, or remove the VERIFY_* settings"

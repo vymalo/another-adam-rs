@@ -1408,6 +1408,50 @@ async fn the_card_lists_locale_exactly_when_the_deployment_names_a_default_langu
     }
 }
 
+/// `A2A_MEMORY` reaches the card through `serve` only where there is a memory to show: the card lists
+/// `memory/v1` when the binary gave its catalog and the setting is on, and nothing in every other case.
+#[tokio::test]
+async fn the_card_lists_memory_exactly_when_it_is_on_and_held_here() {
+    use a2a_client::agent_card::AgentCardResolver;
+    use adam_a2a::MEMORY_EXTENSION;
+
+    let Some(url) = database() else { return };
+    let person = |name: &'static str, value: &str| (name, value.to_owned());
+
+    for (on, held) in [(true, true), (true, false), (false, true)] {
+        let name = unique("serve-memory");
+        let (listener, port) = listen().await;
+        let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+        let more = [
+            person("PERSON_MODE", "optional"),
+            person("PERSON_ISSUER", "https://orchestrator.example.test"),
+            person("PERSON_AUDIENCE", "https://agent.example.test"),
+            person("PERSON_JWKS_URL", "http://127.0.0.1:9/keys"),
+            person("A2A_MEMORY", if on { "true" } else { "false" }),
+        ];
+        let cfg = config_with(&url, "all", port, &more);
+        let card = AgentCardConfig::new(
+            &name,
+            "A test agent.",
+            format!("http://{addr}/").parse().unwrap(),
+            "0.0.1",
+        );
+        let catalog =
+            held.then(|| std::sync::Arc::new(adam_memory::InProcessCatalog::default()) as _);
+        let agents = agents(&name, &cfg).card(card).memory(catalog);
+        let running = Running::start(listener, cfg, agents);
+        until_ok(addr, "/healthz", &running.handle).await;
+        let public = AgentCardResolver::new(None)
+            .resolve(&format!("http://{addr}"))
+            .await
+            .unwrap();
+        let listed = public.capabilities.extensions.unwrap_or_default();
+        let listed = listed.iter().any(|e| e.uri == MEMORY_EXTENSION);
+        assert_eq!(listed, on && held, "on: {on}, held: {held}");
+        running.finish().await;
+    }
+}
+
 /// `PERSON_MODE` reaches the card through `serve`: the card lists `identity/v1` with the claim it asks
 /// for when the mode reads, with `required: true` when the mode is `required`, and lists nothing when
 /// the mode is off (ADR 0072).

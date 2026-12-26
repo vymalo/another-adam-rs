@@ -376,6 +376,7 @@ pub const KEYS: &[Key] = &[
         Kind::Int,
     )
     .default_value("16384"),
+    k("a2a.memory", "A2A_MEMORY", Kind::Bool).default_value("false"),
     k("a2a.resources", "A2A_RESOURCES", Kind::Bool).default_value("true"),
     k(
         "a2a.resources_bearer_tokens",

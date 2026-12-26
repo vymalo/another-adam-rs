@@ -14,6 +14,10 @@
   be in `A2A_BEARER_TOKENS`, or the config is refused (exit 78). `Agents::resources` gives the source of the pools
   (`Admission::snapshot`, or `Engine::resources().usage()`), and `Agents::resources_of` takes the process's admission. `adam-agent` and
   the coder give theirs. A role that runs no workers has no pools and reports every pool with no ceiling.
+- `A2A_MEMORY` (`a2a.memory`, off by default): `serve` serves `memory/v1` over `Agents::memory` and lists it on the card (a role
+  that runs the control plane). It needs `PERSON_MODE`, or the config is refused (exit 78). `memory_catalog(agent, MemoryStores)`
+  makes the catalog of a process's L1, L2 and evidence, and `None` when a part the deployment named is out of reach: then
+  `serve` logs one error and lists nothing. The evidence must be the store the promotion pass was given.
 - `A2A_SCHEDULES` (`a2a.schedules`, off by default), with `A2A_SCHEDULES_MAX_PER_CALLER`,
   `A2A_SCHEDULES_MIN_INTERVAL_SECS` and `A2A_SCHEDULES_MAX_PROMPT_BYTES` (`SchedulesSettings`): `serve` registers the
   agent's scheduler if the binary did not, serves `schedules/v1` on the backend and lists it on the card (a role that

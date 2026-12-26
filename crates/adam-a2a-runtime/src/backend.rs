@@ -285,6 +285,8 @@ pub struct RuntimeTaskBackend {
     pub(crate) commands: Option<crate::Commands>,
     /// `schedules/v1`, when the deployment turned it on and the card lists it.
     pub(crate) schedules: Option<crate::Schedules>,
+    /// `memory/v1`, when the deployment turned it on and the card lists it.
+    pub(crate) memory: Option<crate::MemoryPages>,
     /// `resources/v1`, when the deployment turned it on and the card lists it.
     pub(crate) resources: Option<crate::Resources>,
     /// The helpers of `child-sessions/v1` this agent serves, when its card lists them.
@@ -305,6 +307,20 @@ impl std::fmt::Debug for RuntimeTaskBackend {
 }
 
 impl RuntimeTaskBackend {
+    /// Who `message` is sent for, as the person gate verified it; nobody when there is no gate.
+    /// `access` holds the assertion of a good message for the work that follows.
+    async fn person_of(
+        &self,
+        caller: &Caller,
+        message: &Message,
+        access: Option<&adam_person::PersonAccess>,
+    ) -> Result<crate::verified_person::Said, BackendError> {
+        match &self.person {
+            Some(gate) => crate::verified_person::read(gate, access, caller, message).await,
+            None => Ok(None),
+        }
+    }
+
     /// A backend serving `agent` on `runtime`, with live events from `events`.
     pub fn new(runtime: Runtime, events: BroadcastSink, agent: impl Into<String>) -> Self {
         Self {
@@ -320,6 +336,7 @@ impl RuntimeTaskBackend {
             reasoning_efforts: None,
             commands: None,
             schedules: None,
+            memory: None,
             resources: None,
             child_sessions: None,
             person: None,
@@ -432,6 +449,17 @@ impl RuntimeTaskBackend {
     /// under, and the agent a refusal names.
     pub fn agent(&self) -> &str {
         &self.agent
+    }
+
+    /// Serve `memory/v1` ([`MemoryPages`](crate::MemoryPages)): what agents learned with a person,
+    /// listed and deleted by that person. Without it a message that names the extension is refused,
+    /// and so is every call while [`with_person_gate`](Self::with_person_gate) verifies nobody. The
+    /// card must list [`ExtensionConfig::memory`](adam_a2a::ExtensionConfig::memory), or no request
+    /// activates it.
+    #[must_use]
+    pub fn with_memory(mut self, memory: crate::MemoryPages) -> Self {
+        self.memory = Some(memory);
+        self
     }
 
     /// Serve `schedules/v1` ([`Schedules`](crate::Schedules)): a caller's create, list and delete of
@@ -1516,32 +1544,40 @@ impl TaskBackend for RuntimeTaskBackend {
             }
             // A call is settled by the person gate as a message is, before anything is written: the
             // same refusal, the same error. A `create` records the person for its firings.
-            let said = match &self.person {
-                Some(gate) => {
-                    crate::verified_person::read(
-                        gate,
-                        self.person_access.as_deref(),
-                        &caller,
-                        &message,
-                    )
-                    .await?
-                }
-                None => None,
-            };
+            let access = self.person_access.as_deref();
+            let said = self.person_of(&caller, &message, access).await?;
             return schedules
+                .call(&caller, &said, entry, context_id.as_deref())
+                .await;
+        }
+        // A call of `memory/v1` starts no run either, and is refused the same way.
+        if let Some(entry) = message
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get(adam_a2a::MEMORY_EXTENSION))
+        {
+            let Some(memory) = &self.memory else {
+                return Err(BackendError::InvalidParams(
+                    "memory/v1 is not enabled for this agent".into(),
+                ));
+            };
+            if task_id.is_some() {
+                return Err(BackendError::InvalidParams(
+                    "a memory/v1 call names no task".into(),
+                ));
+            }
+            // The person is read from this message alone, at every call. Nothing holds the assertion:
+            // no work follows that would act for them.
+            let said = self.person_of(&caller, &message, None).await?;
+            return memory
                 .call(&caller, &said, entry, context_id.as_deref())
                 .await;
         }
         // Who the message is sent for is settled before anything is written, and before the message
         // is read for anything else: a bad assertion, or none when the agent needs one, is refused
         // here, for a message to a session of the agent as for one to the agent.
-        let said = match &self.person {
-            Some(gate) => {
-                crate::verified_person::read(gate, self.person_access.as_deref(), &caller, &message)
-                    .await?
-            }
-            None => None,
-        };
+        let access = self.person_access.as_deref();
+        let said = self.person_of(&caller, &message, access).await?;
         // An answer to an approval is only ever for a task of the agent itself: a helper's call is
         // asked about in words.
         if self.child_sessions.is_some()

@@ -15,7 +15,8 @@ pub mod hooks;
 mod keys;
 pub mod leaf;
 pub mod logging;
-pub mod memory_scope;
+pub mod memory_catalog;
+mod memory_scope;
 pub mod metrics;
 pub mod person;
 pub mod profile;
@@ -50,6 +51,7 @@ pub use exit::{
 pub use hooks::{HOOKS_ALLOW, HOOKS_FILE, HooksSettings, Program};
 pub use keys::{DEPRECATED_ALIASES, KEYS, RETIRED_PREFIXES};
 pub use leaf::{LeafConfig, LeafSigned, LeafSource, Signing};
+pub use memory_catalog::{MemoryStores, memory_catalog};
 pub use memory_scope::memory_scopes_of;
 pub use person::{HttpKeys, HttpLeases, LeaseKey, PersonSettings};
 pub use profile::{AgentFolder, PROFILE_ENV, Profile, ToolBundle};
