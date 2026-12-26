@@ -1166,6 +1166,11 @@
           "type": "string",
           "x-adam-env": "PERSON_AUDIENCE"
         },
+        "ca_file": {
+          "description": "a PEM file of certificates trusted for `PERSON_JWKS_URL` and for the GitHub leases at `PERSON_ISSUER`, beside the default roots.",
+          "type": "string",
+          "x-adam-env": "PERSON_CA_FILE"
+        },
         "issuer": {
           "description": "the assertions' `iss`, exactly as the orchestrator writes it: an http(s) URL with no query, fragment or trailing slash.",
           "type": "string",

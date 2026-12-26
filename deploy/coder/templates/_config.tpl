@@ -161,6 +161,7 @@ NOTIFY_LOCAL_ONLY notify.local_only b
 OTEL_EXPORTER_OTLP_ENDPOINT otel.endpoint s
 OTEL_SERVICE_NAME otel.service_name s
 PERSON_AUDIENCE person.audience s
+PERSON_CA_FILE person.ca_file s
 PERSON_ISSUER person.issuer s
 PERSON_JWKS_URL person.jwks_url s
 PERSON_LEASE_KEY person.lease_key s

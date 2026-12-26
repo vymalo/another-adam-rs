@@ -397,6 +397,7 @@ pub const KEYS: &[Key] = &[
     k("person.issuer", "PERSON_ISSUER", Kind::String),
     k("person.audience", "PERSON_AUDIENCE", Kind::String),
     k("person.jwks_url", "PERSON_JWKS_URL", Kind::String),
+    k("person.ca_file", "PERSON_CA_FILE", Kind::String),
     // The agent's lease key (ADR 0072, the access check): a file path, or the secret itself.
     k(
         "person.lease_key_file",

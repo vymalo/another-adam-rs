@@ -245,6 +245,11 @@ impl ExtraRoots {
         self.0.len()
     }
 
+    /// The certificates, for another client of the same process that must trust them.
+    pub fn certificates(&self) -> impl Iterator<Item = reqwest::Certificate> + '_ {
+        self.0.iter().cloned()
+    }
+
     /// Whether there is none (never, for a value [`from_pem`](Self::from_pem) gave).
     #[must_use]
     pub fn is_empty(&self) -> bool {
