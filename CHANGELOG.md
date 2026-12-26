@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.46.0](https://github.com/vymalo/another-adam-rs/compare/v0.45.0...v0.46.0) (2026-12-26)
+
+
+### Features
+
+* draw a `show` call while the model still writes it ([#1097](https://github.com/vymalo/another-adam-rs/issues/1097)) ([e8c3aca](https://github.com/vymalo/another-adam-rs/commit/e8c3aca31a55d7534a9d32d69b0449c9e48e75c5))
+* **memory:** a catalog of what a person sees and may delete ([#1100](https://github.com/vymalo/another-adam-rs/issues/1100)) ([86157ae](https://github.com/vymalo/another-adam-rs/commit/86157ae2246ff40ad24f1bc26e6c20fe00f59925))
+* **memory:** a person lists and forgets what an agent learned with them (memory/v1) ([#1109](https://github.com/vymalo/another-adam-rs/issues/1109)) ([77a053c](https://github.com/vymalo/another-adam-rs/commit/77a053cce537a46baa94f4562c5410ef50a527e2))
+* **memory:** a scope that names whose memory it is ([#1101](https://github.com/vymalo/another-adam-rs/issues/1101)) ([30d5b87](https://github.com/vymalo/another-adam-rs/commit/30d5b875447d0830cb3cfc8efae0ed9d619e1cb4))
+* **memory:** copies of L1 converge, and a forget reaches all of them ([#1106](https://github.com/vymalo/another-adam-rs/issues/1106)) ([2988de4](https://github.com/vymalo/another-adam-rs/commit/2988de4f7097a1528bb78da78b0f66c809e39ed8))
+* **memory:** each verified person has their own memory ([#1102](https://github.com/vymalo/another-adam-rs/issues/1102)) ([ba96a93](https://github.com/vymalo/another-adam-rs/commit/ba96a937348a0219afb24976e7ad7eaba977cb35))
+* **memory:** list and forget over the real stores, with the chats a lesson came from ([#1108](https://github.com/vymalo/another-adam-rs/issues/1108)) ([0e3e338](https://github.com/vymalo/another-adam-rs/commit/0e3e338fcd543c321acf882758f4137692889e72))
+* **memory:** places, forget all and devices in memory/v1 ([#1107](https://github.com/vymalo/another-adam-rs/issues/1107)) ([e63191e](https://github.com/vymalo/another-adam-rs/commit/e63191eaa1dfa9c43cb5685ab4c7adbdf205ac69))
+* **memory:** several chats are separate proof inside one person's memory ([#1104](https://github.com/vymalo/another-adam-rs/issues/1104)) ([84bb573](https://github.com/vymalo/another-adam-rs/commit/84bb573c4e4b9ac19adcfabc27bac7a6dbc3eb7c))
+* **model:** carry a project owner's pledge from the message to the model gateway ([#1111](https://github.com/vymalo/another-adam-rs/issues/1111)) ([9c9a16d](https://github.com/vymalo/another-adam-rs/commit/9c9a16da2bf31ae33615b042d4c9feadab955aa2))
+
+
+### Bug Fixes
+
+* **ui:** send a drawn block as it ended once the next one begins ([#1099](https://github.com/vymalo/another-adam-rs/issues/1099)) ([3cd819c](https://github.com/vymalo/another-adam-rs/commit/3cd819c212a8d13404f9fe3dbe1f2f9343770f50))
+
+
+### Documentation
+
+* **memory:** say that a memory's device is an id ([#1105](https://github.com/vymalo/another-adam-rs/issues/1105)) ([1a83dbf](https://github.com/vymalo/another-adam-rs/commit/1a83dbf203f02e42427bb44ebe8c0e204b694157))
+
+
+### Tests
+
+* **adam-ui:** build the nesting test only with thread-tools ([#1110](https://github.com/vymalo/another-adam-rs/issues/1110)) ([f75046e](https://github.com/vymalo/another-adam-rs/commit/f75046e68d2472e529a04b55ca19f628fffb61de))
+* update the snapshots of the show tool ([#1103](https://github.com/vymalo/another-adam-rs/issues/1103)) ([6790ec3](https://github.com/vymalo/another-adam-rs/commit/6790ec317947b4565860be40fed25e3d1aef907e))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-1a83dbf ([114e1af](https://github.com/vymalo/another-adam-rs/commit/114e1afcf9c582930cd33b8a148df4d02b30f967))
+* **deploy:** bump coder to sha-5adb85c ([51f7471](https://github.com/vymalo/another-adam-rs/commit/51f747119f278d480bd71e8e1dd6f87673e4de5e))
+* **deploy:** bump coder to sha-987327e ([a397fc2](https://github.com/vymalo/another-adam-rs/commit/a397fc20b8e7c209ea5ecf11aa0ac6dfed432270))
+* **deploy:** bump coder to sha-e8c3aca ([421434c](https://github.com/vymalo/another-adam-rs/commit/421434c2245a2225a33d03c2c62ff2caf387a057))
+* **deploy:** bump coder to sha-ea19e84 ([d0b5836](https://github.com/vymalo/another-adam-rs/commit/d0b58369a297007e580dfd7ef976e1f5225d0e55))
+* **deploy:** bump coder to sha-f75046e ([11a5c55](https://github.com/vymalo/another-adam-rs/commit/11a5c5584ddab763e217ee9169d7a3b9331c347a))
+
 ## [0.45.0](https://github.com/vymalo/another-adam-rs/compare/v0.44.0...v0.45.0) (2026-12-25)
 
 
