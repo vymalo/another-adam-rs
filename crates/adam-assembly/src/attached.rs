@@ -150,9 +150,11 @@ fn loaded_names(loaded: &[Loaded]) -> Vec<String> {
 fn loader_spec() -> ToolSpec {
     ToolSpec {
         name: ATTACHED_LOADER.to_owned(),
-        description: "Search and load the tools of the servers attached to this conversation (the \
-                      person's own and the deployment's). Give `query` words to find tools by name \
-                      and description; without it, every tool is listed. A call loads the page it \
+        description: "Get more tools: find and load the tools of the servers attached to this \
+                      conversation (the person's own and the deployment's). It finds tools only: it \
+                      does not search the web and answers no question. A tool you already have needs \
+                      no load: call it. Give `query` words for what the tool does, never the \
+                      person's topic; without it, every tool is listed. A call loads the page it \
                       finds, and the tools are available from your next call, added after the ones \
                       you have; `list_only: true` only lists the page. Load only what the task \
                       needs: each load costs one full re-read of the prompt."
@@ -162,7 +164,7 @@ fn loader_spec() -> ToolSpec {
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Words to look for in a tool's name and description. Empty or absent: every tool."
+                    "description": "What the tool does or the app it is for, such as `calendar`: looked for in a tool's name and description. Empty or absent: every tool."
                 },
                 "offset": {
                     "type": "integer",
@@ -270,6 +272,53 @@ fn matches<'a>(members: &'a [ToolSpec], words: &[String]) -> Vec<&'a ToolSpec> {
     scored.into_iter().map(|(_, spec)| spec).collect()
 }
 
+/// The attached tools every request has already (eager ones, `<server>__<tool>`), those that match `words` alone when one
+/// does. The contract's own tools (`turn_output`) are not named: nobody looks for them here.
+fn offered<'a>(listing: &'a Listing, words: &[String]) -> Vec<&'a str> {
+    let eager: Vec<ToolSpec> = listing
+        .specs
+        .iter()
+        .filter(|spec| listing.is_eager(&spec.name) && spec.name.contains("__"))
+        .cloned()
+        .collect();
+    let hits: Vec<String> = matches(&eager, words)
+        .into_iter()
+        .map(|spec| spec.name.clone())
+        .collect();
+    listing
+        .specs
+        .iter()
+        .map(|spec| spec.name.as_str())
+        .filter(|name| {
+            if hits.is_empty() {
+                eager.iter().any(|spec| spec.name == *name)
+            } else {
+                hits.iter().any(|hit| hit == name)
+            }
+        })
+        .collect()
+}
+
+/// What a search that found nothing tells the model. A small model calls the loader with the person's topic, as if it searched
+/// the web; the answer says what the loader is, names what it can call now, and says what to do when no tool fits.
+fn nothing_found(listing: &Listing, words: &[String], members: usize) -> String {
+    let have = offered(listing, words);
+    let have = if have.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " You already have `{}`: call the one you need, with no load.",
+            have.join("`, `")
+        )
+    };
+    format!(
+        "No attached tool matches `{}`. `{ATTACHED_LOADER}` finds tools; it does not search the web, and \
+         nothing was looked up.{have} Call it with no `query` to list the tools you can still load \
+         ({members} tools). When no tool does what the person asked for, say so in your answer.",
+        words.join(" ")
+    )
+}
+
 /// The first line of `text`, at most [`LISTED_DESCRIPTION_CHARS`] characters.
 fn first_line(text: &str) -> String {
     let line = text
@@ -309,11 +358,10 @@ impl AttachedGroup {
         }
         let found = matches(&split.members, &ask.words);
         if found.is_empty() {
-            return ToolOutput::text(format!(
-                "No attached tool matches `{}`. Call `{ATTACHED_LOADER}` with other words, or with \
-                 no `query` to list them all ({} tools).",
-                ask.words.join(" "),
-                split.members.len()
+            return ToolOutput::text(nothing_found(
+                &split.listing,
+                &ask.words,
+                split.members.len(),
             ));
         }
         let page: Vec<&ToolSpec> = found
@@ -826,6 +874,57 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(ran.content, "linear__create_issue ran");
+    }
+
+    /// Seen live: a small model asked the loader about the person's topic, read "no tool matches" and answered from memory.
+    #[tokio::test]
+    async fn a_topic_instead_of_a_tool_is_answered_with_the_tools_there_are() {
+        let group = group(&[]);
+        let ask = |query: &'static str| {
+            let group = &group;
+            async move {
+                group
+                    .call(
+                        &tool_ctx(vec![]),
+                        ATTACHED_LOADER,
+                        json!({ "query": query }),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap()
+            }
+        };
+        let out = ask("Flutter framework mobile desktop cross platform").await;
+        assert!(out.loaded.is_empty());
+        for part in [
+            "nothing was looked up",
+            "You already have `websearch__search`",
+            "3 tools",
+            "say so in your answer",
+        ] {
+            assert!(out.content.contains(part), "{part}: {}", out.content);
+        }
+        assert!(!out.content.contains("turn_output"), "{}", out.content);
+
+        // With no attached tool in the first request, there is nothing to point to.
+        let bare = AttachedGroup::new(
+            Arc::new(Fixed {
+                specs: vec![spec("turn_output", "x"), spec("notes__read", "y")],
+                eager: vec!["turn_output"],
+            }),
+            Vec::<String>::new(),
+        );
+        let out = bare
+            .call(
+                &tool_ctx(vec![]),
+                ATTACHED_LOADER,
+                json!({"query": "tauri"}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!out.content.contains("already have"), "{}", out.content);
+        assert!(out.content.contains("say so in your answer"));
     }
 
     #[test]
