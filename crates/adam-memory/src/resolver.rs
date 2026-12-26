@@ -20,7 +20,26 @@ pub struct RunSubject {
     /// The person of the statement the host verified.
     pub person: Option<Reader>,
     /// The project the run works in, once the host has checked that the person is a member.
-    pub project: Option<String>,
+    pub project: Option<RunProject>,
+}
+
+/// The project a run works in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunProject {
+    /// The project's id.
+    pub id: String,
+    /// What the run may do with the project's memory; `None` when it has none, because the project
+    /// or its chat keeps none.
+    pub memory: Option<Access>,
+}
+
+/// What a run may do with the memory it works in. A closed set on purpose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Access {
+    /// It recalls and records.
+    Write,
+    /// It recalls. Nothing of this run is kept: not everybody who reads the memory may read it.
+    Read,
 }
 
 impl RunSubject {
@@ -41,10 +60,11 @@ impl RunSubject {
         self
     }
 
-    /// The project the host verified.
+    /// The project the host verified, and what the run may do with its memory.
     #[must_use]
-    pub fn project(mut self, project: impl Into<String>) -> Self {
-        self.project = Some(project.into());
+    pub fn project(mut self, id: impl Into<String>, memory: Option<Access>) -> Self {
+        let id = id.into();
+        self.project = Some(RunProject { id, memory });
         self
     }
 }
@@ -58,6 +78,11 @@ pub struct RunScope {
     pub l2: MemoryScope,
     /// Who the run is, inside the L2 scope.
     pub audience: Audience,
+    /// Whether the run may record.
+    pub access: Access,
+    /// The agent, where several people and agents share the scope: an attempt then says whose run
+    /// made it. `None` where the scope itself says it.
+    pub shared_as: Option<String>,
 }
 
 /// Says where a run's memory is.
@@ -71,7 +96,8 @@ pub trait ScopeResolver: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`MemoryError::NoPerson`] when the resolver needs a verified person and the run has none:
-    /// the run goes on without a memory. A backend failure for a resolver that asks elsewhere.
+    /// the run goes on without a memory. [`MemoryError::NoMemoryHere`] when its project keeps none
+    /// for it: the person's own is never used instead. A backend failure for a resolver that asks elsewhere.
     async fn resolve(&self, subject: &RunSubject) -> MemoryResult<RunScope>;
 }
 
@@ -110,6 +136,8 @@ impl ScopeResolver for ConfiguredScope {
             audience: l1.audience(),
             l1,
             l2: self.l2.clone(),
+            access: Access::Write,
+            shared_as: None,
         })
     }
 }
@@ -140,9 +168,13 @@ impl ScopeResolver for PersonScope {
             .as_ref()
             .filter(|person| person.validate().is_ok())
             .ok_or(MemoryError::NoPerson)?;
-        let place = match &subject.project {
-            Some(project) => Place::Project(project.clone()),
-            None => Place::Agent(self.agent.clone()),
+        let (place, access, shared_as) = match &subject.project {
+            Some(project) => (
+                Place::Project(project.id.clone()),
+                project.memory.ok_or(MemoryError::NoMemoryHere)?,
+                Some(self.agent.clone()),
+            ),
+            None => (Place::Agent(self.agent.clone()), Access::Write, None),
         };
         place.validate()?;
         let l1 = Scope::of(person, &place);
@@ -151,6 +183,8 @@ impl ScopeResolver for PersonScope {
             audience: l1.audience(),
             l1,
             l2,
+            access,
+            shared_as,
         })
     }
 }

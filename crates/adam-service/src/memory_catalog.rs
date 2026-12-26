@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use adam_memory::{
-    DynEvidenceScopes, DynMemoryCatalog, DynMemoryScopes, DynSiMemory, StoreCatalog,
+    DynEvidenceScopes, DynMemoryCatalog, DynMemoryScopes, DynSiMemory, StatedMembers, StoreCatalog,
 };
 
 /// The stores of one agent's memory, as its process opened them.
@@ -27,6 +27,8 @@ pub struct MemoryStores {
 pub fn memory_catalog(agent: &str, stores: MemoryStores) -> Option<DynMemoryCatalog> {
     let catalog = StoreCatalog::new()
         .agent(agent)
+        // Who calls says who is in the project, in the assertion the agent verified for that call.
+        .members(Arc::new(StatedMembers))
         .open_as(adam_a2a_runtime::context_of_conversation)
         .l1(stores.l1?);
     Some(match (stores.l2_named, stores.l2, stores.evidence) {

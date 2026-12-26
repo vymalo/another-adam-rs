@@ -6,8 +6,8 @@ use std::sync::Arc;
 use adam_core::turn::KeySet;
 use adam_person::testkit::{ManualClock, Minter, StaticKeys, claims};
 use adam_person::{
-    AssertionError, GithubLink, KEY_TTL, MIN_REFRESH, PersonGate, PersonMode, Presented, Refusal,
-    VerifiedPerson,
+    AssertionError, GithubLink, KEY_TTL, MIN_REFRESH, PersonGate, PersonMode, Presented, Project,
+    ProjectMemory, ProjectRole, Refusal, VerifiedPerson,
 };
 
 const ISS: &str = "https://orchestrator.example.test";
@@ -265,6 +265,7 @@ fn the_facts_round_trip_and_hold_no_more_than_the_assertion_said() {
             id: 583_231,
             login: "octocat".into(),
         }),
+        project: None,
     };
     let facts = person.facts();
     assert_eq!(
@@ -275,6 +276,7 @@ fn the_facts_round_trip_and_hold_no_more_than_the_assertion_said() {
     let relink = VerifiedPerson {
         sub: SUB.to_owned(),
         github: Some(GithubLink::NeedsRelink),
+        project: None,
     };
     assert_eq!(VerifiedPerson::from_facts(&relink.facts()), Some(relink));
     assert_eq!(VerifiedPerson::from_facts(&serde_json::json!({})), None);
@@ -294,7 +296,35 @@ fn the_debug_of_a_person_names_no_pseudonym_and_no_account() {
             id: 583_231,
             login: "octocat".into(),
         }),
+        project: None,
     };
     let text = format!("{person:?}");
     assert!(!text.contains(SUB) && !text.contains("octocat") && !text.contains("583231"));
+}
+
+#[test]
+fn the_project_is_a_fact_and_work_that_starts_later_keeps_it_without_its_memory() {
+    let project = Project {
+        id: "p-1".to_owned(),
+        role: ProjectRole::Member,
+        memory: Some(ProjectMemory::Write),
+    };
+    let person = VerifiedPerson {
+        sub: SUB.to_owned(),
+        github: None,
+        project: Some(project),
+    };
+    let facts = person.facts();
+    assert_eq!(
+        facts,
+        serde_json::json!({"sub": SUB, "project": {"id": "p-1", "role": "member", "memory": "write"}})
+    );
+    assert_eq!(VerifiedPerson::from_facts(&facts), Some(person.clone()));
+    assert_eq!(
+        person.for_later().facts()["project"],
+        serde_json::json!({"id": "p-1", "role": "member"})
+    );
+    // A project nobody can read is no person at all, never a person outside a project.
+    let unreadable = serde_json::json!({"sub": SUB, "project": {"id": "p-1", "role": "guest"}});
+    assert_eq!(VerifiedPerson::from_facts(&unreadable), None);
 }

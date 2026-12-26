@@ -8,12 +8,13 @@
 //!   `invalid params` before the run, the journal or the workspace is touched, whatever the mode.
 //!   So is a message with no assertion when the mode is `required`. Keys that cannot be had are
 //!   `unavailable` (retryable): the agent fails closed, never open.
-//! * The facts of a good assertion, `{"sub", "links"?}`, become the context key
+//! * The facts of a good assertion, `{"sub", "links"?, "project"?}`, become the context key
 //!   [`CONTEXT_VERIFIED_PERSON`]. The newest message wins. A message with no assertion, in mode
 //!   `optional`, **clears** them (a `null`), so a run never goes on acting as a person an earlier
 //!   message named. The assertion itself is never stored, logged or put in the context.
-//! * A task's person never changes: a message that names a task of another person is refused, and
-//!   a referenced task of another person is not continued.
+//! * A task's person never changes, and neither does its project: a message that names a task of
+//!   another is refused, and a referenced task of another is not continued. The people of one
+//!   project share its chats, so there a finished task of one is continued by the next.
 //!
 //! * A `schedules/v1` call goes through the same gate and is refused the same way
 //!   (`crate::schedules`). A `create` records the verified person with the schedule; each firing
@@ -32,7 +33,7 @@ use adam_runtime::{Inbound, RunView};
 use serde_json::Value;
 
 /// The context key under which the facts of the verified person are kept:
-/// `{"sub": "<pseudonym>", "links"?: {"github": {..}}}`. A protected key of the loop
+/// `{"sub": "<pseudonym>", "links"?: {"github": {..}}, "project"?: {..}}`. A protected key of the loop
 /// (`adam_llm_agent::PROTECTED_CONTEXT_KEYS`; a test keeps the two equal). [`verified_person`]
 /// reads it.
 pub const CONTEXT_VERIFIED_PERSON: &str = "vymalo.verifiedPerson";
@@ -140,17 +141,34 @@ pub(crate) fn put(inbound: &mut Inbound, said: &Said) -> Result<(), BackendError
     Ok(())
 }
 
-/// Whether the run `view` was sent for another person than `said` names: both name one, and the
-/// pseudonyms differ. A run that had no person, or a message that names none, is not in conflict.
+/// Whether the run `view` was sent for another person than `said` names, or for another project:
+/// both name a person, and the pseudonyms or the projects differ. A run that had no person, or a
+/// message that names none, is not in conflict.
 pub(crate) fn is_another_person(view: &RunView, said: &Said) -> bool {
-    let Some(Some(new)) = said else {
-        return false;
-    };
-    view.state
-        .pointer("/context")
-        .and_then(Value::as_object)
-        .and_then(verified_person)
-        .is_some_and(|held| held.sub != new.sub)
+    held_and_new(view, said)
+        .is_some_and(|(held, new)| held.sub != new.sub || project(&held) != project(new))
+}
+
+/// Whether the finished run `view` is not the past of a message `said` sends. As
+/// [`is_another_person`], but the people of one project share its chats: what one asked is there
+/// for the next, who gets a run of their own.
+pub(crate) fn is_anothers_past(view: &RunView, said: &Said) -> bool {
+    held_and_new(view, said).is_some_and(|(held, new)| {
+        project(&held) != project(new) || (held.sub != new.sub && new.project.is_none())
+    })
+}
+
+fn held_and_new<'a>(
+    view: &RunView,
+    said: &'a Said,
+) -> Option<(VerifiedPerson, &'a VerifiedPerson)> {
+    let new = said.as_ref()?.as_ref()?;
+    let context = view.state.pointer("/context")?.as_object()?;
+    Some((verified_person(context)?, new))
+}
+
+fn project(person: &VerifiedPerson) -> Option<&str> {
+    person.project.as_ref().map(|project| project.id.as_str())
 }
 
 /// The refusal for [`is_another_person`].
@@ -241,6 +259,7 @@ mod tests {
         let person = VerifiedPerson {
             sub: "s".into(),
             github: None,
+            project: None,
         };
         let mut inbound = Inbound::new("message", json!({"text": "hi", "context": {"a": 1}}));
         put(&mut inbound, &Some(Some(person))).unwrap();

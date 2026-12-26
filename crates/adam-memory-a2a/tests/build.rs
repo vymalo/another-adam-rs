@@ -216,6 +216,32 @@ async fn two_peoples_evidence_never_adds_up() {
     assert!(report.promoted.is_empty() && model.requests().is_empty());
 }
 
+/// Two agents of one project file into one place, each under its own label: neither replaces what the
+/// other saw, and the lesson one of them proves is the project's.
+#[tokio::test]
+async fn the_agents_of_a_project_do_not_replace_each_others_evidence() {
+    let fixture = PassFixture::standalone();
+    let place = Place::Project("p-1".to_owned());
+    let project = fixture.of_holder(&Scope::of(&Reader::new("ada"), &place));
+    project.observe("a problem of the project", 6).await;
+    let model = Arc::new(MockModel::new());
+    model.push_text("{\"decision\": \"reject\", \"reason\": \"not yet\"}");
+    model.push_text("{\"decision\": \"approve\", \"reason\": \"it held\"}");
+    for agent in ["writer", "coder"] {
+        let parts = PassParts {
+            over: PassOver::of_agent(agent, true),
+            ..parts(&fixture, &model)
+        };
+        let settings = settings(&[("MEMORY_PROMOTION", "builtin")]);
+        let pass = build_pass(&settings, parts).expect("the pass builds");
+        run(&pass, &fixture).await.expect("a clean pass");
+    }
+    assert_eq!(project.lessons().await, ["a problem of the project"]);
+    let since = adam_core::Timestamp::UNIX_EPOCH;
+    let held = project.evidence.gather(since).await.expect("the evidence");
+    assert_eq!(held.len(), 2, "{held:?}");
+}
+
 /// A holder whose judge fails does not stop the next one, and the run still answers the failure,
 /// so the schedule keeps its watermark.
 #[tokio::test]

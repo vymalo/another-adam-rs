@@ -17,7 +17,8 @@ person is refused.
 | `place` | Whose memory |
 |---|---|
 | `{"kind": "person"}` | the caller's own, for all their agents |
-| `{"kind": "project", "id": ".."}` | the project's; every member reads it |
+| `{"kind": "project", "id": ".."}` | [the project's](memory-v1/projects.md); every member reads it |
 | `{"kind": "agent", "id": ".."}` | what one agent learned with the caller, and with nobody else |
 
-An entry never moves to another place. Its fields, limits and rules: [entries and rules](memory-v1/entries.md).
+An entry never moves to another place. Its fields, limits and rules: [entries and rules](memory-v1/entries.md). How a project's
+memory is kept apart: [projects](memory-v1/projects.md).

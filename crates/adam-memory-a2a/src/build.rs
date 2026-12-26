@@ -18,7 +18,7 @@ use adam_error::Classify as _;
 use adam_memory::{
     Audience, BuiltinPass, DynEvidenceScopes, DynMemoryScopes, DynPromotionPass, DynReviewer,
     DynSiMemory, EvidenceSettings, InProcessEvidence, Kind, LessonSettings, MemoryScope, PassError,
-    PassInput, PassLocal, PassReport, PromotionPass, Scope, Sources, l1_label,
+    PassInput, PassLocal, PassReport, PromotionPass, Scope, Sources, l1_label, l1_label_of,
 };
 use adam_schedule::{PromotionMode, PromotionSettings};
 use async_trait::async_trait;
@@ -37,7 +37,10 @@ pub enum PassOver {
         l2: MemoryScope,
     },
     /// Every L1 scope of a verified holder, each with the L2 scope and the audience of its own.
-    EachHolder,
+    EachHolder {
+        /// The agent whose L1 it is: several agents file evidence into a project's one L2 scope.
+        agent: String,
+    },
 }
 
 impl PassOver {
@@ -46,7 +49,9 @@ impl PassOver {
     #[must_use]
     pub fn of_agent(agent: &str, per_person: bool) -> Self {
         if per_person {
-            Self::EachHolder
+            Self::EachHolder {
+                agent: agent.to_owned(),
+            }
         } else {
             Self::Configured {
                 l1: Scope::agent(agent, "-", agent),
@@ -124,9 +129,10 @@ pub fn build_pass(
     Ok(match parts.over {
         PassOver::Configured { l1, l2 } => {
             let name = l2.as_str().to_owned();
-            stores.pass(&l1, &l2, &name)
+            let label = l1_label(&stores.label_key, &l1);
+            stores.pass(&l1, &l2, label, &name)
         }
-        PassOver::EachHolder => Arc::new(PerHolder(stores)),
+        PassOver::EachHolder { agent } => Arc::new(PerHolder { stores, agent }),
     })
 }
 
@@ -147,9 +153,9 @@ struct Stores {
 }
 
 impl Stores {
-    /// The pass over one L1 scope and one L2 scope. `name` tells a delegate's passes apart.
-    fn pass(&self, l1: &Scope, l2: &MemoryScope, name: &str) -> DynPromotionPass {
-        let label = l1_label(&self.label_key, l1);
+    /// The pass over one L1 scope, filed as `label`, and one L2 scope. `name` tells a delegate's
+    /// passes apart.
+    fn pass(&self, l1: &Scope, l2: &MemoryScope, label: String, name: &str) -> DynPromotionPass {
         let evidence = self.evidence.open(l2);
         let lessons = self.l2.open(l2);
         match &self.judge {
@@ -184,14 +190,17 @@ impl Stores {
 /// holder's chats are the separate sources here ([`Sources::Conversations`]). A holder whose pass fails does not stop the
 /// others; the run then answers the first error, so the watermark stays and every pass is made
 /// again (each is idempotent).
-struct PerHolder(Stores);
+struct PerHolder {
+    stores: Stores,
+    agent: String,
+}
 
 #[async_trait]
 impl PromotionPass for PerHolder {
     async fn run(&self, input: &PassInput) -> Result<PassReport, PassError> {
         let mut out = PassReport::new(0, input.next_watermark());
         let mut failed = None;
-        for scope in self.0.l1.scopes().await? {
+        for scope in self.stores.l1.scopes().await? {
             let Some(l2) = scope.memory_scope() else {
                 continue;
             };
@@ -203,8 +212,9 @@ impl PromotionPass for PerHolder {
                 Kind::Repository(repository) => Audience::new(repository.key()),
             };
             // The label is keyed, so a delegate learns no holder from the name of the pass.
-            let name = l1_label(&self.0.label_key, &scope);
-            match self.0.pass(&scope, &l2, &name).run(&input).await {
+            let label = l1_label_of(&self.stores.label_key, &scope, &self.agent);
+            let pass = self.stores.pass(&scope, &l2, label.clone(), &label);
+            match pass.run(&input).await {
                 Ok(report) => {
                     out.evidence_submitted += report.evidence_submitted;
                     out.promoted.extend(report.promoted);

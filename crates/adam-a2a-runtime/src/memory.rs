@@ -8,6 +8,8 @@
 //!   ([`with_person_gate`](crate::RuntimeTaskBackend::with_person_gate)): a call with no verified
 //!   person is refused, whatever the mode, and so is a member that names one. Nothing of an earlier
 //!   call is kept, so what a person may read is asked of the catalog each time.
+//! * A project is served to who is in it: the assertion of the call names it with their role. A call
+//!   with no project, or for another one, is told that there is no such place.
 //! * A metadata member under the URI that is not honoured (the deployment has the extension off, or
 //!   the request did not activate it) is refused, never read as a plain message.
 //!
@@ -16,7 +18,8 @@
 use a2a::Task;
 use adam_a2a::{BackendError, Caller, MEMORY_EXTENSION};
 use adam_error::{Classify, ErrorClass};
-use adam_memory::{CatalogQuery, DynMemoryCatalog, MemoryError, Place, Reader};
+use adam_memory::{CatalogQuery, DynMemoryCatalog, MemoryError, Place, ProjectRole, Reader};
+use adam_person::VerifiedPerson;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -89,7 +92,7 @@ impl MemoryPages {
                     .into(),
             ));
         };
-        let reader = Reader::new(&person.sub);
+        let reader = reader(person);
         let mut takes = entry.as_object().cloned().unwrap_or_default();
         let op = takes.remove("op");
         let (summary, data) = match op.as_ref().and_then(Value::as_str) {
@@ -152,6 +155,21 @@ impl MemoryPages {
             data,
         ))
     }
+}
+
+/// The person as the catalog knows them: with the project their assertion names, and what they are
+/// in it. Nothing else of a project is ever known here.
+fn reader(person: &VerifiedPerson) -> Reader {
+    let reader = Reader::new(&person.sub);
+    let Some(project) = &person.project else {
+        return reader;
+    };
+    let role = match project.role {
+        adam_person::ProjectRole::Owner => ProjectRole::Owner,
+        adam_person::ProjectRole::Manager => ProjectRole::Manager,
+        adam_person::ProjectRole::Member => ProjectRole::Member,
+    };
+    reader.member_of(&project.id, role)
 }
 
 /// The members that are left, as `T`; one it does not know is refused, a person's name with it.

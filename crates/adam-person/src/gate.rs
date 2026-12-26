@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use secrecy::SecretString;
 
 use crate::access::Ticket;
-use crate::assertion::{AssertionError, Claims, Expect, GithubLink, verify};
+use crate::assertion::{AssertionError, Claims, Expect, GithubLink, Project, verify};
 use crate::keys::{Clock, KeyCache, KeySource, KeysUnavailable, SystemClock};
 
 /// What the agent does with `identity/v1` (`PERSON_MODE`).
@@ -59,25 +59,46 @@ pub struct VerifiedPerson {
     pub sub: String,
     /// The state of the person's GitHub link, when the assertion says one.
     pub github: Option<GithubLink>,
+    /// The project the message belongs to, when the assertion names one.
+    pub project: Option<Project>,
 }
 
 impl fmt::Debug for VerifiedPerson {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("VerifiedPerson")
             .field("github", &self.github)
+            .field(
+                "project",
+                &self.project.as_ref().map(|p| (p.role, p.memory)),
+            )
             .finish_non_exhaustive()
     }
 }
 
 impl VerifiedPerson {
-    /// The facts as the run's context holds them: `{"sub": "..", "links": {"github": {..}}}`, the
-    /// `links` member only when the assertion carried it.
+    /// The facts as the run's context holds them: `{"sub": "..", "links": {"github": {..}},
+    /// "project": {"id": "..", "role": "..", "memory": ".."}}`, the last two only when the assertion
+    /// carried them.
     pub fn facts(&self) -> Value {
         let mut facts = json!({ "sub": self.sub });
         if let Some(github) = &self.github {
             facts["links"] = json!({ "github": github });
         }
+        if let Some(project) = &self.project {
+            facts["project"] = json!(project);
+        }
         facts
+    }
+
+    /// The same facts for work that starts later, with no assertion of its own, such as a schedule's
+    /// firing: the project stays, so its work is never taken for the person's own, and its memory
+    /// goes, because nobody checks then that the person is still in it.
+    #[must_use]
+    pub fn for_later(mut self) -> Self {
+        if let Some(project) = &mut self.project {
+            project.memory = None;
+        }
+        self
     }
 
     /// The facts as [`facts`](Self::facts) writes them, read back. `None` for anything else.
@@ -87,7 +108,15 @@ impl VerifiedPerson {
             Some(link) => Some(serde_json::from_value(link.clone()).ok()?),
             None => None,
         };
-        Some(Self { sub, github })
+        let project = match facts.get("project") {
+            Some(project) => Some(serde_json::from_value(project.clone()).ok()?),
+            None => None,
+        };
+        Some(Self {
+            sub,
+            github,
+            project,
+        })
     }
 }
 
@@ -96,6 +125,7 @@ impl From<Claims> for VerifiedPerson {
         Self {
             sub: claims.sub,
             github: claims.links.map(|links| links.github),
+            project: claims.project,
         }
     }
 }

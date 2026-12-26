@@ -3,7 +3,10 @@
 
 use adam_core::turn::KeySet;
 use adam_person::testkit::{Minter, claims};
-use adam_person::{AssertionError, Claims, Expect, GithubLink, SKEW_SECS, verify};
+use adam_person::{
+    AssertionError, Claims, Expect, GithubLink, Project, ProjectMemory, ProjectRole, SKEW_SECS,
+    verify,
+};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
@@ -19,6 +22,7 @@ const IAT: i64 = 1_800_000_000;
 const JWKS: &str = r#"{"keys":[{"kty":"OKP","crv":"Ed25519","x":"A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg","kid":"k1","alg":"EdDSA","use":"sig"},{"kty":"OKP","crv":"Ed25519","x":"Kay64UG8yvCyLhqU000LxzYeUm0L_hLIl5S8kyKWbdc","kid":"k0","alg":"EdDSA","use":"sig"}]}"#;
 const MAIN: &str = "eyJhbGciOiJFZERTQSIsInR5cCI6InBlcnNvbitqd3QiLCJraWQiOiJrMSJ9.eyJpc3MiOiJodHRwczovL29yY2hlc3RyYXRvci5leGFtcGxlLnRlc3QiLCJhdWQiOiJodHRwczovL2NvZGVyLmV4YW1wbGUudGVzdC8ud2VsbC1rbm93bi9hZ2VudC1jYXJkLmpzb24iLCJzdWIiOiJlUzBOSnNXbWJsc0RJampYOUU2MUhpelJ2dDZDU3A2bmVNbU5WZjdacmFRIiwidGhyIjoiNGZiY2Q1YjYtNWMxZS00ZDU3LTliMWUtMGE2ZjRhOWQyYzExIiwiam9iIjozLCJjYWxsZXIiOiJtYWluIiwiZGVwdGgiOjAsImp0aSI6Im1zZy0wMDAxIiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAzMDB9.gJrS7wfgsJk1KCYOgywN-zmLeYDEzNTx0kYk1UXWzIXfYoCZ0ELNoL7aqBXxfRUQLwOnWySGhfADPFSe46Z0Dg";
 const ASKED: &str = "eyJhbGciOiJFZERTQSIsInR5cCI6InBlcnNvbitqd3QiLCJraWQiOiJrMSJ9.eyJpc3MiOiJodHRwczovL29yY2hlc3RyYXRvci5leGFtcGxlLnRlc3QiLCJhdWQiOiJodHRwczovL2NvZGVyLmV4YW1wbGUudGVzdC8ud2VsbC1rbm93bi9hZ2VudC1jYXJkLmpzb24iLCJzdWIiOiJlUzBOSnNXbWJsc0RJampYOUU2MUhpelJ2dDZDU3A2bmVNbU5WZjdacmFRIiwidGhyIjoiNGZiY2Q1YjYtNWMxZS00ZDU3LTliMWUtMGE2ZjRhOWQyYzExIiwiam9iIjozLCJjYWxsZXIiOiJhc2s6MiIsImRlcHRoIjoxLCJqdGkiOiJtc2ctMDAwMiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMzAwLCJsaW5rcyI6eyJnaXRodWIiOnsic3RhdGUiOiJsaW5rZWQiLCJpZCI6NTgzMjMxLCJsb2dpbiI6Im9jdG9jYXQifX19.hqq0C0ATPLChQQaBd3u2GCbkF7QKiC1b_ByEmzmbihpzm9ZkPRSOo4jI2AYRqiKWGVP9sRwrwd_slEVzHI5BCw";
+const IN_PROJECT: &str = "eyJhbGciOiJFZERTQSIsInR5cCI6InBlcnNvbitqd3QiLCJraWQiOiJrMSJ9.eyJpc3MiOiJodHRwczovL29yY2hlc3RyYXRvci5leGFtcGxlLnRlc3QiLCJhdWQiOiJodHRwczovL2NvZGVyLmV4YW1wbGUudGVzdC8ud2VsbC1rbm93bi9hZ2VudC1jYXJkLmpzb24iLCJzdWIiOiJlUzBOSnNXbWJsc0RJampYOUU2MUhpelJ2dDZDU3A2bmVNbU5WZjdacmFRIiwidGhyIjoiNGZiY2Q1YjYtNWMxZS00ZDU3LTliMWUtMGE2ZjRhOWQyYzExIiwiam9iIjozLCJjYWxsZXIiOiJtYWluIiwiZGVwdGgiOjAsImp0aSI6Im1zZy0wMDA0IiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAzMDAsInByb2plY3QiOnsiaWQiOiIwYjhmMWM1Mi02ZDBlLTRiN2EtOWY0My0yYzVkN2U4YTliMTAiLCJyb2xlIjoibWVtYmVyIiwibWVtb3J5Ijoid3JpdGUifX0.Nq5t3oAm0-jR9ZJqgwvkqcHXmN8MSl_QDlzqEDPpqEYL6wX3LMM0V4QxtM4SZGszW-5CHljPoFJUTF1NbSlDCw";
 
 fn at(second: i64) -> Timestamp {
     Timestamp::from_second(second).unwrap()
@@ -68,6 +72,50 @@ fn our_minter_writes_the_orchestrators_bytes() {
     let mut main = fine();
     main.job = 3;
     assert_eq!(minter().mint(&main), MAIN);
+    main.jti = "msg-0004".into();
+    main.project = Some(Project {
+        id: "0b8f1c52-6d0e-4b7a-9f43-2c5d7e8a9b10".into(),
+        role: ProjectRole::Member,
+        memory: Some(ProjectMemory::Write),
+    });
+    assert_eq!(minter().mint(&main), IN_PROJECT);
+    let keys = KeySet::from_jwks_slice(JWKS.as_bytes()).unwrap();
+    let read = verify(&keys, IN_PROJECT, expect(), at(IAT + 100)).unwrap();
+    assert_eq!(read, main);
+}
+
+#[test]
+fn the_project_is_read_whole_or_the_assertion_is_refused() {
+    let keys = minter().key_set();
+    let read = |project: Project| {
+        let token = minter().mint(&Claims {
+            project: Some(project),
+            ..fine()
+        });
+        verify(&keys, &token, expect(), at(IAT + 100)).map(|claims| claims.project)
+    };
+    let project = |id: &str, memory| Project {
+        id: id.to_owned(),
+        role: ProjectRole::Manager,
+        memory,
+    };
+    for memory in [None, Some(ProjectMemory::Read), Some(ProjectMemory::Write)] {
+        let sent = project("0c5c2f0e-6f0b-4a51-8b2f-0d3c1b7a9e11", memory);
+        assert_eq!(read(sent.clone()), Ok(Some(sent)));
+    }
+    for id in ["", " ", &"x".repeat(65)] {
+        assert_eq!(read(project(id, None)), Err(AssertionError::Claims));
+    }
+    let wire = |text: serde_json::Value| serde_json::from_value::<Project>(text).is_ok();
+    assert!(wire(serde_json::json!({"id": "p", "role": "owner"})));
+    for bad in [
+        serde_json::json!({"id": "p"}),
+        serde_json::json!({"id": "p", "role": "guest"}),
+        serde_json::json!({"id": "p", "role": "owner", "memory": "all"}),
+        serde_json::json!({"id": "p", "role": "owner", "name": "a name"}),
+    ] {
+        assert!(!wire(bad.clone()), "{bad}");
+    }
 }
 
 #[test]

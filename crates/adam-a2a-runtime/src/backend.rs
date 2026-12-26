@@ -726,7 +726,7 @@ impl RuntimeTaskBackend {
         }
         match self.runtime.view(run).await {
             // A run of another person is not continued: its conversation is theirs.
-            Ok(Some(view)) if crate::verified_person::is_another_person(&view, said) => {
+            Ok(Some(view)) if crate::verified_person::is_anothers_past(&view, said) => {
                 Ok(Verdict::Skip(Why::OtherPerson))
             }
             Ok(Some(_)) => Ok(Verdict::Continue(run)),

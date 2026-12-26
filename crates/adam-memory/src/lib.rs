@@ -246,7 +246,9 @@ pub use catalog::{
     Tier,
 };
 pub use catalog_memory::InProcessCatalog;
-pub use catalog_store::{DynProjectMembers, NoProjects, ProjectMembers, ProjectName, StoreCatalog};
+pub use catalog_store::{
+    DynProjectMembers, NoProjects, ProjectMembers, ProjectName, StatedMembers, StoreCatalog,
+};
 pub use copies::{Change, Changes, Cursor, Forgotten, Origin, Pulled, pull};
 pub use error::{MemoryError, MemoryResult};
 pub use evidence::{
@@ -263,14 +265,15 @@ pub use lesson_memory::{InProcessLessonStore, InProcessMemory};
 pub use memory::InProcessSiMemory;
 pub use pass::{
     BuiltinPass, Deferral, DynPromotionPass, PassError, PassInput, PassLocal, PassReport,
-    PromotionPass, l1_label,
+    PromotionPass, l1_label, l1_label_of,
 };
 pub use promotion::{
     Candidate, PlainRate, PromotionPolicy, Sources, SuccessScore, WilsonLowerBound, candidates,
     evidence, wilson_lower_bound,
 };
 pub use resolver::{
-    ConfiguredScope, DynScopeResolver, PersonScope, RunScope, RunSubject, ScopeResolver,
+    Access, ConfiguredScope, DynScopeResolver, PersonScope, RunProject, RunScope, RunSubject,
+    ScopeResolver,
 };
 pub use reviewer::{DynReviewer, MAX_REASON_BYTES, ReviewError, Reviewer, Verdict, lesson_draft};
 pub use scope::{Holder, Kind, Repository, Scope};

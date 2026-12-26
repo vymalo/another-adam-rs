@@ -6,5 +6,19 @@ and no e-mail address. The agent checks it before anything is written, and refus
 Keys that cannot be had are a retryable error: the agent never serves a message it could not check. The run keeps the
 facts in the protected context key `vymalo.verifiedPerson`, never the assertion.
 
+The card says `params.claims: ["github"]` and `params.project: true`: the agent reads the `project` claim. An agent that does not
+say it must not be sent the claim, because it refuses a claim it does not know.
+
+| `project` | Meaning |
+|---|---|
+| `id` | the project the message belongs to, 1 to 64 bytes |
+| `role` | `owner`, `manager` or `member`: what the person is in it when the message is sent |
+| `memory` | `write` for a chat every member reads, `read` for a chat of one person. Left out: the run has no memory |
+
+- A run in a project uses [the project's memory](../memory-v1/projects.md) and never the person's own.
+- A task never changes person or project. The people of one project share its chats, so a finished task of one is continued by the
+  next, in a run of their own.
+- A schedule made in a project fires there with no memory: nobody checks then that the person is still in it.
+
 See [the settings](../environment/04-a2a-features-signing-traces-and-notifications-03.md#who-the-person-is-identityv1-roles-that-serve-a2a)
 and [the checks](../../../crates/adam-person/README.md).

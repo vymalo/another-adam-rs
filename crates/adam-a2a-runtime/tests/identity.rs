@@ -18,7 +18,7 @@ use adam_core::{DynStore, MemoryStore, RunId};
 use adam_llm_agent::{LlmAgent, Tool, ToolCtx, ToolError, ToolOutput};
 use adam_model::{DynModel, MockModel, ToolCall, ToolSpec};
 use adam_person::testkit::{ManualClock, Minter, StaticKeys, claims};
-use adam_person::{PersonGate, PersonMode};
+use adam_person::{PersonGate, PersonMode, Project, ProjectMemory, ProjectRole};
 use adam_runtime::{BroadcastSink, Runtime};
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -149,6 +149,17 @@ fn plain(who: &str) -> Caller {
 
 fn assertion(sub: &str, jti: &str) -> String {
     minter().mint(&claims(ISS, AUD, sub, THR, jti, IAT, 300))
+}
+
+/// As [`assertion`], for a message in a chat of `project` that every member reads.
+fn in_project(sub: &str, jti: &str, project: &str) -> String {
+    let mut claims = claims(ISS, AUD, sub, THR, jti, IAT, 300);
+    claims.project = Some(Project {
+        id: project.to_owned(),
+        role: ProjectRole::Member,
+        memory: Some(ProjectMemory::Write),
+    });
+    minter().mint(&claims)
 }
 
 fn with(text: &str, id: &str, token: Option<&str>) -> Message {
@@ -378,6 +389,79 @@ fn script_a_gated_run(rig: &Rig) {
             ..Default::default()
         }])
         .push_text("done");
+}
+
+/// A task never leaves its project: the same person's message from outside it, or from another one, is
+/// refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_task_never_changes_project() {
+    let rig = Rig::new(Some(PersonMode::Required));
+    let who = uniq("s");
+    let first = in_project(ADA, "m-0", "p-1");
+    let task = rig
+        .backend
+        .submit(activated(&who), with("go", "m-0", Some(&first)), None, None)
+        .await
+        .unwrap();
+    let held = json!({"sub": ADA, "project": {"id": "p-1", "role": "member", "memory": "write"}});
+    assert_eq!(rig.person_of(&task).await, Some(held.clone()));
+    for (id, token) in [
+        ("m-1", assertion(ADA, "m-1")),
+        ("m-2", in_project(ADA, "m-2", "p-2")),
+        ("m-3", in_project(BOB, "m-3", "p-1")),
+    ] {
+        let message = with("more", id, Some(&token));
+        let (task_id, context) = (Some(task.id.clone()), Some(task.context_id.clone()));
+        let sent = rig
+            .backend
+            .submit(activated(&who), message, task_id, context);
+        let err = sent.await.unwrap_err();
+        assert!(refused(&err), "{err:?}");
+    }
+    assert_eq!(rig.person_of(&task).await, Some(held));
+}
+
+/// The people of a project share its chats: what one asked is there for the next, whose run is their
+/// own. Nobody else goes on from it, and it goes on from nobody's own chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_finished_task_of_a_project_is_the_past_of_its_people_alone() {
+    let rig = Rig::new(Some(PersonMode::Required));
+    let who = uniq("s");
+    let (stop, handle) = rig.worker();
+    let mut sent = 0;
+    let mut send =
+        async |token: &dyn Fn(&str) -> String, context: Option<&str>, past: Option<&str>| {
+            rig.mock.push_text("done");
+            let id = format!("m-{sent}");
+            sent += 1;
+            let mut message = with(&format!("ask {id}"), &id, Some(&token(&id)));
+            message.reference_task_ids = past.map(|past| vec![past.to_owned()]);
+            let context = context.map(str::to_owned);
+            let sent = rig.backend.submit(activated(&who), message, None, context);
+            let task = sent.await.unwrap();
+            wait_done(&rig, &activated(&who), &task.id).await;
+            // What the model was shown last says whether the past came along.
+            let shown = format!("{:?}", rig.mock.requests().last().unwrap());
+            (task, shown.contains("ask m-0"))
+        };
+    let adas = |id: &str| in_project(ADA, id, "p-1");
+    let bobs = |id: &str| in_project(BOB, id, "p-1");
+    let (first, _) = send(&adas, None, None).await;
+    let context = Some(first.context_id.as_str());
+    let past = Some(first.id.as_str());
+    let (second, continued) = send(&bobs, context, past).await;
+    assert!(continued, "bob reads the chat, so his run knows it");
+    let person = rig.person_of(&second).await.unwrap();
+    assert_eq!(person["sub"], BOB);
+    for token in [
+        &(|id: &str| assertion(ADA, id)) as &dyn Fn(&str) -> String,
+        &|id: &str| in_project(ADA, id, "p-2"),
+    ] {
+        let (_, continued) = send(token, context, past).await;
+        assert!(!continued);
+    }
+    let _ = stop.send(());
+    handle.await.unwrap();
 }
 
 /// A message for another person's task is refused and delivers nothing; the same person's is taken.

@@ -25,7 +25,7 @@ use async_trait::async_trait;
 use thiserror::Error;
 
 use crate::{
-    Audience, Candidate, DynEvidence, DynMemory, DynReviewer, DynSiMemory, EvidenceLimits,
+    Audience, Candidate, DynEvidence, DynMemory, DynReviewer, DynSiMemory, EvidenceLimits, Holder,
     MemoryError, Problem, PromotionId, PromotionPolicy, ReviewError, Scope, candidates, evidence,
     lesson_draft,
 };
@@ -367,6 +367,24 @@ pub fn l1_label(key: &[u8], scope: &Scope) -> String {
     let mac = hmac_sha256(key, &text);
     let hex: String = mac.iter().take(8).map(|b| format!("{b:02x}")).collect();
     format!("l1:{hex}")
+}
+
+/// The label of `scope` in the L1 of `agent`. As [`l1_label`], but where several agents share the
+/// scope (a project's) each has a label of its own: they file into one place, and one label would
+/// have each replace what the other saw.
+#[must_use]
+pub fn l1_label_of(key: &[u8], scope: &Scope, agent: &str) -> String {
+    match scope.holder() {
+        Holder::Project { .. } => {
+            let mut own = key.to_vec();
+            own.push(0x1f);
+            own.extend_from_slice(agent.as_bytes());
+            l1_label(&own, scope)
+        }
+        Holder::Caller { .. } | Holder::Person { .. } | Holder::Agent { .. } => {
+            l1_label(key, scope)
+        }
+    }
 }
 
 /// HMAC-SHA-256 (RFC 2104), by hand: the one place this crate needs a MAC, over the `sha2` it has.

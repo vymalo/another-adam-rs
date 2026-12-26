@@ -31,7 +31,6 @@ use std::collections::HashMap;
 
 use a2a::{Artifact, Message, Part, Role, Task, TaskState, TaskStatus};
 use adam_a2a::{BackendError, Caller, SCHEDULES_EXTENSION, SchedulesInfo};
-use adam_person::VerifiedPerson;
 use adam_runtime::{Classify, Runtime};
 use adam_schedule::{NewSchedule, OwnedError, OwnedLimits, OwnedSchedules};
 use serde_json::{Value, json};
@@ -105,7 +104,11 @@ impl Schedules {
                 })?;
                 let made = self
                     .owned
-                    .create(&caller.subject, person.map(VerifiedPerson::facts), &new)
+                    .create(
+                        &caller.subject,
+                        person.map(|person| person.clone().for_later().facts()),
+                        &new,
+                    )
                     .await
                     .map_err(refuse)?;
                 ("Schedule created.".to_owned(), json!({ "schedule": made }))
