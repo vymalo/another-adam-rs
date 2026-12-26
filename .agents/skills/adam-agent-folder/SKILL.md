@@ -48,6 +48,8 @@ before you rely on a detail here.
      that says `bulk` still streams; the deployment's `MODEL_URGENCY_CEILING` caps it and `MODEL_BACKGROUND_WINDOW` decides
      whether the client can defer at all, else the call runs as a chat turn does with a log line; another word is exit 78; a
      subagent takes its parent's; ADR 0098 slice D10),
+     `current_date:` (`true` tells the model today's date, UTC, with every call, after the history and never in the system
+     prompt: for an agent that answers about the present; `current_time` stays for the time; a subagent takes its parent's),
      `reasoning_effort:` (one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) and
      `model_preset:` (a name in `MODEL_ALIASES_FILE`'s `presets`): the level this agent asks for and
      the preset it starts from. The effort resolves folder, its preset, the model's profile, then the

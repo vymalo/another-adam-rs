@@ -1305,14 +1305,15 @@ impl Conversation {
 
     /// Keep what a model call recorded of its request: it is the last call's
     /// ([`request`](Self::request), `None` when the call recorded none), and it is appended to
-    /// [`requests`](Self::requests) when its system prompt or tools are not the ones the last
-    /// entry names, giving up the oldest entry past [`MAX_RECORDED_REQUESTS`].
+    /// [`requests`](Self::requests) when its system prompt, tools or date are not the ones the
+    /// last entry names, giving up the oldest entry past [`MAX_RECORDED_REQUESTS`].
     pub(crate) fn note_request(&mut self, request: Option<RecordedRequest>) {
         if let Some(recorded) = &request {
-            let same = self
-                .requests
-                .last()
-                .is_some_and(|last| last.system == recorded.system && last.tools == recorded.tools);
+            let same = self.requests.last().is_some_and(|last| {
+                last.system == recorded.system
+                    && last.tools == recorded.tools
+                    && last.date == recorded.date
+            });
             if !same {
                 self.requests.push(recorded.clone());
                 let extra = self.requests.len().saturating_sub(MAX_RECORDED_REQUESTS);

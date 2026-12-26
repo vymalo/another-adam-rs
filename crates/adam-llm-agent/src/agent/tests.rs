@@ -460,6 +460,7 @@ mod failure_tests {
             turn: 0,
             system: Some(adam_runtime::blob_id(b"You are a test agent.")),
             tools: adam_runtime::blob_id(b"[]"),
+            date: None,
         };
         let with_request = Recorded {
             request: Some(request.clone()),

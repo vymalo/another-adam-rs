@@ -183,6 +183,7 @@ async fn recorded_requests(
                 shape: RequestShape {
                     system: content.system,
                     tools: content.tools,
+                    date: entry.date.clone(),
                 },
             }),
             Ok(None) => return Vec::new(),

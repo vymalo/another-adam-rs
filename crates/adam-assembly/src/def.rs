@@ -1061,6 +1061,9 @@ pub(crate) struct Node {
     /// `model_fallback` of the agent's file (ADR 0064, amended 2026-11-23): the alias its run
     /// continues on, once, when its model is locked.
     pub(crate) model_fallback: Option<String>,
+    /// `current_date` of the agent's file, or its parent's when it says none: whether its model calls
+    /// name today's date.
+    pub(crate) current_date: bool,
     pub(crate) prompt: String,
     /// The skills catalog the run's system prompt carries, rendered per request for a session's
     /// `skills` ([`DynSkillCatalog`], ADR 0054 slice 7); `None` when the agent has no skills.
@@ -1610,6 +1613,11 @@ impl Walk<'_> {
                     .and_then(|p| p.urgency.clone())
             }),
             model_fallback: manifest.frontmatter.model_fallback.clone(),
+            current_date: manifest.frontmatter.current_date.unwrap_or_else(|| {
+                parent
+                    .and_then(|p| self.nodes.get(p))
+                    .is_some_and(|p| p.current_date)
+            }),
             prompt: base,
             catalog,
             tail,

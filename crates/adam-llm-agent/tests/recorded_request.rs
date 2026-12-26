@@ -281,6 +281,7 @@ async fn a_replayed_call_names_the_same_request_without_the_model() {
             turn: 0,
             system: sent.system.as_deref().map(|s| blob_id(s.as_bytes())),
             tools: blob_id(&tools),
+            date: None,
         }
     );
     assert_eq!(
@@ -431,6 +432,7 @@ fn a_state_from_before_decodes_and_writes_the_same_bytes() {
         turn: 3,
         system: None,
         tools: blob_id(b"[]"),
+        date: None,
     };
     let recorded = Conversation {
         request: Some(one.clone()),

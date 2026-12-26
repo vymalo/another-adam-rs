@@ -30,6 +30,8 @@ pub struct RequestShape {
     pub system: Option<String>,
     /// The tools.
     pub tools: Vec<ToolSpec>,
+    /// The date the request told the model, when it did ([`adam_llm_agent::RecordedRequest::date`]).
+    pub date: Option<String>,
 }
 
 /// How runs become records.
@@ -604,6 +606,7 @@ mod tests {
                 description: "read a file".to_owned(),
                 parameters: json!({"type": "object"}),
             }],
+            date: None,
         };
         let record = record_of(
             &meta(RunStatus::Done),

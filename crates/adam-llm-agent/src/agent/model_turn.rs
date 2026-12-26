@@ -154,6 +154,15 @@ impl LlmAgent {
         // settings now, and recorded nowhere: the same settings give the same lines every turn.
         let image_limits = self.model.input_modalities(&live_alias).images;
         request.messages = for_sending(&state.messages, image_limits.as_ref());
+        // The date is a turn of its own for the same reason as the language below: in `system` it
+        // would change the stable prefix every day. The call is journaled with its answer, so a
+        // replay does not ask the clock again; what was sent is in the recorded request.
+        let date = self
+            .current_date
+            .then(|| ctx.now().strftime("%Y-%m-%d").to_string());
+        if let Some(date) = &date {
+            Arc::make_mut(&mut request.messages).push(Message::user_text(current_date_turn(date)));
+        }
         // The language the person's interface names (ADR 0069) is a turn of its own, after the
         // history and never in `system`: the stable prefix of ADR 0044 is the same bytes on every
         // turn of a conversation, and a language belongs to the message that named it.
@@ -528,7 +537,7 @@ impl LlmAgent {
                 // training metadata, not the run's truth, so a store that keeps no blobs or a put
                 // that fails records nothing and never fails the call. No image is recorded: the
                 // images are in the messages, never in the system prompt or the tools.
-                let pending = crate::request::Pending::of(&blob_writer, turn, &request);
+                let pending = crate::request::Pending::of(&blob_writer, turn, &request, date);
                 // A call served by a tier says so to the client; any other call is as it was built.
                 if job_plan.is_none() {
                     request.urgency = served_urgency;
