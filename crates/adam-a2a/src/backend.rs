@@ -31,6 +31,17 @@ pub const WAIT_METADATA_KEY: &str = "adam.wait";
 /// The value of [`WAIT_METADATA_KEY`] while the model is busy.
 pub const WAIT_MODEL_BUSY: &str = "model_busy";
 
+/// The values of [`WAIT_METADATA_KEY`] for a run that a shared project's limit stopped (HTTP 402). The
+/// task is `input-required` until a message or a resume wakes it. In this order: the project's month is
+/// used, one person's share of it is used, the owner has no credit left, and no statement of the owner
+/// holds. They are the gateway's own slugs (`adam_model::PROJECT_STOP_SLUGS`).
+pub const PROJECT_WAITS: [&str; 4] = [
+    "project_limit_reached",
+    "project_person_limit_reached",
+    "project_owner_exhausted",
+    "project_pledge_required",
+];
+
 /// The key of the same metadata that holds the wait the gateway asked for, in whole seconds.
 pub const RETRY_AFTER_METADATA_KEY: &str = "adam.retry_after_secs";
 
