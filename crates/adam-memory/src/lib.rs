@@ -234,6 +234,7 @@ mod pass;
 mod promotion;
 mod resolver;
 mod reviewer;
+mod rows;
 mod scope;
 mod shelf;
 mod slug;
@@ -276,6 +277,7 @@ pub use resolver::{
     ScopeResolver,
 };
 pub use reviewer::{DynReviewer, MAX_REASON_BYTES, ReviewError, Reviewer, Verdict, lesson_draft};
+pub use rows::{RowSiMemory, RowWork, RowWrite, ShelfRow, ShelfRows};
 pub use scope::{Holder, Kind, Repository, Scope};
 pub use types::{
     Attempt, AttemptDraft, AttemptId, Limits, Observation, Outcome, Problem, Provenance,
@@ -289,9 +291,10 @@ use async_trait::async_trait;
 
 /// The L1 self-improvement memory port.
 ///
-/// An adapter keeps one L1: a folder the deployment gave the agent, or a process's memory for a
-/// test. It never opens a network connection; a store reached over the network is L2 (ADR 0081
-/// decision 2).
+/// An adapter keeps one L1, the agent's alone: a folder the deployment gave it, rows of the database
+/// it keeps its own runs in ([`RowSiMemory`], for an agent whose disk does not outlive it), or a
+/// process's memory for a test. A store that other agents share is L2 (ADR 0081 decision 2, amended
+/// 2026-12-26).
 ///
 /// A new required method breaks every implementer, so say so in the pull request and the crate
 /// README (CLAUDE.md rule 2). Both ports are `#[async_trait]`, like `adam_core::Store`, so an

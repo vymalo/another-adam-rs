@@ -794,6 +794,12 @@
           "type": "string",
           "x-adam-env": "SI_MEMORY_DIR"
         },
+        "si_store": {
+          "default": "folder",
+          "description": "where L1 lives (`adam-agent` alone): `folder`, the one of `SI_MEMORY_DIR`, or `database`, the PostgreSQL of `DATABASE_URL`",
+          "type": "string",
+          "x-adam-env": "SI_MEMORY_STORE"
+        },
         "url": {
           "description": "the deployment's L2 store (ADR 0081 decisions 4 and 11), named by the scheme its adapter takes: `mongodb://`/`mongodb+srv://` selects the MongoDB adapter, `redis://`/`rediss://` (TLS) the Redis one (`adam-memory-redis`: the server needs ... A URL; a password in it must be a reference, `${VAR}` or `${file:/path}`.",
           "type": "string",

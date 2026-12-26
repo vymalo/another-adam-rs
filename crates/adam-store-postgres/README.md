@@ -1,7 +1,7 @@
 # adam-store-postgres
 
 `adam_core::Store` on PostgreSQL 18 or later through `tokio-postgres`, pooled by `deadpool-postgres` (ADR 0053). With
-the `memory` feature it adds `PgMemory` (ADR 0081) and `PgEvidence`.
+the `memory` feature it adds `PgMemory` (ADR 0081), `PgEvidence` and `PgShelfRows`, an agent's own L1.
 
 An **adapter** of the store port in [`adam-core`](../adam-core/README.md), checked by
 [`adam-store-testkit`](../adam-store-testkit/README.md). Nothing in `adam-core` or `adam-runtime` names it; a binary

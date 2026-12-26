@@ -11,9 +11,10 @@ use std::future::Future;
 
 use adam::AgentDef;
 use adam_llm_agent::{HookSet, ModelParking};
+use secrecy::ExposeSecret as _;
 
 use crate::agent::{WorkerParts, agents, card_of_folder};
-use crate::config::Config;
+use crate::config::{Config, SiMemoryStore, WorkerConfig};
 use crate::error::AgentError;
 use crate::folder;
 use crate::redact;
@@ -371,32 +372,24 @@ async fn for_workers_in(
     if !def.si_memory().is_on() {
         return Ok(Workers::without_memory(def));
     }
-    let dir = &worker
-        .si_memory_dir
-        .clone()
-        .unwrap_or_else(|| adam_service::default_si_memory_dir(env, Some(&config.agent_dir)));
     let secrets = crate::redact::secret_values(config, crate::redact::process_vars());
     let scrub = {
         let secrets = secrets.clone();
         adam_memory::Scrubber::new(move |text: &str| crate::redact::scrub(&secrets, text))
     };
-    let memory = match adam_memory::FolderSiMemory::open(dir, adam_memory::Settings::new(scrub)) {
-        Ok(memory) => std::sync::Arc::new(memory),
-        // An agent is a single main process: a folder another process holds stops this one (78).
-        Err(error @ adam_memory::MemoryError::Locked { .. }) => return Err(error),
-        Err(error) => {
-            // A folder that cannot be opened is not a reason to refuse to serve: the run goes on
-            // without a memory (ADR 0081 decision 12), and the operator reads why.
-            tracing::warn!(%error, dir = %dir.display(), "the self-improvement memory's folder cannot be opened; runs go on without it");
-            return Ok(Workers::without_memory(def));
-        }
+    let settings = adam_memory::Settings::new(scrub);
+    let l1 = match worker.si_memory_store {
+        SiMemoryStore::Folder => folder_l1(worker, &config.agent_dir, env, settings)?,
+        SiMemoryStore::Database => database_l1(config, settings).await,
     };
-    // One folder holds every run's memory: `memory_scopes_of` says whose part of it a run works in,
+    let Some(l1) = l1 else {
+        return Ok(Workers::without_memory(def));
+    };
+    // One L1 holds every run's memory: `memory_scopes_of` says whose part of it a run works in,
     // the verified person's or, where no person is verified, the calling server's.
     let name = def.name().to_owned();
-    let l1: adam_memory::DynSiMemory = memory.clone();
     let handle = adam_llm_agent::SiMemoryHandle::new(
-        memory,
+        l1.clone(),
         adam_service::memory_scopes_of(config.service.person.is_on(), &name),
     );
     // The deployment's L2, when `MEMORY_URL` names one: the run's own lessons come back from
@@ -457,7 +450,7 @@ async fn for_workers_in(
         Some(l2) => handle.with_l2(l2.clone()),
         None => handle,
     };
-    tracing::info!(dir = %dir.display(), l2 = l2.is_some(), "the self-improvement memory (L1) is on");
+    tracing::info!(store = ?worker.si_memory_store, l2 = l2.is_some(), "the self-improvement memory (L1) is on");
     Ok(Workers {
         def: def.si_memory_handle(handle),
         memories: Some(Memories {
@@ -466,6 +459,44 @@ async fn for_workers_in(
             lesson_settings,
         }),
     })
+}
+
+/// The L1 folder. `None` when it cannot be opened: that is not a reason to refuse to serve, so the
+/// run goes on without a memory (ADR 0081 decision 12), and the operator reads why.
+fn folder_l1(
+    worker: &WorkerConfig,
+    agent_dir: &std::path::Path,
+    env: &impl Fn(&str) -> Option<String>,
+    settings: adam_memory::Settings,
+) -> Result<Option<adam_memory::DynSiMemory>, adam_memory::MemoryError> {
+    let dir = worker
+        .si_memory_dir
+        .clone()
+        .unwrap_or_else(|| adam_service::default_si_memory_dir(env, Some(agent_dir)));
+    match adam_memory::FolderSiMemory::open(&dir, settings) {
+        Ok(memory) => Ok(Some(std::sync::Arc::new(memory))),
+        // An agent is a single main process: a folder another process holds stops this one (78).
+        Err(error @ adam_memory::MemoryError::Locked { .. }) => Err(error),
+        Err(error) => {
+            tracing::warn!(%error, dir = %dir.display(), "the self-improvement memory's folder cannot be opened; runs go on without it");
+            Ok(None)
+        }
+    }
+}
+
+/// The L1 in the run store's own PostgreSQL. `None` when its table cannot be made, as for a folder.
+async fn database_l1(
+    config: &Config,
+    settings: adam_memory::Settings,
+) -> Option<adam_memory::DynSiMemory> {
+    let url = config.service.database_url.expose_secret();
+    match adam_store_postgres::PgShelfRows::connect(url).await {
+        Ok(rows) => Some(std::sync::Arc::new(rows.memory(settings))),
+        Err(error) => {
+            tracing::warn!(%error, "the self-improvement memory's table cannot be used; runs go on without it");
+            None
+        }
+    }
 }
 
 /// The Redis L2 `MEMORY_URL` names, scoped to the agent's name. `RedisMemory::open` only parses
@@ -716,6 +747,49 @@ mod tests {
         assert!(!bind(None).await, "off by default");
         assert!(!bind(Some("false")).await);
         assert!(bind(Some("true")).await);
+    }
+
+    /// `SI_MEMORY_STORE=database` keeps L1 beside the runs, so two processes of one agent serve one
+    /// memory and no folder is made. A database that does not answer leaves the runs without one.
+    /// Needs a PostgreSQL (`ADAM_TEST_POSTGRES_URL`) for its first half.
+    #[tokio::test]
+    async fn the_database_holds_the_memory_of_every_replica() {
+        use adam_memory::{AttemptDraft, AttemptId, Provenance, Scope};
+        let agent = agent_folder("");
+        let store = ("SI_MEMORY_STORE", "database");
+        if let Some(url) = adam_core::testing::test_env("ADAM_TEST_POSTGRES_URL") {
+            let config = worker_config(agent.path(), &[store, ("DATABASE_URL", &url)]);
+            let replica = || async {
+                let def = crate::folder::load(agent.path()).expect("the folder").def;
+                for_workers_in(def, &config, &|_| None)
+                    .await
+                    .expect("serves")
+                    .memories
+                    .expect("a memory")
+                    .l1
+            };
+            let (one, two) = (replica().await, replica().await);
+            let caller = format!("test-{}", std::process::id());
+            let scope = Scope::agent("d", caller, "helper");
+            let run = adam_core::RunId::new();
+            let (id, by) = (
+                AttemptId::for_call(run, "1"),
+                Provenance::new(run, "a chat"),
+            );
+            let draft = AttemptDraft::new("a root cause", id, by)
+                .remedy("a remedy")
+                .predicted("it holds");
+            one.record(&scope, draft).await.expect("records");
+            assert_eq!(two.recall(&scope).await.expect("recalls").len(), 1);
+            assert!(two.forget(&scope, "a root cause").await.expect("forgets"));
+            assert!(one.recall(&scope).await.expect("recalls").is_empty());
+        }
+        let nowhere = "postgres://u:p@127.0.0.1:1/adam";
+        let config = worker_config(agent.path(), &[store, ("DATABASE_URL", nowhere)]);
+        let def = crate::folder::load(agent.path()).expect("the folder").def;
+        let served = for_workers_in(def, &config, &|_| None).await;
+        assert!(served.expect("serves without a memory").memories.is_none());
+        assert!(!agent.path().join(".adam").exists());
     }
 
     /// A `redis://` `MEMORY_URL` builds an L2 that records a lesson and recalls it. Needs a Redis

@@ -13,3 +13,8 @@
 
 `PgEvidence::migrate` creates the table and functions idempotently. They are not part of `PgStore::migrate` and do not
 move the schema version. `tests/evidence.rs` runs `evidence_conformance!`.
+
+`PgShelfRows` holds an agent's own L1 as rows of `<prefix>si_memory`, for `RowSiMemory`. A change is one transaction
+under an advisory lock of the scope, so replicas write in turn and count as one copy. It is private to one agent: a
+store that agents share is L2. `migrate` creates the table. `tests/si_memory.rs` runs `si_memory_conformance!` and, with
+`stronger`, its races.
