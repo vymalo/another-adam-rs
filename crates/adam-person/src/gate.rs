@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use secrecy::SecretString;
 
 use crate::access::Ticket;
-use crate::assertion::{AssertionError, Claims, Expect, GithubLink, Project, verify};
+use crate::assertion::{AssertionError, Claims, Expect, GithubLink, PersonMemory, Project, verify};
 use crate::keys::{Clock, KeyCache, KeySource, KeysUnavailable, SystemClock};
 
 /// What the agent does with `identity/v1` (`PERSON_MODE`).
@@ -61,6 +61,8 @@ pub struct VerifiedPerson {
     pub github: Option<GithubLink>,
     /// The project the message belongs to, when the assertion names one.
     pub project: Option<Project>,
+    /// What the run may do with the agent's memory of the person, when the assertion says it.
+    pub memory: Option<PersonMemory>,
 }
 
 impl fmt::Debug for VerifiedPerson {
@@ -71,13 +73,14 @@ impl fmt::Debug for VerifiedPerson {
                 "project",
                 &self.project.as_ref().map(|p| (p.role, p.memory)),
             )
+            .field("memory", &self.memory)
             .finish_non_exhaustive()
     }
 }
 
 impl VerifiedPerson {
     /// The facts as the run's context holds them: `{"sub": "..", "links": {"github": {..}},
-    /// "project": {"id": "..", "role": "..", "memory": ".."}}`, the last two only when the assertion
+    /// "project": {"id": "..", "role": "..", "memory": ".."}, "memory": ".."}`, all but `sub` only when the assertion
     /// carried them.
     pub fn facts(&self) -> Value {
         let mut facts = json!({ "sub": self.sub });
@@ -87,16 +90,23 @@ impl VerifiedPerson {
         if let Some(project) = &self.project {
             facts["project"] = json!(project);
         }
+        if let Some(memory) = &self.memory {
+            facts["memory"] = json!(memory);
+        }
         facts
     }
 
     /// The same facts for work that starts later, with no assertion of its own, such as a schedule's
     /// firing: the project stays, so its work is never taken for the person's own, and its memory
-    /// goes, because nobody checks then that the person is still in it.
+    /// goes, because nobody checks then that the person is still in it. A right to add to the person's own
+    /// memory becomes one to read it, because nobody checks then that they still allow it.
     #[must_use]
     pub fn for_later(mut self) -> Self {
         if let Some(project) = &mut self.project {
             project.memory = None;
+        }
+        if self.memory == Some(PersonMemory::Write) {
+            self.memory = Some(PersonMemory::Read);
         }
         self
     }
@@ -112,10 +122,15 @@ impl VerifiedPerson {
             Some(project) => Some(serde_json::from_value(project.clone()).ok()?),
             None => None,
         };
+        let memory = match facts.get("memory") {
+            Some(memory) => Some(serde_json::from_value(memory.clone()).ok()?),
+            None => None,
+        };
         Some(Self {
             sub,
             github,
             project,
+            memory,
         })
     }
 }
@@ -126,6 +141,7 @@ impl From<Claims> for VerifiedPerson {
             sub: claims.sub,
             github: claims.links.map(|links| links.github),
             project: claims.project,
+            memory: claims.memory,
         }
     }
 }

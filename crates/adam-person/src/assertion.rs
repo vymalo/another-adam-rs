@@ -74,6 +74,19 @@ pub enum ProjectMemory {
     Read,
 }
 
+/// The `memory` claim: what the run of a message outside a project may do with what the agent learned with
+/// this person. Present only for an agent whose card says it reads it (`params.memory`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonMemory {
+    /// It recalls and records.
+    Write,
+    /// It recalls only: the person switched learning off here.
+    Read,
+    /// It has no memory: the chat keeps nothing, or somebody else wrote in it.
+    None,
+}
+
 /// The `project` claim: the message belongs to a project the person is in now. Present only for an
 /// agent whose card says it reads it (`params.project`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +132,10 @@ pub struct Claims {
     /// The project the message belongs to, when it belongs to one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<Project>,
+    /// What the run may do with the agent's memory of this person. Absent: the orchestrator does not say,
+    /// and the agent's own settings decide. Never beside `project`, which says it for the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<PersonMemory>,
 }
 
 impl Claims {
@@ -126,7 +143,7 @@ impl Claims {
     /// exactly for `main` and 1 or more for `ask:<n>` (n from 1), bounded and non-empty `iss`,
     /// `aud` and `jti`, a `sub` of at most 128 bytes, a `thr` of at most 64, and `exp` not before
     /// `iat`, and a GitHub login of at most 64 bytes (GitHub's own limit is 39) and
-    /// a project id of 1 to 64, so that the facts a run keeps stay small.
+    /// a project id of 1 to 64, so that the facts a run keeps stay small, and `memory` only outside a project.
     pub fn is_well_formed(&self) -> bool {
         let bounded = |s: &str| !s.is_empty() && s.len() <= MAX_CLAIM_BYTES;
         let caller_agrees = match self.caller.as_str() {
@@ -152,6 +169,7 @@ impl Claims {
         self.job >= 1
             && login_fits
             && project_fits
+            && !(self.project.is_some() && self.memory.is_some())
             && caller_agrees
             && bounded(&self.iss)
             && bounded(&self.aud)

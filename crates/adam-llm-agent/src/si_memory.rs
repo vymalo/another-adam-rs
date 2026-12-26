@@ -75,17 +75,25 @@ pub fn run_subject(ctx: &ToolCtx) -> RunSubject {
     };
     let subject = subject.person(Reader::new(person));
     match facts.and_then(|facts| facts.get("project")) {
-        None => subject,
+        None => match facts.and_then(|facts| facts.get("memory")) {
+            // The orchestrator says nothing of it: the deployment's settings decide.
+            None => subject,
+            Some(memory) => subject.memory(access(memory)),
+        },
         Some(project) => {
-            // What can't be read is a project with no memory, never the person's own.
-            let memory = match project.get("memory").and_then(Value::as_str) {
-                Some("write") => Some(Access::Write),
-                Some("read") => Some(Access::Read),
-                _ => None,
-            };
+            let memory = project.get("memory").and_then(access);
             let id = project.get("id").and_then(Value::as_str);
             subject.project(id.unwrap_or_default(), memory)
         }
+    }
+}
+
+/// What a word of the assertion lets a run do. One that can't be read is no memory.
+fn access(word: &Value) -> Option<Access> {
+    match word.as_str() {
+        Some("write") => Some(Access::Write),
+        Some("read") => Some(Access::Read),
+        _ => None,
     }
 }
 
@@ -689,6 +697,43 @@ mod tests {
                 assert!(!read.contains(&format!("a {kind} of {other}")), "{read}");
             }
         }
+    }
+
+    /// The person's switch for learning: a chat where it is off recalls and adds nothing, one that keeps nothing
+    /// has no memory, and a word nobody knows is taken for that.
+    #[tokio::test]
+    async fn a_run_does_with_the_persons_memory_what_their_assertion_says() {
+        let handle = SiMemoryHandle::new(memory(), Arc::new(PersonScope::new("writer")));
+        let run = |call: &str, memory: &str| {
+            let facts = json!({ "sub": "ada", "memory": memory });
+            ctx(call).with_context(
+                [(VERIFIED_PERSON_CONTEXT_KEY.to_owned(), facts)]
+                    .into_iter()
+                    .collect(),
+            )
+        };
+        let recall = async |run: ToolCtx| {
+            let tool = SiRecall {
+                handle: handle.clone(),
+            };
+            tool.call(&run, json!({})).await.map(|read| read.content)
+        };
+        record_in(
+            &handle,
+            &run("call-1", "write"),
+            json!({ "root_cause": "learned" }),
+        )
+        .await
+        .expect("it may");
+        for (memory, reads) in [("read", true), ("none", false), ("all", false)] {
+            let read = recall(run("call-2", memory)).await;
+            assert_eq!(read.is_ok_and(|read| read.contains("learned")), reads);
+            let args = json!({ "root_cause": "not kept" });
+            let written = record_in(&handle, &run("call-3", memory), args).await;
+            assert!(matches!(written, Err(ToolError::Permanent(_))), "{memory}");
+        }
+        let held = recall(run("call-4", "write")).await.expect("readable");
+        assert!(!held.contains("not kept"), "{held}");
     }
 
     /// A call of a run of `person` in the project `p-1`, whose claim says `memory` of it.

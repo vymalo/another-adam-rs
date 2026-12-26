@@ -207,9 +207,30 @@ pub struct CatalogQuery {
     /// The `next` of the page before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
-    /// How many entries, from 1 to [`MAX_PAGE`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// How many entries, from 1 to [`MAX_PAGE`]. A client on the protobuf wire sends it as `50.0`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "whole_number"
+    )]
     pub limit: Option<usize>,
+}
+
+/// A count, written as `50` or, by a wire that has only doubles, as `50.0`.
+fn whole_number<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<usize>, D::Error> {
+    let Some(number) = Option::<serde_json::Number>::deserialize(from)? else {
+        return Ok(None);
+    };
+    let whole = number.as_u64().or_else(|| {
+        number
+            .as_f64()
+            .filter(|n| n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(n))
+            .and_then(|n| format!("{n:.0}").parse().ok())
+    });
+    whole
+        .and_then(|n| usize::try_from(n).ok())
+        .map(Some)
+        .ok_or_else(|| serde::de::Error::custom("a whole number"))
 }
 
 impl CatalogQuery {
@@ -439,6 +460,19 @@ mod tests {
     fn a_query_that_names_a_person_is_refused() {
         let query = json!({"tier": "shared", "search": "customs", "person": "someone-else"});
         assert!(serde_json::from_value::<CatalogQuery>(query).is_err());
+    }
+
+    #[test]
+    fn a_limit_is_a_whole_number_also_when_the_wire_has_only_doubles() {
+        let limit = |limit: serde_json::Value| {
+            serde_json::from_value::<CatalogQuery>(json!({ "limit": limit })).map(|q| q.limit)
+        };
+        assert_eq!(limit(json!(50)).unwrap(), Some(50));
+        assert_eq!(limit(json!(50.0)).unwrap(), Some(50));
+        assert_eq!(limit(json!(null)).unwrap(), None);
+        for wrong in [json!(1.5), json!(-1), json!(-1.0), json!("50"), json!(1e30)] {
+            assert!(limit(wrong).is_err());
+        }
     }
 
     #[test]

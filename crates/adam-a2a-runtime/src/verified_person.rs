@@ -260,6 +260,7 @@ mod tests {
             sub: "s".into(),
             github: None,
             project: None,
+            memory: None,
         };
         let mut inbound = Inbound::new("message", json!({"text": "hi", "context": {"a": 1}}));
         put(&mut inbound, &Some(Some(person))).unwrap();

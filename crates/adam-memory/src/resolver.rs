@@ -21,6 +21,8 @@ pub struct RunSubject {
     pub person: Option<Reader>,
     /// The project the run works in, once the host has checked that the person is a member.
     pub project: Option<RunProject>,
+    /// What the run may do with the person's own memory; `None` when it has none. Not read in a project.
+    pub memory: Option<Access>,
 }
 
 /// The project a run works in.
@@ -43,13 +45,14 @@ pub enum Access {
 }
 
 impl RunSubject {
-    /// A run of `caller`, with no verified person and no project.
+    /// A run of `caller`, with no verified person and no project. Once it has a person, it may record.
     #[must_use]
     pub fn new(caller: impl Into<String>) -> Self {
         Self {
             caller: caller.into(),
             person: None,
             project: None,
+            memory: Some(Access::Write),
         }
     }
 
@@ -57,6 +60,13 @@ impl RunSubject {
     #[must_use]
     pub fn person(mut self, person: Reader) -> Self {
         self.person = Some(person);
+        self
+    }
+
+    /// What the host verified that the run may do with the person's own memory; `None` for nothing.
+    #[must_use]
+    pub fn memory(mut self, memory: Option<Access>) -> Self {
+        self.memory = memory;
         self
     }
 
@@ -96,7 +106,7 @@ pub trait ScopeResolver: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`MemoryError::NoPerson`] when the resolver needs a verified person and the run has none:
-    /// the run goes on without a memory. [`MemoryError::NoMemoryHere`] when its project keeps none
+    /// the run goes on without a memory. [`MemoryError::NoMemoryHere`] when its chat or its project keeps none
     /// for it: the person's own is never used instead. A backend failure for a resolver that asks elsewhere.
     async fn resolve(&self, subject: &RunSubject) -> MemoryResult<RunScope>;
 }
@@ -174,7 +184,11 @@ impl ScopeResolver for PersonScope {
                 project.memory.ok_or(MemoryError::NoMemoryHere)?,
                 Some(self.agent.clone()),
             ),
-            None => (Place::Agent(self.agent.clone()), Access::Write, None),
+            None => (
+                Place::Agent(self.agent.clone()),
+                subject.memory.ok_or(MemoryError::NoMemoryHere)?,
+                None,
+            ),
         };
         place.validate()?;
         let l1 = Scope::of(person, &place);

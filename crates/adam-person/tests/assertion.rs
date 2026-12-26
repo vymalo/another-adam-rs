@@ -4,8 +4,8 @@
 use adam_core::turn::KeySet;
 use adam_person::testkit::{Minter, claims};
 use adam_person::{
-    AssertionError, Claims, Expect, GithubLink, Project, ProjectMemory, ProjectRole, SKEW_SECS,
-    verify,
+    AssertionError, Claims, Expect, GithubLink, PersonMemory, Project, ProjectMemory, ProjectRole,
+    SKEW_SECS, verify,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -116,6 +116,29 @@ fn the_project_is_read_whole_or_the_assertion_is_refused() {
     ] {
         assert!(!wire(bad.clone()), "{bad}");
     }
+}
+
+#[test]
+fn the_right_to_the_persons_memory_is_one_of_three_and_never_beside_a_project() {
+    let keys = minter().key_set();
+    let read = |memory, project| {
+        let token = minter().mint(&Claims {
+            memory: Some(memory),
+            project,
+            ..fine()
+        });
+        verify(&keys, &token, expect(), at(IAT + 100)).map(|claims| claims.memory)
+    };
+    for memory in [PersonMemory::Write, PersonMemory::Read, PersonMemory::None] {
+        assert_eq!(read(memory, None), Ok(Some(memory)));
+        let project = Project {
+            id: "p-1".to_owned(),
+            role: ProjectRole::Owner,
+            memory: None,
+        };
+        assert_eq!(read(memory, Some(project)), Err(AssertionError::Claims));
+    }
+    assert!(serde_json::from_value::<PersonMemory>(serde_json::json!("all")).is_err());
 }
 
 #[test]
