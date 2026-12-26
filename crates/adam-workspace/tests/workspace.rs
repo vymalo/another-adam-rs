@@ -1340,6 +1340,11 @@ async fn status_reports_every_kind_of_change() {
 
 #[tokio::test]
 async fn changes_since_the_start_names_each_file_with_its_lines() {
+    // Git quotes a tab in a name; Windows allows no such name.
+    #[cfg(unix)]
+    let binary = "tab\there.bin";
+    #[cfg(windows)]
+    let binary = "tab here.bin";
     let env = Env::new();
     let wt = env.ws.prepare(&env.repo, "run-chg-00001").await.unwrap();
     let start = wt.start_commit().await.unwrap().unwrap();
@@ -1347,7 +1352,7 @@ async fn changes_since_the_start_names_each_file_with_its_lines() {
 
     let body: String = (0..20).map(|i| format!("line {i}\n")).collect();
     std::fs::write(wt.path().join("old name.txt"), &body).unwrap();
-    std::fs::write(wt.path().join("tab\there.bin"), b"\0\x01\x02").unwrap();
+    std::fs::write(wt.path().join(binary), b"\0\x01\x02").unwrap();
     wt.commit_all("one", &me()).await.unwrap().unwrap();
     let middle = wt.head_commit().await.unwrap();
     std::fs::create_dir(wt.path().join("sub")).unwrap();
@@ -1374,7 +1379,7 @@ async fn changes_since_the_start_names_each_file_with_its_lines() {
             "README.md modified None Some(2)",
             "src/lib.rs deleted None Some(0)",
             "sub/new é.txt added None Some(20)",
-            "tab\there.bin added None None",
+            format!("{binary} added None None").as_str(),
         ]
     );
     assert_eq!(
